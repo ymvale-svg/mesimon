@@ -66,7 +66,7 @@ function register(router) {
     sendJson(res, 200, {
       name: actor.name,
       admin: Access.isAdmin(actor),
-      docs: Access.DOCS.map((d) => ({ key: d.key, label: d.label, ready: d.ready, report: Boolean(d.report), allowed: a.docs.includes(d.key) })),
+      docs: Access.DOCS.map((d) => ({ key: d.key, label: d.label, ready: d.ready, report: Boolean(d.report), tile: d.tile !== false, allowed: a.docs.includes(d.key) })),
       // 💰 תשלומים ל-15: ‎all‎ — הכל בחברות שלו; ‎mine‎ — רק מה שהוא יזם
       payments: Access.can(actor, 'payments') ? 'all' : 'mine',
       companies: all.filter((c) => codes.includes(c.code) && !c.test).map((c) => ({ code: c.code, name: c.name })),

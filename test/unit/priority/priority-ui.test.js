@@ -150,3 +150,9 @@ test('✍️ ממתין לאישורך: "ששלחתי לאישור" — כפתו
   assert.match(w, /data-f="\$\{SENT\}"[^>]*>ששלחתי לאישור <b/);
   assert.match(w, /ממתין ל\$\{esc\(w\.waitingFor\)\}/);
 });
+
+test('מסך הבית ופס הפעולות מדלגים על מסמך בלי כרטיס (‎tile: false‎ — חשבונית ספק)', () => {
+  const home = js.slice(js.indexOf('async function home()'), js.indexOf('const Waiting = (() => {'));
+  assert.match(home, /me\.docs\.filter\(\(d\) => d\.tile !== false\)\.map/);
+  assert.match(js, /me\.docs\.filter\(\(x\) => x\.allowed && x\.tile !== false\)/);
+});

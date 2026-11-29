@@ -69,3 +69,10 @@ test('המטריצה למסך — בלי ספקים, עם סוגי המסמכי�
   assert.deepEqual(m.docs.map((d) => d.key), ['demand', 'order', 'receipt', 'partial', 'invoice', 'income', 'payments']);
   assert.equal(m.users.some((u) => u.role === 'vendor'), false);
 });
+
+test('חשבונית ספק — בלי כרטיס במסך הבית (29.11.26): נעשית מלוח התשלומים, וההרשאה נשארת', () => {
+  const inv = Access.DOCS.find((d) => d.key === 'invoice');
+  assert.equal(inv.tile, false, 'אין כרטיס');
+  assert.ok(Access.DOC_KEYS.includes('invoice'), 'ההרשאה נשארת — היא קובעת מי רואה את "להפוך לחשבונית ספק" בלוח');
+  assert.equal(Access.DOCS.filter((d) => d.tile === false).length, 1, 'רק חשבונית ספק');
+});

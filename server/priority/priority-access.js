@@ -19,13 +19,17 @@ const D = require('../core').Db;
 const DEFAULT_ORG = 1;
 const ADMIN_ROLES = ['superadmin', 'admin'];
 
-/** סוגי המסמכים — לפי סדר השרשרת. ‎ready‎ — עובד היום (בבוט, ובהמשך במסך) */
+/**
+ * סוגי המסמכים — לפי סדר השרשרת. ‎ready‎ — עובד היום (בבוט, ובהמשך במסך).
+ * ‎tile: false‎ — אין כרטיס במסך הבית. חשבונית ספק נעשית מלוח התשלומים ("להפוך לחשבונית ספק" על שורה, הוחלט 29.11.26 —
+ * "תוכנית — חשבונית ספק מלוח התשלומים.md"); ההרשאה נשארת וקובעת מי רואה את הפעולה.
+ */
 const DOCS = Object.freeze([
   { key: 'demand', label: 'דרישת רכש', ready: true, waAction: 'purchase_demand' },
   { key: 'order', label: 'הזמנת רכש', ready: false },
   { key: 'receipt', label: 'קבלת סחורה', ready: true, waAction: 'goods_receipt' },
   { key: 'partial', label: 'חשבון חלקי', ready: false },
-  { key: 'invoice', label: 'חשבונית ספק', ready: false },
+  { key: 'invoice', label: 'חשבונית ספק', ready: false, tile: false },
   { key: 'income', label: 'קבלה מהכנסות', ready: false },
   // 💰 דוח, לא מסמך לקליטה (‎report‎): כל מה שמחכה לתשלום ב-15 (‎payments.js‎). בלי הרשאה — רק מה שהעובד יזם
   { key: 'payments', label: 'תשלומים', ready: true, report: true }

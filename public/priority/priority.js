@@ -73,12 +73,11 @@
     order: 'דרישה מאושרת ← השוואת מחירונים ← הזמנות',
     receipt: 'תעודת משלוח ← השוואה להזמנה ← GR',
     partial: 'חוזה ← כתב הכמויות שנוצל ← לתשלום',
-    invoice: 'חשבונית ← משיכת GR ← פערים',
     income: 'שובר ← דירה ובניין ← קבלה',
     payments: 'קבלות סחורה · חשבונות חלקיים · חשבונות עסקה ← ה-15'
   };
-  // סדר הבנייה (הוחלט 11.11.26): קודם מה שעובד, אחר כך חשבון חלקי, חשבונית ספק, קבלה, והזמנות רכש בסוף
-  const NEXT = { partial: 1, invoice: 2, income: 3, order: 4 };
+  // סדר הבנייה (הוחלט 11.11.26): קודם מה שעובד, אחר כך חשבון חלקי, קבלה, והזמנות רכש בסוף. חשבונית ספק — מלוח התשלומים, בלי כרטיס (29.11.26)
+  const NEXT = { partial: 1, income: 2, order: 3 };
 
   const ROLE = { superadmin: 'אדמין על', admin: 'מנהל מערכת', executive: 'הנהלה', manager: 'מנהל מחלקה', employee: 'עובד' };
   let me = null;
@@ -134,7 +133,7 @@
     main.innerHTML = `
       <div class="greet"><h1>שלום, ${esc(me.name)}</h1><p>החברות שלך: ${esc(cos)}${inbox.items.length ? ` · <b>${inbox.items.length}</b> מסמכים חדשים במייל` : ''}</p></div>
       <div id="waiting"></div>
-      <div class="tiles">${me.docs.map((d) => {
+      <div class="tiles">${me.docs.filter((d) => d.tile !== false).map((d) => {
         if (d.report) {
           // 💰 דוח: מורשה — הכל בחברות שלו; כל עובד אחר — מה שהוא יזם
           return `<a class="tile" href="/priority/${d.key}" data-nav><span class="ic">${icon(d.key)}</span><h2>${esc(d.label)}</h2><span class="sub">${SUB[d.key] ?? ''}</span>
@@ -308,7 +307,7 @@
       <div class="ws">
         <nav class="rail" aria-label="פעולות">
           <a href="/priority" data-nav title="בית" aria-label="בית">${'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>'}</a>
-          ${me.docs.filter((x) => x.allowed).map((x) => `<a href="/priority/${x.key}" data-nav title="${esc(x.label)}" aria-label="${esc(x.label)}" ${x.key === d.key ? 'aria-current="page"' : ''}>${icon(x.key)}</a>`).join('')}
+          ${me.docs.filter((x) => x.allowed && x.tile !== false).map((x) => `<a href="/priority/${x.key}" data-nav title="${esc(x.label)}" aria-label="${esc(x.label)}" ${x.key === d.key ? 'aria-current="page"' : ''}>${icon(x.key)}</a>`).join('')}
         </nav>
         <section class="center">
           <div class="ctx"><div><h1>${esc(d.label)}</h1><span class="muted" id="ws-meta"></span></div>
