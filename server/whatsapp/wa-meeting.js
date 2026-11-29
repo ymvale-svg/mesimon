@@ -253,6 +253,20 @@ async function meetingAudioTurn(user, actor, t, state, { dry, out, converse }) {
   const d = state.draft;
   if (!d || !state.awaiting) return null;
   const n = WaUi.normalize(t);
+  if (d.kind === 'meeting_audio_relink') {
+    if (CANCEL.test(t) || WaUi.CANCEL.test(n) || WaUi.NO.test(n)) {
+      return out('בסדר, השיוך לא השתנה 👍', { draft: null }, { action: 'meeting_audio', status: 'ok', result: 'שיוך מחדש — בוטל' });
+    }
+    // "פגישה: X" — מה שהעובד כתב קודם (הכפתור מקוצר ל-20 תווים)
+    if (d.free && WaUi.sameLabel(n, d.free.label)) return relinkTo(actor, d.audioId, MeetingAudio.freeMeeting(d.free.text), { dry, out });
+    const pick = MeetingAudio.resolvePick(d, t);
+    if (pick?.ask) return out(pick.ask, { draft: d, awaiting: true }, { action: 'meeting_audio', status: 'ok', result: 'שיוך מחדש — פגישה אחרת' });
+    if (!pick?.meeting) {
+      return out('לא הבנתי לאיזו פגישה 🤔 בחרו בכפתור, או כתבו נושא ומשתתפים.', { draft: d, awaiting: true },
+        { action: 'meeting_audio', status: 'unclear', result: `שיוך מחדש — לא זוהתה פגישה: ${t}`.slice(0, 300), buttons: [...d.options.map((o) => o.label), MeetingAudio.BTN.other] });
+    }
+    return relinkTo(actor, d.audioId, pick.meeting, { dry, out });
+  }
   if (d.kind === 'meeting_audio_pick') {
     if (CANCEL.test(t) || WaUi.CANCEL.test(n)) {
       return out('בסדר, ההקלטה לא שויכה 👍', { draft: null }, { action: 'meeting_audio', status: 'ok', result: 'בוטל' });
@@ -320,6 +334,69 @@ async function meetingAudioTurn(user, actor, t, state, { dry, out, converse }) {
   return null;
 }
 
+/*
+ * 🔗 "לשייך את ההקלטה לפגישה אחרת", "ההקלטה האחרונה שייכת להזמנות מסגרת" (29.11.26) — ההקלטה האחרונה ששלח העובד
+ * (או זו שהבוט שאל עליה) עוברת לפגישה אחרת. עם שם פגישה שמתאים ליומן — מיד; אחרת — שאלה עם כפתורים.
+ * באג 29.11.26: הבוט ענה "אני לא יכול לשנות מכאן את השיוך".
+ */
+const RELINK_VERB = /(?:^|[\s,])(?:(?:ל|ת)?שיי?ך|שיי?כ(?:ת|ו|י)|ת?שייכי|שיוך)(?=[\s,?!.]|$)/;
+const RELINK_NONE = /^(?:ה?פגישה\s+)?(?:אחרת|נכונה|ה?נכונה)?$/;
+
+/** ‎{ target }‎ — בקשה לשייך מחדש (‎target‎: שם הפגישה, אם נאמר). ‎null‎ — לא בקשה כזו */
+function parseRelink(text) {
+  const n = WaUi.normalize(text).replace(/[?!.]+$/, '').trim();
+  const m = RELINK_VERB.exec(n);
+  // "ההקלטה שייכת ל…" / "לשייך לפגישה אחרת" — לא "לאיזו פגישה שייכת המשימה?"
+  if (!m || !(/הקלט/.test(n) || (/פגישה/.test(n) && !/משימ/.test(n) && /^(?:ל|ת)?שיי?ך|^שיוך/.test(m[0].trim())))) return null;
+  const target = n.slice(m.index + m[0].length).trim()
+    .replace(/^(?:את\s+)?ה?הקלטה(?:\s+ה?אחרונה)?\s*/, '')
+    .replace(/^ל(?:פגישת\s+|פגישה\s+)?/, '')
+    .replace(/^(?:של|עם)\s+/, '')
+    .trim();
+  return { target: RELINK_NONE.test(target) ? '' : target };
+}
+
+async function relinkTo(actor, audioId, meeting, { dry, out }) {
+  if (dry) return out(`(בדיקה) הייתי משייך את ההקלטה ל"${meeting.title}".`, { draft: null }, { action: 'meeting_audio', status: 'ok', result: 'שיוך מחדש — בדיקה' });
+  const r = MeetingAudio.relink(actor, audioId, meeting);
+  if (!r) return out('לא מצאתי את ההקלטה הזו 🤔', { draft: null }, { action: 'meeting_audio', status: 'unclear', result: `שיוך מחדש — אין הקלטה ${audioId}` });
+  const who = meeting.people?.length ? `\n👥 ${meeting.people.map((p) => p.name || p.email).slice(0, 8).join(', ')}` : '';
+  const link = r.taskId ? taskLink(r.taskId) : null;
+  return out(`🔗 ההקלטה שויכה ל*${r.title}*${r.before ? ` (במקום "${r.before}")` : ''}.${who}${link ? `\n${link}` : ''}`, { draft: null },
+    { action: 'meeting_audio', status: 'ok', result: `שויכה מחדש: "${r.before}" ← "${r.title}"`.slice(0, 300), taskId: r.taskId ?? null });
+}
+
+async function meetingAudioRelink(actor, t, state, { dry, out }) {
+  if (actor?.type !== 'user') return null;
+  const req = parseRelink(t);
+  if (!req) return null;
+  const fromDraft = ['meeting_audio_tasks', 'meeting_audio_relink'].includes(state.draft?.kind) ? state.draft.audioId : null;
+  const row = fromDraft ? { id: fromDraft } : MeetingAudio.latestFor(actor.id);
+  const data = row ? await MeetingAudio.relinkOptions(actor, row.id) : null;
+  if (!data) return out('לא מצאתי הקלטת פגישה ששלחת לי בשבוע האחרון 🤔', { draft: null }, { action: 'meeting_audio', status: 'unclear', result: 'שיוך מחדש — אין הקלטה' });
+  const shown = data.options.slice(0, 2);
+  const labels = WaUi.labels(shown.map(MeetingAudio.optionLabel));
+  const draft = { kind: 'meeting_audio_relink', audioId: data.audioId, options: shown.map((c, i) => ({ ...c, label: labels[i] })), more: data.options.slice(2) };
+  if (req.target) {
+    // שם שמתאים לפגישה ביומן / במשימון — מיד
+    const all = [...draft.options, ...draft.more];
+    const words = req.target.split(/\s+/).filter((w) => w.length > 2);
+    const hit = all.find((o) => o.title.includes(req.target)) ?? all.find((o) => words.length && words.every((w) => o.title.includes(w)));
+    if (hit) return relinkTo(actor, data.audioId, hit, { dry, out });
+  }
+  const free = req.target && !MeetingAudio.isBotLabel(req.target) ? WaUi.label(/פגישה/.test(req.target) ? req.target : `פגישה: ${req.target}`) : null;
+  if (free) draft.free = { label: free, text: req.target };
+  const text = [
+    `🔗 לאיזו פגישה לשייך את ההקלטה *${data.current.title || ''}*?`,
+    req.target ? `לא מצאתי ביומן פגישה בשם "${req.target}".` : null,
+    ...draft.options.map((c) => `• ${c.title} — ${new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(c.start))}`),
+    'או כתבו נושא ומשתתפים, למשל: _הזמנות מסגרת עם דני ורותי_'
+  ].filter(Boolean).join('\n');
+  const buttons = [...draft.options.map((o) => o.label), free ?? MeetingAudio.BTN.other].slice(0, 3);
+  return out(text, { draft, awaiting: true }, { action: 'meeting_audio', status: 'ok', result: 'שיוך מחדש — שאלה', buttons });
+}
+
 module.exports = {
+  parseRelink, meetingAudioRelink,
   flowReply, logoIntent, meetingAudioAllowed, meetingAudioTurn, meetingFollowups, processMeetingAudio, receiveMeetingAudio, timelessAudioCheck, timelessAudioTick, TRANSLATE
 };
