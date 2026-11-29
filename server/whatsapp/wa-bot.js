@@ -68,6 +68,7 @@ const AiOutage = require('./ai-outage');
 const WaQuestions = require('./wa-questions');
 const Rfq = require('../priority').Rfq;
 const PriorityAccess = require('../priority').PriorityAccess;
+const Priority = require('../integrations').Priority;
 const BotTips = require('./bot-tips');
 const FormFill = require('../mail').FormFill;
 const MeetCoord = require('../meetings').MeetingCoord;
@@ -1351,7 +1352,7 @@ async function handleDirectAs(msg) {
       r = await PurchaseDemand.handle({ user, text, file: msg.file, reaction: msg.kind === 'reactionMessage', voice });
     } catch (err) {
       console.error('[משימון] דרישת רכש נכשלה:', err.message);
-      r = { replies: ['משהו השתבש בדרישת הרכש. נסו שוב, או *ביטול*.'], status: 'error', result: err.message };
+      r = { replies: [Priority.isLimitError(err) ? Priority.LIMIT_TEXT : 'משהו השתבש בדרישת הרכש. נסו שוב, או *ביטול*.'], status: 'error', result: err.message };
     }
     clearTimeout(slowPd);
     log({ ...base, text: [voice ? `🎙 ${text}` : text, msg.file ? '[📎 קובץ]' : ''].filter(Boolean).join(' ') || '[קובץ]', action: 'purchase_demand', status: r.status, result: r.result, reply: flowReply(r, pre) });
@@ -1406,7 +1407,7 @@ async function handleDirectAs(msg) {
       r = await GoodsReceipt.handle({ user, text, file: msg.file, reaction: msg.kind === 'reactionMessage', allow: { gr: grAllowed, pd: pdAllowed } });
     } catch (err) {
       console.error('[משימון] קבלת סחורה נכשלה:', err.message);
-      r = { replies: ['משהו השתבש בקבלת הסחורה. נסו שוב, או *ביטול*.'], status: 'error', result: err.message };
+      r = { replies: [Priority.isLimitError(err) ? Priority.LIMIT_TEXT : 'משהו השתבש בקבלת הסחורה. נסו שוב, או *ביטול*.'], status: 'error', result: err.message };
     }
     clearTimeout(slowGr);
     const shown = [voice ? `🎙 ${text}` : text, msg.file ? '[📎 קובץ]' : ''].filter(Boolean).join(' ');
