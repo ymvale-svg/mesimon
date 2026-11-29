@@ -78,6 +78,16 @@ test('allowed — פיילוט פתוח רק למנהלי מערכת', () => {
   assert.equal(A.allowed(emp, 'reminders'), true);
 });
 
+test('"מה קרה עם המסמך שלי" (doc_status) — פתוח לכל העובדים, גם כשהפיילוט דלוק (29.11.26)', () => {
+  A.save([{ key: 'doc_status', enabled: true }]);
+  assert.equal(A.PILOT_KEYS.has('doc_status'), false);
+  D.setSetting('bot_pilot', true);
+  assert.equal(A.allowed(emp, 'doc_status'), true);
+  assert.equal(A.allowed(mgr, 'doc_status'), true);
+  D.setSetting('bot_pilot', false);
+  assert.equal(A.allowed(emp, 'doc_status'), true);
+});
+
 test('forActor — רק פעולות בשיחה פרטית שמותרות לו', () => {
   D.setSetting('wa_actions', {});
   const keys = A.forActor(emp).map((a) => a.key);
