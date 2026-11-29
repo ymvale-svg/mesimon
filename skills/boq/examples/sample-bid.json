@@ -1,0 +1,38 @@
+{
+ "lines": [
+  {
+   "code": "01.01.0010",
+   "description": "חפירה כללית בשטח",
+   "unit": "מ\"ק",
+   "qty": 300,
+   "unit_price": 42.5,
+   "total": 12750
+  },
+  {
+   "code": "02.01.0010",
+   "description": "בטון ב-30 ביסודות עובדיים",
+   "unit": "מ\"ק",
+   "qty": 45,
+   "unit_price": 1250,
+   "total": 57250
+  },
+  {
+   "code": "02.02.0020",
+   "description": "ברזל זיון",
+   "unit": "טון",
+   "qty": 4.2,
+   "unit_price": 5800,
+   "total": 24360
+  },
+  {
+   "code": "00.01.0010",
+   "description": "התארגנות אתר",
+   "unit": "קומפ'",
+   "qty": 1,
+   "unit_price": 35000,
+   "total": 35000
+  }
+ ],
+ "discount_pct": 3,
+ "vat_rate": 0.18
+}
