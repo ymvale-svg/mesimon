@@ -231,7 +231,7 @@
       draw();
       el.addEventListener('click', (e) => {
         const f = e.target.closest('[data-f]');
-        if (f) { filter = f.dataset.f; draw(); return; }
+        if (f) { filter = f.dataset.f; draw(); box.querySelector(`[data-f="${CSS.escape(filter)}"]`)?.focus(); return; }
         const o = e.target.closest('[data-open]');
         if (o) { opened = Number(o.dataset.open); return; }
         const b = e.target.closest('#appr-refresh');
