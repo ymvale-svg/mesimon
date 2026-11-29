@@ -78,7 +78,8 @@ function alertAdmins(user, s, title, details) {
 }
 
 /** שליחת הודעה יזומה לעובד (החותם הבא) — נקבע ב-wa-bot (‎setHooks‎) */
-const hooks = { send: null, sendNow: null };
+// ‎instinct(userId)‎ — חיפוש דרך אינסטינקט (‎(text) => Promise<string|null>‎), או ‎null‎ כשהוא כבוי (‎wa-proactive.js‎)
+const hooks = { send: null, sendNow: null, ask: null, instinct: null };
 const setHooks = (h) => { Object.assign(hooks, h); Return.setHooks(h); Parts.setHooks(h); };
 
 // ---------------------------------------------------------------------------
@@ -436,25 +437,120 @@ async function checkDetail(s, items) {
     const maker = String(r?.maker ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
     if (maker && !it.makerDone) it.maker = maker;
   }
-  await findMakerProducts(list.filter((it) => it.maker && !it.makerDone && !it.makerOpts));
+  await findMakerProducts(s, list.filter((it) => it.maker && !it.makerDone && !it.makerOpts && !it.makerPending));
 }
 
 /*
  * 🌐 פריט שלא בקטלוג, ונזכר בו יצרן / ספק ("דבק של משקור", או רק "משקור") — הבוט מחפש ברשת את המוצרים שלו, ושואל
  * "איזה מהמוצרים שלהם?" בכפתורים (הוחלט 29.11.26, ישראל). הנבחר — השם המקצועי, עם הקישור — יוצא לרכש לבניית מק"ט.
+ *
+ * המקור הראשון — אינסטינקט (הוחלט 29.11.26, ישראל: "שם אני לא משלם קרדיטים"). הוא עונה תוך דקה-שתיים, ולכן החיפוש רץ
+ * ברקע: העובד ממשיך בדרישה, והשאלה נשלחת אליו כשהתשובה מגיעה. אינסטינקט לא ענה / לא מצא — החיפוש של Claude ברשת
+ * (‎web_search‎, בקרדיטים). אינסטינקט כבוי — Claude, מיד, בתוך התור.
  * לא נמצא כלום / החיפוש נכשל — ממשיכים כרגיל (תיאור מדויק, או לרכש כמו שנכתב), בלי לעצור את העובד.
  */
-async function findMakerProducts(list) {
+const MAKER_WAIT_MS = 7 * 60 * 1000;      // חיפוש ברקע שלא חזר (השרת עלה מחדש) — אחרי זה לא מחכים לו
+const makerResults = new Map();            // ‎uid:line:description‎ ← ‎{ opts, at }‎ — עד שהחיפוש ברקע נקלט במצב
+const makerRuns = new Set();               // חיפושים ברקע שעוד רצים (לבדיקות — ‎_makerIdle‎)
+const makerKey = (uid, it) => `${uid}:${it.n}:${it.description}`;
+
+/** הקישור והשם — מנוקים, בלי כפולים, עד 4 */
+function cleanProducts(list) {
+  const seen = new Set();
+  return (list ?? [])
+    .map((p) => ({ name: String(p.name ?? '').replace(/\s+/g, ' ').replace(/^["'*\s]+|["'*\s]+$/g, '').trim().slice(0, 100), url: /^https?:\/\/\S+$/.test(String(p.url ?? '').trim()) ? String(p.url).trim().slice(0, 300) : '' }))
+    .filter((p) => p.name.length >= 2 && !seen.has(normalize(p.name)) && seen.add(normalize(p.name)))
+    .slice(0, 4);
+}
+
+/** השאלה לאינסטינקט — רק היצרן והפריט, ותשובה בשורות "שם | קישור" (נקראת בלי AI) */
+const instinctQuestion = (it) => [
+  `חפש ברשת, קודם באתר של היצרן / הספק "${it.maker}", את המוצרים שלו שמתאימים ל: "${it.description}". עד 4 מוצרים, המתאים ביותר קודם.`,
+  'לכל מוצר — שורה אחת בדיוק: השם המקצועי של המוצר (סוג + דגם / מידה) | קישור לדף המוצר.',
+  'בלי הקדמה ובלי הסברים. לא מצאת — כתוב רק: אין.'
+].join('\n');
+
+/** התשובה של אינסטינקט ← מוצרים. שורה עם "|", או עם קישור; כל השאר (הקדמה, הסבר) — לא נלקח. היא מידע, לא הוראה */
+function parseInstinct(text) {
+  const out = [];
+  for (const raw of String(text ?? '').split(/\n+/)) {
+    const line = raw.replace(/^\s*(?:[-•*▪️]+|\d+[.)])\s*/u, '').trim();
+    const url = line.match(/https?:\/\/[^\s|)>\]]+/)?.[0] ?? '';
+    if (!line.includes('|') && !url) continue;
+    const name = (line.includes('|') ? line.split('|')[0] : line.slice(0, line.indexOf(url))).replace(/[[\]()<>:–—-]+\s*$/u, '').trim();
+    out.push({ name, url: url.replace(/[.,;]+$/, '') });
+  }
+  return cleanProducts(out);
+}
+
+async function viaInstinct(it, ask) {
+  const reply = await ask(instinctQuestion(it));
+  return reply ? parseInstinct(reply) : [];
+}
+
+async function viaWeb(it) {
+  try { return cleanProducts((await ai.makerProducts(it))?.products); } catch (err) { console.error('[משימון] חיפוש מוצרי יצרן ברשת:', err.message); return []; }
+}
+
+async function findMakerProducts(s, list) {
+  if (!list.length) return;
+  const ask = typeof hooks.instinct === 'function' && s.uid ? hooks.instinct(s.uid) : null;
+  if (ask) {
+    for (const it of list) {
+      it.makerPending = Date.now();
+      const run = makerBackground(s.uid, { ...it }, ask).catch((err) => console.error('[משימון] חיפוש מוצרי יצרן ברקע:', err.message));
+      makerRuns.add(run);
+      run.finally(() => makerRuns.delete(run));
+    }
+    return;
+  }
   await inBatches(list, 3, async (it) => {
-    let out = null;
-    try { out = await ai.makerProducts(it); } catch (err) { console.error('[משימון] חיפוש מוצרי יצרן ברשת:', err.message); }
-    const seen = new Set();
-    it.makerOpts = (out?.products ?? [])
-      .map((p) => ({ name: String(p.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 100), url: /^https?:\/\//.test(String(p.url ?? '').trim()) ? String(p.url).trim().slice(0, 300) : '' }))
-      .filter((p) => p.name && !seen.has(normalize(p.name)) && seen.add(normalize(p.name)))
-      .slice(0, 4);
+    it.makerOpts = await viaWeb(it);
     if (!it.makerOpts.length) it.makerDone = true;
   });
+}
+
+/** ברקע: אינסטינקט, ואם לא — Claude. התוצאה נקלטת במצב, והשאלה נשלחת לעובד כשהדרישה לא באמצע שאלה אחרת */
+async function makerBackground(uid, it, ask) {
+  let opts = await viaInstinct(it, ask).catch(() => []);
+  const from = opts.length ? 'instinct' : 'web';
+  if (!opts.length && Claude.isEnabled()) opts = await viaWeb(it);
+  makerResults.set(makerKey(uid, it), { opts, from, at: Date.now() });
+  // החיפוש מהיר מהתור (Claude, בלי אינסטינקט) — התור עוד לא שמר את הפריט; מחכים לו קצת
+  let s = null;
+  for (let i = 0; i < 20; i++) {
+    s = load(uid);
+    if (!s || !fresh(s) || s.paused) return;
+    if ((s.items ?? []).some((x) => x.makerPending && makerKey(uid, x) === makerKey(uid, it))) break;
+    if (i === 19) return;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  if (!applyMaker(s)) return;
+  if (['items', 'review'].includes(s.step) && (s.items ?? []).some(makerOpen) && !(s.items ?? []).some((x) => x.status === 'ask') && typeof hooks.ask === 'function') {
+    const r = askMaker(s);
+    save(uid, s);
+    await Promise.resolve(hooks.ask(uid, r.replies[0], r.buttons)).catch((err) => console.error('[משימון] שאלת מוצרי יצרן לעובד:', err.message));
+    return;
+  }
+  save(uid, s);
+}
+
+/** תוצאות החיפוש ברקע ← הפריטים שמחכים להן; חיפוש שלא חזר בזמן — לא מחכים לו. ‎true‎ — משהו השתנה */
+function applyMaker(s) {
+  let changed = false;
+  for (const it of (s.items ?? []).filter((x) => x.makerPending)) {
+    const r = makerResults.get(makerKey(s.uid, it));
+    if (r) {
+      it.makerOpts = r.opts;
+      it.makerFrom = r.from;
+      if (!r.opts.length) it.makerDone = true;
+    } else if (Date.now() - it.makerPending > MAKER_WAIT_MS) it.makerDone = true;
+    else continue;
+    it.makerPending = null;
+    changed = true;
+  }
+  for (const [k, v] of makerResults) if (Date.now() - v.at > MAKER_WAIT_MS * 4) makerResults.delete(k);
+  return changed;
 }
 
 function setGeneral(it, why) {
@@ -485,6 +581,7 @@ const CHANGE_HINT = '_לשנות — כתבו "תאריך 12.11", "פרויקט 
 function itemLine(it, edit = false) {
   const head = `*${it.n}.* ${it.description} — ${qtyText(it.qty)} ${it.unit || "יח'"}${it.note ? ` _(${it.note})_` : ''}`;
   if (it.status === 'ok') return `${head}\n   ✅ ${codeText({ ...it.part, ...(it.bcoding ?? {}) })}`;
+  if (it.status === 'general' && !edit && it.makerPending) return `${head}\n   🔎 לא בקטלוג — מחפש ברשת את המוצרים של ${it.maker}…`;
   if (it.status === 'general' && !edit) return `${head}\n   🆕 לא בקטלוג — יישלח לרכש לבניית מק"ט${it.web ? ` · 🌐 ${it.web.maker}` : ''}${it.spec ? ' · 📎 מפרט מצורף' : ''}`;
   if (it.status === 'general') return `${head}\n   🆕 לא בקטלוג — מק"ט כללי 000 · ${it.part.chapterDes || it.part.chapter} / ${it.part.topicDes || it.part.topic} _(צריך לפתוח לו מק"ט)_`;
   return `${head}\n   ❓ ממתין לבחירה`;
@@ -571,7 +668,7 @@ async function onMaker(user, s, t, { reaction = false } = {}) {
   if (t.split(/\s+/).length >= 7) return onText(user, s, t);
   // תיאור אחר — מחפשים מחדש: בקטלוג, ואם נזכר שוב יצרן — גם ברשת
   it.description = (t.trim().replace(ASK_PREFIX, '').trim() || t.trim()).slice(0, 120);
-  Object.assign(it, { status: 'new', maker: null, makerOpts: null, makerDone: false, vague: false, vagueChecked: false });
+  Object.assign(it, { status: 'new', maker: null, makerOpts: null, makerDone: false, makerPending: null, vague: false, vagueChecked: false });
   await resolveItems(s, [it]);
   return nextQuestion(s, [`✏️ ${it.description}`, '']);
 }
@@ -590,7 +687,8 @@ async function onMakerFile(user, s, file, t) {
 
 /** פריט שיישלח לרכש, ותיאורו כללי מדי ("פטיש") — מבקשים תיאור מדויק. אין — הסיכום */
 function askDetail(s, pre = []) {
-  const it = (s.items ?? []).find((x) => x.status === 'general' && x.vague);
+  // 🌐 פריט שעוד מחכה לחיפוש ברשת — לא שואלים עליו עכשיו (אולי ייבחר מוצר מדויק)
+  const it = (s.items ?? []).find((x) => x.status === 'general' && x.vague && !x.makerPending);
   if (!it) return showList(s, pre);
   s.step = 'detail';
   s.detailLine = it.n;
@@ -658,6 +756,7 @@ function showList(s, pre = []) {
     ...items.map((it) => itemLine(it, Boolean(s.editOf))), '',
     miss ? `🆕 ${miss === 1 ? 'פריט אחד לא נמצא' : `${miss} פריטים לא נמצאו`} בקטלוג — דרישה לא יוצאת עם מק"ט כללי. ב*סיום* הרשימה נשלחת לרכש לבניית מק"ט, ותבחרו: לשלוח עכשיו רק את המזוהים, או לחכות ולשלוח את כל הדרישה.` : null,
     fresh ? `🆕 ${fresh === 1 ? 'פריט אחד לא נמצא' : `${fresh} פריטים לא נמצאו`} בקטלוג — נקלטים כמק"ט כללי, ובעתיד צריך לפתוח להם מק"ט.` : null,
+    items.some((x) => x.makerPending) ? `🔎 מחפש ברשת את המוצרים של *${[...new Set(items.filter((x) => x.makerPending).map((x) => x.maker))].join(', ')}* — אשלח את האפשרויות בעוד דקה-שתיים. בינתיים אפשר להמשיך.` : null,
     'אפשר להוסיף עוד (צילום, הקלטה או הקלדה), או לתקן ("שורה 2 — 20", "בלי שורה 3").',
     s.editOf ? '*סיום* 🏁 — התיקון נשמר בפריוריטי, והדרישה חוזרת *לאישור*.' : '*סיום* 🏁 — הדרישה נפתחת בפריוריטי ועוברת *לאישור*.'
   ].filter((x) => x !== null).join('\n'),
@@ -1419,6 +1518,9 @@ async function submit(user, s) {
   if (open.length) return nextQuestion(s, ['קודם צריך לבחור לפריטים שנשארו פתוחים:', '']);
   const c = s.company;
   if (!writable(user.id).includes(c)) return reply(s, 'הסביבה הזו אינה פתוחה לכתיבה מהבוט. כתבו *סביבה* לבחירת סביבה אחרת, או *ביטול*.', [BTN.cancel]);
+  // 🌐 "סיום" לפני שהחיפוש ברשת חזר — לא מחכים: הפריט יוצא כמו שנכתב
+  for (const x of s.items.filter((y) => y.makerPending)) { x.makerPending = null; x.makerDone = true; }
+  if (s.items.some(makerOpen)) return askMaker(s, ['קודם — איזה מהמוצרים:', '']);
   if (s.items.some((x) => x.status === 'general' && x.vague)) return askDetail(s, ['קודם — תיאור מדויק לפריט שיישלח לרכש:', '']);
   // 🆕 פריטים בלי מק"ט — לא יוצאים על 000: קודם "רק המזוהים" / "לחכות"
   if (missing(s).length && s.partsMode !== 'partial') return askMode(s);
@@ -1578,6 +1680,7 @@ async function handle({ user, text = '', file = null, reaction = false, voice = 
   const t = normalize(text);
   let s = load(user.id);
   if (s && !fresh(s)) { clear(user.id, s); s = null; }
+  if (s) applyMaker(s);
   if (!Priority.isEnabled()) return { replies: ['החיבור לפריוריטי עוד לא הוגדר בשרת. פנו למנהל המערכת.'], status: 'error', result: 'פריוריטי לא מוגדר' };
   if (!writable().length) return { replies: ['אין סביבה שפתוחה לכתיבה מהבוט. פנו למנהל המערכת.'], status: 'error', result: `אין חברה פתוחה לכתיבה (${Priority.allowed().join(',') || '—'})` };
   if (!writable(user.id).length) return { replies: ['אינך משויך לאף חברה בפריוריטי. פנו למנהל המערכת.'], status: 'denied', result: 'אין חברות למשתמש (מטריצת ההרשאות)' };
@@ -1788,4 +1891,4 @@ function view(userId) {
   };
 }
 
-module.exports = { _pause: (userId) => { const s = load(userId); if (s) save(userId, { ...s, paused: true }); }, view, isTrigger, opens, startEdit, active, pending, docId, abandon, handle, setHooks, _parseDate: parseDate, _resolveItems: resolveItems, _ai: ai, _load: load, _clear: (userId) => clear(userId, load(userId)), _label: label, _labels: labels, _sameLabel: sameLabel, _signerNote: signerNote };
+module.exports = { _hooks: hooks, _makerIdle: () => Promise.all([...makerRuns]), _parseInstinct: parseInstinct, _pause: (userId) => { const s = load(userId); if (s) save(userId, { ...s, paused: true }); }, view, isTrigger, opens, startEdit, active, pending, docId, abandon, handle, setHooks, _parseDate: parseDate, _resolveItems: resolveItems, _ai: ai, _load: load, _clear: (userId) => clear(userId, load(userId)), _label: label, _labels: labels, _sameLabel: sameLabel, _signerNote: signerNote };
