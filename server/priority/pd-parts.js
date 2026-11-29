@@ -90,6 +90,8 @@ function contact() {
 
 const unitOf = (it) => it.unit || "יח'";
 const codingOf = (it) => (it.general ? `${it.general.chapterDes || it.general.chapter || ''} / ${it.general.topicDes || it.general.topic || ''}` : '');
+// 🌐 המוצר נבחר מהאתר של היצרן (‎purchase-demand.js‎ — "איזה מהמוצרים של …") — היצרן והקישור, לבניית המק"ט
+const webOf = (it) => (it.web ? ` · 🌐 ${it.web.maker}${it.web.url ? `: ${it.web.url}` : ''}` : '');
 
 /** ‎receipt‎ — מקבלת סחורה (‎goods-receipt.js‎): הקליטה ממשיכה על 000, ובלי בנייה מחדש בהמשך */
 /** כתובת המערכת (‎public_url‎) — בלעדיה אין קישור לדף התשובה של הרכש */
@@ -118,7 +120,7 @@ function mailOf(user, s, list, to, { source = 'demand', mode = 'wait', token = n
     `שלום ${to.name},`, '',
     `להלן מק"טים נדרשים לבנייה בהקדם, לבקשת ${user.full_name} (${via}):`, '',
     ...facts.map(([k, v]) => `${k}: ${v}`), '',
-    ...list.map((it, i) => `${i + 1}. ${it.description} — ${qty(it.qty)} ${unitOf(it)}${it.note ? ` (${it.note})` : ''}${codingOf(it) ? ` · מוצע: ${codingOf(it)}` : ''}${it.spec ? ' · 📎 מפרט מצורף' : ''}`), '',
+    ...list.map((it, i) => `${i + 1}. ${it.description} — ${qty(it.qty)} ${unitOf(it)}${it.note ? ` (${it.note})` : ''}${codingOf(it) ? ` · מוצע: ${codingOf(it)}` : ''}${it.spec ? ' · 📎 מפרט מצורף' : ''}${webOf(it)}`), '',
     after,
     `\nפותחים מק"ט חדש בפריוריטי — אין צורך לעדכן אף אחד: ${user.full_name} יקבל הודעה בבוט לבד, ברגע שהמק"ט נפתח.`,
     link ? `רק כשהמק"ט כבר קיים, או כדי לכתוב לו הערה: ${link}` : null,
@@ -131,7 +133,7 @@ function mailOf(user, s, list, to, { source = 'demand', mode = 'wait', token = n
 <p><b>להלן מק"טים נדרשים לבנייה בהקדם</b>, לבקשת ${esc(user.full_name)} (${esc(via)}):</p>
 <p>${facts.map(([k, v]) => `${esc(k)}: <b>${esc(v)}</b>`).join('<br>')}</p>
 <table style="border-collapse:collapse"><tr><th ${td}>#</th><th ${td}>תיאור</th><th ${td}>כמות</th><th ${td}>יחידה</th><th ${td}>הערה</th><th ${td}>תת פרק / משאב מוצע</th></tr>
-${list.map((it, i) => `<tr><td ${td}>${i + 1}</td><td ${td}>${esc(it.description)}${it.spec ? '<br>📎 מפרט מצורף' : ''}</td><td ${td}>${esc(qty(it.qty))}</td><td ${td}>${esc(unitOf(it))}</td><td ${td}>${esc(it.note)}</td><td ${td}>${esc(codingOf(it))}</td></tr>`).join('\n')}
+${list.map((it, i) => `<tr><td ${td}>${i + 1}</td><td ${td}>${esc(it.description)}${it.spec ? '<br>📎 מפרט מצורף' : ''}${it.web ? `<br>🌐 ${esc(it.web.maker)}${it.web.url ? `: <a href="${esc(it.web.url)}">${esc(it.web.url)}</a>` : ''}` : ''}</td><td ${td}>${esc(qty(it.qty))}</td><td ${td}>${esc(unitOf(it))}</td><td ${td}>${esc(it.note)}</td><td ${td}>${esc(codingOf(it))}</td></tr>`).join('\n')}
 </table>
 <p>${esc(after)}</p>
 <p><b>פותחים מק"ט חדש בפריוריטי — אין צורך לעדכן אף אחד:</b> ${esc(user.full_name)} יקבל הודעה בבוט לבד, ברגע שהמק"ט נפתח.</p>
@@ -203,7 +205,7 @@ async function knownCodes(company, description) {
 
 const headerOf = (s) => ({ supcode: s.supplier?.code ?? null, project: s.project ?? null, warehouse: s.warehouse ?? null, warehouseName: s.warehouseName ?? '', demandCode: s.demandCode ?? null, date: s.date ?? null,
   supplier: s.supplier?.name ?? null, building: s.building ?? null });
-const itemsOf = (s) => (s.items ?? []).map(({ n, description, qty: q, unit, note, status, part, general, req, spec, bcoding, zone }) => ({ n, description, qty: q, unit, note, status, part, general, req, spec, bcoding, zone }));
+const itemsOf = (s) => (s.items ?? []).map(({ n, description, qty: q, unit, note, status, part, general, req, spec, bcoding, zone, web }) => ({ n, description, qty: q, unit, note, status, part, general, req, spec, bcoding, zone, web }));
 
 /**
  * שולח למנהלת הרכש את הפריטים בלי מק"ט (‎list‎ — שורות מהדרישה), ושומר את הבקשה (‎s.partsReq‎).
@@ -229,7 +231,7 @@ async function requestBuild(user, s, list, { source = 'demand', mode = 'wait' } 
     if (hooks.send) await Promise.resolve(hooks.send(to.userId, buyerText(user, s, list, source))).catch((err) => console.error('[משימון] מק"טים לבנייה — הודעה לרכש בבוט:', err.message));
   }
   const missing = [];
-  for (const it of list) missing.push({ n: it.n, description: it.description, qty: it.qty, unit: unitOf(it), note: it.note ?? '', spec: it.spec ?? null, known: await knownCodes(s.company, it.description), built: null });
+  for (const it of list) missing.push({ n: it.n, description: it.description, qty: it.qty, unit: unitOf(it), note: it.note ?? '', spec: it.spec ?? null, web: it.web ?? null, known: await knownCodes(s.company, it.description), built: null });
   if (reuse) {
     D.run('UPDATE pd_part_requests SET missing = ?, items = ?, header = ?, token = ? WHERE id = ?',
       JSON.stringify([...cur.missing, ...missing]), JSON.stringify(itemsOf(s)), JSON.stringify(headerOf(s)), token, cur.id);
