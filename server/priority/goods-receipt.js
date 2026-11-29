@@ -1519,6 +1519,20 @@ async function draftAndShow(user, s) {
     ...s.warehouseOptions.map((w) => bullet(`${w.name || w.code} (${w.code})`)), '', 'בחרו בכפתור, או כתבו את שם המחסן.'].join('\n'), { result: `מחסן נדחה: ${r.failed.message}` });
 }
 
+/**
+ * ההדפסה הרשמית של ה-GR — כפי שפריוריטי מדפיס אותו (Web SDK, ‎Priority.printReceipt‎). לסופי ולמייל לספק.
+ * נכשלה — ‎null‎ (ליומן בלבד): הקליטה לא תלויה בה, ומי שקורא מחליט אם יש חלופה.
+ */
+async function officialPdf(s) {
+  try {
+    const buf = await Priority.printReceipt(s.company, s.docno);
+    return { buf, fileName: `${s.docno}.pdf`, mime: 'application/pdf', caption: `📄 ${s.docno} — ההדפסה של פריוריטי` };
+  } catch (err) {
+    console.error(`[משימון] הדפסה רשמית של ${s.docno}:`, err.message);
+    return null;
+  }
+}
+
 async function showDraft(s, problems = [], user = null) {
   const gr = await Priority.readReceipt(s.company, s.docno);
   s.step = 'review';
@@ -2425,12 +2439,17 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
       }
       let note = 'בסדר — לא נשלח.';
       if (yes) {
+        // לספק — ההדפסה הרשמית של פריוריטי; אם נכשלה — ה-PDF שמשימון מפיק מהשדות
         const files = [];
-        try {
-          const gr = await Priority.readReceipt(s.company, s.docno);
-          const c = Priority.companyOf(s.company);
-          files.push({ buf: receiptPdf(gr, { companyLabel: `${c.name.replace(/ — .*/, '')} (${s.company})`, test: Priority.isTest(s.company), order: s.order?.ordname ?? '' }), fileName: `${s.docno}.pdf`, mime: 'application/pdf' });
-        } catch (err) { console.error('[משימון] PDF למייל החוסר:', err.message); }
+        const official = await officialPdf(s);
+        if (official) files.push({ buf: official.buf, fileName: official.fileName, mime: official.mime });
+        else {
+          try {
+            const gr = await Priority.readReceipt(s.company, s.docno);
+            const c = Priority.companyOf(s.company);
+            files.push({ buf: receiptPdf(gr, { companyLabel: `${c.name.replace(/ — .*/, '')} (${s.company})`, test: Priority.isTest(s.company), order: s.order?.ordname ?? '' }), fileName: `${s.docno}.pdf`, mime: 'application/pdf' });
+          } catch (err) { console.error('[משימון] PDF למייל החוסר:', err.message); }
+        }
         const r = await BuyerNotices.sendShortage(user, s, shortLines(s), { files, photos: s.files ?? [] });
         note = !r.ok ? '⚠️ לא הצלחתי לשלוח את המייל. מנהל המערכת קיבל פירוט.'
           : r.noSupplierEmail ? `📧 אין מייל לספק בכרטיס בפריוריטי — נשלח לרכש (${r.to}).`
@@ -2561,6 +2580,8 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
         D.setSetting(doneKey(user.id), { docno: s.docno, company: s.company, supplier: s.supplier?.name ?? '', at: Date.now() });
         Chain.progress(user.id, 'receipt', { stage: 'done', docno: s.docno, company: s.company, supplier: s.supplier?.name ?? '' });
         const stamped = await stampDoc(user, s);
+        // 📄 ההדפסה הרשמית של ה-GR הסופי, ואחריה המסמך עם החותמת
+        const finalFiles = [await officialPdf(s), stamped].filter(Boolean);
         // 📣 לרכש: שורה שלא בהזמנה (מייל עכשיו), ותעודה בלי מספר הזמנה (לדוח השבועי)
         const toBuyer = [await BuyerNotices.afterFinal(user, s, extraLines(s)).catch((err) => { console.error('[משימון] הודעה לרכש מקבלת סחורה:', err.message); return ''; }),
           await sendToBuild(user, s).catch((err) => { console.error('[משימון] מק"טים לבנייה מקבלת סחורה:', err.message); return ''; })].filter(Boolean).join('\n');
@@ -2571,10 +2592,10 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
           s.step = 'shortage';
           return reply(s, [done, '', `📉 *חוסר / פגם מול התעודה:*`,
             ...short.map((l) => `• ${l.description} — בתעודה ${qtyText(l.docQty)}, התקבל ${qtyText(l.qty)}`), '',
-            '*לשלוח לספק ולרכש?* (מהמייל שלך, עם הקבלה והתמונות) *כן* 👍 / *לא* 👎'].join('\n'), { files: stamped ? [stamped] : [], result: `GR סופי ${s.docno}; חוסר — שאלה` });
+            '*לשלוח לספק ולרכש?* (מהמייל שלך, עם הקבלה והתמונות) *כן* 👍 / *לא* 👎'].join('\n'), { files: finalFiles, result: `GR סופי ${s.docno}; חוסר — שאלה` });
         }
-        if (queueOf(s).length) { const q = await startQueued(user, s, [done]); return stamped ? { ...q, files: [stamped, ...(q.files ?? [])] } : q; }
-        return { s: null, replies: [done], files: stamped ? [stamped] : [], status: 'ok', result: `GR סופי ${s.docno}` };
+        if (queueOf(s).length) { const q = await startQueued(user, s, [done]); return finalFiles.length ? { ...q, files: [...finalFiles, ...(q.files ?? [])] } : q; }
+        return { s: null, replies: [done], files: finalFiles, status: 'ok', result: `GR סופי ${s.docno}` };
       }
       const exact = LineCmd.parse(t);
       const out = (exact && LineCmd.asReceiptReply(exact)) || await ai.reply(s.reviewLines.map((l) => ({ line: l.n, description: l.description, qty: l.qty, options: [] })), t);

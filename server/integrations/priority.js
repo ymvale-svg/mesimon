@@ -20,6 +20,8 @@
  * בלי חיבור (בדיקות יחידה, סקריפטים) — משתני הסביבה כמו קודם.
  */
 
+const Sdk = require('./priority-sdk');
+
 const DEFAULT_HOST = 'p.priority-connect.online';
 const DEFAULT_INI = 'tabb2121.ini';
 const TIMEOUT = 120000;
@@ -1407,6 +1409,27 @@ async function ordersOfDemand(company, prdno, { project = '', since = '' } = {})
 }
 
 /** מסמכים ממסך עם סבב מאשרים (‎s‎ — מ-‎approvalScreens‎), בכל סטטוס, לפי ‎filter‎ — למשל החוזים של העובד */
+// ---------------------------------------------------------------------------
+// הדפסה רשמית — דרך ה-Web SDK (‎priority-sdk.js‎). ה-REST לא יודע להדפיס.
+// ---------------------------------------------------------------------------
+
+/** הדפסה = קריאה: מותרת לכל חברה מוכרת, כמו ‎GET‎ */
+function sdkCreds(company) {
+  if (!isEnabled()) throw new PriorityError('החיבור לפריוריטי אינו מוגדר (מסך ההגדרות של משימון פריוריטי)');
+  companyUrl(company, 'GET');
+  const c = credentials();
+  return { host: c.host || DEFAULT_HOST, ini: c.ini || DEFAULT_INI, user: c.user, password: c.password };
+}
+
+/**
+ * תעודת קבלת סחורה כפי שפריוריטי מדפיס אותה ("הדפסת תעודת קבלה מספק", ‎WWWSHOWDOC_P‎), כ-PDF.
+ * גם טיוטא — פריוריטי מדפיס את הסטטוס בכותרת.
+ * @returns {Promise<Buffer>}
+ */
+function printReceipt(company, docno) {
+  return Sdk.printPdf(sdkCreds(company), { company, form: 'DOCUMENTS_P', docno, procedure: 'WWWSHOWDOC_P' });
+}
+
 async function screenDocs(company, s, filter, top = 30) {
   return rows(await call(company, 'GET', waitQuery(s, filter, top))).map(strip);
 }
@@ -1422,5 +1445,6 @@ module.exports = {
   PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart,
   parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingDoc, docLink, tenantOf,
+  printReceipt,
   _call: call
 };
