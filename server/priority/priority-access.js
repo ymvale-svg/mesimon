@@ -188,4 +188,13 @@ function save(rows, { org = DEFAULT_ORG } = {}) {
   return changes;
 }
 
-module.exports = { DEFAULT_ORG, DOCS, DOC_KEYS, NO_ACCESS, isAdmin, isFinance, seesAllPayments, teamOf, paymentCompanies, of, can, any, filterCompanies, filterForUser, matrix, save, _key: key };
+/**
+ * 🧾 חשבונית ספק מלוח התשלומים — **רק הנהלת החשבונות** (הוחלט 29.11.26): במחלקת הנה"ח / כספים, וגם מורשה "חשבונית ספק".
+ * מנהל מערכת שאינו בהנה"ח — לא. "תוכנית — חשבונית ספק מלוח התשלומים.md"
+ */
+function canInvoice(actor) {
+  if (!actor || actor.type !== 'user' || !isFinance(actor.id)) return false;
+  return of({ id: actor.id, role: actor.role }).docs.includes('invoice');
+}
+
+module.exports = { DEFAULT_ORG, DOCS, DOC_KEYS, NO_ACCESS, isAdmin, isFinance, canInvoice, seesAllPayments, teamOf, paymentCompanies, of, can, any, filterCompanies, filterForUser, matrix, save, _key: key };

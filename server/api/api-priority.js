@@ -69,6 +69,8 @@ function register(router) {
       docs: Access.DOCS.map((d) => ({ key: d.key, label: d.label, ready: d.ready, report: Boolean(d.report), tile: d.tile !== false, allowed: a.docs.includes(d.key) })),
       // 💰 תשלומים ל-15: ‎all‎ — הכל בחברות שלו; ‎mine‎ — רק מה שהוא יזם
       payments: Access.can(actor, 'payments') ? 'all' : 'mine',
+      // 🧾 חשבונית ספק מהלוח — רק הנה"ח (‎Access.canInvoice‎)
+      invoice: Access.canInvoice(actor),
       companies: all.filter((c) => codes.includes(c.code) && !c.test).map((c) => ({ code: c.code, name: c.name })),
       allCompanies: a.companies === null,
       connected: Priority.isEnabled(),

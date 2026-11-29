@@ -76,3 +76,16 @@ test('חשבונית ספק — בלי כרטיס במסך הבית (29.11.26): 
   assert.ok(Access.DOC_KEYS.includes('invoice'), 'ההרשאה נשארת — היא קובעת מי רואה את "להפוך לחשבונית ספק" בלוח');
   assert.equal(Access.DOCS.filter((d) => d.tile === false).length, 1, 'רק חשבונית ספק');
 });
+
+test('חשבונית ספק מהלוח — רק הנהלת החשבונות שמורשית "חשבונית ספק" (29.11.26)', () => {
+  const acct = user({ role: 'employee', department: 'הנהלת חשבונות' });
+  const acctNoDoc = user({ role: 'employee', department: 'הנה"ח' });
+  const field = user({ role: 'employee', department: 'הנדסה' });
+  const adm = user({ role: 'admin' });
+  Access.save([{ id: acct.id, docs: ['invoice'], companies: null }, { id: acctNoDoc.id, docs: ['receipt'], companies: null },
+    { id: field.id, docs: ['invoice'], companies: null }]);
+  assert.equal(Access.canInvoice(actor(acct)), true);
+  assert.equal(Access.canInvoice(actor(acctNoDoc)), false, 'הנה"ח בלי ההרשאה');
+  assert.equal(Access.canInvoice(actor(field)), false, 'מורשה, אבל לא בהנה"ח');
+  assert.equal(Access.canInvoice(actor(adm)), false, 'מנהל מערכת שאינו בהנה"ח');
+});

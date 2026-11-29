@@ -156,3 +156,8 @@ test('מסך הבית ופס הפעולות מדלגים על מסמך בלי כ
   assert.match(home, /me\.docs\.filter\(\(d\) => d\.tile !== false\)\.map/);
   assert.match(js, /me\.docs\.filter\(\(x\) => x\.allowed && x\.tile !== false\)/);
 });
+
+test('חשבונית ספק חזרה ללוח: כפתור בכותרת של התשלומים, רק כש-me.invoice', () => {
+  const pay = js.slice(js.indexOf('async function payments('));
+  assert.match(pay, /\$\{me\.invoice \? `<a class="btn" href="\/priority\/invoice" data-nav/);
+});
