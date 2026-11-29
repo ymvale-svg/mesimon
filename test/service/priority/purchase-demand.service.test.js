@@ -1498,3 +1498,114 @@ test('"התכוונת ל\'משקוף\'?": "לא" ← מבקשים לכתוב א�
   assert.equal(seen.at(-1).asked, 'לא הבנתי את "משקור". התכוונת ל"משקוף"?');
   assert.match(r.text, /חלון/);
 });
+
+// ---------------------------------------------------------------------------
+// 🌐 פריט של יצרן שלא בקטלוג ("דבק של משקור") — הבוט מחפש ברשת את המוצרים שלו ושואל איזה (29.11.26)
+// ---------------------------------------------------------------------------
+
+const GLUES = [
+  { name: 'דבק אפוקסי משקור 1 ק"ג', url: 'https://maker.example/epoxy' },
+  { name: 'דבק פוליאוריתן משקור PU-40', url: 'https://maker.example/pu40' },
+  { name: 'דבק קרמיקה משקור 25 ק"ג', url: '' }
+];
+
+/** ה-AI: "דבק של משקור" — לא בקטלוג; בדיקת התיאור מזהה את היצרן; החיפוש ברשת — ‎products‎ (או שגיאה) */
+function makerAi(t, { products = GLUES, specific = false, seen = [] } = {}) {
+  return H.claude(t, {
+    edit: () => ({ action: 'add', adds: [{ description: 'שק מלט', qty: 10, unit: 'שק', note: '' }, { description: 'דבק של משקור', qty: 4, unit: "יח'", note: '' }], updates: [], removes: [], question: '' }),
+    match: (input) => ({ results: input.items.map((it) => (it.description === 'שק מלט'
+      ? { line: it.line, kind: 'exact', codes: ['M-1'], chapter: '20', topic: '20-10', why: '' }
+      : { line: it.line, kind: 'none', codes: [], chapter: '20', topic: '20-10', why: 'אין בקטלוג' })) }),
+    detail: (input) => ({ results: input.items.map((x) => ({ line: x.line, specific, question: 'איזה דבק?', maker: /משקור/.test(x.description) ? 'משקור' : '' })) }),
+    maker: (input, opts) => {
+      seen.push({ input, opts });
+      if (products instanceof Error) throw products;
+      return { products };
+    }
+  });
+}
+
+test('🌐 "דבק של משקור" ← "איזה מהמוצרים של משקור?" בכפתורים ← הנבחר, עם הקישור, יוצא לרכש', async (t) => {
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  const pr = priority(t);
+  const seen = [];
+  makerAi(t, { seen });
+  const sent = buyer(t);
+  const { say } = H.chat(t, u);
+
+  await toItems(say);
+  let r = await say('10 שקי מלט, 4 דבק של משקור');
+  assert.match(r.text, /🌐 \*דבק של משקור\* — 4 יח'/);
+  assert.match(r.text, /חיפשתי ברשת אצל \*משקור\* — איזה מהמוצרים שלהם\?/);
+  assert.match(r.text, /• \*דבק קרמיקה משקור 25 ק"ג\*/, 'השלישי — בטקסט');
+  assert.match(r.text, /https:\/\/maker\.example\/epoxy/);
+  assert.equal(r.buttons.length, 3, 'עד 3 כפתורים');
+  assert.equal(r.buttons.at(-1), 'אף אחד מאלה ❌');
+
+  // לרשת יוצא רק היצרן והפריט — בלי העובד, החברה או הפרויקט; ועם חיפוש ברשת
+  const q = JSON.stringify(seen[0].input);
+  assert.doesNotMatch(q, new RegExp(u.full_name));
+  assert.doesNotMatch(q, /אלעד|test11/);
+  assert.equal(seen[0].opts.serverTools?.[0]?.name, 'web_search');
+
+  r = await say(r.buttons[1]);                    // כפתור — הכיתוב הוא התשובה
+  assert.match(r.text, /✅ דבק של משקור ← \*דבק פוליאוריתן משקור PU-40\*/);
+  assert.match(r.text, /דבק פוליאוריתן משקור PU-40 — 4 יח'\n {3}🆕 לא בקטלוג — יישלח לרכש לבניית מק"ט · 🌐 משקור/);
+  assert.doesNotMatch(r.text, /תיאור מדויק/, 'השם המקצועי מספיק לבניית מק"ט');
+  H.assertButtons(r.buttons, [BTN.done, BTN.cancel]);
+
+  await say(BTN.done);
+  await say('לחכות לרכש ⏳');
+  assert.match(sent[0].text, /1\. דבק פוליאוריתן משקור PU-40 — 4 יח'.*🌐 משקור: https:\/\/maker\.example\/pu40/);
+  assert.match(sent[0].html, /<a href="https:\/\/maker\.example\/pu40">/);
+  assert.deepEqual(pr.writes, []);
+});
+
+test('🌐 "אף אחד מאלה" — הפריט נשאר כמו שנכתב (ואם הוא כללי — שואלים תיאור מדויק); השם בכתב חופשי — גם בחירה', async (t) => {
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  priority(t);
+  makerAi(t);
+  buyer(t);
+  const { say } = H.chat(t, u);
+
+  await toItems(say);
+  await say('10 שקי מלט, 4 דבק של משקור');
+  let r = await say('אף אחד מאלה ❌');
+  assert.match(r.text, /🆕 דבק של משקור ← יישלח לרכש כמו שכתבתם/);
+  assert.match(r.text, /איזה דבק\?/, 'לא מדויק — עדיין צריך תיאור');
+  H.assertButtons(r.buttons, ['להסיר את הפריט', BTN.cancel]);
+});
+
+test('🌐 שם המוצר בכתב חופשי (חלק ייחודי ממנו) — נבחר', async (t) => {
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  priority(t);
+  makerAi(t);
+  buyer(t);
+  const { say } = H.chat(t, u);
+
+  await toItems(say);
+  await say('10 שקי מלט, 4 דבק של משקור');
+  const r = await say('קרמיקה');
+  assert.match(r.text, /✅ דבק של משקור ← \*דבק קרמיקה משקור 25 ק"ג\*/);
+  assert.match(r.text, /דרישת רכש — 2 פריטים/);
+});
+
+test('🌐 החיפוש ברשת נכשל / לא מצא — לא עוצרים: ממשיכים כרגיל, בלי שאלת "איזה מהמוצרים"', async (t) => {
+  for (const products of [new Error('web down'), []]) {
+    await t.test(products instanceof Error ? 'נכשל' : 'לא מצא', async (t2) => {
+      H.companies(t2, 'test11');
+      const u = buyerWorker();
+      priority(t2);
+      makerAi(t2, { products, specific: true });
+      buyer(t2);
+      const { say } = H.chat(t2, u);
+      await toItems(say);
+      const r = await say('10 שקי מלט, 4 דבק של משקור');
+      assert.doesNotMatch(r.text, /איזה מהמוצרים/);
+      assert.match(r.text, /דבק של משקור — 4 יח'\n {3}🆕 לא בקטלוג — יישלח לרכש/);
+    });
+  }
+});
