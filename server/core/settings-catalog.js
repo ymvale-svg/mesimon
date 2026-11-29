@@ -178,6 +178,8 @@ const INTERNAL = new Set([
   'priority_waiting_found', // ✍️ המסכים עם סבב מאשרים שנמצאו בפריוריטי (פעם ביום) — priority-waiting.js
   'payments_notify_from', // 💰 מאיזה יום שולחים "שולם" / "לא שולם ב-15" — payments-notify.js
   'priority_waiting_state', // ✍️ מתי רץ הסבב האחרון של "ממתין לאישורך", ומה נכשל
+  'pc_invoice_waiting', // חשבוניות ספק שממתינות שהחשבון החלקי יהיה סופי (לפי עובד) — pc-invoice.js
+  'pc_retention_deferred', // עכבון שהספק לא קיזז ונדחה לחשבון הבא של החוזה — pc-invoice.js
   'pd_return_chats' // שיחות פתוחות של החזרה לבדיקה (המחזיר / המסביר), לפי עובד, 30 דקות — pd-return.js
 ]);
 
@@ -219,6 +221,8 @@ const PERSONAL = {
   mailClient: { tab: 'view', label: 'פתיחת מייל מהאלפון — Gmail / Outlook' },
   mailDose: { label: '📉 מינון המייל — מתי השתמש לאחרונה, מדרגה (‎mail-dose.js‎)', ui: false },
   priorityPrefs: { label: 'פריוריטי — הבחירה האחרונה (סביבה, פרויקט, מחסן)', ui: false },
+  supplierInvoice: { label: '🧾 חשבונית ספק — הקליטה הפתוחה (‎supplier-invoice.js‎)', ui: false },
+  supplierInvoiceDone: { label: '🧾 חשבונית ספק — האחרונה שנקלטה (ל-👎 מיד אחריה)', ui: false },
   boardFilters: { ui: false }, boardView: { ui: false }, projectScope: { ui: false }, sidebar: { ui: false }, mobileFilter: { ui: false },
   projectOrder: { ui: false }, trackerProject: { ui: false }, trackerScope: { ui: false }, trackerColumns: { ui: false },
   trackerCollapsed: { ui: false }, homeLayout: { ui: false }, homeProject: { ui: false }, calendarUsers: { ui: false }, calendarDock: { ui: false },

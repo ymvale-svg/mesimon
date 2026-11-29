@@ -123,7 +123,7 @@ test('הוצאה מהתור — מייל חוזר לטור', () => {
 });
 
 test('לבוט: קבלת סחורה עם הקובץ, כאילו העובד שלח; פעולה שלא בבוט — נדחית', async (t) => {
-  const u = worker(['receipt', 'invoice']);
+  const u = worker(['receipt', 'invoice', 'income']);
   const sent = [];
   t.mock.method(WaBot, 'handOver', (userId, m) => { sent.push({ userId, ...m }); return true; });
   const d = Docs.upload(u, { doc: 'receipt', filename: 't.pdf', mime: 'application/pdf', data: b64(PDF) });
@@ -132,8 +132,11 @@ test('לבוט: קבלת סחורה עם הקובץ, כאילו העובד של�
   assert.equal(sent[0].userId, u.id);
   assert.equal(sent[0].text, 'קבלת סחורה');
   assert.deepEqual(sent[0].file.buf, PDF);
+  // חשבונית ספק — רק במסך (הוחלט 24.11.26)
   const inv = Docs.upload(u, { doc: 'invoice', filename: 'i.pdf', mime: 'application/pdf', data: b64(PDF) });
   await assert.rejects(Docs.toBot(u, inv.id), /עוד לא עובדת בבוט/);
+  const inc = Docs.upload(u, { doc: 'income', filename: 'r.pdf', mime: 'application/pdf', data: b64(PDF) });
+  await assert.rejects(Docs.toBot(u, inc.id), /עוד לא עובדת בבוט/);
 });
 
 test('לבוט בלי טלפון בפרופיל — הודעה ברורה, המסמך נשאר בתור', async (t) => {

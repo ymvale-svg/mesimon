@@ -78,6 +78,8 @@
   };
   // סדר הבנייה (הוחלט 11.11.26): קודם מה שעובד, אחר כך חשבון חלקי, קבלה, והזמנות רכש בסוף. חשבונית ספק — מלוח התשלומים, בלי כרטיס (29.11.26)
   const NEXT = { partial: 1, income: 2, order: 3 };
+  // מה עובד גם בבוט. חשבונית ספק — רק כאן (הוחלט 24.11.26: בבוט אין חשבונית ספק; חשבון חלקי בבוט — יאופיין בהמשך)
+  const BOT_DOCS = ['receipt', 'demand'];
 
   const ROLE = { superadmin: 'אדמין על', admin: 'מנהל מערכת', executive: 'הנהלה', manager: 'מנהל מחלקה', employee: 'עובד' };
   let me = null;
@@ -140,7 +142,7 @@
             <span class="foot">${me.payments === 'all' ? '<span class="pill p-ok">כל מה שמחכה לתשלום</span>' : '<span class="pill p-brand">מה שיזמת</span>'}</span></a>`;
         }
         const status = !d.allowed ? '<span class="pill p-mute">אין לך הרשאה</span>'
-          : d.ready ? '<span class="pill p-ok">עובד דרך הבוט</span>'
+          : d.ready ? `<span class="pill p-ok">${BOT_DOCS.includes(d.key) ? 'עובד — כאן ובבוט' : 'עובד כאן'}</span>`
             : `<span class="pill p-mute">איסוף בלבד · ${NEXT[d.key]} בתור לבנייה</span>`;
         const n = q.counts[d.key] ?? 0;
         const m = d.allowed ? fromMail(d.key) : 0;
@@ -311,7 +313,7 @@
         </nav>
         <section class="center">
           <div class="ctx"><div><h1>${esc(d.label)}</h1><span class="muted" id="ws-meta"></span></div>
-            ${d.ready ? `<span class="pill p-ok ctx-note">"להתחיל כאן" — עובדים על המסמך במסך · "לבוט" — ממשיכים בוואטסאפ</span>` : `<span class="pill p-mute ctx-note">איסוף בלבד — הקליטה תיבנה בהמשך (${NEXT[d.key]} בתור)</span>`}</div>
+            ${d.ready ? `<span class="pill p-ok ctx-note">"להתחיל כאן" — עובדים על המסמך במסך${BOT_DOCS.includes(d.key) ? ' · "לבוט" — ממשיכים בוואטסאפ' : ''}</span>` : `<span class="pill p-mute ctx-note">איסוף בלבד — הקליטה תיבנה בהמשך (${NEXT[d.key]} בתור)</span>`}</div>
           <div class="split" id="split">
             <div class="queue" id="queue"></div>
             ${d.ready ? '<section class="desk" id="desk" aria-label="עבודה על המסמך" hidden></section>' : ''}
@@ -341,7 +343,7 @@
           </button>
           <span class="qa">
             ${d.ready && !deskBusy && ['new', 'bot'].includes(x.stage) && desk?.openDocId !== x.id ? `<button type="button" class="btn small pri" data-start="${x.id}" aria-label="להתחיל כאן: ${esc(x.filename)}">להתחיל כאן</button>` : ''}
-            ${d.ready && x.stage === 'new' ? `<button type="button" class="btn small" data-bot="${x.id}" aria-label="לשלוח לבוט: ${esc(x.filename)}">${ui('bot')} לבוט</button>` : ''}
+            ${d.ready && BOT_DOCS.includes(d.key) && x.stage === 'new' ? `<button type="button" class="btn small" data-bot="${x.id}" aria-label="לשלוח לבוט: ${esc(x.filename)}">${ui('bot')} לבוט</button>` : ''}
             ${['new', 'bot'].includes(x.stage) ? (confirmDel === x.id
               ? `<button type="button" class="btn small confirm" data-del="${x.id}">${x.source === 'upload' ? 'למחוק?' : 'להוציא?'}</button>`
               : `<button type="button" class="btn small" data-del="${x.id}" aria-label="הוצאה מהתור: ${esc(x.filename)}">${ui('x')}</button>`) : ''}
@@ -435,7 +437,10 @@
       const fields = d.key === 'receipt'
         ? [field('מסמך', esc([v.docType, v.docNumber].filter(Boolean).join(' '))), field('תאריך', esc(v.date)), field('חברה', company), field('ספק', v.supplier ? `${esc(v.supplier.name)}${v.supplier.guess ? ' <span class="pill p-warn">מהמסמך — לא אושר</span>' : ''}` : ''),
            field('הזמנה', esc(v.order), 'ltr-f'), field('פרויקט', esc(v.project)), field('מחסן', esc(v.warehouse), 'ltr-f'), field('תנאי תשלום', esc(v.pay)), field('GR בפריוריטי', esc(v.docno), 'ltr-f strong')]
-        : [field('חברה', company), field('תאריך', esc(v.date)), field('פרויקט', esc(v.project)), field('מחסן', esc(v.warehouse), 'ltr-f'), field('דרישה בפריוריטי', esc(v.docno), 'ltr-f strong')];
+        : d.key === 'invoice'
+          ? [field('מסמך', esc([v.docType, v.docNumber].filter(Boolean).join(' '))), field('תאריך', esc(v.date)), field('חברה', company), field('ספק', v.supplier ? `${esc(v.supplier.name)}${v.supplier.guess ? ' <span class="pill p-warn">מהמסמך — לא אושר</span>' : ''}` : ''),
+             field('השוואה ל-GR', v.match ? (v.match.ok ? '<span class="pill p-ok">תואם</span>' : `<span class="pill p-warn">פער ${num(Math.abs(v.match.diff))} ₪</span>`) : ''), field('חשבונית בפריוריטי', esc(v.docno), 'ltr-f strong')]
+          : [field('חברה', company), field('תאריך', esc(v.date)), field('פרויקט', esc(v.project)), field('מחסן', esc(v.warehouse), 'ltr-f'), field('דרישה בפריוריטי', esc(v.docno), 'ltr-f strong')];
       // עריכה ישירה: כל שינוי נשלח למנוע כפקודה מדויקת ("שורה 2 כמות 100") — אותו מסלול כמו תיקון מוקלד
       const ed = v.editable && !deskBusy ? v.editable : null;
       const qtyCell = (l) => (ed?.qty
@@ -446,8 +451,8 @@
         : esc(l.description));
       const delCell = (l) => (ed?.remove
         ? `<td><button type="button" class="btn small${confirmLine === l.n ? ' confirm' : ''}" data-del-line="${l.n}" aria-label="הסרת שורה ${l.n}: ${esc(l.description)}">${confirmLine === l.n ? 'להסיר?' : ui('x')}</button></td>` : '');
-      const lines = v.lines?.length ? `${ed ? '<p class="hint">אפשר לתקן כמות או תיאור ישירות בטבלה — Enter שומר, Esc מחזיר.</p>' : ''}<div class="scroll"><table class="t lines"><thead><tr><th>#</th><th>פריט</th><th>כמות</th>${d.key === 'receipt' ? '<th>מחיר</th>' : '<th>מק"ט</th>'}${ed?.remove ? '<th><span class="sr-only">הסרה</span></th>' : ''}</tr></thead><tbody>
-        ${v.lines.map((l) => `<tr${l.unclear || l.open ? ' class="unclear"' : ''}><td class="num">${l.n}</td><td class="wrap">${desCell(l)}${l.unclear ? ' <span class="pill p-warn">לא ברור</span>' : ''}${l.open ? ' <span class="pill p-warn">לבחור</span>' : ''}</td><td class="num qty">${qtyCell(l)}</td><td class="num">${d.key === 'receipt' ? num(l.price) : esc(l.part ?? '')}</td>${delCell(l)}</tr>`).join('')}
+      const lines = v.lines?.length ? `${ed ? '<p class="hint">אפשר לתקן כמות או תיאור ישירות בטבלה — Enter שומר, Esc מחזיר.</p>' : ''}<div class="scroll"><table class="t lines"><thead><tr><th>#</th><th>פריט</th><th>כמות</th>${d.key !== 'demand' ? '<th>מחיר</th>' : '<th>מק"ט</th>'}${ed?.remove ? '<th><span class="sr-only">הסרה</span></th>' : ''}</tr></thead><tbody>
+        ${v.lines.map((l) => `<tr${l.unclear || l.open ? ' class="unclear"' : ''}><td class="num">${l.n}</td><td class="wrap">${desCell(l)}${l.unclear ? ' <span class="pill p-warn">לא ברור</span>' : ''}${l.open ? ' <span class="pill p-warn">לבחור</span>' : ''}</td><td class="num qty">${qtyCell(l)}</td><td class="num">${d.key !== 'demand' ? num(l.price) : esc(l.part ?? '')}</td>${delCell(l)}</tr>`).join('')}
         </tbody></table></div>` : '';
       const totals = v.totals && v.totals.total !== null ? `<p class="totals num">לפני מע"מ ${num(v.totals.beforeVat)} · מע"מ ${num(v.totals.vat)} · <b>סה"כ ${num(v.totals.total)} ₪</b></p>` : '';
       const last = [...desk.messages].reverse().find((m) => m.from === 'bot');
@@ -520,7 +525,7 @@
       if (deskBusy) return;
       deskBusy = true; deskConflict = null; busyOn('read');
       const name = items.find((i) => i.id === id)?.filename ?? 'מסמך';
-      desk = { active: true, docId: id, openDocId: id, messages: [{ from: 'user', texts: [`${d.key === 'receipt' ? 'קבלת סחורה' : 'דרישת רכש'}: ${name}`] }], view: { stepLabel: 'קריאת המסמך', lines: [] } };
+      desk = { active: true, docId: id, openDocId: id, messages: [{ from: 'user', texts: [`${{ receipt: 'קבלת סחורה', invoice: 'חשבונית ספק' }[d.key] ?? 'דרישת רכש'}: ${name}`] }], view: { stepLabel: 'קריאת המסמך', lines: [] } };
       drawDesk(); drawQueue();
       try {
         desk = await api('POST', '/api/priority/desk/start', { id, force });

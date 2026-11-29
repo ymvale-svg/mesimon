@@ -316,6 +316,8 @@ const EXTRACT_SCHEMA = {
       additionalProperties: false
     },
     // 🏷️ איפה לכתוב את מספר ה-GR על המסמך (‎gr-stamp.js‎): אזור לבן וריק בעמוד הראשון, עדיף בצד שמאל
+    allocation_number: { type: 'string', description: 'מספר הקצאה של רשות המסים ("מספר הקצאה", "הקצאה מספר"), ספרות בלבד. אין — ריק' },
+    contract_refs: { type: 'array', items: str, description: 'מספרי חוזה וחשבון חלקי בפורמט CO… / PC… שמופיעים במסמך. אין — []' },
     blank_area: {
       type: 'object',
       description: 'אזור לבן וריק לגמרי (בלי טקסט, קווים או חותמות) בעמוד הראשון, לפחות 20% מהרוחב ו-6% מהגובה, עדיף בצד שמאל של הדף. קואורדינטות יחסיות 0–1 מהפינה השמאלית העליונה. אין — הכל 0',
@@ -326,7 +328,7 @@ const EXTRACT_SCHEMA = {
     warnings: { type: 'array', items: str }
   },
   required: ['doc_type', 'doc_label', 'recipient_name', 'recipient_vat', 'other_ids', 'supplier_name', 'supplier_vat', 'doc_number', 'po_number', 'supplier_order_ref',
-    'date', 'doc_date', 'delivery_place', 'project_hint', 'purchase_type', 'lines', 'totals', 'blank_area', 'warnings'],
+    'date', 'doc_date', 'delivery_place', 'project_hint', 'purchase_type', 'lines', 'totals', 'allocation_number', 'contract_refs', 'blank_area', 'warnings'],
   additionalProperties: false
 };
 const MATCH_SCHEMA = {
@@ -624,6 +626,7 @@ function dueText(s, code) {
 /** תפריט פריוריטי — בכפתורים. הכיתוב של כל כפתור הוא הטריגר של הזרימה ("קבלת סחורה", "דרישת רכש") */
 const MENU_GR = '📦 קבלת סחורה';
 const MENU_PD = '🛒 דרישת רכש';
+const MENU_BTNS = { gr: MENU_GR, pd: MENU_PD };
 const MENU_LINES = {
   gr: '📦 *קבלת סחורה* — תעודת משלוח או חשבונית ← GR',
   pd: '🛒 *דרישת רכש* — רשימת פריטים (צילום, הקלטה או הקלדה) ← דרישה לאישור'
@@ -637,7 +640,7 @@ function menuOf(allow) {
   const keys = ['gr', 'pd'].filter((k) => a[k]);
   return {
     text: ['🗂 *פריוריטי* — מה לעשות?', ...keys.map((k) => MENU_LINES[k]), '_או פשוט המשיכו במה שרציתם — זה יגיע למשימות כרגיל._'].join('\n'),
-    buttons: keys.map((k) => (k === 'gr' ? MENU_GR : MENU_PD))
+    buttons: keys.map((k) => MENU_BTNS[k])
   };
 }
 const GR_START = '📦 *קבלת סחורה* — שלחו צילום של תעודת המשלוח או החשבונית (המסמך הראשי, שממנו נקראים הנתונים).';
@@ -1804,7 +1807,10 @@ async function sortBatch(user, s) {
   const detail = attach.find((x) => isDetailOf(main.doc, x.doc));
   // דף עם רשימת פריטים (בלי מספר) — הפירוט: הסכום תואם — לוקחים ממנו; לא תואם — שואלים אחר כך
   const list = !detail ? attach.find((x) => isListFor(main.doc, x.doc)) : null;
-  const pre = detail ? withDetail(main.doc, detail.doc) : list && listMatches(main.doc, list.doc) ? withList(main.doc, list.doc) : main.doc;
+  let pre = detail ? withDetail(main.doc, detail.doc) : list && listMatches(main.doc, list.doc) ? withList(main.doc, list.doc) : main.doc;
+  // 🧾 מספרי חוזה וחשבון חלקי מכל הצילומים (תדפיס החשבון החלקי, דף החישוב של הקבלן) — למסמך הראשי
+  const refs = [...new Set(read.flatMap((x) => x.doc?.contract_refs ?? []))];
+  if (refs.length) pre = { ...pre, contract_refs: refs };
   const out = await onMainDoc(user, s, main.f, pre);
   const target = out.s ?? s;
   if (out.s !== null && list && pre === main.doc) { target.pendingList = { doc: list.doc }; out.replies = [...out.replies, listQuestion(main.doc, list.doc)]; }
@@ -1906,6 +1912,7 @@ async function cancel(user, s, why = 'בוטלה') {
   // גם בלי טיוטא — מסמך שנשלח לבוט מהמסך יוצא מ"בטיפול בבוט"
   Chain.progress(user.id, 'receipt', { stage: 'cancelled', docno: s?.docno ?? '', company: s?.company ?? '' });
   clear(user.id, s);
+  if (s?.mode === 'pc') return { replies: [`ההמרה לחשבונית ספק ${why}. לא נכתב דבר בפריוריטי.`], status: 'ok', result: 'ביטול: חשבונית מחשבון חלקי' };
   return { replies: [`קבלת הסחורה ${why}.${note}`], status: 'ok', result: `ביטול${s?.docno ? ` ${s.docno}` : ''}` };
 }
 
@@ -2695,4 +2702,7 @@ function view(userId) {
   };
 }
 
-module.exports = { _supplierAnswer: supplierAnswer, view, everOpened, markOpened, inMenu, dropMenu, isTrigger, isPriority, opens, active, pending, docId, pausedNote, abandon, switchCancels, wantsUndoFinal, handle, sweep, _jpegToPdf: jpegToPdf, _codeLines: codeLines, _orderDiffs: orderDiffs, _similarLines: similarLines, _askParts: askParts, _projectsOf: projectsOf, _findProjects: findProjects, _ai: ai, _load: load, _clear: (userId) => clear(userId, load(userId)) };
+/** קריאת מסמך ספק (‎EXTRACT_SCHEMA‎) — משותפת גם לחשבונית ספק (‎supplier-invoice.js‎). ‎file‎ — ‎{ path, mime }‎ */
+const extractDoc = (file) => ai.extract(file);
+
+module.exports = { extractDoc, _supplierAnswer: supplierAnswer, view, everOpened, markOpened, inMenu, dropMenu, isTrigger, isPriority, opens, active, pending, docId, pausedNote, abandon, switchCancels, wantsUndoFinal, handle, sweep, _jpegToPdf: jpegToPdf, _codeLines: codeLines, _orderDiffs: orderDiffs, _similarLines: similarLines, _askParts: askParts, _projectsOf: projectsOf, _findProjects: findProjects, _ai: ai, _load: load, _clear: (userId) => clear(userId, load(userId)) };

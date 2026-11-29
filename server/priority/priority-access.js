@@ -29,7 +29,9 @@ const DOCS = Object.freeze([
   { key: 'order', label: 'הזמנת רכש', ready: false },
   { key: 'receipt', label: 'קבלת סחורה', ready: true, waAction: 'goods_receipt' },
   { key: 'partial', label: 'חשבון חלקי', ready: false },
-  { key: 'invoice', label: 'חשבונית ספק', ready: false, tile: false },
+  // חשבונית ספק — על GR (‎supplier-invoice.js‎) ומחשבון חלקי (‎pc-invoice.js‎). בלי ‎waAction‎: רק מי שסומן במטריצה (הנה"ח).
+  // ‎tile: false‎ — בלי כרטיס במסך הבית; נעשית מלוח התשלומים (29.11.26)
+  { key: 'invoice', label: 'חשבונית ספק', ready: true, tile: false },
   { key: 'income', label: 'קבלה מהכנסות', ready: false },
   // 💰 דוח, לא מסמך לקליטה (‎report‎): כל מה שמחכה לתשלום ב-15 (‎payments.js‎). בלי הרשאה — רק מה שהעובד יזם
   { key: 'payments', label: 'תשלומים', ready: true, report: true }
