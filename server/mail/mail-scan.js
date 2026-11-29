@@ -1111,8 +1111,9 @@ function reject(id, actor, { ignoreSender = false } = {}) {
   // "לא קשור" — השורה הדחויה נשארת, ולכן אותה הודעה לא תוצע שוב לאותה משימה
   if (TaskSync.KINDS.includes(sug.kind)) ignoreSender = false;
   D.run("UPDATE ai_suggestions SET status = 'rejected', decided_at = ? WHERE id = ?", D.nowIso(), id);
-  if (!ignoreSender) return;
   const data = parseJson(sug.data, {});
+  if (sug.kind === 'task') settleGroupMessage(sug, data, actor);
+  if (!ignoreSender) return;
   // מהוואטסאפ האישי: "לא לסרוק את X מעכשיו" — המספר עובר ל"לא לסרוק"
   if (data.personal && data.chatPhone) WhatsappScan.mark(actor.id, data.chatPhone, 'personal');
   else setSender(actor.id, sug.from_email, 'ignore');
@@ -1128,6 +1129,27 @@ function restore(id, actor) {
   if (sug.status !== 'rejected') throw new Error('ההצעה אינה דחויה');
   if (sug.decided_at && Date.now() - new Date(sug.decided_at).getTime() > 3600e3) throw new Error('עבר יותר מדי זמן מהדחייה');
   D.run("UPDATE ai_suggestions SET status = 'pending', decided_at = NULL WHERE id = ?", id);
+  // ה-✅ שיצא בקבוצה בגלל הדחייה — יורד (אלא אם ההודעה כבר נפתחה כמשימה)
+  if (sug.kind === 'task' && fromGroup(sug) && !groupApproved(sug.header_id)) {
+    const data = parseJson(sug.data, {});
+    Ports.get('waBot').unmarkDone(groupMsgId(sug), data.chatId, { title: data.title, by: actor, groupName: data.groupName });
+  }
+}
+
+/*
+ * ✕ ("בוצע / לא צריך") על הצעה מקבוצת וואטסאפ — ✅ על ההודעה בקבוצה, כמו באישור (הוחלט 29.11.26).
+ * רק כשאף אחד כבר לא ממתין לאותה הודעה (כמה משימות מהודעה אחת, בקשת פגישה לכל המזכירות),
+ * ולא כשהיא כבר אושרה — אז ה-✅ כבר שם.
+ */
+const fromGroup = (sug) => String(sug.header_id ?? '').startsWith('wa:');
+const groupMsgId = (sug) => String(sug.header_id).replace(/^wa:/, '');
+const groupApproved = (headerId) => Boolean(D.get("SELECT 1 FROM ai_suggestions WHERE header_id = ? AND status IN ('approved', 'auto', 'joined')", headerId));
+
+function settleGroupMessage(sug, data, actor) {
+  if (!fromGroup(sug) || data.personal) return;
+  if (D.get("SELECT 1 FROM ai_suggestions WHERE header_id = ? AND status = 'pending'", sug.header_id)) return;
+  if (groupApproved(sug.header_id)) return;
+  Ports.get('waBot').markDone(groupMsgId(sug), data.chatId, { title: data.title, by: actor, groupName: data.groupName, reason: 'rejected' });
 }
 
 /** אחרי "לא משימה": לא להציע עוד מהשולח (מייל) / לא לסרוק את השיחה (וואטסאפ אישי) */
