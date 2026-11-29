@@ -85,7 +85,7 @@
   const workDocs = () => me.docs.filter((d) => d.allowed && !d.report);
 
   // ---------------------------------------------------------------- ניווט
-  const ROUTES = { '': home, settings, access, pricelist, payments, approvals };
+  const ROUTES = { '': home, settings, access, pricelist, payments, approvals, writes };
   const routeOf = () => location.pathname.replace(/^\/priority\/?/, '').split('/')[0];
   function go(path) { history.pushState(null, '', path); render(); }
   document.addEventListener('click', (e) => {
@@ -102,7 +102,7 @@
       ? [['/priority', 'בית', '', ui('home')], ['/priority/payments', 'תשלומים', 'payments', icon('payments')]]
       : [['/priority', 'בית', '', ui('home')], ['/priority/payments', 'התשלומים שלי', 'payments', icon('payments')]];
     if (me.pricelist !== null && me.pricelist !== undefined) tabs.push(['/priority/pricelist', 'מחירונים', 'pricelist', icon('pricelist')]);
-    if (me.admin) tabs.push(['/priority/settings', 'הגדרות', 'settings', ui('settings')], ['/priority/access', 'הרשאות', 'access', ui('shield')], ['/priority/approvals', 'סוגי אישורים', 'approvals', icon('doc')]);
+    if (me.admin) tabs.push(['/priority/settings', 'הגדרות', 'settings', ui('settings')], ['/priority/access', 'הרשאות', 'access', ui('shield')], ['/priority/approvals', 'סוגי אישורים', 'approvals', icon('doc')], ['/priority/writes', 'יומן כתיבות', 'writes', ui('list')]);
     $('#tabs').innerHTML = tabs.map(([href, label, key, ic]) => `<a href="${href}" data-nav ${r === key ? 'aria-current="page"' : ''}>${ic}<span>${label}</span></a>`).join('');
     $('#tabs').querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     $('#who').innerHTML = `${me.connected ? '' : '<span class="pill p-warn">החיבור לפריוריטי לא הוגדר</span>'} ${esc(me.name)} · <a href="/" class="back-link">משימון</a>`;
@@ -1037,6 +1037,47 @@
 
   // ---------------------------------------------------------------- הרשאות
   // ---------------------------------------------------------------- ✍️ סוגי אישורים (מנהלי מערכת)
+  // ---------------------------------------------------------------- 🔐 יומן הכתיבות לפריוריטי (מנהלי מערכת)
+  const writesFilter = { days: '7', company: '', user: '', q: '' };
+  const OUTCOME_PILL = { ok: 'p-ok', blocked: 'p-bad', refused: 'p-bad', error: 'p-warn' };
+  async function writes() {
+    const qs = new URLSearchParams(Object.entries(writesFilter).filter(([, v]) => v !== '')).toString();
+    const r = await api('GET', `/api/priority/writes?${qs}`);
+    const coName = (c) => r.companies.find((x) => x.code === c)?.name ?? c;
+    const opt = (v, label, cur) => `<option value="${esc(v)}"${String(v) === String(cur) ? ' selected' : ''}>${esc(label)}</option>`;
+    const bad = r.items.filter((x) => x.outcome !== 'ok').length;
+    main.innerHTML = `
+      <section class="panel">
+        <div class="panel-h"><h2>יומן הכתיבות לפריוריטי</h2>
+          <p>כל מה שמשימון יצר, עדכן או מחק בפריוריטי — מי ביקש, באיזו חברה ובאיזה מסמך. גם מה שנחסם (מסך שאינו ברשימת המסכים של משימון) או שפריוריטי סירב לו — ועל אלה נשלחת התראה למנהלי המערכת. נשמר שנה.</p></div>
+        <div class="grid-form">
+          <label for="w-days">תקופה<select id="w-days" data-f="days">${[['1', 'היום ואתמול'], ['7', 'שבוע'], ['30', 'חודש'], ['90', '3 חודשים'], ['365', 'שנה']].map(([v, l]) => opt(v, l, writesFilter.days)).join('')}</select></label>
+          <label for="w-co">חברה<select id="w-co" data-f="company">${opt('', 'כל החברות', writesFilter.company)}${r.companies.map((c) => opt(c.code, c.name, writesFilter.company)).join('')}</select></label>
+          <label for="w-user">עובד<select id="w-user" data-f="user">${opt('', 'כולם', writesFilter.user)}${opt('0', 'רקע (לא עובד)', writesFilter.user)}${r.users.map((u) => opt(u.id, u.name, writesFilter.user)).join('')}</select></label>
+          <label for="w-q">מספר מסמך<input id="w-q" type="search" class="ltr" data-f="q" value="${esc(writesFilter.q)}" placeholder="GR… / PD…"></label>
+        </div>
+        <p class="hint">${r.items.length} כתיבות${bad ? ` · <span class="pill p-bad">${bad} נחסמו או נכשלו</span>` : ''}</p>
+        ${r.items.length ? `<div class="scroll sticky-wrap" tabindex="0" role="region" aria-label="יומן הכתיבות"><table class="t">
+          <tr><th>מתי</th><th>עובד</th><th>חברה</th><th>מסמך</th><th>מסך</th><th>פעולה</th><th>תוצאה</th></tr>
+          ${r.items.map((x) => `<tr>
+            <td class="num">${new Date(x.at).toLocaleString('he-IL')}</td>
+            <td>${x.user ? esc(x.user.name) : '<span class="muted">רקע</span>'}</td>
+            <td>${esc(coName(x.company))}</td>
+            <td class="ltr">${esc(x.docno || '—')}</td>
+            <td>${esc(x.screenLabel)}</td>
+            <td>${esc(x.action)}</td>
+            <td><span class="pill ${OUTCOME_PILL[x.outcome] ?? 'p-mute'}"${x.error ? ` title="${esc(x.error)}"` : ''}>${esc(x.outcomeLabel)}</span></td>
+          </tr>`).join('')}
+        </table></div>` : '<p class="muted">אין כתיבות בתקופה הזו.</p>'}
+      </section>`;
+    let typing;
+    main.querySelectorAll('[data-f]').forEach((el) => el.addEventListener(el.type === 'search' ? 'input' : 'change', () => {
+      writesFilter[el.dataset.f] = el.value;
+      clearTimeout(typing);
+      typing = setTimeout(() => writes().then(() => { if (el.type === 'search') { const n = $('#w-q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }).catch((e) => toast(e.message, true)), el.type === 'search' ? 350 : 0);
+    }));
+  }
+
   async function approvals() {
     let v = await api('GET', '/api/priority/waiting/admin');
     const when = (iso) => (iso ? new Date(iso).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'עוד לא');

@@ -20,6 +20,8 @@
  * בלי חיבור (בדיקות יחידה, סקריפטים) — משתני הסביבה כמו קודם.
  */
 
+const Writes = require('./priority-writes');
+
 const DEFAULT_HOST = 'p.priority-connect.online';
 const DEFAULT_INI = 'tabb2121.ini';
 const TIMEOUT = 120000;
@@ -217,15 +219,26 @@ function errorText(data, raw) {
 
 async function call(company, method, path, body = null, { text = false, approvals = false } = {}) {
   if (!isEnabled()) throw new PriorityError('החיבור לפריוריטי אינו מוגדר (מסך ההגדרות של משימון פריוריטי)');
+  const { screen, part } = screenOf(path);
+  // 🔐 יומן הכתיבות והתראה על חסימה (‎priority-writes.js‎) — כל כתיבה נרשמת, גם כשנחסמה או נכשלה
+  const log = (outcome, extra = {}) => Writes.record({ company, method, screen, part, path, body, outcome, ...extra });
   try {
     checkScreen(method, path, { approvals });
   } catch (err) {
     console.error(`[משימון] פריוריטי — פנייה נחסמה (${company}): ${err.message}`);
+    log('blocked', { error: err.message });
+    throw err;
+  }
+  let url;
+  try {
+    url = companyUrl(company, method) + path;
+  } catch (err) {
+    // כתיבה לחברה שאינה פתוחה — נחסמה ונרשמת. קריאה מחברה לא מוכרת — שגיאה רגילה, בלי התראה
+    if (method !== 'GET') log('blocked', { error: err.message });
     throw err;
   }
   const c = credentials();
   const auth = Buffer.from(`${c.user}:${c.password}`).toString('base64');
-  const url = companyUrl(company, method) + path;
   let res;
   try {
     res = await fetch(url, {
@@ -235,6 +248,7 @@ async function call(company, method, path, body = null, { text = false, approval
       signal: AbortSignal.timeout(TIMEOUT)
     });
   } catch (err) {
+    log('error', { error: `אין חיבור: ${err.message}` });
     throw new PriorityError(`אין חיבור לפריוריטי: ${err.message}`);
   }
   const raw = await res.text();
@@ -244,8 +258,10 @@ async function call(company, method, path, body = null, { text = false, approval
   if (!res.ok) {
     const err = new PriorityError(errorText(data, raw).replace(/^שורה \d+\s*-\s*/, ''));
     err.status = res.status;
+    log(res.status === 401 || res.status === 403 ? 'refused' : 'error', { error: `${res.status}: ${err.message}` });
     throw err;
   }
+  log('ok', { result: data });
   return data;
 }
 

@@ -1570,6 +1570,26 @@ CREATE TABLE IF NOT EXISTS ai_usage (
 );
 
 /*
+ * 🔐 יומן הכתיבות לפריוריטי (‎integrations/priority-writes.js‎; "תוכנית — אבטחת הגישה לפריוריטי.md", שלב 4).
+ * שורה לכל יצירה / עדכון / מחיקה שמשימון שלח — גם כשנחסמה או נדחתה. ‎user_id = 0‎ — רקע, לא עובד. נשמר שנה.
+ * ‎outcome‎: ‎ok‎ · ‎blocked‎ (מפת המסכים עצרה) · ‎refused‎ (פריוריטי: אין הרשאה) · ‎error‎ (שגיאה אחרת / אין חיבור).
+ */
+CREATE TABLE IF NOT EXISTS priority_writes (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  at        TEXT    NOT NULL,
+  user_id   INTEGER NOT NULL DEFAULT 0,
+  company   TEXT    NOT NULL,
+  screen    TEXT    NOT NULL,
+  part      TEXT    NOT NULL DEFAULT '',
+  method    TEXT    NOT NULL,
+  docno     TEXT    NOT NULL DEFAULT '',
+  action    TEXT    NOT NULL DEFAULT '',
+  outcome   TEXT    NOT NULL,
+  error     TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_priority_writes_at ON priority_writes(at);
+
+/*
  * 👁 אישורי קריאה של הצעות יזומות על מיילים (‎whatsapp/wa-reads.js‎): נשלחה / נמסרה / נקראה. נמחק אחרי 30 יום.
  * ‎counted‎ — כבר נספרה ברצף של "לא נקראו" (לא נספרת שוב).
  */

@@ -7,6 +7,7 @@
  *   • ‎GET|PUT /api/priority/settings‎ — מנהלי מערכת: חיבור, חברות, ברירות מחדל. הסיסמה לעולם לא נשלחת חזרה.
  *   • ‎POST /api/priority/settings/test‎ — בדיקת חיבור (קריאה בלבד).
  *   • ‎GET|PUT /api/priority/access‎  — מנהלי מערכת: מטריצת ההרשאות.
+ *   • ‎GET /api/priority/writes‎ — מנהלי מערכת: 🔐 יומן הכתיבות לפריוריטי (‎?days&company&user&q‎; ‎user=0‎ — רקע).
  *   • ‎GET  /api/priority/log‎       — יומן השינויים בהגדרות ובהרשאות.
  *   • ‎GET|POST /api/priority/parts/:token‎ — 💬 בלי התחברות (האסימון מהמייל): מנהלת הרכש עונה לעובד על מק"טים לבנייה.
  *   • ‎GET /api/priority/pricelist‎, ‎POST /api/priority/pricelist/:id‎ — 🏷️ פריטים למחירון: רק מי שברשימה "רכש — מחירונים" ומנהלי מערכת.
@@ -26,6 +27,7 @@ const PdParts = require('../priority').PdParts;
 const PoPricelist = require('../priority').PoPricelist;
 const Payments = require('../priority').Payments;
 const Priority = require('../integrations').Priority;
+const Writes = require('../integrations').PriorityWrites;
 const { HttpError, badRequest, forbidden, readJson, sendJson, parseUrl } = require('../core').HttpKit;
 
 const userOnly = (ctx) => {
@@ -270,6 +272,19 @@ function register(router) {
     adminOnly(ctx);
     const b = await readJson(req);
     sendJson(res, 200, await docs(() => Waiting.mapUser(b?.login, b?.userId)));
+  });
+
+  router.get('/api/priority/writes', async (req, res, ctx) => {
+    adminOnly(ctx);
+    const u = parseUrl(req).searchParams;
+    const items = Writes.list({ days: u.get('days') ?? 7, company: u.get('company') ?? '', userId: u.get('user') ?? null, q: u.get('q') ?? '' });
+    // העובדים שכתבו בתקופה (לרשימת הסינון) — בלי סינון לפי עובד
+    const seen = new Map();
+    for (const x of Writes.list({ days: u.get('days') ?? 7, company: u.get('company') ?? '' })) if (x.user) seen.set(x.user.id, x.user.name);
+    sendJson(res, 200, {
+      items, users: [...seen].map(([id, name]) => ({ id, name })),
+      companies: Settings.companies().map((c) => ({ code: c.code, name: c.name }))
+    });
   });
 
   router.get('/api/priority/log', async (req, res, ctx) => {

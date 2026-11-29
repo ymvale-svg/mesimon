@@ -46,7 +46,7 @@ test('עובד: רואה את עצמו, לא נכנס להגדרות ולהרש�
   assert.equal(me.json.docs.length, 7);
   assert.equal(me.json.docs.find((d) => d.key === 'payments').report, true, '💰 תשלומים — דוח, לא מסמך לקליטה');
   assert.equal(me.json.payments, 'mine', 'בלי הרשאה — רק מה שהוא יזם');
-  for (const [m, p] of [['GET', '/api/priority/settings'], ['PUT', '/api/priority/settings'], ['GET', '/api/priority/access'], ['PUT', '/api/priority/access'], ['GET', '/api/priority/log'], ['POST', '/api/priority/settings/test']]) {
+  for (const [m, p] of [['GET', '/api/priority/settings'], ['PUT', '/api/priority/settings'], ['GET', '/api/priority/access'], ['PUT', '/api/priority/access'], ['GET', '/api/priority/log'], ['GET', '/api/priority/writes'], ['POST', '/api/priority/settings/test']]) {
     assert.equal((await as(emp)(m, p, m === 'GET' ? undefined : {})).status, 403, `${m} ${p}`);
   }
 });
@@ -205,4 +205,12 @@ test('✍️ ממתין לאישורך: עובד מקבל רק את שלו (רי
   assert.equal((await as(admin)('PUT', '/api/priority/waiting/types/NOPE', { on: false })).status, 404);
   assert.equal((await as(admin)('POST', '/api/priority/waiting/map', { login: '', userId: 0 })).status, 400);
   assert.equal((await srv.api('GET', '/api/priority/waiting')).status, 401);
+});
+
+test('🔐 יומן הכתיבות לפריוריטי — מנהל רואה, עם רשימות לסינון', async () => {
+  const r = await as(admin)('GET', '/api/priority/writes?days=30&company=test11&q=GR');
+  assert.equal(r.status, 200, r.text);
+  assert.ok(Array.isArray(r.json.items));
+  assert.ok(Array.isArray(r.json.users));
+  assert.ok(r.json.companies.some((c) => c.code === 'test11'));
 });
