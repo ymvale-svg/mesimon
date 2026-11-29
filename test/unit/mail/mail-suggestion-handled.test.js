@@ -45,3 +45,18 @@ test('הצעה שכבר נפתחה ממנה משימה — ההודעה אומר
   }
   assert.equal(D.get('SELECT COUNT(*) AS n FROM tasks').n, before);
 });
+
+/*
+ * המשך (29.11): הצעה מהממתינות (לא "מייל שאני בוחר/ת") — העובדת פתחה את המייל ב-Gmail ("המייל ↗") או ענתה עליו
+ * בזמן שהדיאלוג פתוח, והבדיקה "כבר נקרא / כבר נענה" (‎dropAnswered‎) סימנה את ההצעה ‎read‎ / ‎replied‎. היא עדיין
+ * רוצה את המשימה — "יצירת המשימה" יוצרת אותה.
+ */
+test('הצעה שירדה כי המייל נקרא / נענה בינתיים — "יצירת המשימה" יוצרת משימה', () => {
+  const u = user({ role: 'employee' });
+  for (const st of ['read', 'replied']) {
+    const id = suggestion(u, st);
+    const taskId = MailScan.approve(id, u, {});
+    assert.ok(taskId, st);
+    assert.equal(D.get('SELECT status FROM ai_suggestions WHERE id = ?', id).status, 'approved', st);
+  }
+});

@@ -1046,8 +1046,10 @@ function approve(id, actor, edits = {}) {
 /*
  * הערה של עובדת (25.11): "לפעמים רושם 'ההצעה כבר טופלה' ולא נותן ליצור את המשימה". הצעה שדולגה או נדחתה — אפשר
  * ליצור ממנה משימה (פתחו אותה שוב בכוונה). שכבר נפתחה ממנה משימה או צורפה למשימה — אומרים לאיזו, בלי כפילות.
+ * גם הצעה שירדה כי המייל נקרא / נענה בינתיים (‎read‎ / ‎replied‎, ‎dropAnswered‎) — למשל העובדת פתחה את "המייל ↗"
+ * בזמן שהדיאלוג פתוח (29.11).
  */
-const REOPENABLE = ['pending', 'skipped', 'rejected'];
+const REOPENABLE = ['pending', 'skipped', 'rejected', 'read', 'replied'];
 function handledText(sug) {
   const task = sug.task_id ? D.get('SELECT id, title FROM tasks WHERE id = ?', sug.task_id) : null;
   if (task && ['approved', 'auto'].includes(sug.status)) return `כבר נפתחה מהמייל הזה משימה: #${task.id} "${task.title}"`;
