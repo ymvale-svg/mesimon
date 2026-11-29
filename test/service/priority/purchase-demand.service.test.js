@@ -1509,8 +1509,18 @@ const GLUES = [
   { name: 'דבק קרמיקה משקור 25 ק"ג', url: '' }
 ];
 
+const PD = require('../../../server/priority/purchase-demand');
+
+/** אינסטינקט בבדיקה: ‎fn(userId) → ask‎ — או ‎null‎ (כבוי, ואז Claude מיד) */
+function instinct(t, fn = null) {
+  const orig = PD._hooks.instinct;
+  PD.setHooks({ instinct: fn });
+  t.after(() => PD.setHooks({ instinct: orig }));
+}
+
 /** ה-AI: "דבק של משקור" — לא בקטלוג; בדיקת התיאור מזהה את היצרן; החיפוש ברשת — ‎products‎ (או שגיאה) */
 function makerAi(t, { products = GLUES, specific = false, seen = [] } = {}) {
+  instinct(t, null);
   return H.claude(t, {
     edit: () => ({ action: 'add', adds: [{ description: 'שק מלט', qty: 10, unit: 'שק', note: '' }, { description: 'דבק של משקור', qty: 4, unit: "יח'", note: '' }], updates: [], removes: [], question: '' }),
     match: (input) => ({ results: input.items.map((it) => (it.description === 'שק מלט'
@@ -1608,4 +1618,81 @@ test('🌐 החיפוש ברשת נכשל / לא מצא — לא עוצרים: �
       assert.match(r.text, /דבק של משקור — 4 יח'\n {3}🆕 לא בקטלוג — יישלח לרכש/);
     });
   }
+});
+
+test('🌐 אינסטינקט קודם (בלי קרדיטים): החיפוש ברקע, העובד ממשיך, והשאלה נשלחת אליו כשהתשובה מגיעה', async (t) => {
+  H.at(t);
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  priority(t);
+  const web = [];
+  makerAi(t, { seen: web });
+  const asked = [];
+  let answer;
+  const reply = new Promise((r) => { answer = r; });
+  instinct(t, (userId) => (text) => { asked.push({ userId, text }); return reply; });
+  buyer(t);
+  const { say, wa } = H.chat(t, u);
+
+  await toItems(say);
+  let r = await say('10 שקי מלט, 4 דבק של משקור');
+  assert.match(r.text, /דבק של משקור — 4 יח'\n {3}🔎 לא בקטלוג — מחפש ברשת את המוצרים של משקור…/);
+  assert.match(r.text, /אשלח את האפשרויות בעוד דקה-שתיים/);
+  assert.doesNotMatch(r.text, /איזה דבק\?/, 'לא שואלים "תיאור מדויק" בזמן שמחפשים');
+  H.assertButtons(r.buttons, [BTN.done, BTN.cancel]);
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].userId, u.id);
+  assert.match(asked[0].text, /"משקור"/);
+  assert.doesNotMatch(asked[0].text, new RegExp(`${u.full_name}|אלעד|test11`));
+
+  wa.clear();
+  answer('הנה מה שמצאתי:\n1. דבק אפוקסי משקור 1 ק"ג | https://maker.example/epoxy\n2. דבק פוליאוריתן משקור PU-40 | https://maker.example/pu40\nבהצלחה!');
+  await PD._makerIdle();
+  assert.equal(web.length, 0, 'אינסטינקט מצא — בלי חיפוש בקרדיטים');
+  const pushed = wa.calls.filter((c) => c.method !== 'sendReaction').map((c) => JSON.stringify(c)).join('\n');
+  assert.match(pushed, /איזה מהמוצרים שלהם/);
+  assert.match(pushed, /PU-40/);
+
+  r = await say('PU-40');
+  assert.match(r.text, /✅ דבק של משקור ← \*דבק פוליאוריתן משקור PU-40\*/);
+});
+
+test('🌐 אינסטינקט לא ענה — החיפוש של Claude ברשת (גיבוי)', async (t) => {
+  H.at(t);
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  priority(t);
+  const web = [];
+  makerAi(t, { seen: web });
+  instinct(t, () => async () => null);
+  buyer(t);
+  const { say, wa } = H.chat(t, u);
+  await toItems(say);
+  const r = await say('10 שקי מלט, 4 דבק של משקור');
+  await PD._makerIdle();
+  assert.equal(web.length, 1);
+  // החיפוש מהיר — השאלה יכולה לצאת עוד לפני שהתור נגמר
+  assert.match([r.text, ...wa.calls.map((c) => JSON.stringify(c))].join('\n'), /איזה מהמוצרים שלהם/);
+});
+
+test('🌐 "סיום" לפני שהחיפוש חזר — לא מחכים: הפריט יוצא כמו שנכתב', async (t) => {
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  priority(t);
+  makerAi(t, { specific: true });
+  instinct(t, () => () => new Promise(() => {}));
+  buyer(t);
+  const { say } = H.chat(t, u);
+  await toItems(say);
+  await say('10 שקי מלט, 4 דבק של משקור');
+  const r = await say(BTN.done);
+  assert.doesNotMatch(r.text, /איזה מהמוצרים/);
+  assert.match(r.text, /דבק של משקור/);
+  assert.match(r.text, /רק המזוהים|לחכות לרכש/);
+});
+
+test('🌐 התשובה של אינסטינקט נקראת בלי AI: "שם | קישור", או שורה עם קישור; הקדמה — לא', () => {
+  assert.deepEqual(PD._parseInstinct('מצאתי:\n- דבק X | https://a.example/x\n• דבק Y: https://a.example/y.\nאין עוד.'),
+    [{ name: 'דבק X', url: 'https://a.example/x' }, { name: 'דבק Y', url: 'https://a.example/y' }]);
+  assert.deepEqual(PD._parseInstinct('אין'), []);
 });
