@@ -56,6 +56,25 @@ function audioEmails(id) {
   return out.filter(Boolean);
 }
 
+/** שויכה מחדש לפגישה אחרת (‎MeetingAudio.relink‎) — מי ששויך אליה רואה אותה */
+function refreshAudioEmails(id) {
+  const row = D.get('SELECT emails FROM timeless_meetings WHERE id = ?', String(id));
+  if (!row) return;
+  const emails = [...new Set([...parseJson(row.emails, []), ...audioEmails(id).flatMap(emailsIn)])];
+  D.run('UPDATE timeless_meetings SET emails = ? WHERE id = ?', JSON.stringify(emails), String(id));
+}
+
+/**
+ * הקלטה שנשלחה בוואטסאפ והועלתה ל-Timeless: הנושא והמשתתפים — מהפגישה שהעובד שייך אליה (ב-Timeless נשאר
+ * השם מההעלאה, וגם שיוך מחדש לא משנה אותו שם). ‎null‎ — לא הועלתה מוואטסאפ.
+ */
+function audioOf(id) {
+  const a = D.get('SELECT id, meeting FROM meeting_audio WHERE timeless_id = ? ORDER BY id DESC LIMIT 1', String(id));
+  if (!a) return null;
+  const m = parseJson(a.meeting, {}) ?? {};
+  return { audioId: a.id, title: m.title || '', people: (m.people ?? []).map((p) => (p.name && p.email ? `${p.name} <${p.email}>` : p.name || p.email)).filter(Boolean) };
+}
+
 /** פגישה כפי ש-Timeless מחזיר ← שורה בטבלה (בלי לגעת בתמליל ובמסמכים שכבר נשמרו) */
 function upsert(raw) {
   const n = Timeless.normalizeMeeting(raw);
@@ -81,13 +100,16 @@ function upsert(raw) {
 /** שורה ← הצורה שהמסכים מכירים (כמו ‎Timeless.normalizeMeeting‎) */
 function shape(row) {
   if (!row) return null;
+  const wa = audioOf(row.id);
   return {
     id: row.id,
-    title: row.title,
+    title: wa?.title || row.title,
     start: row.start_at,
     end: row.end_at,
     durationMinutes: row.duration_min,
-    participants: parseJson(row.participants, []),
+    participants: wa?.people.length ? wa.people : parseJson(row.participants, []),
+    // הקלטה מוואטסאפ — אפשר לשייך אותה לפגישה אחרת (‎🔗‎ בכרטיס)
+    audioId: wa?.audioId ?? null,
     status: row.status || null,
     documents: parseJson(row.doc_refs, []),
     hasTranscript: row.transcript !== null && row.transcript !== undefined,
@@ -476,7 +498,7 @@ function start() {
 
 module.exports = {
   start, tick, sweep, syncMeeting, lastSweepAt, sweepEveryMs, list, get, details, transcriptText, endedBetween, pastWith, near, canSee,
-  stored, plainText, excerpt,
+  stored, plainText, excerpt, refreshAudioEmails,
   registerWebhook, webhookStatus, handleWebhook, verifySignature, runTool,
   _internal: { upsert, shape, needDetails, ensureRange, fetchDetails }
 };

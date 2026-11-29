@@ -100,9 +100,12 @@ function extOf(mime, name) {
   return AUDIO_EXT[String(mime ?? '').split(';')[0].trim().toLowerCase()] ?? 'ogg';
 }
 
-/** הפגישות שאפשר לשייך אליהן — מהיממה וחצי האחרונות, שכבר התחילו. הקרובה לעכשיו קודם */
-async function candidates(userId) {
-  const now = Date.now();
+/**
+ * הפגישות שאפשר לשייך אליהן — מהיממה וחצי שלפני ‎at‎ (ברירת מחדל: עכשיו), שכבר התחילו. הקרובה ל-‎at‎ קודם.
+ * שיוך מחדש של הקלטה (‎relink‎) — לפי מתי היא נשלחה.
+ */
+async function candidates(userId, { at = Date.now() } = {}) {
+  const now = new Date(at).getTime();
   const out = [];
   const seen = new Set();
   const u = userRow(userId);
@@ -125,7 +128,7 @@ async function candidates(userId) {
   }
   // היומן — היום ואתמול
   if (Calendar.isConnected(userId)) {
-    const today = W.todayIL();
+    const today = W.ilDateOf(new Date(now).toISOString());
     for (const day of [today, W.addDays(today, -1)]) {
       const r = await Calendar.eventsForDay(userId, day).catch(() => ({ events: [] }));
       for (const ev of r.events ?? []) {
@@ -217,16 +220,31 @@ function resolvePick(draft, text) {
   const byLabel = (draft.options ?? []).find((o) => WaUi.normalize(o.label) === t || (WaUi.sameLabel && WaUi.sameLabel(t, o.label)));
   if (byLabel) return { meeting: byLabel };
   if (/^[12]$/.test(t)) return draft.options?.[Number(t) - 1] ? { meeting: draft.options[Number(t) - 1] } : null;
+  // לחיצה על כפתור מהודעה קודמת — לא נושא (באג 29.11.26: "📤 לשלוח למשתתפים" נקלט כנושא,
+  // וההקלטה נשמרה כ"פגישה: 📤 לשלוח למשתתפים")
+  if (isBotLabel(t)) return null;
   // לפי מילה מהנושא ("זו של רזבר")
   const words = t.split(/\s+/).filter((w) => w.length > 2);
   const hit = all.find((o) => words.some((w) => o.title.includes(w.replace(/^[והבלמש]/, '')) || o.title.includes(w)));
   if (hit && words.length <= 4) return { meeting: hit };
   // פגישה חדשה בשפה חופשית: "נושא עם א, ב ו-ג"
   if (t.length < 4 || t.length > 300) return null;
+  return { meeting: freeMeeting(t) };
+}
+
+/** כיתוב של כפתור של הבוט (‎BTN‎ כאן וב-‎WaUi.BTN‎) — לא תשובה בשפה חופשית */
+function isBotLabel(text) {
+  const t = WaUi.normalize(text);
+  return [...Object.values(BTN), ...Object.values(WaUi.BTN ?? {})].some((b) => WaUi.sameLabel(t, b));
+}
+
+/** פגישה בשפה חופשית: "נושא עם א, ב ו-ג" — המשתתפים: עובדים שהשם שלהם מופיע */
+function freeMeeting(text) {
+  const t = WaUi.normalize(text);
   const m = /^(.*?)\s+עם\s+(.+)$/.exec(t);
   const title = (m ? m[1] : t).replace(/^(?:זו|זאת|זה|ה?פגישה\s+של)\s+/, '').trim() || 'פגישה';
   const people = peopleFromText(m ? m[2] : t);
-  return { meeting: { source: 'free', ref: '', title: /פגישה/.test(title) ? title : `פגישה: ${title}`, start: null, end: null, taskId: null, people } };
+  return { source: 'free', ref: '', title: /פגישה/.test(title) ? title : `פגישה: ${title}`, start: null, end: null, taskId: null, people };
 }
 
 // ---------------------------------------------------------------------------
@@ -703,7 +721,7 @@ async function complete(audioId, transcript, deps, { timelessId = null, timeless
     try { deps.addComment(actor, taskId, body); } catch { /* הסיכום גם בוואטסאפ */ }
   } else {
     taskId = deps.createTask(actor, {
-      title: `🎥 ${/^פגישה/.test(meeting.title) ? meeting.title : `פגישה: ${meeting.title}`} · ${when}`.slice(0, 200),
+      title: taskTitleOf(meeting, when),
       description: body,
       projectId: null,
       assigneeType: 'user',
@@ -809,6 +827,77 @@ function openTasks(actor, draft, { createTask, assignBlockReason, taskLink, only
   return [`✅ ${lines.length === 1 ? 'נפתחה משימה אחת' : `נפתחו ${lines.length} משימות`}${test}:`, ...lines].join('\n');
 }
 
+// ---------------------------------------------------------------------------
+// 🔗 שיוך מחדש לפגישה אחרת (29.11.26)
+// ---------------------------------------------------------------------------
+
+const ADMIN_ROLES = ['superadmin', 'admin'];
+const RELINK_STATUSES = ['transcribing', 'timeless', 'ready', 'error', 'empty'];
+
+/** ההקלטה — רק למי ששלח אותה, או למנהל מערכת. ‎null‎ — אין, או שאינה שלו */
+function audioFor(actor, audioId) {
+  const row = D.get('SELECT * FROM meeting_audio WHERE id = ?', Number(audioId));
+  if (!row || !RELINK_STATUSES.includes(row.status)) return null;
+  return row.user_id === actor?.id || ADMIN_ROLES.includes(actor?.role) ? row : null;
+}
+
+/** ההקלטה האחרונה של העובד (מהשבוע האחרון) שכבר שויכה — "לשייך את ההקלטה לפגישה אחרת" בבוט */
+function latestFor(userId) {
+  return D.get(
+    `SELECT * FROM meeting_audio WHERE user_id = ? AND status IN (${RELINK_STATUSES.map(() => '?').join(',')}) AND created_at >= ? ORDER BY id DESC LIMIT 1`,
+    userId, ...RELINK_STATUSES, new Date(Date.now() - 7 * 24 * HOUR).toISOString()
+  ) ?? null;
+}
+
+/** הפגישות שאפשר לשייך אליהן הקלטה שכבר נשלחה — סביב מתי שנשלחה */
+async function relinkOptions(actor, audioId) {
+  const row = audioFor(actor, audioId);
+  if (!row) return null;
+  const opts = await candidates(row.user_id, { at: Date.parse(row.created_at) || Date.now() });
+  const current = parseJson(row.meeting, {}) ?? {};
+  return { audioId: row.id, current, options: opts.filter((o) => !(o.source === current.source && o.ref && o.ref === current.ref)) };
+}
+
+const taskTitleOf = (meeting, when) => `🎥 ${/^פגישה/.test(meeting.title) ? meeting.title : `פגישה: ${meeting.title}`} · ${when}`.slice(0, 200);
+const whenOf = (meeting, fallback) => {
+  const at = meeting.start || fallback || D.nowIso();
+  return `${fmt(at, { day: 'numeric', month: 'numeric' })} ${hhmm(at)}`;
+};
+
+/**
+ * 🔗 ההקלטה שייכת לפגישה אחרת — מהבוט ("לשייך את ההקלטה לפגישה אחרת", "ההקלטה שייכת להזמנות מסגרת") ומהמסך
+ * (כרטיס ההקלטה ב"הקלטות"). משתנים: הפגישה של ההקלטה (הנושא והמשתתפים — גם בכרטיס של Timeless במסך), שם משימת
+ * הפגישה שנפתחה לה, והנושא ב"סיכום הפגישה" בבוט. הקלטה שעוד בתמלול — ממשיכה עם הפגישה החדשה.
+ * רק מי ששלח את ההקלטה, או מנהל מערכת.
+ * @param {object} meeting  ‎{ source, ref, title, start, end, taskId, people }‎ (מ-‎candidates‎ / ‎freeMeeting‎)
+ * @returns {{ title: string, before: string, taskId: number|null }|null}
+ */
+function relink(actor, audioId, meeting) {
+  const row = audioFor(actor, audioId);
+  if (!row || !meeting?.title) return null;
+  const prev = parseJson(row.meeting, {}) ?? {};
+  const next = {
+    source: String(meeting.source || 'free'), ref: String(meeting.ref ?? ''), title: String(meeting.title).slice(0, 200),
+    // פגישה בשפה חופשית — בלי שעה: נשארת השעה שהייתה
+    start: meeting.start || prev.start || null, end: meeting.end || prev.end || null,
+    taskId: meeting.taskId ?? null,
+    people: (Array.isArray(meeting.people) ? meeting.people : []).map((p) => ({ email: normEmail(p?.email), name: String(p?.name ?? '') })).filter((p) => p.email || p.name)
+  };
+  D.run('UPDATE meeting_audio SET meeting = ? WHERE id = ?', JSON.stringify(next), row.id);
+  D.run("UPDATE meeting_followups SET title = ?, start_at = COALESCE(?, start_at), end_at = COALESCE(?, end_at) WHERE source = 'wa' AND ref = ?",
+    next.title, next.start, next.end, String(row.id));
+  // משימת הפגישה שנפתחה להקלטה (לא משימה קיימת שהפגישה נקבעה ממנה) — השם מתעדכן
+  if (row.task_id && row.task_id !== prev.taskId) {
+    const title = taskTitleOf(next, whenOf(next, row.created_at));
+    D.run('UPDATE tasks SET title = ? WHERE id = ?', title, row.task_id);
+    D.audit(row.task_id, { type: 'user', id: actor.id, name: actor.name ?? actor.full_name ?? '' }, 'updated',
+      `ההקלטה שויכה מחדש: מ"${prev.title || '—'}" ל"${next.title}"`);
+  }
+  // מי ששויך לפגישה רואה את ההקלטה ב-Timeless
+  if (row.timeless_id) TimelessStore.refreshAudioEmails(row.timeless_id);
+  return { title: next.title, before: prev.title || '', taskId: row.task_id ?? null };
+}
+
 /** קבצים זמניים של הקלטות שלא שויכו — אחרי יומיים */
 function prune() {
   const old = new Date(Date.now() - 2 * 24 * HOUR).toISOString();
@@ -819,7 +908,7 @@ function prune() {
 }
 
 module.exports = {
-  arm, isAudioFile, isMeetingVoice, receive, resolvePick, processAudio, timelessReady, checkTimelessNow, pendingTimeless, finishFromTimeless, openTasks, prune, candidates, BTN,
+  arm, isAudioFile, isMeetingVoice, receive, resolvePick, freeMeeting, isBotLabel, relink, relinkOptions, latestFor, optionLabel, processAudio, timelessReady, checkTimelessNow, pendingTimeless, finishFromTimeless, openTasks, prune, candidates, BTN,
   parseReassign, reassign, nextQuestion, nextButtons, inboxLine, suggestFor,
   _internal: { lastPull, splitOgg, oggCrc, transcribeFile, CHUNK_SEC, durationSec, isLong, peopleFromText, ownerOf, digestText, tasksText, extOf, armed, personFor }
 };
