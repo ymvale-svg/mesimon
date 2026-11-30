@@ -952,6 +952,57 @@ async function requestMove(actor, { organizerId, eventId, calendarEmail, to }) {
   return { requested: true, organizer: organizer.full_name };
 }
 
+/*
+ * 📅 "הפגישה נדחתה ל-10" / "תזיז את הפגישה עם גולן ל-10:30" בבוט (רעיון מסקירה 29.11, נבנה 30.11: הבוט ענה "אין לי
+ * אפשרות לעדכן את היומן"). ‎moveAsk‎ — מוצא את הפגישה ביומן של היום (לפי שם / אדם, אחרת הנוכחית או הבאה) ושואל;
+ * ‎moveConfirm‎ — אחרי "כן": מארגן/ת — מזיזים ביומן (Google מעדכן את המשתתפים); מארגן אחר במשימון — בקשה אליו לאשר.
+ */
+const MOVE_Q = /^(?:ה)?פגישה(?:\s+(?:עם|של)\s+(.+?))?\s+(?:נדחתה|נדחית|הוזזה|זזה|הועברה|הוקדמה|תזוז|תידחה)\s+(?:ל|לשעה\s+|ב)?[-–]?\s*(\d{1,2})(?:[:.](\d{2}))?|^(?:ת?זיז|להזיז|תדחה|לדחות|תעביר|להעביר)\s+(?:את\s+)?(?:ה)?פגישה(?:\s+(?:עם|של)\s+(.+?))?\s+(?:ל|לשעה\s+)[-–]?\s*(\d{1,2})(?:[:.](\d{2}))?/;
+async function moveAsk(actor, text) {
+  const t = String(text ?? '').trim().replace(/[?!.]+$/, '');
+  const m = t.length <= 120 ? t.match(MOVE_Q) : null;
+  if (!m) return null;
+  const who = (m[1] ?? m[4] ?? '').replace(/\s+(?:היום|מחר)$/, '').trim();
+  const hh = Number(m[2] ?? m[5]);
+  const mm = Number(m[3] ?? m[6] ?? 0);
+  if (hh > 23 || mm > 59) return null;
+  const tomorrow = /(?:^|\s)מחר(?:\s|$)/.test(t);
+  if (!Calendar.isConnected(actor.id)) return { text: 'כדי להזיז פגישה צריך לחבר את היומן של Google ("החשבון שלי ← חיבור Google").' };
+  const today = W.todayIL();
+  const day = await Calendar.eventsForDay(actor.id, today, { fresh: true }).catch(() => ({ events: [] }));
+  const timed = (day.events ?? []).filter((e) => !e.allDay && e.calendarId === 'primary' && !Calendar.isStatus(e));
+  const words = who.split(/\s+/).filter((w) => w.length > 1);
+  const hasWho = (e) => words.length && words.every((w) => e.title.includes(w) || (e.people ?? []).some((p) => String(userByEmail(p.email)?.full_name ?? p.name ?? '').includes(w)));
+  const now = Date.now();
+  const ev = (words.length ? timed.find(hasWho) : null)
+    ?? (words.length ? null : timed.find((e) => Date.parse(e.end) > now));
+  if (!ev) return { text: words.length ? `לא מצאתי היום ביומן פגישה עם "${who}".` : 'לא מצאתי היום ביומן פגישה שעוד לא הסתיימה.' };
+  const date = tomorrow ? W.addDays(today, 1) : today;
+  const start = W.ilWallToUtc(date, hh, mm);
+  const end = new Date(start.getTime() + (Date.parse(ev.end) - Date.parse(ev.start)));
+  if (start.getTime() < now) return { text: `השעה ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} כבר עברה היום. לאיזו שעה להזיז?` };
+  const self = !ev.organizer?.email || ev.organizer.email === String(actor.email ?? '').toLowerCase();
+  const organizer = self ? null : userByEmail(ev.organizer.email);
+  const draft = { kind: 'calendar_move', eventId: ev.id, title: ev.title, from: { start: ev.start, end: ev.end }, to: { start: start.toISOString(), end: end.toISOString() },
+    self, organizerId: organizer?.id ?? null, organizerName: organizer?.full_name ?? ev.organizer?.name ?? ev.organizer?.email ?? '' };
+  if (!self && !organizer) {
+    return { text: `📅 *${ev.title}* · ${fmtWhen(ev.start)}\nהמארגן/ת (${draft.organizerName}) מחוץ למשימון — אי אפשר להזיז מכאן. כדאי לכתוב לו/ה ישירות.` };
+  }
+  const what = `📅 להזיז את *${ev.title}* מ-${fmtWhen(ev.start)} ל-${fmtWhen(draft.to.start)}?`;
+  return {
+    text: self ? `${what}\nהמשתתפים יקבלו עדכון מ-Google.` : `${what}\nאת/ה לא המארגן/ת — אשלח ל*${draft.organizerName}* בקשה לאשר את ההזזה.`,
+    draft
+  };
+}
+async function moveConfirm(actor, d) {
+  if (d.self) {
+    const r = await moveEvent(actor, { ownerId: actor.id, eventId: d.eventId, start: d.to.start, end: d.to.end });
+    return `✅ *${r.title || d.title}* הוזזה ל-${fmtWhen(d.to.start)}. המשתתפים קיבלו עדכון מ-Google.`;
+  }
+  const r = await requestMove(actor, { organizerId: d.organizerId, eventId: d.eventId, calendarEmail: actor.email, to: { start: d.to.start } });
+  return r.duplicate ? `📨 הבקשה ל${r.organizer} להזיז את הפגישה כבר נשלחה — מחכה לאישור שלו/ה.` : `📨 שלחתי ל*${r.organizer}* בקשה להזיז את *${d.title}* ל-${fmtWhen(d.to.start)}. כשיאשר/תאשר — היומן יתעדכן.`;
+}
+
 /** הבקשה, והפגישה כפי שהיא עכשיו ביומן של המארגן */
 async function loadMove(actor, suggestionId) {
   const s = D.get("SELECT * FROM ai_suggestions WHERE id = ? AND user_id = ? AND kind = 'meeting_move' AND status = 'pending'", suggestionId, actor.id);
@@ -1320,7 +1371,7 @@ function stop() {
 module.exports = {
   init, MeetingError, isSecretary, isZoomManager, canChooseZoomHost, ownZoomUser, accessMap, accessError, forgetAccess, calendarsFor, resolveCalendar, canWrite,
   freeBusy, availability, suggest, alternatives, create, update, cancel, declineReschedule, markRescheduled,
-  moveEvent, setEventAttendees, requestMove, previewMove, approveMove, forTask, joinLink, recording, shape, meetingById, syncOne, syncAll, sendReminders,
+  moveEvent, moveAsk, moveConfirm, setEventAttendees, requestMove, previewMove, approveMove, forTask, joinLink, recording, shape, meetingById, syncOne, syncAll, sendReminders,
   recipientsOf, reminderText, sendCalendarReminders, participantsAnswer, start, stop, tick,
   _internal: { splitPeople, cleanAttendees, eventBody, shapeEvent, ruleScore, rank, meetingHours }
 };

@@ -767,6 +767,35 @@ async function flowMeetingFollowupRequest({ actor, dry, out, state, t }) {
   return NEXT;
 }
 
+// 📅 "הפגישה נדחתה ל-10" / "תזיז את הפגישה עם גולן ל-10:30" — מהיומן, אחרי "כן" (‎Meetings.moveAsk‎ / ‎moveConfirm‎)
+async function flowCalendarMoveRequest({ actor, out, state, t }) {
+  if (actor?.type !== 'user' || (state.awaiting && state.draft && state.draft.kind !== 'menu')) return NEXT;
+  const r = await Meetings.moveAsk(actor, t).catch((err) => ({ text: `לא הצלחתי לקרוא את היומן: ${err.message}` }));
+  if (!r) return NEXT;
+  if (!r.draft) return out(r.text, { draft: null }, { action: 'calendar_move', status: 'unclear', result: r.text.split('\n')[0].slice(0, 200) });
+  return out(r.text, { draft: r.draft, awaiting: true }, { action: 'calendar_move', status: 'ok', result: `שאלה: להזיז "${r.draft.title}"`, buttons: [WaUi.BTN.yes, WaUi.BTN.no] });
+}
+
+async function flowOnCalendarMove(ctx) {
+  const { actor, dry, keep, out, state, t } = ctx;
+  if (!(state.awaiting && state.draft?.kind === 'calendar_move')) return NEXT;
+  const d = state.draft;
+  const n = WaUi.normalize(t);
+  if (WaUi.sameLabel(t, WaUi.BTN.yes) || WaUi.YES.test(n)) {
+    if (dry) return out('', { draft: null }, { action: 'calendar_move', status: 'ok', result: 'dry' });
+    try {
+      const text = await Meetings.moveConfirm(actor, d);
+      return out(text, { draft: null }, { action: 'calendar_move', status: 'ok', result: `${d.self ? 'הוזזה' : 'בקשה למארגן'}: ${d.title}`.slice(0, 200) });
+    } catch (err) {
+      return out(`לא הצלחתי להזיז את הפגישה: ${err.message}`, { draft: null }, { action: 'calendar_move', status: 'error', result: err.message.slice(0, 200) });
+    }
+  }
+  if (WaUi.sameLabel(t, WaUi.BTN.no) || WaUi.NO.test(n)) return out('בסדר — הפגישה נשארת כמו שהיא.', { draft: null }, { action: 'calendar_move', status: 'ok', result: 'לא הוזזה' });
+  keep.draft = null;
+  ctx.state = { ...state, draft: null, awaiting: false };
+  return NEXT;
+}
+
 // 📅 "מי משתתף בפגישה?" — מהיומן (גם פגישות שלא נקבעו ממשימון)
 async function flowMeetingReminderRequest({ actor, out, state, t }) {
   if (WaActions.byKey('meeting_reminder')?.enabled && !(state.awaiting && state.draft && state.draft.kind !== 'menu')) {
@@ -1257,5 +1286,5 @@ const switchCancels = () => Boolean(D.getSetting('wa_topic_switch_cancels', true
 const DRAFT_ONLY = /(?:(?:בלי|לא\s+משנה|אין\s+לי\s+(?:את\s+)?|עזוב(?:\s+את)?)\s*ה?(?:כתובת|מייל|נמען)|רק\s+ת?(?:נסח|כתוב)|ת?נסח\s+(?:לי\s+)?(?:רק\s+)?(?:את\s+)?ה?(?:מלל|טקסט|נוסח))/;
 
 module.exports = {
-  SEND_NOW, DRAFT_ONLY, BOQ_REQUEST, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowNoticeToInstinct, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnGoodsStop, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemindOrGoods, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels
+  SEND_NOW, DRAFT_ONLY, BOQ_REQUEST, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowNoticeToInstinct, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnGoodsStop, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemindOrGoods, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels
 };
