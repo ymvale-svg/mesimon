@@ -2118,7 +2118,7 @@ async function handle({ user, text = '', file = null, reaction = false, allow = 
     console.error('[משימון] קבלת סחורה:', err.message);
     save(user.id, s);
     alertAdmins(user, s, 'תקלה מול פריוריטי', [`שלב: ${s.step}`, err.message]);
-    return { replies: ['משהו השתבש מול פריוריטי. נסו שוב בעוד דקה, או *ביטול*.'], status: 'error', result: `שלב ${s.step}: ${err.message}` };
+    return { replies: [Priority.isLimitError(err) ? Priority.LIMIT_TEXT : 'משהו השתבש מול פריוריטי. נסו שוב בעוד דקה, או *ביטול*.'], status: 'error', result: `שלב ${s.step}: ${err.message}` };
   }
   if (out.s !== null) {
     const ns = out.s ?? s;

@@ -1696,3 +1696,17 @@ test('🌐 התשובה של אינסטינקט נקראת בלי AI: "שם | ק
     [{ name: 'דבק X', url: 'https://a.example/x' }, { name: 'דבק Y', url: 'https://a.example/y' }]);
   assert.deepEqual(PD._parseInstinct('אין'), []);
 });
+
+// סקירה לילית 29.11: פריוריטי חסם את הקריאות ("API read transactions limit exceeded") — שני עובדים קיבלו "משהו השתבש,
+// נסו שוב" שוב ושוב. עכשיו: הודעה שאומרת מה קרה ומתי לנסות.
+test('פריוריטי חוסם קריאות (מגבלת שימוש) — העובד יודע שזו מגבלה זמנית, לא "משהו השתבש"', async (t) => {
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  priority(t, { projects: async () => { throw Object.assign(new Error('API read transactions limit exceeded'), { status: 429 }); } });
+  ai(t);
+  const { say } = H.chat(t, u);
+  const r = await say('דרישת רכש');
+  assert.match(r.text, /מגבלת השימוש/);
+  assert.match(r.text, /בעוד כמה דקות/);
+  assert.doesNotMatch(r.text, /משהו השתבש/);
+});
