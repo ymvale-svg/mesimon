@@ -994,6 +994,31 @@ async function moveAsk(actor, text) {
     draft
   };
 }
+/*
+ * 📅 "מתי הפגישה שלי עם ידלין?" (סקירה 30.11: הבוט חיפש במייל וענה "אין לי גישה ליומן", והיומן מחובר).
+ * מחפש ביומן הראשי — שבועיים אחורה ושלושה חודשים קדימה — לפי הכותרת והמשתתפים. ‎null‎ — לא שאלה כזו.
+ */
+const WHEN_Q = /^(?:מתי|באיזה\s+(?:יום|תאריך|שעה))\s+(?:יש\s+(?:לי\s+)?)?(?:ה)?פגישה(?:\s+שלי)?\s+(?:עם|של|מול)\s+(.{2,60})$|^מתי\s+אני\s+(?:נפגש|נפגשת|נפגשים)\s+(?:עם|מול)\s+(.{2,60})$/;
+async function whenAnswer(actor, text) {
+  const t = String(text ?? '').trim().replace(/[?!.]+$/, '');
+  const m = t.length <= 120 ? t.match(WHEN_Q) : null;
+  if (!m) return null;
+  const who = (m[1] ?? m[2]).replace(/^ה(?=\S{3})/, '').trim();
+  if (!Calendar.isConnected(actor.id)) return { text: 'כדי לבדוק ביומן צריך לחבר את היומן של Google ("החשבון שלי ← חיבור Google").' };
+  const now = Date.now();
+  const page = await Gmail.googleCall(actor.id, `${CAL}/calendars/primary/events`, {
+    timeMin: new Date(now - 14 * 86400000).toISOString(), timeMax: new Date(now + 90 * 86400000).toISOString(),
+    singleEvents: true, orderBy: 'startTime', maxResults: 250
+  });
+  const words = who.split(/\s+/).filter((w) => w.length > 1);
+  const names = (e) => [e.summary ?? '', ...(e.attendees ?? []).flatMap((a) => [a.displayName ?? '', a.email ?? '', userByEmail(a.email)?.full_name ?? ''])].join(' ');
+  const hits = (page.items ?? []).filter((e) => e.status !== 'cancelled' && e.start?.dateTime && words.every((w) => names(e).includes(w)));
+  if (!hits.length) return { text: `📅 לא מצאתי ביומן פגישה עם "${who}" — לא בשבועיים האחרונים ולא בשלושת החודשים הקרובים.` };
+  const line = (e) => `• *${e.summary || 'פגישה'}* · ${fmtWhen(e.start.dateTime)}`;
+  const ahead = hits.filter((e) => Date.parse(e.end?.dateTime ?? e.start.dateTime) > now);
+  if (ahead.length) return { text: `📅 ${ahead.length > 1 ? 'הפגישות הקרובות' : 'הפגישה'} עם ${who}:\n${ahead.slice(0, 3).map(line).join('\n')}` };
+  return { text: `📅 אין ביומן פגישה קרובה עם ${who}. האחרונה:\n${line(hits[hits.length - 1])}` };
+}
 async function moveConfirm(actor, d) {
   if (d.self) {
     const r = await moveEvent(actor, { ownerId: actor.id, eventId: d.eventId, start: d.to.start, end: d.to.end });
@@ -1369,6 +1394,7 @@ function stop() {
 }
 
 module.exports = {
+  whenAnswer,
   init, MeetingError, isSecretary, isZoomManager, canChooseZoomHost, ownZoomUser, accessMap, accessError, forgetAccess, calendarsFor, resolveCalendar, canWrite,
   freeBusy, availability, suggest, alternatives, create, update, cancel, declineReschedule, markRescheduled,
   moveEvent, moveAsk, moveConfirm, setEventAttendees, requestMove, previewMove, approveMove, forTask, joinLink, recording, shape, meetingById, syncOne, syncAll, sendReminders,

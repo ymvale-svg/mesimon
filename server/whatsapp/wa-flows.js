@@ -790,6 +790,9 @@ async function flowMeetingFollowupRequest({ actor, dry, out, state, t }) {
 // 📅 "הפגישה נדחתה ל-10" / "תזיז את הפגישה עם גולן ל-10:30" — מהיומן, אחרי "כן" (‎Meetings.moveAsk‎ / ‎moveConfirm‎)
 async function flowCalendarMoveRequest({ actor, out, state, t }) {
   if (actor?.type !== 'user' || (state.awaiting && state.draft && state.draft.kind !== 'menu')) return NEXT;
+  // "מתי הפגישה שלי עם ידלין?" — תשובה מהיומן (לא חיפוש במייל)
+  const when = await Meetings.whenAnswer(actor, t).catch((err) => ({ text: `לא הצלחתי לקרוא את היומן: ${err.message}`, error: true }));
+  if (when) return out(when.text, {}, { action: 'calendar_when', status: when.error ? 'error' : 'ok', result: when.text.split('\n')[0].slice(0, 200) });
   const r = await Meetings.moveAsk(actor, t).catch((err) => ({ text: `לא הצלחתי לקרוא את היומן: ${err.message}` }));
   if (!r) return NEXT;
   if (!r.draft) return out(r.text, { draft: null }, { action: 'calendar_move', status: 'unclear', result: r.text.split('\n')[0].slice(0, 200) });
