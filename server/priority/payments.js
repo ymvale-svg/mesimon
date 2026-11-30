@@ -11,8 +11,9 @@
  *   ← משלימי שלב (‎RESOLVERS‎: שלב 1 — לאן הלך מסמך שיצא מהרשימה) ← תצוגות (‎report‎ — ממתין לתשלום, "שלי").
  *   שלב 2 מוסיף משלים ("שולם") ותצוגה; הקוראים, החישוב והמסך לא משתנים. לא זורקים — מסננים בתצוגה.
  *
- * קריאה בלבד מפריוריטי. המסך נפתח מיד עם הנתונים האחרונים (מהזיכרון או מהמסד); רענון ברקע כל 10 דקות,
- * ו"רענון מפריוריטי" קורא מחדש (לא יותר מפעם ב-30 שניות).
+ * קריאה בלבד מפריוריטי. המסך נפתח מיד עם הנתונים האחרונים (מהזיכרון או מהמסד). רענון ברקע — **פעם ביום, בבוקר
+ * של יום עבודה**; מי שפותח את המסך ורואה נתונים בני יותר מ-30 דקות — רענון ברקע; "רענון מפריוריטי" — מיד (לא יותר
+ * מפעם ב-30 שניות). "שולם" — פעם ביום. (היה: כל 10 דקות 24/7, ו"שולם" כל שעה — 63% מטרנזקציות הקריאה של נובמבר.)
  */
 const D = require('../core').Db;
 const Xlsx = require('../core').XlsxWrite;
@@ -22,9 +23,10 @@ const Access = require('./priority-access');
 const Approvals = require('./priority-approvals');
 const Paid = require('./payments-paid');
 const Notify = require('./payments-notify');
+const Ports = require('../core').Ports;
 
 const ORG = 1;
-const TTL_MS = 10 * 60 * 1000;
+const TTL_MS = 30 * 60 * 1000;
 const MIN_REFRESH_MS = 30 * 1000;
 const PARALLEL = 4;
 const RESOLVE_MAX = 40;
@@ -271,10 +273,10 @@ async function attachOwners(items) {
 }
 
 /**
- * שלב 2 — "שולם" (‎payments-paid.js‎): פעם בשעה (כרטיסי הספקים — קריאה כבדה יותר), ואחריו ההודעות (‎payments-notify.js‎):
+ * שלב 2 — "שולם" (‎payments-paid.js‎): פעם ביום (כרטיסי הספקים — הקריאה הכבדה), ואחריו ההודעות (‎payments-notify.js‎):
  * "שולם" — למי שיזם, למנהל המחלקה ולמי שבהגדרה; "לא שולם ב-15" — רק למי שיזם. תקלה כאן לא עוצרת את הרשימה.
  */
-const PAID_EVERY_MS = 60 * 60 * 1000;
+const PAID_EVERY_MS = 24 * 60 * 60 * 1000;
 let paidRanAt = 0;
 let stage2Running = null;
 function stage2(opts) {
@@ -337,7 +339,7 @@ function reload() {
 /**
  * הנתונים למסך (הוחלט 24.11.26 — לא קוראים מפריוריטי בכל כניסה):
  *   • תמיד מה שיש — מהזיכרון, ואם אין (אחרי הפעלה מחדש) — מהמסד. מיד, בלי לחכות.
- *   • ישן מ-10 דקות — מוצג כמו שהוא, והרענון רץ ברקע. גם הסבב (‎start‎) מרענן כל 10 דקות.
+ *   • ישן מ-30 דקות — מוצג כמו שהוא, והרענון רץ ברקע. הסבב (‎start‎) מרענן פעם ביום, בבוקר.
  *   • ‎force‎ ("רענון מפריוריטי") — מחכים לקריאה חדשה (לא יותר מפעם ב-30 שניות).
  *   • רק בפעם הראשונה אי פעם (אין כלום במסד) — מחכים לקריאה.
  */
@@ -352,7 +354,7 @@ async function load({ force = false } = {}) {
 
 const refreshing = () => Boolean(loading);
 
-const _reset = () => { cache = null; loading = null; };
+const _reset = () => { cache = null; loading = null; paidRanAt = 0; };
 
 /**
  * האם לעובד יש משהו שמחכה לתשלום — לקישור "התשלומים שלי" בתפריט. מהיר (בלי פריוריטי): מהזיכרון, ואם אין — מהמסד.
@@ -367,12 +369,21 @@ function hasMine(userId) {
     WHERE p.org_id = ? AND p.stage = 'open' AND o.value IN (${ids.map(() => '?').join(',')}) LIMIT 1`, ORG, ...ids));
 }
 
-/** רענון ברקע כל 10 דקות — המסך נפתח מיד עם הנתונים האחרונים, והקישור בתפריט מופיע גם למי שעוד לא נכנס */
-const EVERY_MS = TTL_MS;
+/*
+ * רענון ברקע פעם ביום — בסבב הראשון בשעות העבודה של יום שעוד לא נקרא בו. כך הקישור "התשלומים שלי" בתפריט וההודעות
+ * ("שולם", "לא שולם ב-15") מתעדכנים כל בוקר, גם למי שלא נכנס למסך. מחוץ לשעות העבודה — שום קריאה.
+ */
+const EVERY_MS = 10 * 60 * 1000;
+const workHours = () => !Ports.has('waBot') || Ports.get('waBot').workHours();
+function dueToday(now = new Date()) {
+  if (!workHours()) return false;
+  const last = cache?.at ?? fromDb()?.at ?? 0;
+  return !last || todayIL(new Date(last)) !== todayIL(now);
+}
 let timer = null;
 function start() {
   if (timer) return;
-  const tick = () => { if (Priority.isEnabled()) reload(); };
+  const tick = () => { if (Priority.isEnabled() && dueToday()) reload(); };
   timer = setInterval(tick, EVERY_MS);
   timer.unref?.();
   setTimeout(tick, 60 * 1000).unref?.();
@@ -540,7 +551,7 @@ function toXlsx(r) {
 module.exports = {
   TYPES, STAGES, SOURCES, RESOLVERS,
   payDay, addRuns, nextRun, bucketOf, todayIL,
-  fromReceipt, fromPartial, fromDeal, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx,
+  dueToday, fromReceipt, fromPartial, fromDeal, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx,
   attachOwners, hasMine, start, reload, stage2, VIEWS,
   _reset
 };

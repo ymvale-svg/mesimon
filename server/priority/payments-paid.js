@@ -117,18 +117,30 @@ const parse = (s, fb) => { try { return JSON.parse(s); } catch { return fb; } };
  * מעדכן את השלב של כל מסמך שעוד לא נסגר. מחזיר את מה שעבר עכשיו ל"שולם" (להודעות).
  * ‎companies‎ — קודי החברות; ‎today‎ — ‎YYYY-MM-DD‎.
  */
+/** מה לקרוא מפריוריטי בשביל ‎list‎ (שורות ‎payment_items‎ של חברה): קודי הספקים, ומאיזה תאריך (לא לפני ‎floor‎) */
+function scopeOf(list, { today, floor }) {
+  const suppliers = uniq(list.map((r) => parse(r.data, {}).supplier?.code)).sort();
+  const dates = list.map((r) => String(parse(r.data, {}).date ?? '').slice(0, 10)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+  const oldest = dates.length ? addDays(dates[0], -EARLY_DAYS) : floor;
+  return { suppliers, since: oldest > floor ? (oldest < today ? oldest : today) : floor };
+}
+
 async function resolvePaid(companies, { today, pool }) {
   const rows = D.all(`SELECT * FROM payment_items WHERE org_id = ? AND (stage IN ('open', 'gone', 'invoiced') OR (stage = 'paid' AND paid_at = ''))`, ORG);
   const byCo = new Map();
   for (const r of rows) if (companies.includes(r.company)) { if (!byCo.has(r.company)) byCo.set(r.company, []); byCo.get(r.company).push(r); }
-  const since = addDays(today, -LOOKBACK_DAYS);
+  const floor = addDays(today, -LOOKBACK_DAYS);
   const newlyPaid = [];
   const errors = [];
   await pool([...byCo.entries()].map(([company, list]) => async () => {
+    // 💰 רק הספקים של המסמכים האלה, ומהמסמך הישן שבהם (פחות ‎EARLY_DAYS‎ — תשלום שהקדים את החשבונית). ההתאמה
+    // ממילא רק בתוך אותו ספק (‎matchLedger‎). היה: כל הכרטיסים, 400 יום אחורה (דוח הטרנזקציות, 30.11.26)
+    const { suppliers, since } = scopeOf(list, { today, floor });
+    if (!suppliers.length) return;
     let invoices;
     let ledger;
     try {
-      [invoices, ledger] = await Promise.all([Priority.payInvoices(company, since), Priority.payLedger(company, since)]);
+      [invoices, ledger] = await Promise.all([Priority.payInvoices(company, since, suppliers), Priority.payLedger(company, since, suppliers)]);
     } catch (err) { errors.push({ company, message: err.message }); return; }
     const gisOf = new Map();
     for (const g of invoices) for (const p of g.PIVDOC_SUBFORM ?? []) {
@@ -171,4 +183,4 @@ async function resolvePaid(companies, { today, pool }) {
   return { newlyPaid, errors };
 }
 
-module.exports = { matchLedger, subsetFor, resolvePaid, LOOKBACK_DAYS, EARLY_DAYS };
+module.exports = { matchLedger, subsetFor, resolvePaid, scopeOf, LOOKBACK_DAYS, EARLY_DAYS };

@@ -483,6 +483,9 @@ async function scanCompany(company) {
 
 async function tick() {
   if (busy) return;
+  // 💰 רק בשעות העבודה — הוואטסאפ ממילא ממתין לבוקר, וכל סבב קורא עד 200 הזמנות מכל חברה (דוח הטרנזקציות, 30.11.26:
+  // הזמנות רכש 158K שורות בנובמבר). הזמנה שהפכה לסופית בערב — המייל יוצא בסבב הראשון בבוקר.
+  if (!WaBot.workHours()) return;
   if (!enabled()) {
     // כבוי — בהפעלה הבאה הסריקה הראשונה שוב רק רושמת, כדי שלא תישלח הצפה של הזמנות ישנות
     if (Object.keys(D.getSetting('po_notify_baseline', {}) ?? {}).length) D.setSetting('po_notify_baseline', {});
