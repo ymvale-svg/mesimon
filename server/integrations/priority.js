@@ -152,6 +152,29 @@ function errorText(data, raw) {
   return data?.FORM?.InterfaceErrors?.text ?? data?.error?.message ?? String(raw ?? '').slice(0, 300);
 }
 
+/*
+ * 📊 מונה הטרנזקציות (‎priority/priority-usage.js‎ נרשם ב-‎onUsage‎) — כמו שפריוריטי סופרת (דוח "ספירת טרנזקציות API",
+ * נובמבר 2026): קריאה = כל שורה שחזרה, כולל השורות של תתי-המסכים (‎$expand‎ — ‎*_SUBFORM‎); כתיבה = פעולה (POST/PATCH/DELETE).
+ * הישות — המסך שבתחילת הנתיב (‎LOGPART‎, ‎DOCUMENTS_P‎…). מאזין שנכשל לא מפיל קריאה.
+ */
+const usageListeners = [];
+const onUsage = (fn) => { usageListeners.push(fn); };
+function rowsIn(x) {
+  if (Array.isArray(x)) return x.reduce((n, r) => n + rowsIn(r), 0);
+  if (!x || typeof x !== 'object') return 0;
+  if (Array.isArray(x.value)) return rowsIn(x.value);
+  let n = 1;
+  for (const [k, v] of Object.entries(x)) if (Array.isArray(v) && /_SUBFORM$/.test(k)) n += rowsIn(v);
+  return n;
+}
+const entityOf = (path) => String(path ?? '').split(/[?(/]/)[0] || '?';
+function usage(company, method, path, data) {
+  if (!usageListeners.length) return;
+  const write = method !== 'GET';
+  const u = { company, entity: entityOf(path), reads: write ? 0 : rowsIn(data), writes: write ? 1 : 0 };
+  for (const fn of usageListeners) { try { fn(u); } catch { /* מעקב בלבד */ } }
+}
+
 async function call(company, method, path, body = null, { text = false } = {}) {
   if (!isEnabled()) throw new PriorityError('החיבור לפריוריטי אינו מוגדר (מסך ההגדרות של משימון פריוריטי)');
   const c = credentials();
@@ -169,7 +192,7 @@ async function call(company, method, path, body = null, { text = false } = {}) {
     throw new PriorityError(`אין חיבור לפריוריטי: ${err.message}`);
   }
   const raw = await res.text();
-  if (text && res.ok) return raw;
+  if (text && res.ok) { usage(company, method, path, null); return raw; }
   let data = null;
   try { data = raw ? JSON.parse(raw) : null; } catch { /* טקסט */ }
   if (!res.ok) {
@@ -177,6 +200,7 @@ async function call(company, method, path, body = null, { text = false } = {}) {
     err.status = res.status;
     throw err;
   }
+  usage(company, method, path, data);
   return data;
 }
 
@@ -1467,6 +1491,7 @@ async function screenDocs(company, s, filter, top = 30) {
 }
 
 module.exports = {
+  onUsage, _rowsIn: rowsIn, _entityOf: entityOf,
   newParts, rankParts,
   myDemands, ordersOfDemand, projectOrders, screenDocs,
   suppliersByWords, ordersByProject, supplierContact, warehouseAddress, projectChapters,
