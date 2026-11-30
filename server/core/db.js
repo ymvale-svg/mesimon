@@ -1297,9 +1297,10 @@ CREATE TABLE IF NOT EXISTS ai_suggestions (
   user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   -- task | duplicate (המייל כבר הפך למשימה אצל מישהו אחר)
   -- task_close | task_update — הודעה שעונה על משימה שפתחתי / מעדכנת אותה (‎ai/task-sync.js‎)
+  -- task_thread (applied) — מייל בשרשור של משימה שנכנס אליה כהערה לבד (‎tasks/task-sync.js‎ ‎followThread‎). לא מוצג
   -- task_merge — שתי משימות במחלקה שנראות אותה עבודה (‎ai/task-dupes.js‎)
   kind          TEXT    NOT NULL DEFAULT 'task',
-  -- pending | approved | rejected | auto (נוצרה בלי אישור) | undone | joined | skipped
+  -- pending | approved | rejected | auto (נוצרה בלי אישור) | undone | joined | skipped | read | replied | applied
   status        TEXT    NOT NULL DEFAULT 'pending',
   gmail_id      TEXT    NOT NULL DEFAULT '',
   header_id     TEXT,

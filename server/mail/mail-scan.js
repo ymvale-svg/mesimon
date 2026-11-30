@@ -408,6 +408,24 @@ async function processMessage(user, conn, gmailId) {
   if (bulk) return record(user.id, gmailId, headerId, `bulk:${bulk}`, meta.box), 'bulk';
 
   /*
+   * 📧 מייל באותו שרשור של משימה שנפתחה ממייל (או שהמייל צורף אליה) — נכנס אליה כהערה לבד, בלי AI ובלי אישור
+   * (‎TaskSync.followThread‎, בקשה של עובדת 29.11.26). הבדיקה הרגילה ממשיכה (חשבונית, טופס, "לסגור?" למשימות
+   * אחרות), אבל לא נולדת ממנו הצעת משימה חדשה — זה אותו עניין.
+   */
+  const threadTaskIds = TaskSync.followThreadQuietly(Auth.loadActor('user', user.id), {
+    ref: headerId,
+    refs: [...mail.inReplyTo, ...mail.references],
+    gmailId,
+    box: meta.box,
+    fromName: meta.fromName,
+    fromEmail: mail.from.address,
+    subject: mail.subject,
+    text: mail.newText || mail.text,
+    at: meta.receivedAt,
+    files: mail.attachments.map((a) => ({ filename: a.filename, mime: a.mime, data: a.data.toString('base64') }))
+  });
+
+  /*
    * מייל שעונה על משימה שפתחתי, או מעדכן אותה — הצעה "לסגור?" / "לעדכן?"
    * (‎task-sync.js‎). בנוסף לבדיקה הרגילה ולא במקומה: אותו מייל יכול גם לענות
    * על משימה וגם לבקש משהו חדש. ה-AI נקרא רק כשיש משימה מועמדת.
@@ -447,6 +465,7 @@ async function processMessage(user, conn, gmailId) {
     const colleague = D.get("SELECT id FROM users WHERE lower(email) = ? AND status = 'active'", result.addressedTo);
     if (colleague && Gmail.isConnected(colleague.id)) return record(user.id, gmailId, headerId, 'not_mine', meta.box), 'not_mine';
   }
+  if (threadTaskIds.length) return record(user.id, gmailId, headerId, 'task_thread', meta.box), 'task_thread';
   if (!result.tasks.length) return record(user.id, gmailId, headerId, 'skipped', meta.box), 'skipped';
 
   // הוצע גם לעמית אחר שעוד לא החליט — נאמר, כדי שלא יטפלו בזה שניים
@@ -1315,7 +1334,8 @@ function listFor(userId) {
 /** הקישור למייל המקורי — רק לבעל התיבה שממנה נוצרה המשימה */
 function sourceLink(task, viewerId) {
   if (task.source !== 'email' || task.source_user_id !== viewerId) return null;
-  const sug = D.get('SELECT gmail_id, box FROM ai_suggestions WHERE task_id = ? AND user_id = ? ORDER BY id DESC LIMIT 1', task.id, viewerId);
+  // לא מייל שנכנס אחר כך מהשרשור (‎task_thread‎) — הקישור הוא למייל שממנו נפתחה
+  const sug = D.get("SELECT gmail_id, box FROM ai_suggestions WHERE task_id = ? AND user_id = ? AND kind <> 'task_thread' ORDER BY id DESC LIMIT 1", task.id, viewerId);
   const conn = Gmail.connectionOf(Gmail.handle(viewerId, sug?.box ?? 0));
   return conn?.email && sug?.gmail_id ? Gmail.webLink(conn.email, sug.gmail_id) : null;
 }
