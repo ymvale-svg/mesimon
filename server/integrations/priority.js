@@ -1280,15 +1280,30 @@ const payDeals = async (company) => rows(await call(company, 'GET',
  *   התשלום — שורת חובה בכרטיס הספק (‎ACCOUNTS_PAYABLE‎ / ‎ACCFNCITEMS_SUBFORM‎): העברה (‎העב‎, BT…), פקודה (‎פ‎) ועוד.
  *   חשבונית ותשלום שהותאמו בכרטיס — אותו ‎FRECONNUM‎ (חיובי). קריאה אחת לחברה מחזירה את כל הכרטיסים.
  */
-const payInvoices = async (company, since) => rows(await call(company, 'GET',
-  `PINVOICES?$filter=${enc(`STATDES eq 'סופית' and IVDATE ge ${since}T00:00:00Z`)}`
-  + `&$select=IVNUM,IVDATE,SUPNAME,TOTPRICE,PAYDATE&$expand=PIVDOC_SUBFORM($select=DOCNO)&$top=${PAY_TOP}`)).map(strip);
+/*
+ * 💰 רק הספקים שיש להם מה לבדוק (‎suppliers‎ — קודי ספק; כרטיס הספק = ‎ACCNAME‎ = הקוד), בקבוצות של ‎SUP_CHUNK‎. היה:
+ * כל כרטיסי הספקים (עד 5,000) עם 400 יום של תנועות, כל שעה — 416K שורות תנועה ו-286K כרטיסים בדוח של נובמבר.
+ * ‎suppliers = null‎ — כולם (כמו קודם).
+ */
+const SUP_CHUNK = 15;
+const chunks = (xs, n) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
+const anyOf = (field, values) => `(${values.map((v) => `${field} eq '${q(v)}'`).join(' or ')})`;
+async function bySuppliers(suppliers, read) {
+  if (suppliers == null) return read(null);
+  const out = [];
+  for (const part of chunks([...new Set(suppliers.filter(Boolean))], SUP_CHUNK)) out.push(...await read(part));
+  return out;
+}
 
-/** שורות כרטיסי הספקים מ-‎since‎: ‎[{ supplier, ivnum, ref, pattern, debit, credit, date, recon }]‎ */
-async function payLedger(company, since) {
-  const accs = rows(await call(company, 'GET',
-    `ACCOUNTS_PAYABLE?$select=ACCNAME&$expand=ACCFNCITEMS_SUBFORM($select=IVNUM,FNCIREF1,FNCNUM,FNCPATNAME,DEBIT,CREDIT,FNCDATE,CURDATE,FRECONNUM;`
-    + `$filter=CURDATE ge ${since}T00:00:00Z)&$top=${PAY_TOP}`));
+const payInvoices = async (company, since, suppliers = null) => bySuppliers(suppliers, async (sups) => rows(await call(company, 'GET',
+  `PINVOICES?$filter=${enc(`STATDES eq 'סופית' and IVDATE ge ${since}T00:00:00Z${sups ? ` and ${anyOf('SUPNAME', sups)}` : ''}`)}`
+  + `&$select=IVNUM,IVDATE,SUPNAME,TOTPRICE,PAYDATE&$expand=PIVDOC_SUBFORM($select=DOCNO)&$top=${PAY_TOP}`)).map(strip));
+
+/** שורות כרטיסי הספקים מ-‎since‎: ‎[{ supplier, ivnum, ref, pattern, debit, credit, date, recon }]‎. ‎suppliers‎ — רק הכרטיסים האלה */
+async function payLedger(company, since, suppliers = null) {
+  const accs = await bySuppliers(suppliers, async (sups) => rows(await call(company, 'GET',
+    `ACCOUNTS_PAYABLE?${sups ? `$filter=${enc(anyOf('ACCNAME', sups))}&` : ''}$select=ACCNAME&$expand=ACCFNCITEMS_SUBFORM($select=IVNUM,FNCIREF1,FNCNUM,FNCPATNAME,DEBIT,CREDIT,FNCDATE,CURDATE,FRECONNUM;`
+    + `$filter=CURDATE ge ${since}T00:00:00Z)&$top=${PAY_TOP}`)));
   const out = [];
   for (const a of accs) {
     for (const l of a.ACCFNCITEMS_SUBFORM ?? []) {
