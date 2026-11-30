@@ -1208,7 +1208,7 @@ async function flowInstinctExplicit({ user, actor, dry, out, t }) {
 /**
  * 🤖 אינסטינקט שאל בסוף התשובה שלו ("…להכין כך?") — מה שהעובד כותב עכשיו הוא התשובה, ויוצא אליו בציטוט של השאלה, בלי
  * לעבור בהבנת הבקשה (באג 17.11.26: "כן, אבל על העמוד השני" לא הגיע לאינסטינקט). לא כשהבוט עצמו שאל משהו אחר מאז,
- * ולא "ביטול" / "תפריט".
+ * ולא "ביטול" / "תפריט". מ-30.11.26 (אבטחה #238) — רק בציטוט של ההודעה שלו, או בתשובה קצרה; השאר — להבנת הבקשה.
  */
 const NOT_A_REPLY = /^(?:ביטול|בטל|תפריט|עזרה|🗑️|👎)\s*$/;
 /**
@@ -1216,13 +1216,22 @@ const NOT_A_REPLY = /^(?:ביטול|בטל|תפריט|עזרה|🗑️|👎)\s*$
  * הדברים הבאים בשעה עשר וחצי. אחד: …" אחרי "מה לברר אצל אייל?" יצאה לאינסטינקט, וחזרה רשימה ב-files.instinct.com)
  */
 const WORK_REQUEST = /(?:^|[\s,.:"])(?:ת?זכיר(?:י|ו)?\s+(?:לי|ל[א-ת]+)|תזכור(?:ת|ות)|משימ(?:ה|ות|ון))/;
+/** תשובה קצרה — עד 4 מילים ("כן", "לא", "את השנייה") */
+const SHORT_REPLY_WORDS = 4;
+/** הציטוט שנוסף לטקסט כשעונים בציטוט (‎textOf‎ ב-wa-bot) — לא נספר במילים */
+const QUOTE_TAIL = /\n\(בתגובה ל: "[\s\S]*"\)\s*$/;
 async function flowInstinctReply({ user, actor, dry, out, state, t }) {
   if (!user || state.awaiting || NOT_A_REPLY.test(t) || WORK_REQUEST.test(t) || !Instinct.allowed(actor)) return NEXT;
   const asked = Instinct.awaitingReply(user.id);
   if (!asked) return NEXT;
+  // 🔒 אבטחה #238: רק ציטוט של ההודעה של אינסטינקט, או תשובה קצרה (כן / לא / בחירה) — כל הודעה אחרת עוברת בהבנת
+  // הבקשה, ולא יוצאת החוצה מעצמה. והעובד יודע שזה נשלח (לא רק תגובה)
+  const quoted = Instinct.isReplyTo(asked, incoming.get(actor.id)?.replyTo);
+  const words = t.replace(QUOTE_TAIL, '').trim().split(/\s+/).filter(Boolean).length;
+  if (!quoted && words > SHORT_REPLY_WORDS) return NEXT;
   if (dry) return out(`🤖 (בדיקה) תשובה לאינסטינקט: "${Instinct.redact(t)}"`, {}, { action: 'instinct', status: 'ok', result: 'תשובה לשאלה (בדיקה — לא נשלח)' });
   Instinct.request(user, t, { question: asked, ref: currentMsg.get(actor.id) });
-  return out('', {}, { action: 'instinct', status: 'ok', result: 'תשובה לשאלה שבסוף התשובה של אינסטינקט — ברקע', react: '📤' });
+  return out('📤 נשלח לאינסטינקט', {}, { action: 'instinct', status: 'ok', result: `תשובה לשאלה שבסוף התשובה של אינסטינקט (${quoted ? 'בציטוט' : 'קצרה'}) — ברקע` });
 }
 
 /** בקשה שמדברת על הקובץ ששלחו ("תתקן את המסמך", "תעשה אותה כהה") */

@@ -213,7 +213,7 @@ function buttonReplyText(m) {
  * ניסיון בלבד: תגובה שנכשלה לא עוצרת כלום.
  */
 const currentMsg = new Map(); // ‎userId‎ → ‎{ chatId, id }‎ — ההודעה האחרונה של העובד, שעליה מגיבים
-/** ‎userId‎ → ‎{ reaction }‎ — האם ההודעה שבטיפול היא תגובה (Reaction) על שאלה: 👎 כתגובה = לא, 👎 כהודעה = שלב אחורה */
+/** ‎userId‎ → ‎{ reaction, replyTo }‎ — האם ההודעה שבטיפול היא תגובה (Reaction) על שאלה: 👎 כתגובה = לא, 👎 כהודעה = שלב אחורה; ‎replyTo‎ — מזהה ההודעה שצוטטה */
 const incoming = new Map();
 
 const reacted = new Map();    // ‎messageId‎ → האימוג'י שעליה עכשיו (בלי "להסיר" כשאין מה להסיר)

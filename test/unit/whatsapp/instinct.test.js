@@ -644,13 +644,44 @@ test('התשובה של אינסטינקט נגמרת בשאלה ("להכין כ
   await say(u.phone, 'אינסטינקט, תתקן במסמך את התאריך');
   await settle();
   await fromInstinct('אוכל להכין עותק עם התאריך המבוקש. להכין כך?', outIdOf(u), { id: 'ask-1' });
+  const fwd = toUser(wa, u).at(-1).id; // ההודעה שהעובד קיבל — עליה הוא עונה בציטוט
   wa.clear();
-  await say(u.phone, "כן, אבל אל תרשום את זה על העמ' הראשון אלא על העמ' השני");
+  await say(u.phone, "כן, אבל אל תרשום את זה על העמ' הראשון אלא על העמ' השני\n(בתגובה ל: \"אוכל להכין עותק עם התאריך המבוקש. להכין כך?\")", { replyTo: { id: fwd, button: false } });
   await settle();
   const back = toInstinct(wa);
   assert.equal(back.length, 1);
   assert.match(back[0].body.message, /העמ' השני/);
   assert.equal(back[0].body.quotedMessageId, 'ask-1');
+  assert.ok(toUser(wa, u).some((c) => c.body?.message === '📤 נשלח לאינסטינקט'), 'העובד יודע שזה נשלח');
+});
+
+// 🔒 אבטחה #238: הודעה ארוכה בלי ציטוט, בעשר הדקות שאחרי שאלה של אינסטינקט — לא יוצאת אליו מעצמה
+test('אינסטינקט שאל, והעובד כותב הודעה ארוכה בלי ציטוט ("תפתח משימה לדני…") — להבנת הבקשה, לא לאינסטינקט', async (t) => {
+  const wa = setup(t);
+  const u = person();
+  ai(t, { intent: 'other' });
+  await say(u.phone, 'אינסטינקט, תתקן במסמך את התאריך');
+  await settle();
+  await fromInstinct('אוכל להכין עותק עם התאריך המבוקש. להכין כך?', outIdOf(u), { id: 'ask-4' });
+  wa.clear();
+  for (const text of ['תפתח משימה לדני לבדוק את החוזה עם הספק', 'מה עם הדוח של הלקוח מאתמול בבוקר']) {
+    await say(u.phone, text);
+    await settle();
+  }
+  assert.equal(toInstinct(wa).length, 0);
+});
+
+test('אינסטינקט שאל, והעובד מצטט הודעה אחרת (לא של אינסטינקט) — הודעה ארוכה לא יוצאת אליו', async (t) => {
+  const wa = setup(t);
+  const u = person();
+  ai(t, { intent: 'other' });
+  await say(u.phone, 'אינסטינקט, תתקן במסמך את התאריך');
+  await settle();
+  await fromInstinct('להכין כך?', outIdOf(u), { id: 'ask-5' });
+  wa.clear();
+  await say(u.phone, 'כן, אבל רק אחרי שתבדוק את הסכום מול ההזמנה', { replyTo: { id: 'some-other-msg', button: false } });
+  await settle();
+  assert.equal(toInstinct(wa).length, 0);
 });
 
 test('אינסטינקט שאל ("מה לברר אצל אייל?"), והעובד שולח רשימת משימות / תזכורת — לבוט, לא לאינסטינקט', async (t) => {
