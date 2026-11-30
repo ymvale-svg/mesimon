@@ -556,6 +556,7 @@ test('מק"טים לבנייה: "לחכות לרכש" ← נבנה ← בבוט 
   let built = false;
   const pr = priority(t, {
     searchParts: async (c, des) => (/בטון/.test(des) ? [B30, B40, ...(built ? [B77] : [])].map((p) => ({ p, score: 1 })) : []),
+    newParts: H.Fakes.newParts(() => [B30, B40, ...(built ? [B77] : [])]),
     partByCode: async (c, code) => (code === 'C-77' ? B77 : null)
   });
   ai(t);
@@ -674,7 +675,10 @@ test('מק"טים לבנייה: "רק המזוהים" ← נבנה ← "לבנו
   const u = buyerWorker();
   const B77 = part('C-77', 'בטון מובא ב-30 לתקרות');
   let built = false;
-  const pr = priority(t, { searchParts: async (c, des) => (/בטון/.test(des) ? [B30, B40, ...(built ? [B77] : [])].map((p) => ({ p, score: 1 })) : []) });
+  const pr = priority(t, {
+    searchParts: async (c, des) => (/בטון/.test(des) ? [B30, B40, ...(built ? [B77] : [])].map((p) => ({ p, score: 1 })) : []),
+    newParts: H.Fakes.newParts(() => [B30, B40, ...(built ? [B77] : [])])
+  });
   ai(t);
   buyer(t);
   const { say, wa } = H.chat(t, u);
@@ -949,7 +953,11 @@ test('נפתח מק"ט אחד מתוך שניים — העובד מקבל מיד
   H.at(t);                                       // בשעות העבודה — אחרת ההודעה נשמרת לבוקר
   const u = buyerWorker();
   let built = [];
-  priority(t, { findPartExact: async () => null, searchParts: async (c, des) => built.filter((x) => des.includes(x.key)).map((x) => ({ p: x.p, score: 3, full: true })) });
+  priority(t, {
+    findPartExact: async () => null,
+    searchParts: async (c, des) => built.filter((x) => des.includes(x.key)).map((x) => ({ p: x.p, score: 3, full: true })),
+    newParts: H.Fakes.newParts(() => built.map((x) => x.p))
+  });
   const { wa } = H.chat(t, u);
   const id = openRequest(u, [CABLE, HOSE]);
 
@@ -979,7 +987,11 @@ test('זיהוי ב-AI: הרכש ניסחה אחרת ("5*10", בלי היצרן)
   const u = buyerWorker();
   const other = newPart('90-10-0099', 'כבל N2XY 5*16');
   const same = newPart('90-10-0052', 'כבל N2XY 5*10 ממ"ר');
-  priority(t, { findPartExact: async () => null, searchParts: async () => [{ p: other, score: 2 }, { p: same, score: 2 }] });
+  priority(t, {
+    findPartExact: async () => null,
+    searchParts: async () => [{ p: other, score: 2 }, { p: same, score: 2 }],
+    newParts: H.Fakes.newParts(() => [other, same])
+  });
   const asked = [];
   let answer = '90-10-0052';
   H.claude(t, { built: (input) => { asked.push(input); return { code: answer, why: 'אותו כבל, 5X10' }; } });
@@ -992,8 +1004,11 @@ test('זיהוי ב-AI: הרכש ניסחה אחרת ("5*10", בלי היצרן)
   assert.equal(wa.texts().length, 0);
   assert.equal(Parts._row(id1).missing[0].built, null, 'ה-AI לא בטוח — גם התאמת המילים לא קובעת');
 
+  // הסבב רואה רק מה שחדש — מק"ט שה-AI לא היה בטוח בו לא חוזר לבד. "נפתח" מהרכש (‎force‎) — חיפוש לפי תיאור
   answer = '90-10-0052';
   await Parts.tick();
+  assert.equal(Parts._row(id1).missing[0].built, null, 'סבב רגיל — אין מק"ט חדש מאז');
+  await Parts.tick({ force: true });
   assert.equal(Parts._row(id1).missing[0].built.code, '90-10-0052');
   assert.match(wa.texts().join('\n'), /\(90-10-0052\)/);
   assert.equal(asked.at(-1).item.description, CABLE.description);
@@ -1348,6 +1363,7 @@ test('פער 1+2 (25.11.26): פריט חסר ← הודעה מיד בבוט למ
   let built = false;
   priority(t, {
     searchParts: async (c, des) => (/בטון/.test(des) ? [B30, B40, ...(built ? [B77] : [])].map((p) => ({ p, score: 1 })) : []),
+    newParts: H.Fakes.newParts(() => [B30, B40, ...(built ? [B77] : [])]),
     partByCode: async (c, code) => (code === 'C-77' ? B77 : null)
   });
   ai(t);

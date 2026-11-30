@@ -8,8 +8,10 @@
  *   1. "אף אחד" ל"התכוונת ל…" — הפריט בלי מק"ט. ב"סיום": *רק המזוהים* (הדרישה יוצאת בלעדיהם, ‎partial‎) או
  *      *לחכות לרכש* (שום דבר לא נכתב, ‎wait‎). בשני המקרים — מייל דרך משימון למנהלת הרכש, בלי שאלה:
  *      "מק"טים נדרשים לבנייה בהקדם — לבקשת <העובד>".
- *   2. סבב (כל 20 דקות): לכל פריט — מק"ט פעיל *חדש* בקטלוג (שלא היה כשנשלחה הבקשה) שהוא הפריט שביקשו (ה-AI מכריע;
- *      בלי AI — שם דומה). כל מה שנפתח — הודעה ליוזם מיד (גם כשעוד לא נפתחו כולם). מנהלת הרכש לא צריכה לעדכן אף אחד.
+ *   2. סבב (כל 5 דקות, בשעות העבודה): לכל פריט — מק"ט פעיל *חדש* בקטלוג (שלא היה כשנשלחה הבקשה) שהוא הפריט שביקשו
+ *      (ה-AI מכריע; בלי AI — שם דומה). כל מה שנפתח — הודעה ליוזם מיד (גם כשעוד לא נפתחו כולם). מנהלת הרכש לא צריכה לעדכן
+ *      אף אחד. **רק המק"טים שנפתחו מאז הסבב הקודם** (‎Priority.newParts‎, לפי ‎PART‎) — קריאה קטנה אחת לחברה, וההתאמה
+ *      אצלנו. היה: חיפוש בכל הקטלוג לכל פריט בכל סבב, 24/7 — ‎~400 שורות לפריט כל 5 דקות (דוח הטרנזקציות, 30.11.26).
  *   3. כשכל המק"טים נבנו — ליוזם בבוט *ובמייל*: "המק"טים החסרים נבנו", הרשימה, ו"להמשיך בדרישת הרכש עם הכמויות
  *      והמק"טים?" *כן* ← הדרישה נטענת מוכנה (‎purchase-demand.js‎, ‎startRebuild‎): ב-‎wait‎ — כל הדרישה; ב-‎partial‎ —
  *      החסרים בלבד (השאר כבר יצא). "סיום" שולח אותה.
@@ -30,6 +32,7 @@ const Mailer = require('../integrations').Mailer;
 const Gmail = require('../integrations').Gmail;
 const Settings = require('./priority-settings');
 const { YES, NO, normalize, sameLabel } = require('../whatsapp').WaUi;
+const Ports = require('../core').Ports;
 
 // כל 5 דקות — העובד מחכה עם הדרישה (פער 2, פרק 15 באפיון המאוחד; היה 20). "נפתח" מהרכש — בודק מיד (‎builtCommand‎)
 const TICK = 5 * 60 * 1000;
@@ -302,12 +305,26 @@ const ai = {
   }
 };
 
-/** מק"ט פעיל חדש (שלא היה כשנשלחה הבקשה) שהוא הפריט שביקשו — או ‎null‎ */
+/** מק"ט פעיל חדש (שלא היה כשנשלחה הבקשה) שהוא הפריט שביקשו — או ‎null‎. חיפוש בכל הקטלוג: רק כשאין ‎PART‎ (‎searchMode‎) */
 async function findBuilt(company, m) {
   const known = new Set(m.known ?? []);
   const exact = await Priority.findPartExact(company, m.description).catch(() => null);
   if (exact && !known.has(exact.PARTNAME) && (exact.STATDES ?? 'פעיל') === 'פעיל') return exact;
   const found = (await Priority.searchParts(company, m.description).catch(() => [])).filter((x) => x.p && !known.has(x.p.PARTNAME));
+  return pickBuilt(m, found);
+}
+
+/** המק"טים שנפתחו מאז הסבב הקודם (‎fresh‎ — כבר בידינו): מי מהם הפריט שביקשו — בלי שום קריאה לפריוריטי */
+async function builtAmong(m, fresh) {
+  const known = new Set(m.known ?? []);
+  const pool = fresh.filter((p) => !known.has(p.PARTNAME) && (p.STATDES ?? 'פעיל') === 'פעיל');
+  const same = pool.find((p) => normalize(p.PARTDES ?? '') === normalize(m.description));
+  if (same) return same;
+  return pickBuilt(m, Priority.rankParts(pool, m.description));
+}
+
+/** ההכרעה בין המועמדים (‎[{ p, score, full }]‎): ה-AI, ובלעדיו — שם דומה */
+async function pickBuilt(m, found) {
   if (!found.length) return null;
   if (Claude.isEnabled()) {
     try {
@@ -402,23 +419,95 @@ function cleanup() {
   D.run("DELETE FROM pd_part_requests WHERE status != 'open' AND created_at < ?", purge);
 }
 
+/*
+ * נקודת ההמשך לכל חברה: המספר הפנימי (‎PART‎) הגבוה שכבר נבדק, או ‎'search'‎ — ‎PART‎ סגור ל-API בחברה הזו (חיפוש
+ * לפי תיאור, לכל היותר פעם ב-‎SEARCH_GAP‎ לבקשה). מכסת הטרנזקציות נגמרה — החברה מושהית ל-‎QUOTA_PAUSE‎.
+ */
+const MARKS = 'pd_parts_watermark';
+const SEARCH_GAP = 60 * 60 * 1000;
+const QUOTA_PAUSE = 60 * 60 * 1000;
+const pausedUntil = new Map();
+const searchedAt = new Map(); // בקשה ← מתי חיפשנו לה לפי תיאור (מצב ‎search‎)
+const marks = () => D.getSetting(MARKS, {}) ?? {};
+const setMark = (company, v) => D.setSetting(MARKS, { ...marks(), [company]: v });
+
+/**
+ * פריט לפריט: ‎[{ r, m, p }]‎ — מה שנפתח בחברה מאז הסבב הקודם. בהפעלה הראשונה לחברה — נקודת ההתחלה, וחיפוש אחד לפי
+ * תיאור (מה שנפתח לפני ההפעלה). ‎force‎ — "נפתח" מהרכש: גם חיפוש לפי תיאור לכל מה שעוד חסר — מק"ט שנפתח בשם אחר
+ * וה-AI לא היה בטוח בו כשהופיע לא חוזר בסבב הבא (הסבב רואה רק מה שחדש), ו"נפתח" הוא הדרך לבדוק שוב.
+ */
+async function builtIn(company, reqs, { force = false } = {}) {
+  if ((pausedUntil.get(company) ?? 0) > Date.now()) return [];
+  const out = [];
+  const open = (r) => r.missing.filter((m) => !m.built);
+  const bySearch = async (due) => {
+    for (const r of reqs) {
+      if (!due(r)) continue;
+      searchedAt.set(r.id, Date.now());
+      for (const m of open(r)) { const p = await findBuilt(company, m); if (p) out.push({ r, m, p }); }
+    }
+  };
+  const mark = marks()[company];
+  try {
+    if (mark === 'search') {
+      await bySearch((r) => force || Date.now() - (searchedAt.get(r.id) ?? 0) >= SEARCH_GAP);
+      return out;
+    }
+    if (mark == null) {
+      const { last } = await Priority.newParts(company, null);
+      setMark(company, last);
+      await bySearch(() => true);
+      return out;
+    }
+    const { last, parts } = await Priority.newParts(company, mark);
+    if (last !== mark) setMark(company, last);
+    if (parts.length) for (const r of reqs) for (const m of open(r)) { const p = await builtAmong(m, parts); if (p) out.push({ r, m, p }); }
+    if (force) {
+      const got = new Set(out.map((x) => x.m));
+      for (const r of reqs) for (const m of open(r)) { if (got.has(m)) continue; const p = await findBuilt(company, m); if (p) out.push({ r, m, p }); }
+    }
+  } catch (err) {
+    if (Priority.isLimitError(err)) {
+      pausedUntil.set(company, Date.now() + QUOTA_PAUSE);
+      console.error(`[משימון] מק"טים לבנייה (${company}) — מכסת הטרנזקציות של פריוריטי נגמרה, נדחה לשעה`);
+    } else if (err.noPart) {
+      setMark(company, 'search');
+      console.error(`[משימון] מק"טים לבנייה (${company}) — ‎PART‎ סגור ל-API, עוברים לחיפוש לפי תיאור (פעם בשעה):`, err.message);
+    } else {
+      console.error(`[משימון] מק"טים לבנייה (${company}) — סבב:`, err.message);
+    }
+  }
+  return out;
+}
+
 let running = false;
-async function tick() {
+/** ‎force‎ — "נפתח" מהרכש: גם מחוץ לשעות העבודה, ובלי לחכות לחיפוש לפי תיאור */
+async function tick({ force = false } = {}) {
   if (running || !Priority.isEnabled()) return { checked: 0, told: 0 };
+  // מחוץ לשעות העבודה אין למי להודיע — ואין טעם לקרוא מפריוריטי (הבוט דרך השקע — ‎whatsapp‎ כבר מייבא את ‎priority‎)
+  if (!force && Ports.has('waBot') && !Ports.get('waBot').workHours()) return { checked: 0, told: 0 };
   running = true;
   let checked = 0;
   let told = 0;
   try {
     cleanup();
-    for (const { id } of D.all("SELECT id FROM pd_part_requests WHERE status = 'open' ORDER BY id")) {
-      const r = row(id);
-      checked += 1;
-      const fresh = [];
-      for (const m of r.missing.filter((x) => !x.built)) {
-        const p = await findBuilt(r.company, m);
-        if (p) { m.built = partOf(p); remember(r, m); fresh.push(m); }
+    const reqs = D.all("SELECT id FROM pd_part_requests WHERE status = 'open' ORDER BY id").map((x) => row(x.id));
+    const companies = new Map();
+    for (const r of reqs) { if (!companies.has(r.company)) companies.set(r.company, []); companies.get(r.company).push(r); }
+    const freshOf = new Map();
+    for (const [company, list] of companies) {
+      for (const { r, m, p } of await builtIn(company, list, { force })) {
+        if (m.built) continue;
+        m.built = partOf(p);
+        remember(r, m);
+        if (!freshOf.has(r.id)) freshOf.set(r.id, []);
+        freshOf.get(r.id).push(m);
       }
-      D.run('UPDATE pd_part_requests SET missing = ?, checked_at = ? WHERE id = ?', JSON.stringify(r.missing), D.nowIso(), id);
+    }
+    for (const r of reqs) {
+      checked += 1;
+      D.run('UPDATE pd_part_requests SET missing = ?, checked_at = ? WHERE id = ?', JSON.stringify(r.missing), D.nowIso(), r.id);
+      const fresh = freshOf.get(r.id) ?? [];
       if (!fresh.length) continue;
       // כל מה שנפתח — הודעה מיד; כשנפתחו כולם — הרשימה המלאה והשאלה
       try {
@@ -444,7 +533,7 @@ async function builtCommand(userId, text) {
   if (!to?.userId || to.userId !== userId || !BUILT_CMD.test(String(text ?? '').trim())) return null;
   const open = D.all("SELECT id FROM pd_part_requests WHERE status = 'open'").length;
   if (!open) return { text: 'אין כרגע בקשות פתוחות למק"טים 👍', result: 'נפתח: אין בקשות' };
-  const r = await tick();
+  const r = await tick({ force: true });
   const left = D.all("SELECT id FROM pd_part_requests WHERE status = 'open' ORDER BY id").map((x) => row(x.id))
     .flatMap((x) => x.missing.filter((m) => !m.built).map((m) => ({ m, who: nameOf(x.user_id) })));
   const lines = [
@@ -564,4 +653,4 @@ async function buyerAnswer(token, { n, code = '', note = '' } = {}) {
   return forBuyer(token);
 }
 
-module.exports = { builtCommand, aliasOf, desKey, _remember: remember, _sendMail: sendMail, _ai: ai, BTN_REBUILD, BTN_MORE, BTN_SKIP, notifyBuyer, mailPerson, alertAdmins, forBuyer, buyerAnswer, cleanup, contact, requestBuild, setMode, tick, start, owns, answer, setHooks, _findBuilt: findBuilt, _mailOf: mailOf, _row: row };
+module.exports = { builtCommand, aliasOf, desKey, _remember: remember, _sendMail: sendMail, _ai: ai, BTN_REBUILD, BTN_MORE, BTN_SKIP, notifyBuyer, mailPerson, alertAdmins, forBuyer, buyerAnswer, cleanup, contact, requestBuild, setMode, tick, start, owns, _marks: { MARKS, pausedUntil, searchedAt }, answer, setHooks, _findBuilt: findBuilt, _mailOf: mailOf, _row: row };

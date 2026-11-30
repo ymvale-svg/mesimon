@@ -485,34 +485,71 @@ async function findPartsByText(company, word) {
   return rows(await call(company, 'GET', `LOGPART?$filter=${enc(`contains(PARTDES,'${q(word)}') and STATDES eq 'פעיל'`)}&$select=PARTNAME,PARTDES,STATDES,BUD_SUBCHAPTERNAME,BUD_SUBCHAPTERDES,BUD_SUBTOPICNAME,BUD_SUBTOPICDES&$top=6`));
 }
 
+/* המילים לחיפוש: הטקסט (בלי "מק"ט", "פריט"…) וההקשר; צורות כל מילה — כמו שהיא, בלי ריבוי, בלי אות שימוש */
+const partWordsOf = (t) => [...new Set(String(t ?? '').replace(/["'״׳(),.:;\-/]/g, ' ').split(/\s+/).filter((w) => w.length >= 2 && !/^\d+$/.test(w)))];
+const partFinals = (x) => x.replace(/נ$/, 'ן').replace(/מ$/, 'ם').replace(/צ$/, 'ץ').replace(/פ$/, 'ף').replace(/כ$/, 'ך');
+const partNoPlural = (x) => (x.length >= 5 && /(ים|ות)$/.test(x) ? partFinals(x.slice(0, -2)) : x);
+const partNoPrefix = (x) => (x.length >= 4 && /^[הובלמש]/.test(x) ? x.slice(1) : x);
+const partForms = (w) => [...new Set([w, partNoPlural(w), partNoPrefix(w), partNoPlural(partNoPrefix(w))])].filter((x) => x.length >= 2);
+const partTerms = (text, context = '') => ({
+  tw: partWordsOf(text).filter((w) => !/^(מק"?ט|מקט|פריט|של|עם|את|על)$/.test(w)),
+  cw: partWordsOf(context).filter((w) => w.length >= 3).slice(0, 6)
+});
+
+/**
+ * דירוג פריטים מול טקסט — לפי מילים מהטקסט שמופיעות בתיאור הפריט (ההקשר — חצי משקל). טהור: גם לרשימה שכבר בידינו
+ * (המק"טים החדשים — ‎pd-parts.js‎). ‎[{ p, score, full }]‎ עם ‎score > 0‎; ‎full‎ — כל מילות הטקסט נמצאו בתיאור.
+ */
+function rankParts(list, text, context = '') {
+  const { tw, cw } = partTerms(text, context);
+  const has = (des, w) => partForms(w).some((f) => des.includes(f));
+  return list.map((p) => {
+    const des = String(p.PARTDES ?? '');
+    const hitT = tw.filter((w) => has(des, w)).length;
+    const hitC = cw.filter((w) => has(des, w)).length;
+    return { p, score: hitT + hitC / 2, full: tw.length > 0 && hitT === tw.length };
+  }).filter((c) => c.score > 0).sort((a, b) => b.score - a.score || String(a.p.PARTDES).length - String(b.p.PARTDES).length);
+}
+
 /*
  * חיפוש מק"ט בשפה חופשית: מועמדים מכל מילה בטקסט (וגם בלי אות שימוש בתחילתה — ה, ו, ב, ל, מ, ש) ומהמילים של
- * ההקשר (תיאור השורה), ודירוג לפי מילים מהטקסט שמופיעות בתיאור הפריט (ההקשר — חצי משקל).
- * ‎[{ p, score, full }]‎; ‎full‎ — כל מילות הטקסט נמצאו בתיאור.
+ * ההקשר (תיאור השורה), ודירוג לפי ‎rankParts‎.
  */
 async function searchParts(company, text, context = '') {
-  const wordsOf = (t) => [...new Set(String(t ?? '').replace(/["'״׳(),.:;\-/]/g, ' ').split(/\s+/).filter((w) => w.length >= 2 && !/^\d+$/.test(w)))];
-  // צורות המילה: כמו שהיא, בלי ריבוי (ים/ות, ן← נ), בלי אות שימוש בתחילה (ה ו ב ל מ ש), ושניהם — "המזגנים" ← "מזגן"
-  const finals = (x) => x.replace(/נ$/, 'ן').replace(/מ$/, 'ם').replace(/צ$/, 'ץ').replace(/פ$/, 'ף').replace(/כ$/, 'ך');
-  const noPlural = (x) => (x.length >= 5 && /(ים|ות)$/.test(x) ? finals(x.slice(0, -2)) : x);
-  const noPrefix = (x) => (x.length >= 4 && /^[הובלמש]/.test(x) ? x.slice(1) : x);
-  const forms = (w) => [...new Set([w, noPlural(w), noPrefix(w), noPlural(noPrefix(w))])].filter((x) => x.length >= 2);
-  const tw = wordsOf(text).filter((w) => !/^(מק"?ט|מקט|פריט|של|עם|את|על)$/.test(w));
-  const cw = wordsOf(context).filter((w) => w.length >= 3).slice(0, 6);
-  const probe = [...new Set([...tw.flatMap(forms), ...cw.map(noPlural)])].slice(0, 14);
+  const { tw, cw } = partTerms(text, context);
+  const probe = [...new Set([...tw.flatMap(partForms), ...cw.map(partNoPlural)])].slice(0, 14);
   const sel = '$select=PARTNAME,PARTDES,STATDES,BUD_SUBCHAPTERNAME,BUD_SUBCHAPTERDES,BUD_SUBTOPICNAME,BUD_SUBTOPICDES&$top=30';
   const cand = new Map();
   for (const w of probe) {
     const list = await call(company, 'GET', `LOGPART?$filter=${enc(`contains(PARTDES,'${q(w)}') and STATDES eq 'פעיל'`)}&${sel}`).then(rows).catch(() => []);
     for (const x of list) cand.set(x.PARTNAME, x);
   }
-  const has = (des, w) => forms(w).some((f) => des.includes(f));
-  return [...cand.values()].map((p) => {
-    const des = String(p.PARTDES ?? '');
-    const hitT = tw.filter((w) => has(des, w)).length;
-    const hitC = cw.filter((w) => has(des, w)).length;
-    return { p, score: hitT + hitC / 2, full: tw.length > 0 && hitT === tw.length };
-  }).filter((c) => c.score > 0).sort((a, b) => b.score - a.score || String(a.p.PARTDES).length - String(b.p.PARTDES).length);
+  return rankParts([...cand.values()], text, context);
+}
+
+/*
+ * 🆕 מק"טים שנפתחו מאז הבדיקה הקודמת — לפי המספר הפנימי של הפריט (‎PART‎, עולה עם כל פריט חדש). קריאה אחת קטנה
+ * במקום חיפוש בכל הקטלוג (בדוח הטרנזקציות של נובמבר — כרטיס פריט 486,772 שורות, בעיקר מהחיפוש החוזר ב-‎pd-parts.js‎).
+ * ‎after = null‎ — רק נקודת ההתחלה (המספר הגבוה היום), בלי פריטים. ‎{ last, parts }‎.
+ * ‎PART‎ סגור ל-API — ‎PriorityError‎ עם ‎noPart = true‎ (המשתמש עובר לחיפוש לפי תיאור).
+ */
+const NEW_PARTS_TOP = 200;
+async function newParts(company, after = null) {
+  const sel = 'PART,PARTNAME,PARTDES,STATDES,BUD_SUBCHAPTERNAME,BUD_SUBCHAPTERDES,BUD_SUBTOPICNAME,BUD_SUBTOPICDES';
+  try {
+    if (after == null) {
+      const top = rows(await call(company, 'GET', 'LOGPART?$select=PART&$orderby=PART%20desc&$top=1'))[0];
+      return { last: Number(top?.PART) || 0, parts: [] };
+    }
+    const list = rows(await call(company, 'GET',
+      `LOGPART?$filter=${enc(`PART gt ${Number(after) || 0}`)}&$select=${sel}&$orderby=PART&$top=${NEW_PARTS_TOP}`));
+    const last = list.reduce((m, p) => Math.max(m, Number(p.PART) || 0), Number(after) || 0);
+    return { last, parts: list };
+  } catch (err) {
+    // 400 שאינו מכסה — השאילתה עצמה נדחתה: ‎PART‎ (או המיון לפיו) לא פתוח ל-API בחברה הזו
+    if (err.status === 400 && !isLimitError(err)) err.noPart = true;
+    throw err;
+  }
 }
 
 /** פריט לפי קוד, עם תת הפרק והמשאב שלו */
@@ -1415,6 +1452,7 @@ async function screenDocs(company, s, filter, top = 30) {
 }
 
 module.exports = {
+  newParts, rankParts,
   myDemands, ordersOfDemand, projectOrders, screenDocs,
   suppliersByWords, ordersByProject, supplierContact, warehouseAddress, projectChapters,
   COMPANIES, DEFAULT_HOST, DEFAULT_INI, configure, syncCompanies, ping, isEnabled, allowed, companyOf, isTest, resolveCompany, companiesByName, PriorityError,
