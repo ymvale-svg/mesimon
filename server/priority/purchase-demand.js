@@ -312,6 +312,25 @@ async function generalPair(s) {
   return g ?? Priority.GENERAL;
 }
 
+/*
+ * 💰 צירופי תת פרק ומשאב של החברה (מקטלוג הפריטים) — נשמרים במסד לשבוע (‎priority_budget_pairs:<חברה>‎). הסריקה עוברת על
+ * כל הפריטים הפעילים (עד 40,000), והזיכרון של ‎Priority.budgetPairs‎ (12 שעות) נמחק בכל הפעלה מחדש של השרת — כרטיס פריט
+ * 486,772 שורות בדוח הטרנזקציות של נובמבר. הקטלוג משתנה לאט; הצירופים הם רק הקשר ל-AI.
+ */
+const PAIRS_KEY = (company) => `priority_budget_pairs:${company}`;
+const PAIRS_DAYS = 7;
+async function budgetPairsOf(company) {
+  const saved = D.getSetting(PAIRS_KEY(company), null);
+  if (saved?.list?.length && Date.now() - Date.parse(saved.at) < PAIRS_DAYS * 86400000) return saved.list;
+  try {
+    const list = await Priority.budgetPairs(company);
+    if (list.length) D.setSetting(PAIRS_KEY(company), { at: D.nowIso(), list });
+    return list;
+  } catch {
+    return saved?.list ?? [];                       // פריוריטי חסמה (מכסה) — מה שנשמר, גם אם ישן
+  }
+}
+
 /**
  * לכל פריט חדש: מועמדים מהקטלוג (תיאור זהה + חיפוש בשפה חופשית), וה-AI מכריע — זהה / קרובים / אין, ותת פרק
  * ומשאב לכל מקרה. בלי AI: התאמה מלאה אחת — משויך; אחרת קרובים מהדירוג.
@@ -331,7 +350,7 @@ async function resolveItems0(s, items) {
     it.exactHit = exact && it.candidates.some((p) => p.PARTNAME === exact.PARTNAME) ? exact.PARTNAME : null;
   });
   // 🏗️ נבחר בניין — הצירופים: תת הפרק של הבניין והמשאבים שמתחתיו בלבד
-  const pairs = s.building?.topics?.length ? buildingPairs(s.building) : await Priority.budgetPairs(s.company).catch(() => []);
+  const pairs = s.building?.topics?.length ? buildingPairs(s.building) : await budgetPairsOf(s.company);
   const gen = await generalPair(s);
   // הקידוד של הפריטים שכבר בדרישה, ושל המועמדים מהקטלוג לפריטים החדשים — הקשר ל-AI
   const siblings = codingsOf([...(s.items ?? []).filter((x) => !items.includes(x) && x.part && x.part.code !== '000').map((x) => x.part),
@@ -1891,4 +1910,4 @@ function view(userId) {
   };
 }
 
-module.exports = { _hooks: hooks, _makerIdle: () => Promise.all([...makerRuns]), _parseInstinct: parseInstinct, _pause: (userId) => { const s = load(userId); if (s) save(userId, { ...s, paused: true }); }, view, isTrigger, opens, startEdit, active, pending, docId, abandon, handle, setHooks, _parseDate: parseDate, _resolveItems: resolveItems, _ai: ai, _load: load, _clear: (userId) => clear(userId, load(userId)), _label: label, _labels: labels, _sameLabel: sameLabel, _signerNote: signerNote };
+module.exports = { _hooks: hooks, _makerIdle: () => Promise.all([...makerRuns]), _parseInstinct: parseInstinct, _pause: (userId) => { const s = load(userId); if (s) save(userId, { ...s, paused: true }); }, view, isTrigger, opens, startEdit, active, pending, docId, abandon, handle, setHooks, _parseDate: parseDate, _resolveItems: resolveItems, _ai: ai, _load: load, _clear: (userId) => clear(userId, load(userId)), _label: label, _labels: labels, _sameLabel: sameLabel, _signerNote: signerNote, _budgetPairsOf: budgetPairsOf };

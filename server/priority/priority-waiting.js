@@ -17,6 +17,8 @@
  * קריאה בלבד מפריוריטי — שום כתיבה, ולכן בכל החברות האמיתיות.
  */
 const D = require('../core').Db;
+const Ports = require('../core').Ports;
+const workHours = () => !Ports.has('waBot') || Ports.get('waBot').workHours();
 const Priority = require('../integrations').Priority;
 const Settings = require('./priority-settings');
 const Approvals = require('./priority-approvals');
@@ -209,6 +211,9 @@ let running = null;
 /** סבב: פעם ב-10 דקות לכל היותר (‎force‎ — עכשיו). סבב שכבר רץ — מחכים לו */
 async function sweep({ force = false } = {}) {
   if (!Priority.isEnabled()) return null;
+  // 💰 ברקע — רק בשעות העבודה: כל סבב קורא כל מסך אישורים בכל חברה, עם המאשרים (דוח הטרנזקציות, 30.11.26).
+  // "רענון" במסך (‎force‎) — תמיד
+  if (!force && !workHours()) return null;
   if (running) return running;
   const at = state().at;
   if (!force && at && Date.now() - Date.parse(at) < EVERY) return null;

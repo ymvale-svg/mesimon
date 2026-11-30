@@ -18,6 +18,8 @@
  * ההגדרה ‎pd_notify_companies‎ (מערך קודים) — רק אם רוצים לצמצם.
  */
 const D = require('../core').Db;
+const Ports = require('../core').Ports;
+const workHours = () => !Ports.has('waBot') || Ports.get('waBot').workHours();
 const Priority = require('../integrations').Priority;
 const Auth = require('../core').Auth;
 const P = require('../core').Permissions;
@@ -190,6 +192,8 @@ let lastRun = 0;
 /** סבב: כל הדרישות שמחכות לאישור בחברות שבהגדרה. פעם ב-10 דקות לכל היותר */
 async function sweep(send, { force = false } = {}) {
   if (!Priority.isEnabled() || (!force && Date.now() - lastRun < EVERY)) return [];
+  // 💰 רק בשעות העבודה — ההודעה לחותם ממילא יוצאת רק בהן, וכל סבב קורא את כל הדרישות עם המאשרים והשורות
+  if (!force && !workHours()) return [];
   lastRun = Date.now();
   const out = [];
   for (const c of companies()) {
