@@ -1046,8 +1046,12 @@ function approve(id, actor, edits = {}) {
 /*
  * הערה של עובדת (25.11): "לפעמים רושם 'ההצעה כבר טופלה' ולא נותן ליצור את המשימה". הצעה שדולגה או נדחתה — אפשר
  * ליצור ממנה משימה (פתחו אותה שוב בכוונה). שכבר נפתחה ממנה משימה או צורפה למשימה — אומרים לאיזו, בלי כפילות.
+ * גם הצעה שירדה כי המייל נקרא / נענה בינתיים (‎read‎ / ‎replied‎, ‎dropAnswered‎) — למשל העובדת פתחה את "המייל ↗"
+ * בזמן שהדיאלוג פתוח (29.11).
  */
-const REOPENABLE = ['pending', 'skipped', 'rejected'];
+const REOPENABLE = ['pending', 'skipped', 'rejected', 'read', 'replied'];
+/** אפשר עוד לפתוח מההצעה משימה — גם "יצירת המשימה" וגם "הפוך למשימת AI" (‎api-ai.js‎) */
+const reopenable = (sug) => Boolean(sug) && REOPENABLE.includes(sug.status);
 function handledText(sug) {
   const task = sug.task_id ? D.get('SELECT id, title FROM tasks WHERE id = ?', sug.task_id) : null;
   if (task && ['approved', 'auto'].includes(sug.status)) return `כבר נפתחה מהמייל הזה משימה: #${task.id} "${task.title}"`;
@@ -1060,7 +1064,7 @@ function approveAs(id, actor, edits, how) {
   const sug = ownSuggestion(id, actor.id);
   if (TaskSync.KINDS.includes(sug.kind)) return TaskSync.approve(sug, actor, edits).then((r) => r.taskId);
   if (sug.kind === 'task_merge') return Dupes.approve(sug, actor);
-  if (sug.kind !== 'task' || !REOPENABLE.includes(sug.status)) throw new Error(handledText(sug));
+  if (sug.kind !== 'task' || !reopenable(sug)) throw new Error(handledText(sug));
   const taskId = createFromSuggestion(sug, actor, edits);
   D.run("UPDATE ai_suggestions SET status = 'approved', task_id = ?, decided_at = ? WHERE id = ?", taskId, D.nowIso(), id);
   if (edits.trustSender) setSender(actor.id, sug.from_email, 'trust');
@@ -1241,7 +1245,7 @@ function closureForTask(taskId, viewerId) {
 
 function markConverted(id, userId, taskId) {
   const sug = ownSuggestion(id, userId);
-  if (sug.status !== 'pending') return null;
+  if (!reopenable(sug)) return null;
   D.run("UPDATE ai_suggestions SET status = 'approved', task_id = ?, decided_at = ? WHERE id = ?", taskId, D.nowIso(), id);
   // משימת AI שנפתחה מהצעה מהמייל — גם בה עותק של המייל, כמו במשימה רגילה (ברקע)
   const src = parseJson(sug.data, {}).source;
@@ -1358,7 +1362,7 @@ module.exports = {
   init, startScan, runScan, rangeOf, morningRun, liveRun, pollMailbox,
   approve, approveAll, attachToOther, newTaskFromMessage, reject, restore, ignoreSenderOf, join, skip, undo, markConverted, setSender, senders,
   dismissClosure, adviseClosure, closureForTask, markReply, prepareReply,
-  listFor, sourceLink, suggestionById, captureSourceMail, sourceMailOf, mailSnapshot, suggestionMail,
+  listFor, sourceLink, suggestionById, reopenable, handledText, captureSourceMail, sourceMailOf, mailSnapshot, suggestionMail,
   // 📧 משימה ממייל שהעובד בוחר (‎mail-pick.js‎) — אותו ניתוח ואותה הצעה כמו בסריקה
   analyze, insertSuggestion, existingTaskFor, involvedIn, shape, recordScanned: record,
   _internal: { autoHow, HOW, sanitize, processMessage, createFromSuggestion, liveBoxes }
