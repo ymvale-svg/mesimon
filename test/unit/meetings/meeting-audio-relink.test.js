@@ -98,6 +98,21 @@ test('Timeless: בכרטיס — הנושא והמשתתפים מהפגישה ש
   assert.ok(JSON.parse(row.emails).includes(dani.email));
 });
 
+test('אבטחה: שיוך מחדש — מי שהיה רק בפגישה הקודמת כבר לא רואה את ההקלטה', () => {
+  const { actor, audioId, tlId, me, dani } = setup({ timeless: true });
+  // שויכה קודם (בטעות) לפגישה עם עובד אחר — הוא קיבל גישה
+  const stranger = user({ role: 'employee', full_name: `זר רלינק${seq}`, email: `stranger-rl${seq}@corp.test` });
+  MeetingAudio.relink(actor, audioId, MeetingAudio.freeMeeting(`תקציב עם ${stranger.full_name}`));
+  assert.ok(JSON.parse(D.get('SELECT emails FROM timeless_meetings WHERE id = ?', tlId).emails).includes(stranger.email));
+  // שיוך מחדש לפגישה הנכונה — הגישה שלו יורדת; השולח, המשתתף החדש ומשתתפי Timeless נשארים
+  MeetingAudio.relink(actor, audioId, MeetingAudio.freeMeeting(`הזמנות מסגרת עם ${dani.full_name}`));
+  const emails = JSON.parse(D.get('SELECT emails FROM timeless_meetings WHERE id = ?', tlId).emails);
+  assert.ok(!emails.includes(stranger.email));
+  assert.ok(emails.includes(dani.email));
+  assert.ok(emails.includes(me.email));
+  assert.ok(emails.includes('zoom@x.test'));
+});
+
 test('בבוט: "ההקלטה האחרונה שייכת להזמנות מסגרת" — משויכת מיד לפגישה מהיומן / ממשימון', async () => {
   const { me, actor, audioId, title } = setup();
   const state = { ...Bot._internal.chatOf(me.id), draft: null, awaiting: false };
