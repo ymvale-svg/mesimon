@@ -1748,7 +1748,7 @@ async function handle({ user, text = '', file = null, reaction = false, voice = 
     console.error('[משימון] דרישת רכש:', err.message);
     save(user.id, s);
     alertAdmins(user, s, 'תקלה', [`שלב: ${s.step}`, err.message]);
-    return { replies: ['משהו השתבש. נסו שוב בעוד דקה, או *ביטול*.'], buttons: [BTN.cancel], status: 'error', result: `שלב ${s.step}: ${err.message}` };
+    return { replies: [Priority.isLimitError(err) ? Priority.LIMIT_TEXT : 'משהו השתבש. נסו שוב בעוד דקה, או *ביטול*.'], buttons: [BTN.cancel], status: 'error', result: `שלב ${s.step}: ${err.message}` };
   }
   if (!out) {
     // לא לדרישה — הבוט הרגיל מטפל; הדרישה מושהית
