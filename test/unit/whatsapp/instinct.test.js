@@ -630,10 +630,49 @@ test('📎 PDF עם "תתקן את המסמך…", וה-AI בכל זאת ענה 
   assert.equal(toInstinct(wa).length, 0, 'לא על הקובץ — לא לאינסטינקט');
   await say(u.phone, 'תתקן את המסמך לתאריך-30.09.2026', pdf);
   await settle();
+  // 🔒 אבטחה #238 — שואלים קודם, בכפתורים
+  assert.equal(toInstinct(wa).length, 0, 'לא יוצא לפני אישור');
+  assert.match(wa.texts().at(-1), /לשלוח את הקובץ לאינסטינקט\?/);
+  assert.deepEqual(wa.buttons(), ['כן ✅', 'לא ❌']);
+  await say(u.phone, 'כן ✅');
+  await settle();
   const out = toInstinct(wa);
   assert.equal(out.length, 1);
   assert.equal(out[0].body.urlFile, 'https://x/loan.pdf');
   assert.match(out[0].body.caption, /30\.09\.2026/);
+  assert.ok(toUser(wa, u).some((c) => c.body?.message === '📤 נשלח לאינסטינקט'));
+});
+
+// 🔒 אבטחה #238: "תעביר את זה" / "תשלח אותו" אחרי קובץ — משפט רגיל, לא בקשה על הקובץ: לא יוצא לאינסטינקט ולא נשאל עליו
+test('📎 קובץ, ואחריו "תעביר את זה" / "תשלח אותו לדני" (ה-AI: "אחר") — הקובץ לא יוצא לאינסטינקט', async (t) => {
+  const wa = setup(t);
+  ai(t, { intent: 'other' });
+  t.mock.method(Speech, 'download', async () => ({ buf: Buffer.alloc(20000, 1), mime: 'application/pdf' }));
+  const u = person();
+  const pdf = { kind: 'documentMessage', file: { url: 'https://x/c.pdf', mime: 'application/pdf', name: 'c.PDF' } };
+  for (const text of ['תעביר את זה', 'תשלח אותו לדני', 'הבקשה הזאת דחופה']) {
+    await say(u.phone, '', pdf);
+    await say(u.phone, text);
+    await settle();
+  }
+  assert.equal(toInstinct(wa).length, 0);
+  assert.doesNotMatch(wa.texts().join('\n'), /לשלוח את הקובץ לאינסטינקט/);
+});
+
+test('📎 "תעביר את הקובץ הזה" (ה-AI: "אחר") — שואלים קודם; "לא" — הקובץ לא יוצא', async (t) => {
+  const wa = setup(t);
+  ai(t, { intent: 'other' });
+  t.mock.method(Speech, 'download', async () => ({ buf: Buffer.alloc(20000, 1), mime: 'application/pdf' }));
+  const u = person();
+  await say(u.phone, '', { kind: 'documentMessage', file: { url: 'https://x/d.pdf', mime: 'application/pdf', name: 'd.PDF' } });
+  await say(u.phone, 'תעביר את הקובץ הזה');
+  await settle();
+  assert.match(wa.texts().at(-1), /לשלוח את הקובץ לאינסטינקט\?/);
+  wa.clear();
+  await say(u.phone, 'לא ❌');
+  await settle();
+  assert.equal(toInstinct(wa).length, 0);
+  assert.deepEqual(wa.reactions(), ['👌'], '"בסדר, הקובץ לא נשלח" — כמו בשאר הבוט: 👌 על ההודעה');
 });
 
 test('התשובה של אינסטינקט נגמרת בשאלה ("להכין כך?") — "כן, אבל על העמוד השני" חוזר אליו בציטוט, גם כשה-AI לא מזהה', async (t) => {
