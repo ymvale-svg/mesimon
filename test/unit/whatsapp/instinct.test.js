@@ -825,3 +825,27 @@ test('"תבדוק ברשת" — מי שאינסטינקט לא פתוח לו: ל
   await settle();
   assert.equal(toInstinct(wa).length, 0);
 });
+
+// 🔒 אבטחה #238: פנייה לספקים — החיפוש דרך אינסטינקט וההעברה אליו ("לא הסתדרנו לבד") רק למי שאינסטינקט פתוח לו
+test('פנייה לספקים — עובד שאינסטינקט לא פתוח לו: בלי חיפוש דרך אינסטינקט ובלי העברה אליו; עובד בפיילוט — כן', async (t) => {
+  const wa = setup(t);
+  const Proactive = require('../../../server/whatsapp/wa-proactive');
+  const Rfq = require('../../../server/priority/rfq');
+  let ask;
+  t.mock.method(Rfq, 'prepare', async (userId, id, opts) => { ask = opts.ask; return { handoff: 'צריך הצעת מחיר: גנרטור', text: 'לא מצאתי ספקים' }; });
+  const emp = person('employee', false);
+  const empActor = { type: 'user', id: emp.id, role: 'employee', name: emp.full_name };
+  assert.equal(Proactive.rfqHandoff(empActor, 'צריך הצעת מחיר: גנרטור', null), false);
+  Proactive.rfqPrepare(empActor, 1);
+  await settle();
+  assert.equal(ask, null, 'בלי חיפוש דרך אינסטינקט');
+  assert.equal(toInstinct(wa).length, 0);
+  assert.equal(D.get('SELECT COUNT(*) AS n FROM instinct_requests WHERE user_id = ?', emp.id).n, 0);
+
+  const pilot = person();
+  const pilotActor = { type: 'user', id: pilot.id, role: 'admin', name: pilot.full_name };
+  Proactive.rfqPrepare(pilotActor, 2);
+  await settle();
+  assert.equal(typeof ask, 'function', 'בפיילוט — גם דרך אינסטינקט');
+  assert.equal(D.get("SELECT COUNT(*) AS n FROM instinct_requests WHERE user_id = ? AND kind = 'request'", pilot.id).n, 1, 'בפיילוט — לא הסתדרנו לבד: לאינסטינקט');
+});
