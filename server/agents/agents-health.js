@@ -72,7 +72,8 @@ const CALC_PROBES = {
   calc_payroll: { gross_monthly: 15000 },
   calc_purchase_tax: { price: 2400000 },
   calc_fine_deadlines: { receipt_date: '2026-10-01', fine_type: 'parking' },
-  calc_urban_renewal_majority: { track: 'pinui-binui', apartments: 40 }
+  calc_urban_renewal_majority: { track: 'pinui-binui', apartments: 40 },
+  calc_boq: { lines: [{ code: '02.01.0010', unit: 'מ"ק', qty: 10, unit_price: 1200 }] }
 };
 
 function checkCalculators() {

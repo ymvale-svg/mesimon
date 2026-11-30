@@ -14,6 +14,7 @@ const Zoom = require('../integrations').Zoom;
 const Timeless = require('../integrations').Timeless;
 const TimelessMedia = require('../meetings').TimelessMedia;
 const TimelessStore = require('../meetings').TimelessStore;
+const MeetingAudio = require('../meetings').MeetingAudio;
 const Gmail = require('../integrations').Gmail;
 const WaBot = require('../whatsapp').WaBot;
 const WaActions = require('../whatsapp').WaActions;
@@ -430,10 +431,31 @@ function register(router, h) {
     if (from > to) throw badRequest('טווח תאריכים לא תקין');
     try {
       // מהשמירה המקומית — לא פונים ל-Timeless על כל פתיחה של המסך
-      sendJson(res, 200, { from, to, status: Timeless.publicStatus(actor.id), recordings: await TimelessStore.list(actor.id, from, to) });
+      const recordings = (await TimelessStore.list(actor.id, from, to)).map((r) => ({ ...r, canRelink: mayRelink(actor, r.audioId) }));
+      sendJson(res, 200, { from, to, status: Timeless.publicStatus(actor.id), recordings });
     } catch (err) {
       throw tlError(err);
     }
+  });
+
+  // 🔗 הקלטה מוואטסאפ ששויכה לפגישה הלא נכונה — שיוך מחדש (29.11.26). רק מי ששלח אותה, או מנהל מערכת
+  router.get('/api/meeting-audio/:id/relink', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const r = await MeetingAudio.relinkOptions(actor, Number(ctx.params.id));
+    if (!r) throw notFound();
+    sendJson(res, 200, r);
+  });
+
+  router.post('/api/meeting-audio/:id/relink', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    const opts = await MeetingAudio.relinkOptions(actor, Number(ctx.params.id));
+    if (!opts) throw notFound();
+    let meeting = null;
+    if (b.source && b.ref) meeting = opts.options.find((o) => o.source === String(b.source) && o.ref === String(b.ref)) ?? null;
+    else if (String(b.text ?? '').trim().length >= 2) meeting = MeetingAudio.freeMeeting(String(b.text).trim().slice(0, 300));
+    if (!meeting) throw badRequest('בחרו פגישה מהרשימה, או כתבו נושא');
+    sendJson(res, 200, MeetingAudio.relink(actor, opts.audioId, meeting));
   });
 
   // צפייה — הפניה לכתובת החתומה של Timeless (נוצרת מחדש בכל לחיצה)
@@ -477,6 +499,13 @@ function register(router, h) {
   });
 
   // --- 🎥 הנגן: הפגישה, התמליל כקטעים, הסיכום המובנה, שאלה, ומשימות שנפתחו ממנה ---
+
+  /** 🔗 מותר לשייך מחדש: מי ששלח את ההקלטה, או מנהל מערכת */
+  const mayRelink = (actor, audioId) => {
+    if (!audioId) return false;
+    const a = D.get('SELECT user_id FROM meeting_audio WHERE id = ?', audioId);
+    return Boolean(a) && (a.user_id === actor.id || ['superadmin', 'admin'].includes(actor.role));
+  };
 
   const tl = async (res, fn) => {
     try { sendJson(res, 200, await fn()); } catch (err) { throw tlError(err); }
