@@ -1040,16 +1040,6 @@ async function afterCompany(s, pre = []) {
  */
 const noChapterForm = new Set();
 
-/*
- * 📍 תתי הפרקים הם היום **אזור בפרויקט** — אליו מיועדת הדרישה או קבלת הסחורה (01.12.26): "S0 מבנה A", "P1 חניון משותף",
- * "M1 מסחרי B1", "B1 ביסוס". ברשימת מרכזי הרווח (חתך 3) יש גם תתי פרקים ישנים לפי מקצוע ("01 עבודות עפר", "02 עבודות בטון")
- * — מתחתם המשאבים (חתך 4, "02-60"). בשורה: תת הפרק — האזור, המשאב — של המקצוע של הפריט (נבדק בשורות אמיתיות ב-a160226:
- * "B1 / 02-60 לוח קלקר", "1000 / 02-72 קרש עץ"). האזורים: קוד שמתחיל באות ואין מתחתיו משאבים, ותתי הפרקים הכלליים.
- */
-function areasOf(coding) {
-  return (coding ?? []).filter((c) => (/^[A-Za-z]/.test(c.chapter) && !(c.topics ?? []).length) || /כללי/.test(c.chapterDes ?? ''))
-    .map((c) => ({ chapter: c.chapter, chapterDes: c.chapterDes, topics: [] }));
-}
 /** המקצוע של השורה — התחילית של המשאב שלה ("02-60" ← "02"), ואחרת תת הפרק שלה בקטלוג */
 const tradeOf = (it) => {
   const base = it.part?.code && it.part.code !== '000' ? it.part : (it.general ?? it.part ?? {});
@@ -1064,21 +1054,10 @@ function topicsFor(s, b, it) {
 }
 async function chooseBuilding(s, pre = []) {
   if (s.editOf || s.building !== undefined || !s.project?.code) return null;
-  let list = null;
-  try {
-    list = await Lists.chapters(s.company, s.project.code);
-  } catch (err) {
-    console.error('[משימון] בניינים בכרטיס הפרויקט:', err.message);
-    s.building = null;
-    return null;
-  }
-  // 📋 אין תתי פרקים בכרטיס הפרויקט (כך ב-test11 וב-a160226) — תתי הפרקים והמשאבים של החברה, מהדוח "רשימת מרכזי רווח"
-  s.chaptersFrom = 'card';
-  if (!list?.length) {
-    const areas = areasOf(await Lists.coding(s.company));
-    if (areas.length) { list = areas; s.chaptersFrom = 'coding'; }
-  }
-  if (list === null && !noChapterForm.has(s.company)) {
+  // 📋 האזורים: מכרטיס הפרויקט כשיש בו טבלה, ואחרת מהדוח "רשימת מרכזי רווח" (בכרטיס אין — test11, a160226)
+  const { list, from, none } = await Lists.areas(s.company, s.project.code);
+  s.chaptersFrom = from === 'coding' ? 'coding' : 'card';
+  if (none && !noChapterForm.has(s.company)) {
     noChapterForm.add(s.company);
     alertAdmins({ full_name: '' }, s, 'לא נמצאו תתי הפרקים של הפרויקט', [`בכרטיס הפרויקט ${s.project.code} לא נמצאו תתי הפרקים, והדוח "רשימת מרכזי רווח" לא זמין — הבוט לא שואל על תת פרק בחברה הזו.`]);
   }

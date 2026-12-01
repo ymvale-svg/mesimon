@@ -88,6 +88,26 @@ async function projectsFromReport(company) {
     return null;
   }
 }
+/*
+ * 📍 תתי הפרקים הם היום **אזור בפרויקט** — אליו מיועדת הדרישה או קבלת הסחורה (01.12.26): "S0 מבנה A", "P1 חניון משותף",
+ * "M1 מסחרי B1", "B1 ביסוס". ברשימת מרכזי הרווח (חתך 3) יש גם תתי פרקים ישנים לפי מקצוע ("01 עבודות עפר", "02 עבודות בטון")
+ * — מתחתם המשאבים (חתך 4, "02-60"). בשורה: תת הפרק — האזור, המשאב — של המקצוע של הפריט (נבדק בשורות אמיתיות ב-a160226:
+ * "B1 / 02-60 לוח קלקר", "1000 / 02-72 קרש עץ"). האזורים: קוד שמתחיל באות ואין מתחתיו משאבים, ותתי הפרקים הכלליים.
+ * שמות האזורים בפריוריטי עוד מתעדכנים — הרשימה מתעדכנת פעם ביום.
+ */
+function areasOf(coding) {
+  return (coding ?? []).filter((c) => (/^[A-Za-z]/.test(c.chapter) && !(c.topics ?? []).length) || /כללי/.test(c.chapterDes ?? ''))
+    .map((c) => ({ chapter: c.chapter, chapterDes: c.chapterDes, topics: [] }));
+}
+/** האזורים שמתאימים לטקסט ("חניון" ← "חניון משותף", "חניון למבנה") */
+function matchAreas(list, text) {
+  const norm = (x) => String(x ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const n = norm(text).replace(/^(בניין|מבנה|תת פרק|אזור)\s+(?=\S)/, (m) => (/^(בניין|מבנה)/.test(m) ? m : ''));
+  if (n.length < 2) return [];
+  const words = n.split(' ').filter((w) => w.length >= 2);
+  return (list ?? []).filter((b) => { const d = norm(b.chapterDes || b.chapter); return d.includes(n) || (words.length > 1 && words.every((w) => d.includes(w))); });
+}
+
 const projectsFetcher = (company) => async () => (await projectsFromReport(company)) ?? Priority.projects(company, { force: true });
 
 /**
@@ -143,6 +163,21 @@ module.exports = {
     console.error(`[משימון] תתי הפרקים והמשאבים מהדוח "רשימת מרכזי רווח" (${company}):`, err.message);
     return null;
   }),
+  /**
+   * האזורים בפרויקט (תתי הפרקים) — מכרטיס הפרויקט כשיש בו טבלה כזו (‎from: 'card'‎), ואחרת האזורים מרשימת מרכזי הרווח
+   * (‎from: 'coding'‎). ‎{ list, from }‎ — רשימה ריקה: אין (ואז לא שואלים).
+   */
+  areas: async (company, project) => {
+    const card = project ? await get(company, project, chaptersFetcher(company, project)).catch((err) => {
+      console.error(`[משימון] תתי הפרקים בכרטיס הפרויקט (${company} ${project}):`, err.message);
+      return null;
+    }) : null;
+    if (card?.length) return { list: card, from: 'card' };
+    const coding = await module.exports.coding(company);
+    return { list: areasOf(coding), from: coding ? 'coding' : null, none: card === null && coding === null };
+  },
+  areasOf,
+  matchAreas,
   /** תתי הפרקים והמשאבים כפי שנשמרו (בלי פנייה) — ‎null‎ כשעוד לא נקראו */
   cachedCoding: (company) => entryOf(company, CODING)?.list ?? null,
   /** מתי נבדקה ומתי השתנתה הרשימה לאחרונה — ‎{ at, changed }‎ או ‎null‎ */
