@@ -212,6 +212,8 @@ function rememberRejected(c, project, code, used, why) {
   D.setSetting(rejectKey(c, project), all);
 }
 const docId = (userId) => { const s = load(userId); return fresh(s) && s.step !== 'menu' ? String(s.docno || s.startedAt || '') || null : null; };
+/** 🔒 החברה של המסמך שהשאלה עליו — נשמרת בכפתור, כי מספרי GR רצים בנפרד בכל חברה (סריקת אבטחה 01.12.26) */
+const docCompany = (userId) => { const s = load(userId); return fresh(s) && s.step !== 'menu' ? s.company || null : null; };
 /**
  * הודעה שנכנסת לפריוריטי — רק במפורש: "קבלת סחורה", "פריוריטי",
  * או קובץ בלי טקסט (הבוט אינו מטפל בקבצים אחרת, ושואל קודם).
@@ -862,13 +864,16 @@ function everOpened(userId) {
  * אחר. ‎oldDraft‎ — באיזו חברה (מאלה שהעובד מורשה) ובאיזה מצב; ‎finalizeOld‎ — סגירה אחרי שאלה חדשה ("כן" שלו).
  */
 const writableFor = (uid) => Access.filterForUser(uid, Priority.allowed().filter((c) => Priority.COMPANIES.some((x) => x.code === c)));
-async function oldDraft(userId, docno) {
+// 🔒 מספרי GR רצים בנפרד בכל חברה: עם ‎company‎ (מהכפתור) — רק בה. שאלה ישנה בלי חברה — רק כשהמספר נמצא בחברה אחת בלבד
+async function oldDraft(userId, docno, company = null) {
   if (!/^GR\d+$/.test(String(docno ?? ''))) return null;
-  for (const c of writableFor(userId)) {
+  const companies = company ? writableFor(userId).filter((c) => c === company) : writableFor(userId);
+  const hits = [];
+  for (const c of companies) {
     const st = await Priority.receiptStatus(c, docno).catch(() => null);
-    if (st) return { company: c, docno, status: st };
+    if (st) hits.push({ company: c, companyName: Priority.COMPANIES.find((x) => x.code === c)?.name ?? c, docno, status: st });
   }
-  return null;
+  return hits.length === 1 ? hits[0] : null;
 }
 async function finalizeOld(user, company, docno) {
   if (!writableFor(user.id).includes(company)) return { text: 'החברה הזו כבר לא פתוחה לך לכתיבה מהבוט.', status: 'denied', result: `${docno}: חברה סגורה` };
@@ -2724,4 +2729,4 @@ function view(userId) {
   };
 }
 
-module.exports = { _supplierAnswer: supplierAnswer, oldDraft, finalizeOld, view, everOpened, markOpened, inMenu, dropMenu, isTrigger, isPriority, opens, active, pending, docId, pausedNote, abandon, switchCancels, wantsUndoFinal, handle, sweep, _jpegToPdf: jpegToPdf, _codeLines: codeLines, _orderDiffs: orderDiffs, _similarLines: similarLines, _askParts: askParts, _projectsOf: projectsOf, _findProjects: findProjects, _ai: ai, _load: load, _clear: (userId) => clear(userId, load(userId)) };
+module.exports = { _supplierAnswer: supplierAnswer, oldDraft, docCompany, finalizeOld, view, everOpened, markOpened, inMenu, dropMenu, isTrigger, isPriority, opens, active, pending, docId, pausedNote, abandon, switchCancels, wantsUndoFinal, handle, sweep, _jpegToPdf: jpegToPdf, _codeLines: codeLines, _orderDiffs: orderDiffs, _similarLines: similarLines, _askParts: askParts, _projectsOf: projectsOf, _findProjects: findProjects, _ai: ai, _load: load, _clear: (userId) => clear(userId, load(userId)) };
