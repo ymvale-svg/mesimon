@@ -138,16 +138,20 @@ test('הגדרות: פס שמירה עם רקע, בלי ריק מתחת לטבל
 test('✍️ ממתין לאישורך: "הכל" והמונה — רק מה שהעובד חותם בו; כמחליף — רק בכפתור "כמחליף"', () => {
   const w = js.slice(js.indexOf('const Waiting = (() => {'), js.indexOf('return { mount };'));
   assert.match(w, /const items = data\.items\.filter\(\(w\) => \(w\.role \?\? \(w\.altFor \? 'alt' : 'sign'\)\) === 'sign'\);/);
-  assert.match(w, /const shown = filter === ALT \? alt : filter === SENT \? sentShown : items\.filter/);
-  assert.match(w, /badge num">\$\{items\.length\}/);
+  assert.match(w, /const shown = isSent \? sentShown : filter === ALT \? alt : items\.filter/);
+  // המונה של "ממתין לאישורי" — רק מה שהעובד חותם בו (בלשונית, מאז 01.12.26)
+  assert.match(w, /tabBtn\('mine', 'ממתין לאישורי', items\.length\)/);
   assert.match(w, /data-f="\$\{ALT\}"[^>]*>כמחליף <b/);
 });
 
 test('✍️ ממתין לאישורך: "ששלחתי לאישור" — כפתור סינון נפרד, לא במונה ולא ב"הכל", עם אצל מי', () => {
   const w = js.slice(js.indexOf('const Waiting = (() => {'), js.indexOf('return { mount };'));
   assert.match(w, /const sent = data\.items\.filter\(\(w\) => w\.role === 'sent'\);/);
-  assert.match(w, /filter === SENT \? sentShown/);
-  assert.match(w, /data-f="\$\{SENT\}"[^>]*>ששלחתי לאישור <b/);
+  assert.match(w, /const isSent = tab === 'sent';/);
+  // שתי לשוניות שוות (הוחלט 01.12.26): ממתין לאישורי · שלחתי לאישור, כל אחת עם המונה שלה
+  assert.match(w, /tabBtn\('mine', 'ממתין לאישורי', items\.length\)\}\$\{tabBtn\('sent', 'שלחתי לאישור', sent\.length\)/);
+  assert.match(w, /role="tab" class="seg-t" data-t=/);
+  assert.doesNotMatch(w, /chip-sent/);
   assert.match(w, /ממתין ל<b>\$\{esc\(w\.waitingFor\)\}<\/b>/);
 });
 
