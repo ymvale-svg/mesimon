@@ -198,3 +198,30 @@ test('בבוט: "תקבע לי פגישה עם דני מחר ב-10" — ישר �
   assert.match(out.map((c) => c.body?.message ?? c.body?.body ?? '').join('\n'), /נקבע ביומן/);
   assert.equal(calls.filter((c) => c.method === 'POST').length, 1);
 });
+
+test('"מה יש לי מחר?" / "ביום חמישי" / "ב-4.12" — היום מהיומן, בלי AI; "היום" ו"השבוע" — לא כאן', () => {
+  const { dayOf } = CalendarChat._internal;
+  assert.equal(dayOf('מה יש לי מחר?', '2026-12-01'), '2026-12-02');
+  assert.equal(dayOf('מה יש לי מחרתיים', '2026-12-01'), '2026-12-03');
+  assert.equal(dayOf('מה יש לי ביום חמישי?', '2026-12-01'), '2026-12-03');
+  assert.equal(dayOf('מה יש לי ביום שלישי', '2026-12-01'), '2026-12-08', 'יום בשבוע — הקרוב שעוד לא היה');
+  assert.equal(dayOf('מה יש לי ב-4.12?', '2026-12-01'), '2026-12-04');
+  assert.equal(dayOf('מה יש לי ב-3.1', '2026-12-01'), '2027-01-03');
+  assert.equal(dayOf('מה יש לי היום?', '2026-12-01'), null);
+  assert.equal(dayOf('מה יש לי השבוע?', '2026-12-01'), null);
+});
+
+test('בבוט: "מה יש לי מחר?" — הפגישות של מחר מהיומן (ולא רשימת המשימות)', async (t) => {
+  const WhatsApp = require('../../../server/integrations/whatsapp');
+  const Bot = require('../../../server/whatsapp/wa-bot');
+  Bot.save({ apiUrl: 'http://localhost:9', instanceId: '1', apiToken: 'tok', phone: '0509999999' });
+  user({ role: 'employee', email: 'cc9@example.test', phone: '972509500099' });
+  const { ai } = setup(t, { items: [ev('t1', 'סיור באתר הגפן', '2026-12-02T07:00:00Z', '2026-12-02T08:00:00Z'), ev('t2', 'היום', '2026-12-01T12:00:00Z', '2026-12-01T13:00:00Z')] });
+  const wa = [];
+  t.mock.method(WhatsApp, 'call', async (ch, method, opts) => { wa.push({ method, body: opts?.body }); return { idMessage: 'x' }; });
+  await Bot._internal.handleDirect({ phone: '972509500099', chatId: '972509500099@c.us', text: 'מה יש לי מחר?', id: `cc${Math.random()}` });
+  const text = wa.filter((c) => c.method !== 'sendReaction').map((c) => c.body?.message ?? c.body?.body ?? '').join('\n');
+  assert.match(text, /סיור באתר הגפן/);
+  assert.doesNotMatch(text, /\*היום\*/);
+  assert.equal(ai.calls.filter((c) => c.opts.feature === 'meetings.calendar_chat').length, 0, 'בלי AI');
+});

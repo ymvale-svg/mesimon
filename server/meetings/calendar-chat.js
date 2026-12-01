@@ -32,8 +32,34 @@ const BTN = Object.freeze({ yes: WaUi.BTN.yes, no: WaUi.BTN.no, cancelYes: WaUi.
 const ABOUT = /פגיש|ישיב|יומן|לו["״']?ז|זום|zoom|נפגש|נפגשת|נפגשים|אירוע|meeting/i;
 /** בקשות של זרימות אחרות שמזכירות פגישה — משימה, מייל, תזכורת, הקלטה וסיכום */
 const OTHER = /^(?:תפתח|לפתוח|פתח|משימה|תזכיר|תזכירי|להזכיר|תשלח|לשלוח|תכתוב|לכתוב|תענה|לענות|תעביר\s+(?:ל|את\s+ה?מייל)|מייל)|סיכום\s+ה?פגישה|הקלט|משימות\s+מה?פגישה|מי\s+(?:משתתף|משתתפת|משתתפים|מוזמן)/;
+/*
+ * "מה יש לי מחר?" / "מה יש לי ביום חמישי?" / "מה יש לי ב-4.12?" — יום מסוים (לא היום: זה ה-Today; לא "השבוע": אלה המשימות)
+ * — היומן של אותו יום, בלי AI.
+ */
+const DAY_Q = /^מה\s+(?:יש\s+לי|יש|קורה|בלו["״']?ז)\s+(מחרתיים|מחר|(?:ב)?יום\s+(ראשון|שני|שלישי|רביעי|חמישי|שישי|שבת)(?:\s+(?:הבא|הקרוב))?|ב-?(\d{1,2})[./](\d{1,2}))[\s?!.]*$/;
+const WEEKDAYS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
+function dayOf(text, today = W.todayIL()) {
+  const m = DAY_Q.exec(String(text ?? '').trim());
+  if (!m) return null;
+  if (m[1] === 'מחר') return W.addDays(today, 1);
+  if (m[1] === 'מחרתיים') return W.addDays(today, 2);
+  if (m[2]) {
+    const want = WEEKDAYS.indexOf(m[2]);
+    for (let i = 1; i <= 7; i++) { const d = W.addDays(today, i); if (W.weekdayOf(d) === want) return d; }
+  }
+  const dd = Number(m[3]);
+  const mo = Number(m[4]);
+  if (!(dd >= 1 && dd <= 31 && mo >= 1 && mo <= 12)) return null;
+  let year = Number(today.slice(0, 4));
+  const pad = (n) => String(n).padStart(2, '0');
+  // תאריך שעבר לפני יותר מחודש — של השנה הבאה
+  if (`${year}-${pad(mo)}-${pad(dd)}` < W.addDays(today, -31)) year += 1;
+  return `${year}-${pad(mo)}-${pad(dd)}`;
+}
+
 const isAbout = (text) => {
   const t = String(text ?? '').trim();
+  if (dayOf(t)) return true;
   return t.length >= 4 && t.length <= 400 && ABOUT.test(t) && !OTHER.test(t);
 };
 /** מועד מפורש בבקשה ("ב-10", "בשעה 12:15", "10:30") — קביעה ישירה ביומן, לא תיאום מועדים במייל */
@@ -324,10 +350,11 @@ async function answer(actor, text, { searchContacts = null } = {}) {
   if (!isAbout(text)) return null;
   if (!Calendar.isConnected(actor.id)) {
     // רק כשזו באמת בקשה ליומן — לא על כל הודעה שמזכירה פגישה
-    if (!/יומן|לו["״']?ז|(?:תקבע|תבטל|לבטל|לקבוע|מתי|מה\s+יש)/.test(text)) return null;
+    if (!/יומן|לו["״']?ז|(?:תקבע|תבטל|לבטל|לקבוע|מתי)/.test(text)) return null;
     return { text: '📅 כדי שאבדוק ואעדכן את היומן צריך לחבר את היומן של Google ("החשבון שלי ← חיבור Google").', result: 'אין יומן' };
   }
-  const p = await understand(text);
+  const day = dayOf(text);
+  const p = day ? { intent: 'find', query: '', from_date: day, to_date: day, time: '', direction: 'any', people: [] } : await understand(text);
   if (!p || p.intent === 'none') return null;
   if (p.intent === 'find') return find(actor, p);
   if (p.intent === 'cancel') return prepareCancel(actor, p);
@@ -380,4 +407,4 @@ async function reply(actor, d, text, { dry = false, searchContacts = null } = {}
   return prepareCreate(actor, p, merged, { searchContacts });
 }
 
-module.exports = { isAbout, hasExplicitTime, answer, reply, KINDS, _internal: { understand, find, prepareCreate, prepareCancel, confirmCancel, confirmCreate, resolvePeople, matcher, rangeOf } };
+module.exports = { isAbout, hasExplicitTime, answer, reply, KINDS, _internal: { dayOf, understand, find, prepareCreate, prepareCancel, confirmCancel, confirmCreate, resolvePeople, matcher, rangeOf } };
