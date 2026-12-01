@@ -9,6 +9,8 @@
  *     מסך סגור ל-API — התראה פעם אחת: לבקש ממנהל פריוריטי לפתוח.
  *   • **סבב — כל 10 דקות** (‎sweep‎): בכל חברה ובכל מסך פעיל — המסמכים בסטטוס "…לאישור", והחותם הבא לפי כלל אחד
  *     (‎signerOf‎). נשמר בטבלה ‎priority_waiting‎; מסמך שלא חזר — נמחק. המסך קורא מהטבלה, מיד.
+ *     💰 רק מה שחדש או השתנה (01.12.26, ‎readScreen‎): בסבב — רק הכותרות; מסמך שהכותרת שלו כמו שנשמרה (‎head‎) — נשאר;
+ *     חדש או השתנה — נקרא לבד, עם המאשרים. פעם בשעה (‎FULL_EVERY‎) — קריאה מלאה, ליתר ביטחון.
  *   • **העובד** (‎forUser‎): מה שהוא החותם הבא בו, המחליף של החותם, ומה שהוא שלח לאישור (‎role‎). הוותיק קודם.
  *     "ששלחתי לאישור" (26.11.26) — מי שפתח את המסמך: ‎OWNERLOGIN‎, ואם המסמך נפתח בבוט (בפריוריטי — משתמש ה-API) —
  *     העובד שפתח אותו (‎priority_docs‎). מפריוריטי, ולכן גם אחורה — כל מה שממתין עכשיו, בלי קשר למתי נשלח.
@@ -17,6 +19,8 @@
  * קריאה בלבד מפריוריטי — שום כתיבה, ולכן בכל החברות האמיתיות.
  */
 const D = require('../core').Db;
+const Ports = require('../core').Ports;
+const workHours = () => !Ports.has('waBot') || Ports.get('waBot').workHours();
 const Priority = require('../integrations').Priority;
 const Settings = require('./priority-settings');
 const Approvals = require('./priority-approvals');
@@ -27,12 +31,18 @@ const FOUND_KEY = 'priority_waiting_found';
 const STATE_KEY = 'priority_waiting_state';
 const EVERY = 10 * 60 * 1000;
 const DISCOVER_EVERY = 24 * 60 * 60 * 1000;
+// מסך שסומן "תקלה" — נבדק שוב אחרי שעה, לא אחרי יום (באג 01.12.26: אחרי שבנק הטרנזקציות נגמר, הרשימה נשארה ריקה יום שלם)
+const ERROR_RETRY = 60 * 60 * 1000;
 const REFRESH_GAP = 60 * 1000;
 const NEW_DAYS = 7;
 const WARN_DAYS = 3;
 const LATE_DAYS = 7;
 const DAY = 86400000;
 const PARALLEL = 4;
+// 💰 קריאה מלאה (עם רשימת המאשרים) — פעם בשעה לכל חברה ומסך; בין לבין — רק הכותרות, ומסמך חדש או שהשתנה נקרא לבד (01.12.26)
+const FULL_EVERY = 60 * 60 * 1000;
+// יותר מזה השתנו מאז הסבב הקודם — קריאה מלאה אחת זולה מקריאות בודדות
+const MAX_SINGLE = 10;
 
 /** הסוגים המוכרים — שם בעברית ואייקון. כל מסך אחר עם מאשרים נכנס לבד, והמנהל נותן לו שם */
 const KNOWN = Object.freeze({
@@ -78,7 +88,9 @@ function signerOf(doc, s) {
 
 async function discover({ force = false } = {}) {
   const prev = found();
-  if (!force && prev?.at && Date.now() - Date.parse(prev.at) < DISCOVER_EVERY) return prev;
+  const age = prev?.at ? Date.now() - Date.parse(prev.at) : Infinity;
+  const hasErrors = (prev?.screens ?? []).some((s) => s.status === 'error');
+  if (!force && age < DISCOVER_EVERY && !(hasErrors && age >= ERROR_RETRY)) return prev;
   const cos = companies();
   if (!cos.length || !Priority.isEnabled()) return prev;
   let list;
@@ -96,6 +108,11 @@ async function discover({ force = false } = {}) {
     try {
       await Priority.waitingDoc(cos[0].code, s, '__probe__');
     } catch (err) {
+      // 🚫 בנק הטרנזקציות נגמר / מגבלת קריאות — זה לא המסך. עוצרים בלי לשמור: מה שנמצא קודם נשאר (באג 01.12.26)
+      if (Priority.isLimitError(err)) {
+        console.error('[משימון] ממתין לאישורך — הגילוי נעצר, פריוריטי חוסם קריאות:', err.message);
+        return prev;
+      }
       status = Priority.isBlockedScreen(err) ? 'blocked' : 'error';
       error = String(err.message ?? '').slice(0, 200);
     }
@@ -143,12 +160,45 @@ async function pool(items, n, fn) {
 }
 
 const UPSERT = `INSERT INTO priority_waiting (org_id, company, screen, docno, status, signer, signer_user_id, alt, alt_user_id, subtype, party, project, amount, owner,
-  owner_login, owner_user_id, since, first_seen, seen_at)
-  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+  owner_login, owner_user_id, since, first_seen, seen_at, head)
+  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
   ON CONFLICT(org_id, company, screen, docno) DO UPDATE SET status = excluded.status, signer = excluded.signer, signer_user_id = excluded.signer_user_id,
     alt = excluded.alt, alt_user_id = excluded.alt_user_id, subtype = excluded.subtype, party = excluded.party, project = excluded.project,
     amount = excluded.amount, owner = excluded.owner, owner_login = excluded.owner_login, owner_user_id = excluded.owner_user_id,
-    since = excluded.since, seen_at = excluded.seen_at`;
+    since = excluded.since, seen_at = excluded.seen_at, head = excluded.head`;
+
+/** "טביעת האצבע" של הכותרת — כל השדות שנקראו בלי רשימת המאשרים. השתנתה — מישהו אישר, או שהמסמך תוקן */
+function headOf(d, s) {
+  return JSON.stringify([...s.fields, ...(s.marks ?? [])].map((f) => d?.[f] ?? null));
+}
+
+/**
+ * המסמכים הממתינים במסך אחד, בחברה אחת — לשמירה. ‎{ docs, unchanged, mode }‎: ‎docs‎ — לשמור (עם המאשרים); ‎unchanged‎ —
+ * מספרי מסמכים שהכותרת שלהם כמו שנשמרה (נשארים כמו שהם). ‎mode‎: ‎full‎ / ‎heads‎.
+ */
+async function readScreen(c, s, { lastFull, nowMs }) {
+  const full = () => Priority.waitingDocs(c.code, s).then((docs) => ({ docs, unchanged: [], mode: 'full' }));
+  // מסך בלי רשימת מאשרים — הכותרת היא הכול; ושעה עברה — קריאה מלאה, ליתר ביטחון
+  if (!s.approvers || !lastFull || nowMs - lastFull >= FULL_EVERY) return full();
+  const stored = new Map(D.all('SELECT docno, head FROM priority_waiting WHERE org_id = ? AND company = ? AND screen = ?', ORG, c.code, s.screen)
+    .map((r) => [r.docno, r.head]));
+  const heads = await Priority.waitingHeads(c.code, s);
+  const unchanged = [];
+  const changed = [];
+  for (const h of heads) {
+    const docno = String(h[s.key] ?? '').trim();
+    if (!docno) continue;
+    if (stored.has(docno) && stored.get(docno) === headOf(h, s)) unchanged.push(docno);
+    else changed.push(docno);
+  }
+  if (changed.length > MAX_SINGLE) return full();
+  const docs = [];
+  for (const docno of changed) {
+    const d = await Priority.waitingDoc(c.code, s, docno);
+    if (d && /לאישור/.test(String(d.STATDES ?? ''))) docs.push(d);
+  }
+  return { docs, unchanged, mode: 'heads' };
+}
 
 async function runSweep() {
   await discover();
@@ -160,24 +210,46 @@ async function runSweep() {
     if (!ids.has(login)) ids.set(login, (await Approvals.mesimonUserFor(login).catch(() => ({ user: null }))).user?.id ?? null);
     return ids.get(login);
   };
-  const prUsers = await Priority.priorityUsers().catch(() => []);
+  // בלי רשימת המשתמשים אי אפשר לקשר חותם לעובד — עוצרים, ולא דורסים את הקישור שכבר יש (באג 01.12.26: בנק הטרנזקציות נגמר)
+  let prUsers;
+  try {
+    prUsers = await Priority.priorityUsers();
+  } catch (err) {
+    const stopped = { at: D.nowIso(), full: state().full ?? {}, errors: [`משתמשי פריוריטי: ${String(err.message).slice(0, 160)}`] };
+    D.setSetting(STATE_KEY, stopped);
+    console.error('[משימון] ממתין לאישורך — הסבב נעצר, רשימת המשתמשים לא נקראה:', err.message);
+    return stopped;
+  }
   const nameOf = (login) => prUsers.find((u) => u.USERLOGIN === login)?.SNAME || login || '';
   // מסמך שנפתח בבוט — בפריוריטי הבעלים הוא משתמש ה-API; מי באמת פתח — בשרשרת (‎priority_docs‎)
   const bot = new Map(D.all("SELECT company, docno, user_id, full_name FROM priority_docs pd JOIN users u ON u.id = pd.user_id WHERE pd.org_id = ? AND pd.docno <> '' ORDER BY pd.id", ORG)
     .map((r) => [`${r.company}:${r.docno}`, r]));
   const isApi = (login) => /^api\b/i.test(String(login ?? '').trim());
   const now = D.nowIso();
+  const nowMs = Date.parse(now);
   const errors = [];
+  const fulls = { ...(state().full ?? {}) };
+  const reads = { full: 0, heads: 0, one: 0 };
   const jobs = cos.flatMap((c) => screens.map((s) => ({ c, s })));
+  let limited = false;
   await pool(jobs, PARALLEL, async ({ c, s }) => {
-    let docs;
+    if (limited) return;
+    let docs, unchanged, mode;
+    const fk = `${c.code}:${s.screen}`;
     try {
-      docs = await Priority.waitingDocs(c.code, s);
+      ({ docs, unchanged, mode } = await readScreen(c, s, { lastFull: Date.parse(fulls[fk] ?? '') || 0, nowMs }));
     } catch (err) {
+      // 🚫 מגבלת קריאות — שאר הקריאות ייכשלו גם הן; מה שכבר בטבלה נשאר כמו שהוא
+      if (Priority.isLimitError(err)) { limited = true; errors.push(`פריוריטי חוסם קריאות: ${String(err.message).slice(0, 120)}`); return; }
       if (!Priority.isBlockedScreen(err)) errors.push(`${c.code}/${s.screen}: ${String(err.message).slice(0, 160)}`);
       return;
     }
-    const keep = [];
+    if (mode === 'full') { fulls[fk] = now; reads.full += 1; } else { reads.heads += 1; reads.one += docs.length; }
+    const keep = [...unchanged];
+    if (unchanged.length) {
+      D.run(`UPDATE priority_waiting SET seen_at = ? WHERE org_id = ? AND company = ? AND screen = ? AND docno IN (${unchanged.map(() => '?').join(',')})`,
+        now, ORG, c.code, s.screen, ...unchanged);
+    }
     for (const d of docs) {
       const docno = String(d[s.key] ?? '').trim();
       if (!docno) continue;
@@ -190,17 +262,19 @@ async function runSweep() {
       D.run(UPSERT, ORG, c.code, s.screen, docno, String(d.STATDES ?? ''), g.signer, await userId(g.signer), g.alt, await userId(g.alt),
         String(d.CODEDES || d.TYPEDES || '').slice(0, 80), String(d.CDES || d.SUPDES || d.CUSTDES || '').slice(0, 120), String(d.PROJDES ?? '').slice(0, 120),
         amountOf(d),
-        b?.full_name ?? nameOf(ownerLogin), ownerLogin, ownerId, g.since, now, now);
+        b?.full_name ?? nameOf(ownerLogin), ownerLogin, ownerId, g.since, now, now, headOf(d, s));
       keep.push(docno);
     }
     const marks = keep.map(() => '?').join(',');
     D.run(`DELETE FROM priority_waiting WHERE org_id = ? AND company = ? AND screen = ?${keep.length ? ` AND docno NOT IN (${marks})` : ''}`, ORG, c.code, s.screen, ...keep);
   });
   // מסך שכובה, או שכבר אינו ברשימה — השורות שלו יוצאות
-  const live = screens.map((s) => s.screen);
-  D.run(`DELETE FROM priority_waiting WHERE org_id = ?${live.length ? ` AND screen NOT IN (${live.map(() => '?').join(',')})` : ''}`, ORG, ...live);
-  const next = { at: now, errors: errors.slice(0, 20) };
+  // מסך שכובה, נסגר ל-API או כבר אינו ברשימה — השורות שלו יוצאות. מסך ב"תקלה" — נשאר עם מה שהיה (נבדק שוב אחרי שעה)
+  const keepScreens = (found()?.screens ?? []).filter((s) => s.status !== 'blocked' && typeOf(s.screen).on).map((s) => s.screen);
+  if (found()) D.run(`DELETE FROM priority_waiting WHERE org_id = ?${keepScreens.length ? ` AND screen NOT IN (${keepScreens.map(() => '?').join(',')})` : ''}`, ORG, ...keepScreens);
+  const next = { at: now, full: fulls, reads, errors: errors.slice(0, 20) };
   D.setSetting(STATE_KEY, next);
+  if (reads.heads) console.log(`[משימון] ממתין לאישורך — קריאה מלאה: ${reads.full}, כותרות בלבד: ${reads.heads}, מסמכים שהשתנו: ${reads.one}`);
   if (errors.length) console.error(`[משימון] ממתין לאישורך — ${errors.length} קריאות נכשלו:`, errors.slice(0, 3).join(' | '));
   return next;
 }
@@ -209,6 +283,9 @@ let running = null;
 /** סבב: פעם ב-10 דקות לכל היותר (‎force‎ — עכשיו). סבב שכבר רץ — מחכים לו */
 async function sweep({ force = false } = {}) {
   if (!Priority.isEnabled()) return null;
+  // 💰 ברקע — רק בשעות העבודה: כל סבב קורא כל מסך אישורים בכל חברה, עם המאשרים (דוח הטרנזקציות, 30.11.26).
+  // "רענון" במסך (‎force‎) — תמיד
+  if (!force && !workHours()) return null;
   if (running) return running;
   const at = state().at;
   if (!force && at && Date.now() - Date.parse(at) < EVERY) return null;
@@ -363,6 +440,7 @@ function start() {
 const screenSpec = (screen) => activeScreens().find((s) => s.screen === screen) ?? null;
 
 module.exports = {
+  FULL_EVERY, MAX_SINGLE,
   KNOWN, FALLBACK_NAME, WARN_DAYS, LATE_DAYS, screenSpec,
-  signerOf, discover, sweep, forUser, refresh, check, adminView, setType, mapUser, start, typeOf
+  signerOf, headOf, discover, sweep, forUser, refresh, check, adminView, setType, mapUser, start, typeOf
 };

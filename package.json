@@ -13,6 +13,9 @@
     "test:coverage": "node --test --experimental-test-coverage --require ./test/setup.js \"test/**/*.test.js\"",
     "arch": "node tools/arch.js"
   },
+  "optionalDependencies": {
+    "priority-web-sdk": "3.0.39"
+  },
   "engines": {
     "node": ">=22.5.0"
   }

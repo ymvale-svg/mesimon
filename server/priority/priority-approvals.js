@@ -18,6 +18,8 @@
  * ההגדרה ‎pd_notify_companies‎ (מערך קודים) — רק אם רוצים לצמצם.
  */
 const D = require('../core').Db;
+const Ports = require('../core').Ports;
+const workHours = () => !Ports.has('waBot') || Ports.get('waBot').workHours();
 const Priority = require('../integrations').Priority;
 const Auth = require('../core').Auth;
 const P = require('../core').Permissions;
@@ -109,7 +111,7 @@ const companies = () => Settings.pdNotifyCompanies();
 
 function messageFor(company, d, owner) {
   const c = Priority.companyOf(company);
-  const items = (d.PRDITEMS_SUBFORM ?? []).length;
+  const items = d.items ?? (d.PRDITEMS_SUBFORM ?? []).length;
   return [
     `🛒 ממתינה לך בפריוריטי *דרישת רכש ${d.PRDNO}* לאישורך.`,
     `${Priority.isTest(company) ? `🧪 ${company} (סביבת בדיקה)` : `🏢 ${c.name}`}${d.PROJDES ? ` · 📁 ${d.PROJDES}` : ''}`,
@@ -166,6 +168,8 @@ async function notifyDemand(company, d, send) {
     }
     return { signer, user: m.user, sent: false, why: 'אין טלפון בפרופיל' };
   }
+  // מספר הפריטים — רק עכשיו, כשההודעה יוצאת (הסבב קורא בלי שורות)
+  if (d.items == null && !d.PRDITEMS_SUBFORM) d.items = await Priority.demandItems(company, d.PRDNO).catch(() => 0);
   const res = await send(m.user.id, messageFor(company, d, await ownerName(d.OWNERLOGIN || d.INITUSERLOGIN)));
   if (res === 'later') return { signer, user: m.user, sent: false, later: true, why: 'מחוץ לשעות הפעילות' };
   const fails = D.getSetting(FAILED, {}) ?? {};
@@ -190,6 +194,8 @@ let lastRun = 0;
 /** סבב: כל הדרישות שמחכות לאישור בחברות שבהגדרה. פעם ב-10 דקות לכל היותר */
 async function sweep(send, { force = false } = {}) {
   if (!Priority.isEnabled() || (!force && Date.now() - lastRun < EVERY)) return [];
+  // 💰 רק בשעות העבודה — ההודעה לחותם ממילא יוצאת רק בהן, וכל סבב קורא את כל הדרישות עם המאשרים והשורות
+  if (!force && !workHours()) return [];
   lastRun = Date.now();
   const out = [];
   for (const c of companies()) {

@@ -386,7 +386,9 @@ function register(router, h) {
 
     // נפתחה מהצעה שהגיעה מהמייל ("הפוך למשימת AI") — רק הצעה של המשתמש עצמו
     const suggestion = b.suggestionId ? MailScan.suggestionById(Number(b.suggestionId)) : null;
-    if (suggestion && (suggestion.user_id !== actor.id || suggestion.status !== 'pending')) throw badRequest('ההצעה כבר טופלה');
+    // אותו כלל כמו "יצירת המשימה": גם הצעה שדולגה או שהמייל נקרא / נענה בינתיים; שכבר נפתחה — אומרים איזו
+    if (suggestion && suggestion.user_id !== actor.id) throw badRequest('ההצעה כבר טופלה');
+    if (suggestion && !MailScan.reopenable(suggestion)) throw badRequest(MailScan.handledText(suggestion));
 
     const projectId = b.projectId ? Number(b.projectId) : null;
     if (projectId && !D.get('SELECT 1 FROM projects WHERE id = ?', projectId)) throw badRequest('הפרויקט לא נמצא');

@@ -753,7 +753,11 @@ test('פער 4 (25.11.26): קבלה בלי הזמנה עם 000 — בלי שאל
   const u = grWorker();
   let built = false;
   const NEW = { PARTNAME: 'B-31', PARTDES: 'בטון ב-30 מובא', STATDES: 'פעיל', BUD_SUBCHAPTERNAME: '20', BUD_SUBCHAPTERDES: 'שלד', BUD_SUBTOPICNAME: '20-10', BUD_SUBTOPICDES: 'בטון' };
-  const pr = priority(t, { reads: { findPartExact: async () => null, searchParts: async () => (built ? [{ p: NEW, score: 2, full: true }] : []) } });
+  const pr = priority(t, { reads: {
+    findPartExact: async () => null,
+    searchParts: async () => (built ? [{ p: NEW, score: 2, full: true }] : []),
+    newParts: H.Fakes.newParts(() => (built ? [NEW] : []))
+  } });
   ai(t, doc());
   const sent = buyer(t);
   const { say, wa } = H.chat(t, u);

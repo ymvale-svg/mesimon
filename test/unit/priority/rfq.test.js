@@ -365,3 +365,11 @@ test('prepare — בלי Gmail: רשימה עם קישורי וואטסאפ וה
   assert.match(r.text, /https:\/\/mesimon\.test\/api\/me\/gmail\/connect/);
   assert.equal(D.get('SELECT status FROM rfq WHERE id = ?', id).status, 'closed');
 });
+
+test('isRequest — מייל לאנשים עם הצעות שכבר התקבלו: לא פנייה לספקים (סקירה 30.11)', () => {
+  assert.ok(!RFQ.isRequest('לשלוח מייל לבני, גלעד ואלכס עם 2 הצעות מחיר ליעוץ ביטוחי בפרויקט, אחת של לוצטו ואחת של קדם. שיאשרו עם מי להתקדם'));
+  assert.ok(!RFQ.isRequest('תשלח מייל לדני עם הצעות המחיר שקיבלנו'));
+  // מייל לספקים לבקש הצעות — עדיין פנייה לספקים
+  assert.ok(RFQ.isRequest('תשלח מייל לספקים לבקש הצעת מחיר על 30 שקי מלט'));
+  assert.ok(RFQ.isRequest('תשלח מייל לבקש הצעות מחיר לפיגומים'));
+});

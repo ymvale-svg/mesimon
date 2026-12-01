@@ -856,6 +856,17 @@ CREATE TABLE IF NOT EXISTS priority_docs (
 );
 CREATE INDEX IF NOT EXISTS idx_priority_docs_user ON priority_docs(org_id, user_id, doc, created_at);
 
+-- 📊 צריכת הטרנזקציות של פריוריטי — לפי הספירה של משימון (‎priority/priority-usage.js‎): קריאה = שורה שחזרה (כולל שורות
+-- מתת-מסכים ב-‎$expand‎), כתיבה = פעולה. יום (שעון ישראל) × חברה × ישות. המכסה של פריוריטי מתאפסת ב-1 בחודש
+CREATE TABLE IF NOT EXISTS priority_usage (
+  day     TEXT    NOT NULL,
+  company TEXT    NOT NULL,
+  entity  TEXT    NOT NULL,
+  reads   INTEGER NOT NULL DEFAULT 0,
+  writes  INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, company, entity)
+);
+
 /*
  * 💰 רשימת התשלומים ל-15 (‎server/priority/payments.js‎; "אפיון — רשימת תשלומים ל-15.md"): כל "חוב" שנכנס לרשימה —
  * קבלת סחורה, חשבון חלקי או חשבון עסקה — נשמר כאן, כדי לעקוב אחריו גם אחרי שיצא מהרשימה של פריוריטי.
@@ -2348,8 +2359,13 @@ function migrate() {
 
   // 💰 תשלומים, שלב 2 (24.11.26): איך זוהה "שולם" (‎amount‎ — לפי סכום), ומה כבר נשלח (‎{ paid: true, unpaid: '2026-12-15' }‎)
   // ✍️ ממתין לאישורך — "ששלחתי לאישור": מי פתח את המסמך (‎priority/priority-waiting.js‎, 26.11.26)
+  // ✏️ סיכום של Timeless שתוקן מהבוט (1.12.26) — גובר על הסיכום של Timeless בכל מקום (בוט, מייל, תדריך); הסנכרון לא נוגע בו
+  addColumn('timeless_meetings', 'summary_edit', 'TEXT');
+  addColumn('timeless_meetings', 'summary_edit_at', 'TEXT');
   addColumn('priority_waiting', 'owner_login', 'TEXT');
   addColumn('priority_waiting', 'owner_user_id', 'INTEGER');
+  // 💰 טביעת האצבע של הכותרת — בסבב נקראות רק הכותרות, ומסמך שהשתנה נקרא לבד (‎priority/priority-waiting.js‎, 01.12.26)
+  addColumn('priority_waiting', 'head', 'TEXT');
   addColumn('payment_items', 'paid_how', "TEXT NOT NULL DEFAULT ''");
   addColumn('payment_items', 'notified', "TEXT NOT NULL DEFAULT '{}'");
   // 💬 מק"טים לבנייה — אסימון לדף התשובה של הרכש (‎priority/pd-parts.js‎)

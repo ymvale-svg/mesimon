@@ -64,6 +64,8 @@ const WHERE = /הפכ(?:ה|ו)\s+להזמנ|נפתח(?:ה|ו)?\s+(?:ממנה\s+|
 const HOW_MUCH = /כמה\s+(?:כבר\s+)?(?:שולם|שולמו|שילמו|שילמנו|נשאר|יצא)/;
 /** בקשה אחרת שמזכירה תשלום ("שלח מייל לספק שהתשלום…") — לא כאן */
 const COMMAND = /^\P{L}*(?:שלח|תשלח|תשלחי|שלחי|כתוב|תכתוב|תכתבי|נסח|תנסח|תזכיר|תזכירי|תפתח|תפתחי|פתח|צור|תיצור|תעביר|העבר)(?:\s|$)/u;
+// "תכלי משימה לבדוק מה קורה עם ההזמנה" — בקשה לפתוח משימה (גם כשהתמלול שיבש את הפועל), לא שאלה על מצב ההזמנה (סקירה 30.11)
+const TASK_CMD = /^\P{L}*(?:\S+\s+){0,2}(?:משימה|מסימה)\s+(?:ל|על|ש)/u;
 /** "התשלומים שלי" — סיכום (גם הכפתור) */
 const MINE_LIST = /^\P{L}*(?:מה\s+(?:עם\s+)?)?(?:ה)?תשלומים\s+שלי/u;
 /** "שלי" / "שעשיתי" — רק של השואל */
@@ -133,7 +135,7 @@ function isRequest(text) {
   const t = String(text ?? '').trim();
   if (!t || t.length > 300) return false;
   if (MINE_LIST.test(t)) return true;
-  if (COMMAND.test(t)) return false;
+  if (COMMAND.test(t) || TASK_CMD.test(t)) return false;
   if (ORDERED.test(t)) return true;
   const status = PAID.test(t) || APPROVED.test(t) || WHERE.test(t) || HOW_MUCH.test(t);
   const doc = Object.values(KIND_RE).some((re) => re.test(t)) || ANY_DOC.test(t) || /[A-Za-z]{2,3}\s*\d{4,}/.test(t);

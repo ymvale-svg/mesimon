@@ -44,7 +44,7 @@ const { actionOf, CANCEL, checkDraft, draftText, featuresText, helpText, localDa
 const { meetCoordRun, pushToUser, rfqHandoff, rfqPrepare, rfqSend } = require('./wa-proactive');
 const { businessCommand, closeAlerted, closureDecision, confirmPending, contactOf, draftEmail, findRecipients, sendPlainMail, replyOffer, MAIL_WALK_BTN, isMailWalkStart, mailWalkIntro, mailWalkAt, mailWalkEnd, startGoodsFromMail, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON } = require('./wa-mail');
 const { agentsText, cut, menuButtons, pairsOf, menuOptions, menuText, parseClosureCommand, parseSuggestionCommand, PLAIN_AGENTS, walkAction, walkButtons, walkText } = require('./wa-menu');
-const { meetingAudioAllowed, meetingAudioRelink, meetingAudioTurn, timelessAudioCheck, TRANSLATE } = require('./wa-meeting');
+const { meetingAudioAllowed, meetingAudioRelink, meetingSummaryEdit, meetingAudioTurn, timelessAudioCheck, TRANSLATE } = require('./wa-meeting');
 
 /** "לא שלי — הזרימה הבאה" */
 const NEXT = Symbol('NEXT');
@@ -618,6 +618,12 @@ async function flowOnMailRemindOrGoods(ctx) {
   return NEXT;
 }
 
+// ✏️ "בבולט השישי, זה לא …", סיכום מתוקן שהודבק, "תשלח לי שוב את הסיכום" — אחרי סיכום של הקלטת פגישה (סקירה 1.12.26)
+async function flowMeetingSummaryEdit({ actor, dry, out, state, t }) {
+  const r = await meetingSummaryEdit(actor, t, state, { dry, out });
+  return r ?? NEXT;
+}
+
 // 🔗 "לשייך את ההקלטה לפגישה אחרת" — גם באמצע שאלה על ההקלטה
 async function flowMeetingAudioRelink({ actor, dry, out, state, t }) {
   if (state.draft?.kind === 'meeting_audio_pick') return NEXT; // עוד לא שויכה — זו התשובה לשאלה
@@ -628,7 +634,7 @@ async function flowMeetingAudioRelink({ actor, dry, out, state, t }) {
 // 🎙 הקלטת פגישה מוואטסאפ: "לאיזו פגישה?", "לפתוח את המשימות?", ו"הקלטת פגישה" (ההקלטה הבאה)
 async function flowMeetingAudioAnswer(ctx) {
   let { actor, converse, dry, keep, out, state, t, user } = ctx;
-  if (['meeting_audio_pick', 'meeting_audio_tasks', 'meeting_audio_relink'].includes(state.draft?.kind)) {
+  if (['meeting_audio_pick', 'meeting_audio_tasks', 'meeting_audio_relink', 'meeting_summary_edit'].includes(state.draft?.kind)) {
     const r = await meetingAudioTurn(user, actor, t, state, { dry, out, converse });
     if (r) return r;
     // כל דבר אחר — נושא חדש; השאלה יורדת
@@ -790,6 +796,9 @@ async function flowMeetingFollowupRequest({ actor, dry, out, state, t }) {
 // 📅 "הפגישה נדחתה ל-10" / "תזיז את הפגישה עם גולן ל-10:30" — מהיומן, אחרי "כן" (‎Meetings.moveAsk‎ / ‎moveConfirm‎)
 async function flowCalendarMoveRequest({ actor, out, state, t }) {
   if (actor?.type !== 'user' || (state.awaiting && state.draft && state.draft.kind !== 'menu')) return NEXT;
+  // "מתי הפגישה שלי עם ידלין?" — תשובה מהיומן (לא חיפוש במייל)
+  const when = await Meetings.whenAnswer(actor, t).catch((err) => ({ text: `לא הצלחתי לקרוא את היומן: ${err.message}`, error: true }));
+  if (when) return out(when.text, {}, { action: 'calendar_when', status: when.error ? 'error' : 'ok', result: when.text.split('\n')[0].slice(0, 200) });
   const r = await Meetings.moveAsk(actor, t).catch((err) => ({ text: `לא הצלחתי לקרוא את היומן: ${err.message}` }));
   if (!r) return NEXT;
   if (!r.draft) return out(r.text, { draft: null }, { action: 'calendar_move', status: 'unclear', result: r.text.split('\n')[0].slice(0, 200) });
@@ -1346,5 +1355,5 @@ const switchCancels = () => Boolean(D.getSetting('wa_topic_switch_cancels', true
 const DRAFT_ONLY = /(?:(?:בלי|לא\s+משנה|אין\s+לי\s+(?:את\s+)?|עזוב(?:\s+את)?)\s*ה?(?:כתובת|מייל|נמען)|רק\s+ת?(?:נסח|כתוב)|ת?נסח\s+(?:לי\s+)?(?:רק\s+)?(?:את\s+)?ה?(?:מלל|טקסט|נוסח))/;
 
 module.exports = {
-  SEND_NOW, DRAFT_ONLY, BOQ_REQUEST, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnGoodsStop, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemindOrGoods, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels
+  SEND_NOW, DRAFT_ONLY, BOQ_REQUEST, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnGoodsStop, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemindOrGoods, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels
 };

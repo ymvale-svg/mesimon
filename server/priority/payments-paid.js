@@ -17,6 +17,8 @@
  */
 const D = require('../core').Db;
 const Priority = require('../integrations').Priority;
+const Settings = require('./priority-settings');
+const FromReports = require('./payments-reports');
 
 const ORG = 1;
 const TOL = 0.05;
@@ -114,29 +116,93 @@ function matchLedger(lines, { today = '9999-12-31' } = {}) {
 const parse = (s, fb) => { try { return JSON.parse(s); } catch { return fb; } };
 
 /**
+ * "שולם" מהדוחות (טהור; שלב 1 בתוכנית המאוחדת, 01.12.26). ‎open‎ — ‎Map‎ החשבוניות הפתוחות (‎SUPNOTRECON‎);
+ * ‎transfers‎ — שורות ההעברות (‎QINVOICES2‎); ‎invoices‎ — החשבוניות שבמעקב.
+ *   • חשבונית בדוח הפתוחות — לא שולמה.
+ *   • יצאה ממנו, ויש לה העברה — **שולם**, בתאריך ובמספר ההעברה (‎how = recon‎).
+ *   • יצאה ממנו, ואין לה העברה (המחאה, קיזוז — או שעוד לא נרשמה בספרים) — **לא מסיקים**: הספק נכנס ל-‎ask‎, וההתאמה שלו
+ *     נעשית מכרטיס הספק ב-API (‎matchLedger‎), רק לספקים האלה.
+ * ‎{ paid, left, ask }‎ — ‎left‎: העברות שלא נקשרו לחשבונית ("נראה ששולם"); ‎ask‎ — הספקים לבדיקה ב-API.
+ */
+function matchReports({ open, transfers, invoices, supplierOf = () => '' }) {
+  const paid = new Map();
+  const ask = new Set();
+  const byIv = new Map();
+  for (const t of transfers) if (t.ivnum) { if (!byIv.has(t.ivnum)) byIv.set(t.ivnum, []); byIv.get(t.ivnum).push(t); }
+  for (const iv of uniq(invoices)) {
+    if (open.has(iv)) continue;
+    const ts = byIv.get(iv);
+    if (ts?.length) paid.set(iv, { date: maxDate(ts.map((t) => t.date)), ref: uniq(ts.map((t) => t.ref)).join(', '), how: 'recon' });
+    else if (supplierOf(iv)) ask.add(supplierOf(iv));
+  }
+  const left = transfers.filter((t) => !t.ivnum || !/^[A-Z]{2}\d/.test(t.ivnum)).map((t) => ({ supplier: t.supplier, debit: t.amount, date: t.date, ref: t.ref }));
+  return { paid, left, ask: [...ask] };
+}
+
+/** מהדוחות — כשהם זמינים ומופעלים (כמו רשימת התשלומים: ‎paymentsFromReports‎) */
+const reportsOn = () => Settings.defaults().paymentsFromReports !== false && FromReports.available();
+
+/**
  * מעדכן את השלב של כל מסמך שעוד לא נסגר. מחזיר את מה שעבר עכשיו ל"שולם" (להודעות).
  * ‎companies‎ — קודי החברות; ‎today‎ — ‎YYYY-MM-DD‎.
  */
+/** מה לקרוא מפריוריטי בשביל ‎list‎ (שורות ‎payment_items‎ של חברה): קודי הספקים, ומאיזה תאריך (לא לפני ‎floor‎) */
+function scopeOf(list, { today, floor }) {
+  const suppliers = uniq(list.map((r) => parse(r.data, {}).supplier?.code)).sort();
+  const dates = list.map((r) => String(parse(r.data, {}).date ?? '').slice(0, 10)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+  const oldest = dates.length ? addDays(dates[0], -EARLY_DAYS) : floor;
+  return { suppliers, since: oldest > floor ? (oldest < today ? oldest : today) : floor };
+}
+
 async function resolvePaid(companies, { today, pool }) {
   const rows = D.all(`SELECT * FROM payment_items WHERE org_id = ? AND (stage IN ('open', 'gone', 'invoiced') OR (stage = 'paid' AND paid_at = ''))`, ORG);
   const byCo = new Map();
   for (const r of rows) if (companies.includes(r.company)) { if (!byCo.has(r.company)) byCo.set(r.company, []); byCo.get(r.company).push(r); }
-  const since = addDays(today, -LOOKBACK_DAYS);
+  const floor = addDays(today, -LOOKBACK_DAYS);
   const newlyPaid = [];
   const errors = [];
   await pool([...byCo.entries()].map(([company, list]) => async () => {
+    // 💰 רק הספקים של המסמכים האלה, ומהמסמך הישן שבהם (פחות ‎EARLY_DAYS‎ — תשלום שהקדים את החשבונית). ההתאמה
+    // ממילא רק בתוך אותו ספק (‎matchLedger‎). היה: כל הכרטיסים, 400 יום אחורה (דוח הטרנזקציות, 30.11.26)
+    const { suppliers, since } = scopeOf(list, { today, floor });
+    if (!suppliers.length) return;
     let invoices;
-    let ledger;
-    try {
-      [invoices, ledger] = await Promise.all([Priority.payInvoices(company, since), Priority.payLedger(company, since)]);
-    } catch (err) { errors.push({ company, message: err.message }); return; }
+    let matched = null;
+    // 📄 מהדוחות: "חשבוניות פתוחות" + "העברות בנקאיות". מה-API — רק הקישור מסמך ← חשבונית למסמכים שעוד אין להם חשבונית,
+    // ורק כרטיסי הספקים שהדוחות לא הכריעו לגביהם (‎ask‎). הדוח נכשל — הכול מה-API, כמו קודם
+    if (reportsOn()) {
+      try {
+        const open = await FromReports.openInvoices(company);
+        const trs = await FromReports.transfers(company);
+        const need = scopeOf(list.filter((r) => !parse(r.invoices, []).length), { today, floor });
+        invoices = need.suppliers.length ? await Priority.payInvoices(company, need.since, need.suppliers) : [];
+        const supOf = new Map(invoices.map((g) => [g.IVNUM, g.SUPNAME]));
+        for (const r of list) for (const iv of parse(r.invoices, [])) supOf.set(iv, parse(r.data, {}).supplier?.code ?? '');
+        const m = matchReports({ open, transfers: trs, invoices: [...supOf.keys()], supplierOf: (iv) => supOf.get(iv) ?? '' });
+        if (m.ask.length) {
+          const viaApi = matchLedger(await Priority.payLedger(company, since, m.ask), { today });
+          for (const [iv, p] of viaApi.paid) if (!m.paid.has(iv) && !open.has(iv)) m.paid.set(iv, p);
+        }
+        matched = m;
+      } catch (err) {
+        console.error(`[משימון] "שולם" — הדוחות ל-${company} נכשלו, קוראים מה-API:`, err.message);
+        matched = null;
+      }
+    }
+    if (!matched) {
+      let ledger;
+      try {
+        [invoices, ledger] = await Promise.all([Priority.payInvoices(company, since, suppliers), Priority.payLedger(company, since, suppliers)]);
+      } catch (err) { errors.push({ company, message: err.message }); return; }
+      matched = matchLedger(ledger, { today });
+    }
     const gisOf = new Map();
     for (const g of invoices) for (const p of g.PIVDOC_SUBFORM ?? []) {
       if (!p.DOCNO) continue;
       if (!gisOf.has(p.DOCNO)) gisOf.set(p.DOCNO, new Set());
       gisOf.get(p.DOCNO).add(g.IVNUM);
     }
-    const { paid, left } = matchLedger(ledger, { today });
+    const { paid, left } = matched;
     const spare = [...left];
     const now = D.nowIso();
     for (const r of list) {
@@ -171,4 +237,4 @@ async function resolvePaid(companies, { today, pool }) {
   return { newlyPaid, errors };
 }
 
-module.exports = { matchLedger, subsetFor, resolvePaid, LOOKBACK_DAYS, EARLY_DAYS };
+module.exports = { matchLedger, matchReports, subsetFor, resolvePaid, scopeOf, LOOKBACK_DAYS, EARLY_DAYS };
