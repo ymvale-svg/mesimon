@@ -233,3 +233,64 @@ test('ששלחתי לאישור: מי שפתח (OWNERLOGIN, או בבוט — ל
   const id = r.items.find((x) => x.docno === 'PO5').id;
   assert.equal((await W.check(ronit.id, id)).gone, false);
 });
+
+/** "API read transactions limit exceeded" — בנק הטרנזקציות של פריוריטי נגמר (סוף נובמבר 2026) */
+const limitErr = () => Object.assign(new Error('API read transactions limit exceeded'), { status: 429 });
+
+test('באג (01.12.26): בנק הטרנזקציות נגמר בזמן הגילוי — המסכים לא מסומנים "תקלה", והרשימה לא מתרוקנת', async (t) => {
+  reset();
+  const w = world(t, { docs: { PORDERS: [PO('PO1', [{ USERLOGIN: 'GolanB' }])] } });
+  await W.sweep({ force: true });
+  assert.deepEqual((await W.forUser(golan.id)).items.map((x) => x.docno), ['PO1']);
+  // הבנק נגמר: כל קריאה למסך נדחית; רשימת המסכים ($metadata) עוד עונה
+  t.mock.restoreAll();
+  Fakes.priority(t, {
+    approvalScreens: async () => Priority.parseApprovalScreens(META),
+    waitingDoc: async () => { throw limitErr(); },
+    waitingDocs: async () => { throw limitErr(); },
+    priorityUsers: async () => { throw limitErr(); }
+  });
+  await W.discover({ force: true });
+  await W.sweep({ force: true });
+  assert.deepEqual((await W.forUser(golan.id)).items.map((x) => x.docno), ['PO1'], 'מה שהיה — נשאר');
+  assert.equal((await W.adminView()).types.find((x) => x.screen === 'PORDERS').status, 'ok');
+  // הבנק התחדש — הסבב הבא מעדכן כרגיל
+  t.mock.restoreAll();
+  w.docs.PORDERS = [PO('PO2', [{ USERLOGIN: 'GolanB' }])];
+  world(t, { docs: w.docs });
+  await W.sweep({ force: true });
+  assert.deepEqual((await W.forUser(golan.id)).items.map((x) => x.docno), ['PO2']);
+});
+
+test('באג (01.12.26): מסך שסומן "תקלה" — נבדק שוב אחרי שעה, לא אחרי יום', async (t) => {
+  reset();
+  Fakes.priority(t, {
+    approvalScreens: async () => Priority.parseApprovalScreens(META),
+    waitingDoc: async (c, s) => { if (s.screen === 'PORDERS') throw new Error('תקלה זמנית בשרת'); return null; },
+    waitingDocs: async () => [],
+    priorityUsers: async () => PR_USERS
+  });
+  await W.discover({ force: true });
+  assert.equal((await W.adminView()).types.find((x) => x.screen === 'PORDERS').status, 'error');
+  const f = D.getSetting('priority_waiting_found', null);
+  D.setSetting('priority_waiting_found', { ...f, at: new Date(Date.now() - 61 * 60000).toISOString() });
+  t.mock.restoreAll();
+  world(t, { docs: { PORDERS: [PO('PO3', [{ USERLOGIN: 'GolanB' }])] } });
+  await W.sweep({ force: true });
+  assert.deepEqual((await W.forUser(golan.id)).items.map((x) => x.docno), ['PO3']);
+});
+
+test('באג (01.12.26): רשימת המשתמשים של פריוריטי לא נקראת — לא דורסים את הקישור לעובדים', async (t) => {
+  reset();
+  const w = world(t, { docs: { PORDERS: [PO('PO1', [{ USERLOGIN: 'GolanB' }])] } });
+  await W.sweep({ force: true });
+  t.mock.restoreAll();
+  Fakes.priority(t, {
+    approvalScreens: async () => Priority.parseApprovalScreens(META),
+    waitingDoc: async () => null,
+    waitingDocs: async (c, s) => (w.docs[s.screen] ?? []),
+    priorityUsers: async () => { throw limitErr(); }
+  });
+  await W.sweep({ force: true });
+  assert.deepEqual((await W.forUser(golan.id)).items.map((x) => x.docno), ['PO1']);
+});
