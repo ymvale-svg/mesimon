@@ -2359,6 +2359,9 @@ function migrate() {
 
   // 💰 תשלומים, שלב 2 (24.11.26): איך זוהה "שולם" (‎amount‎ — לפי סכום), ומה כבר נשלח (‎{ paid: true, unpaid: '2026-12-15' }‎)
   // ✍️ ממתין לאישורך — "ששלחתי לאישור": מי פתח את המסמך (‎priority/priority-waiting.js‎, 26.11.26)
+  // ✏️ סיכום של Timeless שתוקן מהבוט (1.12.26) — גובר על הסיכום של Timeless בכל מקום (בוט, מייל, תדריך); הסנכרון לא נוגע בו
+  addColumn('timeless_meetings', 'summary_edit', 'TEXT');
+  addColumn('timeless_meetings', 'summary_edit_at', 'TEXT');
   addColumn('priority_waiting', 'owner_login', 'TEXT');
   addColumn('priority_waiting', 'owner_user_id', 'INTEGER');
   addColumn('payment_items', 'paid_how', "TEXT NOT NULL DEFAULT ''");
