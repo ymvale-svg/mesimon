@@ -25,6 +25,8 @@ const Paid = require('./payments-paid');
 const Notify = require('./payments-notify');
 const FromReports = require('./payments-reports');
 const ToInvoice = require('./to-invoice');
+const SupplierIndex = require('./supplier-index');
+const MailInvoices = require('./mail-invoices');
 const Ports = require('../core').Ports;
 
 const ORG = 1;
@@ -410,7 +412,12 @@ function dueToday(now = new Date()) {
 let timer = null;
 function start() {
   if (timer) return;
-  const tick = () => { if (Priority.isEnabled() && dueToday()) reload(); };
+  const tick = () => {
+    if (!Priority.isEnabled() || !dueToday()) return;
+    reload();
+    // 🗂 אינדקס הספקים (מספר ← ח.פ.) — פעם ביום, רק ספקים חדשים; בפעם הראשונה כולם (‎supplier-index.js‎)
+    SupplierIndex.sync().catch((err) => console.error('[משימון] אינדקס הספקים:', err.message));
+  };
   timer = setInterval(tick, EVERY_MS);
   timer.unref?.();
   setTimeout(tick, 60 * 1000).unref?.();
@@ -533,7 +540,9 @@ async function report(actor, f = {}) {
     errors: all ? data.errors : [],
     // 🧾 "לחשבונית ספק" — רק לכספים ולמנהל המערכת; ליד כל שורה שאפשר, והטיוטא שכבר נוצרה (‎to-invoice.js‎)
     toInvoice: ToInvoice.allowed(actor) && view === 'pending'
-      ? { types: TYPES.map((t) => t.key).filter(ToInvoice.supports), drafts: ToInvoice.draftsFor(shown.map((i) => i.ref)) } : null
+      ? { types: TYPES.map((t) => t.key).filter(ToInvoice.supports), drafts: ToInvoice.draftsFor(shown.map((i) => i.ref)),
+        // 📎 חשבונית מהמייל שמתאימה לשורה לפי הח.פ. (‎mail-invoices.js‎)
+        mail: MailInvoices.match(shown) } : null
   };
 }
 

@@ -1391,6 +1391,15 @@ async function payDocStatus(company, type, docno) {
   return r ? { status: r.STATDES ?? '', invoiced: r.IVALL === 'Y' } : null;
 }
 
+/**
+ * 🗂 הספקים לאינדקס: מספר, שם, ח.פ. (‎COMPNUM‎ — "מס' חברה"; ‎VATNUM‎ כמעט תמיד ריק) והמספר הפנימי (‎SUP‎, עולה — ממוין ומסונן;
+ * נבדק 01.12.26). ‎afterSup‎ — רק ספקים שנפתחו אחרי. הדוח "רשימת ספקים" (‎SUPPLIERS‎, Web SDK) — בלי ח.פ., ולכן מה-API.
+ */
+async function suppliersIndex(company, afterSup = 0) {
+  const f = Number(afterSup) > 0 ? `&$filter=${enc(`SUP gt ${Number(afterSup)}`)}` : '';
+  return rows(await call(company, 'GET', `SUPPLIERS?$select=SUPNAME,SUPDES,COMPNUM,VATNUM,SUP${f}&$orderby=SUP&$top=10000`)).map(strip);
+}
+
 // ---------------------------------------------------------------------------
 // 🧾 "לחשבונית ספק" — מלוח התשלומים (נבדק ב-test11, 01.12.26; "אפיון — מעקב אישורים ותשלומים.md" סעיף 9). כתיבה —
 // רק לחברה שב-‎PRIORITY_COMPANIES‎ (‎companyUrl‎). טיוטא זמנית אי אפשר לבטל או למחוק דרך ה-API ("מחיקת חשבונית זמנית" במסך).
@@ -1577,7 +1586,7 @@ module.exports = {
   readDialog, createReceipt, addOrderLine, addFreeLine, setLineQty, setLineDes, setHeader, attach, deleteAttachment, setDialog, finalizeReceipt, cancelReceipt, receiptStatus, deleteLines,
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
   PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
-  createSupplierInvoice, pullToInvoice, supplierInvoice,
+  createSupplierInvoice, pullToInvoice, supplierInvoice, suppliersIndex,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart,
   parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docLink, tenantOf,
   _call: call

@@ -858,6 +858,21 @@ CREATE INDEX IF NOT EXISTS idx_priority_docs_user ON priority_docs(org_id, user_
 
 -- 📊 צריכת הטרנזקציות של פריוריטי — לפי הספירה של משימון (‎priority/priority-usage.js‎): קריאה = שורה שחזרה (כולל שורות
 -- מתת-מסכים ב-‎$expand‎), כתיבה = פעולה. יום (שעון ישראל) × חברה × ישות. המכסה של פריוריטי מתאפסת ב-1 בחודש
+/*
+ * 🗂 אינדקס הספקים של פריוריטי (‎server/priority/supplier-index.js‎): מספר ספק ← ח.פ., לכל חברה. נקרא פעם אחת במלואו, ואחר כך
+ * רק ספקים חדשים (‎sup‎ — המספר הפנימי, עולה). לשיוך חשבוניות מהמייל לשורות בלוח התשלומים לפי הח.פ.
+ */
+CREATE TABLE IF NOT EXISTS priority_suppliers (
+  company    TEXT    NOT NULL,
+  supname    TEXT    NOT NULL,
+  des        TEXT    NOT NULL DEFAULT '',
+  vat        TEXT    NOT NULL DEFAULT '',
+  sup        INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT    NOT NULL,
+  PRIMARY KEY (company, supname)
+);
+CREATE INDEX IF NOT EXISTS idx_priority_suppliers_vat ON priority_suppliers(vat);
+
 CREATE TABLE IF NOT EXISTS priority_usage (
   day     TEXT    NOT NULL,
   company TEXT    NOT NULL,
@@ -2368,6 +2383,13 @@ function migrate() {
   addColumn('priority_waiting', 'head', 'TEXT');
   addColumn('payment_items', 'paid_how', "TEXT NOT NULL DEFAULT ''");
   addColumn('payment_items', 'notified', "TEXT NOT NULL DEFAULT '{}'");
+  // 📎 חשבונית מהמייל — מה שנקרא ממנה (‎mail-actions.js‎), לשיוך לשורה בלוח התשלומים לפי הח.פ. (‎priority/mail-invoices.js‎)
+  addColumn('mail_goods_docs', 'vat', "TEXT NOT NULL DEFAULT ''");
+  addColumn('mail_goods_docs', 'doc_number', "TEXT NOT NULL DEFAULT ''");
+  addColumn('mail_goods_docs', 'total', 'REAL');
+  addColumn('mail_goods_docs', 'doc_date', "TEXT NOT NULL DEFAULT ''");
+  addColumn('mail_goods_docs', 'refs', "TEXT NOT NULL DEFAULT '[]'");
+  addColumn('mail_goods_docs', 'linked_ref', "TEXT NOT NULL DEFAULT ''");
   // 💬 מק"טים לבנייה — אסימון לדף התשובה של הרכש (‎priority/pd-parts.js‎)
   addColumn('pd_part_requests', 'token', 'TEXT');
   // 🏷️ הוספה למחירון — למי ההצעה כבר יצאה (מזהי משתמשים), כדי לשלוח למנהלת הרכש מה שיצא לאחר (באג 25.11.26)

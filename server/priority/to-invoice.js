@@ -20,6 +20,7 @@
 const D = require('../core').Db;
 const Priority = require('../integrations').Priority;
 const Access = require('./priority-access');
+const MailInvoices = require('./mail-invoices');
 
 const ORG = 1;
 const MAP = 'payments_to_invoice';   // { ref: { company, ivnum, docno, at, by } } — מצב פנימי (בקטלוג)
@@ -51,9 +52,10 @@ const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem
 /**
  * יצירת חשבונית ספק לשורה ‎ref‎ (‎חברה:סוג:מספר‎). ‎{ booknum }‎ — מהחלון, כשלמסמך אין מספר חשבונית. ‎{ ivnum, link, existing }‎.
  * חסר מספר — ‎ToInvoiceError‎ עם ‎status 428‎, ‎need: 'booknum'‎ ו-‎suggest‎ (האסמכתא).
+ * ‎mailId‎ — חשבונית מהמייל שהותאמה לשורה (‎mail-invoices.js‎): מספר החשבונית ממנה, בלי חלון; אחרי היצירה — משויכת לשורה.
  * זורק ‎ToInvoiceError‎ עם הודעה לעובד (‎status‎ ל-HTTP; ‎link‎ כשנוצרה טיוטא והמשיכה נכשלה).
  */
-async function create(actor, ref, { booknum } = {}) {
+async function create(actor, ref, { booknum, mailId } = {}) {
   if (!allowed(actor)) throw new ToInvoiceError('רק מחלקת כספים ומנהל המערכת יכולים ליצור חשבונית ספק מהלוח', { status: 403 });
   const row = D.get("SELECT ref, company, type, docno, stage, data FROM payment_items WHERE org_id = ? AND ref = ?", ORG, String(ref ?? ''));
   if (!row) throw new ToInvoiceError('השורה לא נמצאה בלוח התשלומים — לרענן את הלוח', { status: 404 });
@@ -73,8 +75,9 @@ async function create(actor, ref, { booknum } = {}) {
 
   // הקבלה כבר מקושרת לחשבונית בפריוריטי — אותה
   if (it.linkedInvoice) return { ivnum: it.linkedInvoice, link: Priority.docLink(row.company, 'PINVOICES', it.linkedInvoice), existing: true };
-  // מספר החשבונית — מהחלון; אין — מבקשים
-  const bn = String(booknum ?? '').trim();
+  // מספר החשבונית — מהחלון, או מהחשבונית שהגיעה במייל (אותו ח.פ.); אין — מבקשים
+  const mail = mailId ? MailInvoices.forRow(mailId, { ...it, company: row.company, ref: row.ref }) : null;
+  const bn = String(booknum ?? '').trim() || String(mail?.doc_number ?? '').trim();
   if (!bn) throw new ToInvoiceError('מה מספר החשבונית של הספק?', { status: 428, need: 'booknum', suggest: String(it.booknum ?? '').trim() });
   let ivnum;
   try {
@@ -89,7 +92,8 @@ async function create(actor, ref, { booknum } = {}) {
   } catch (err) {
     throw new ToInvoiceError(`נוצרה טיוטא ${ivnum}, אבל משיכת ${row.docno} נכשלה: ${err.message}. אפשר להשלים במסך בפריוריטי.`, { status: 502, link, ivnum });
   }
-  console.log(`[משימון] לחשבונית ספק: ${row.ref} ← ${ivnum} (משתמש ${actor.id})`);
+  if (mail) MailInvoices.link(mail.id, row.ref);
+  console.log(`[משימון] לחשבונית ספק: ${row.ref} ← ${ivnum}${mail ? ` (חשבונית מהמייל ${mail.doc_number})` : ''} (משתמש ${actor.id})`);
   return { ivnum, link, existing: false };
 }
 

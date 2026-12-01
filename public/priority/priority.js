@@ -832,10 +832,14 @@
       : payCell(i));
     // 🧾 "חשבונית ספק" (כספים ומנהל מערכת): טיוטא שכבר נוצרה — קישור; אחרת כפתור (בינתיים — קבלות סחורה)
     const invLink = (d) => `<a class="btn small" href="${esc(d.link)}" target="_blank" rel="noopener">פתיחה בפריוריטי · <span class="ltr-inline">${esc(d.ivnum)}</span></a>`;
+    // 📎 חשבונית מהמייל שמתאימה לשורה לפי הח.פ. — קישור לקובץ; "חשבונית ספק" לוקח ממנה את המספר (בלי חלון)
+    const mailLink = (m) => `<a class="pay-mail small" href="/api/priority/payments/mail-invoice/${m.id}/file" target="_blank" rel="noopener" title="${m.strength === 'strong' ? 'מתאימה לפי האסמכתא או הסכום' : 'החשבונית היחידה במייל מהספק הזה'}">${ui('clip')}<span>חשבונית <span class="ltr-inline">${esc(m.number || '—')}</span>${m.total ? ` · ₪${shekel(m.total)}` : ''}${m.strength === 'likely' ? ' ?' : ''}</span></a>`;
     const invCell = (i) => {
       const d = r.toInvoice?.drafts?.[i.ref];
-      if (d) return invLink(d);
-      return r.toInvoice?.types.includes(i.type) ? '<button type="button" class="btn small pay-inv-go">חשבונית ספק</button>' : '';
+      const m = r.toInvoice?.mail?.[i.ref];
+      if (d) return invLink(d) + (m ? `<div>${mailLink(m)}</div>` : '');
+      if (!r.toInvoice?.types.includes(i.type)) return m ? mailLink(m) : '';
+      return `${m ? `<div>${mailLink(m)}</div>` : ''}<button type="button" class="btn small pay-inv-go"${m?.number ? ` data-mail="${m.id}"` : ''}>חשבונית ספק</button>`;
     };
     const rows = r.items.map((i) => `<tr>
         ${r.view === 'pending' ? `<td class="num pay-day" data-label="מועד">${first(i)}</td>` : `<td class="num pay-day" data-label="${firstCol}">${first(i)}</td>`}
@@ -904,7 +908,8 @@
       const win = window.open('', '_blank');
       if (go) { go.disabled = true; go.textContent = 'פותח…'; }
       try {
-        const res = await api('POST', '/api/priority/payments/to-invoice', { ref: cell.dataset.ref, booknum });
+        const mailId = go?.dataset.mail ? Number(go.dataset.mail) : undefined;
+        const res = await api('POST', '/api/priority/payments/to-invoice', { ref: cell.dataset.ref, booknum, mailId });
         cell.innerHTML = invLink(res);
         toast(res.existing ? `החשבונית ${res.ivnum} כבר קיימת — נפתחת בפריוריטי` : `נוצרה טיוטא ${res.ivnum} — נפתחת בפריוריטי`);
         if (win) win.location.href = res.link; else window.open(res.link, '_blank', 'noopener');
