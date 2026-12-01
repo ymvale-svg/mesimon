@@ -247,6 +247,54 @@ function offerForMail(head, ids) {
 // התשובות בזרימה
 // ---------------------------------------------------------------------------
 
+/*
+ * מועד שהעובד כתב בעצמו במסך המועדים (סקירה 01.12.26): "תקבע ליום רביעי, 9.12 בשעה 12:15, ותכתב שלום …, בהמשך לשיחתנו…"
+ * — המועד כבר סוכם, ולא צריך לשלוח 3 מועדים. תאריך (d.m), ושעה אם נאמרה; בלי שעה — השעה של המועד מהרשימה באותו יום.
+ * הנוסח שאחרי "ותכתוב" / "בנוסח" נכנס להזמנה. ‎null‎ — לא נכתב מועד.
+ */
+const PICK_VERB = /(?:^|\s)ו?(?:תקבע|תקבעי|קבע|לקבוע|תסגור|תסגרי)(?:\s|$)/;
+const PICK_NOTE = /(?:^|[\s,])ו?(?:תכתוב|תכתב|תכתבי|לכתוב|תרשום|תרשמי|בנוסח|נוסח)\s*:?\s*([\s\S]+)$/;
+const DATE_RE = /(?:^|[^\d])(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?(?!\d)/;
+const TIME_RE = /(?:^|[^\d./])(\d{1,2}):(\d{2})(?!\d)/;
+function pickedSlot(row, text) {
+  const t = String(text ?? '');
+  const nm = PICK_NOTE.exec(t);
+  const head = nm ? t.slice(0, nm.index) : t;
+  if (!PICK_VERB.test(head)) return null;
+  const dm = DATE_RE.exec(head);
+  if (!dm) return null;
+  const day = Number(dm[1]);
+  const month = Number(dm[2]);
+  if (!(day >= 1 && day <= 31 && month >= 1 && month <= 12)) return null;
+  const today = W.todayIL();
+  const pad = (v) => String(v).padStart(2, '0');
+  let year = dm[3] ? Number(dm[3].length === 2 ? `20${dm[3]}` : dm[3]) : Number(today.slice(0, 4));
+  let date = `${year}-${pad(month)}-${pad(day)}`;
+  if (!dm[3] && date < today) { year += 1; date = `${year}-${pad(month)}-${pad(day)}`; }
+  if (!W.isDate(date)) return null;
+  const tm = TIME_RE.exec(head.slice(dm.index + dm[0].length)) ?? TIME_RE.exec(head.slice(0, dm.index));
+  let start;
+  if (tm && Number(tm[1]) < 24 && Number(tm[2]) < 60) {
+    start = W.ilWallToUtc(date, Number(tm[1]), Number(tm[2])).toISOString();
+  } else {
+    const same = row.slots.find((s) => W.ilDateOf(s.start) === date);
+    if (!same) return null;
+    start = new Date(same.start).toISOString();
+  }
+  const slot = row.slots.find((s) => new Date(s.start).toISOString() === start);
+  const note = String(nm?.[1] ?? '').trim().replace(/^["״'“”]+|["״'“”]+$/g, '');
+  return { start: slot ? slot.start : start, note: note.slice(0, 1500) };
+}
+
+function confirmPickText(row, start, note, free) {
+  return [
+    `📅 *לקבוע ביומן ${slotLabel(start)}* עם ${row.contact.name || row.contact.email} ולשלוח הזמנה?`,
+    free ? null : '⚠️ ביומן שלך יש משהו באותה שעה.',
+    note ? `✍️ בהזמנה: _${note.replace(/\n+/g, ' ')}_` : null,
+    '_בלי מייל של 3 מועדים — ישר הזמנה למועד הזה._'
+  ].filter(Boolean).join('\n');
+}
+
 /** ‎null‎ — לא שייך. ‎send: true‎ — לשלוח ברקע */
 async function answer(actor, d, text, { searchContacts, closeAlerted } = {}) {
   const t = String(text ?? '').trim();
@@ -278,6 +326,15 @@ async function answer(actor, d, text, { searchContacts, closeAlerted } = {}) {
   if (d.step === 'review') {
     if (cancel) { D.run("UPDATE meet_coord SET status = 'cancelled' WHERE id = ?", row.id); return { text: 'בסדר, לא נשלח כלום 👍', draft: null, result: 'בוטל' }; }
     if (WaUi.sameLabel(t, BTN.send) || /^(כן|שלח|לשלוח|מאשר|אשר)(\s|$)/.test(n)) return { send: true, coordId: row.id, text: '', react: '📤', draft: null, result: 'לשלוח' };
+    const pick = pickedSlot(row, t);
+    if (pick) {
+      const free = await stillFree(actor, pick.start, row.prefs.minutes);
+      return {
+        text: confirmPickText(row, pick.start, pick.note, free), buttons: [BTN.approve, WaUi.BTN.no], awaiting: true,
+        draft: { kind: 'meet_coord', step: 'confirm_pick', coordId: row.id, start: pick.start, note: pick.note },
+        result: `מועד שנבחר: ${slotLabel(pick.start)}`
+      };
+    }
     const prefs = { ...row.prefs };
     if (/בוקר/.test(n)) prefs.part_of_day = 'morning';
     if (/(אחה"?צ|אחר\s+הצהריים|צהריים)/.test(n)) prefs.part_of_day = 'afternoon';
@@ -298,6 +355,16 @@ async function answer(actor, d, text, { searchContacts, closeAlerted } = {}) {
     if (!slots.length) return { text: 'לא מצאתי עוד מועדים פנויים כאלה. נסו בלי הגבלה, או "בשבוע הבא".', draft: d, awaiting: true, buttons: [BTN.send, BTN.cancel], result: 'אין מועדים' };
     D.run('UPDATE meet_coord SET slots = ?, prefs = ? WHERE id = ?', JSON.stringify(slots), JSON.stringify(prefs), row.id);
     return { text: reviewText(rowById(row.id)), buttons: [BTN.send, BTN.other, BTN.cancel], draft: d, awaiting: true, result: 'מועדים אחרים' };
+  }
+  if (d.step === 'confirm_pick') {
+    if (cancel || WaUi.NO.test(n)) {
+      return { text: reviewText(row), buttons: [BTN.send, BTN.other, BTN.cancel], draft: { kind: 'meet_coord', step: 'review', coordId: row.id }, awaiting: true, result: 'חזרה למועדים' };
+    }
+    if (WaUi.sameLabel(t, BTN.approve) || WaUi.YES.test(n) || /^(תקבע|קבע|לקבוע)(\s|$)/.test(n)) {
+      if (d.note) D.run('UPDATE meet_coord SET prefs = ? WHERE id = ?', JSON.stringify({ ...row.prefs, note: d.note }), row.id);
+      return { book: true, coordId: row.id, start: d.start, text: '', react: '📅', draft: null, result: 'קובע מועד שנבחר' };
+    }
+    return null;
   }
   if (d.step === 'confirm_other') {
     if (cancel || WaUi.NO.test(n)) { D.run("UPDATE meet_coord SET status = 'needs_user' WHERE id = ?", row.id); return { text: `בסדר. כדאי לענות ל${row.contact.name} ישירות 👍`, draft: null, result: 'לא אושר מועד אחר' }; }
@@ -372,20 +439,22 @@ async function book(actor, id, startIso) {
     return `⚠️ ${row.contact.name} בחר/ה ${slotLabel(startIso)} — אבל בינתיים נקבע לך משהו אחר באותה שעה. כדאי לענות עם מועד אחר.`;
   }
   const loc = locationOf(actor, p);
+  // נוסח שהעובד כתב ("ותכתוב …") — בהזמנה עצמה
+  const notes = [p.note, 'נקבעה בתיאום מהבוט של משימון'].filter(Boolean).join('\n\n');
   let r;
   try {
     r = await Meetings.create(actor, {
       taskId: row.task_id ?? null, ownerId: actor.id,
       title: p.topic ? `${p.topic} — ${row.contact.name}` : `פגישה עם ${row.contact.name || row.contact.email}`,
       attendees: [{ email: row.contact.email, name: row.contact.name }], start: startIso, minutes: p.minutes,
-      ...loc, notes: 'נקבעה בתיאום מהבוט של משימון', sendInvites: true
+      ...loc, notes, sendInvites: true
     });
   } catch (err) {
     if (loc.locationType !== 'zoom') throw err;
     // Zoom לא הסתדר — אותה פגישה בלי Zoom
     r = await Meetings.create(actor, {
       taskId: row.task_id ?? null, ownerId: actor.id, title: p.topic ? `${p.topic} — ${row.contact.name}` : `פגישה עם ${row.contact.name || row.contact.email}`,
-      attendees: [{ email: row.contact.email, name: row.contact.name }], start: startIso, minutes: p.minutes, locationType: 'none', notes: 'נקבעה בתיאום מהבוט של משימון', sendInvites: true
+      attendees: [{ email: row.contact.email, name: row.contact.name }], start: startIso, minutes: p.minutes, locationType: 'none', notes, sendInvites: true
     });
   }
   D.run("UPDATE meet_coord SET status = 'booked', booked_at = ?, meeting_id = ? WHERE id = ?", D.nowIso(), r.meeting?.id ?? null, id);
