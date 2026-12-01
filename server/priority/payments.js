@@ -24,6 +24,7 @@ const Approvals = require('./priority-approvals');
 const Paid = require('./payments-paid');
 const Notify = require('./payments-notify');
 const FromReports = require('./payments-reports');
+const ToInvoice = require('./to-invoice');
 const Ports = require('../core').Ports;
 
 const ORG = 1;
@@ -527,7 +528,10 @@ async function report(actor, f = {}) {
   return {
     scope: all ? 'all' : team.size ? 'team' : 'mine', view, viewCounts, today: f.today ?? todayIL(), run, runs, bucket,
     at: new Date(data.at).toISOString(), refreshing: refreshing(), types: TYPES, facets, byBucket, totals: totals(shown), items: shown,
-    errors: all ? data.errors : []
+    errors: all ? data.errors : [],
+    // 🧾 "לחשבונית ספק" — רק לכספים ולמנהל המערכת; ליד כל שורה שאפשר, והטיוטא שכבר נוצרה (‎to-invoice.js‎)
+    toInvoice: ToInvoice.allowed(actor) && view === 'pending'
+      ? { types: TYPES.map((t) => t.key).filter(ToInvoice.supports), drafts: ToInvoice.draftsFor(shown.map((i) => i.ref)) } : null
   };
 }
 

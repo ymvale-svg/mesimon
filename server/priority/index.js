@@ -24,6 +24,7 @@ module.exports = {
   get PaymentsNotify() { return require('./payments-notify'); },
   get PriorityApprovals() { return require('./priority-approvals'); },
   get SignerNotify() { return require('./signer-notify'); },
+  get ToInvoice() { return require('./to-invoice'); },
   get PriorityWaiting() { return require('./priority-waiting'); },
   get PriorityUsage() { return require('./priority-usage'); },
   get MyDocs() { return require('./my-docs'); },

@@ -26,6 +26,7 @@ const Usage = require('../priority').PriorityUsage;
 const PdParts = require('../priority').PdParts;
 const PoPricelist = require('../priority').PoPricelist;
 const Payments = require('../priority').Payments;
+const ToInvoice = require('../priority').ToInvoice;
 const Priority = require('../integrations').Priority;
 const { HttpError, badRequest, forbidden, readJson, sendJson, parseUrl } = require('../core').HttpKit;
 
@@ -152,6 +153,18 @@ function register(router) {
       'cache-control': 'private, no-cache'
     });
     res.end(buf);
+  });
+
+  // 🧾 "לחשבונית ספק" — טיוטת חשבונית ספק בפריוריטי עם התעודה (כספים ומנהל מערכת)
+  router.post('/api/priority/payments/to-invoice', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, await ToInvoice.create(actor, b?.ref, { booknum: b?.booknum, date: b?.date }));
+    } catch (err) {
+      if (!(err instanceof ToInvoice.ToInvoiceError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message, link: err.link ?? null, ivnum: err.ivnum ?? null });
+    }
   });
 
   // ---------------------------------------------------------------- טור המיילים והגרירה

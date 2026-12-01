@@ -1391,6 +1391,28 @@ async function payDocStatus(company, type, docno) {
   return r ? { status: r.STATDES ?? '', invoiced: r.IVALL === 'Y' } : null;
 }
 
+// ---------------------------------------------------------------------------
+// 🧾 "לחשבונית ספק" — מלוח התשלומים (נבדק ב-test11, 01.12.26; "אפיון — מעקב אישורים ותשלומים.md" סעיף 9). כתיבה —
+// רק לחברה שב-‎PRIORITY_COMPANIES‎ (‎companyUrl‎). טיוטא זמנית אי אפשר לבטל או למחוק דרך ה-API ("מחיקת חשבונית זמנית" במסך).
+// ---------------------------------------------------------------------------
+const pivKey = (ivnum) => `PINVOICES(IVNUM='${q(ivnum)}',DEBIT='D',IVTYPE='P')`;
+
+/** חשבונית ספק בטיוטא. ‎booknum‎ — מספר החשבונית של הספק. ‎{ IVNUM }‎ */
+async function createSupplierInvoice(company, { supname, booknum, date }) {
+  const r = await call(company, 'POST', 'PINVOICES', { SUPNAME: supname, BOOKNUM: String(booknum).slice(0, 20), IVDATE: `${String(date).slice(0, 10)}T00:00:00Z` });
+  if (!r?.IVNUM) throw new PriorityError('פריוריטי לא החזירה מספר חשבונית');
+  return { IVNUM: r.IVNUM };
+}
+
+/** משיכת תעודה (קבלת סחורה / חשבון חלקי) לחשבונית — כמו "משיכת תעודות" במסך */
+const pullToInvoice = (company, ivnum, docno) => call(company, 'POST', `${pivKey(ivnum)}/PIVDOC_SUBFORM`, { DOCNO: docno });
+
+/** מצב חשבונית ספק: ‎{ IVNUM, STATDES, TOTPRICE, docs: [DOCNO] }‎ או ‎null‎ (לא קיימת) */
+async function supplierInvoice(company, ivnum) {
+  const r = await call(company, 'GET', `${pivKey(ivnum)}?$select=IVNUM,STATDES,TOTPRICE&$expand=PIVDOC_SUBFORM($select=DOCNO)`).catch((e) => { if (e.status === 404) return null; throw e; });
+  return r ? { IVNUM: r.IVNUM, STATDES: r.STATDES ?? '', TOTPRICE: Number(r.TOTPRICE) || 0, docs: (r.PIVDOC_SUBFORM ?? []).map((x) => x.DOCNO) } : null;
+}
+
 /** פריט ל"מוצרים לספק". מחזיר ‎{ KLINE }‎ — המפתח למחיקה */
 async function addSupplierPart(company, supname, part) {
   const r = await call(company, 'POST', `SUPPLIERS('${q(supname)}')/SUPPART_SUBFORM`, { PARTNAME: part });
@@ -1555,6 +1577,7 @@ module.exports = {
   readDialog, createReceipt, addOrderLine, addFreeLine, setLineQty, setLineDes, setHeader, attach, deleteAttachment, setDialog, finalizeReceipt, cancelReceipt, receiptStatus, deleteLines,
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
   PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
+  createSupplierInvoice, pullToInvoice, supplierInvoice,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart,
   parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docLink, tenantOf,
   _call: call
