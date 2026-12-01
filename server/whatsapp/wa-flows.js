@@ -1192,10 +1192,15 @@ async function flowGreeting({ actor, firstToday, t, todayReply, u, user }) {
   return NEXT;
 }
 
-async function flowIntentOther({ actor, out, u }) {
+// התשובה מזמינה לאשר את הטיוטה שמחכה: "(השב *כן*)", "השיבו כן", "כתבו כן"
+const INVITES_YES = /(?:השב|השיבו|תשיב|תשיבי|כתוב|כתבו|תכתוב|תכתבי|ענה|ענו)\s+\*?כן\*?/;
+
+async function flowIntentOther({ actor, out, state, u }) {
   if (u.intent === 'other') {
     // יש תשובה — רק היא, בלי התפריט (באג 15.11.26, ישראל: "למה אני מקבל את כל התפריט עוד הפעם ועוד הפעם?")
-    if (u.reply) return out(u.reply, {}, { action: 'other', status: 'unclear', result: 'לא זוהתה פעולה — ענה בלי התפריט' });
+    // טיוטה שחיכתה ל"כן", והתשובה מזמינה "השב כן" — ממשיכה לחכות, ו"כן" פותח אותה (סקירה 1.12.26: "כן" הציג שוב את הטיוטה)
+    const still = Boolean(state?.awaiting && state.draft && INVITES_YES.test(u.reply ?? ''));
+    if (u.reply) return out(u.reply, still ? { awaiting: true } : {}, { action: 'other', status: 'unclear', result: 'לא זוהתה פעולה — ענה בלי התפריט' });
     const options = menuOptions(actor);
     if (options.length) {
       return out([u.reply, menuText(options)].filter(Boolean).join('\n\n'), { draft: { kind: 'menu', options: options.map((o) => o.key) } },
