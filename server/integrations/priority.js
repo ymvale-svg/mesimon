@@ -514,6 +514,17 @@ async function supplierHistory(company, supname, top = 30) {
 }
 
 /** שורות (לא 000) מ-300 קבלות הסחורה האחרונות של החברה — לאינדקס הקידוד */
+/*
+ * 📦 קבלות סחורה עם השורות (כל השורות, גם 000) — רק מה שנפתח אחרי ‎afterDoc‎ (המספר הפנימי ‎DOC‎, עולה); בלי ‎afterDoc‎ —
+ * ה-‎top‎ האחרונות. ‎[{ DOC, DOCNO, lines }]‎ — לאינדקס השורות של קבלת הסחורה (‎priority/gr-lines.js‎, שלב 3 בתוכנית המאוחדת).
+ */
+async function receiptLines(company, { afterDoc = null, top = 300 } = {}) {
+  const f = `STATDES ne 'מבוטלת'${afterDoc ? ` and DOC gt ${Number(afterDoc) || 0}` : ''}`;
+  const grs = rows(await call(company, 'GET',
+    `DOCUMENTS_P?$filter=${enc(f)}&$select=DOC,DOCNO&$orderby=DOC%20desc&$top=${top}&$expand=TRANSORDER_P_SUBFORM($select=${LINE_SEL})`));
+  return grs.map((g) => ({ DOC: Number(g.DOC) || 0, DOCNO: g.DOCNO, lines: (g.TRANSORDER_P_SUBFORM ?? []).map(strip) }));
+}
+
 async function recentLines(company, top = 300) {
   const grs = rows(await call(company, 'GET',
     `DOCUMENTS_P?$filter=${enc("STATDES ne 'מבוטלת'")}&$select=DOCNO&$orderby=CURDATE%20desc&$top=${top}`
@@ -1517,7 +1528,7 @@ module.exports = {
   suppliersByWords, ordersByProject, supplierContact, warehouseAddress, projectChapters,
   COMPANIES, DEFAULT_HOST, DEFAULT_INI, configure, syncCompanies, ping, isEnabled, allowed, companyOf, isTest, resolveCompany, companiesByName, PriorityError,
   GENERAL, NO_VAT_CODE, TAX_CODES, PAY_TERMS, DEFAULT_PAY, payTerm, payLabel, payFromText, dueDate, projectWarehouses, warehouses, warehouseExists, defaultWarehouse, supplierHistory, recentLines, partByCode, findPartsByText, searchParts, generalCoding, warehouseOf, findSuppliers, supplierByCode, findReceiptByBooknum, getOrder, openOrders, findPartExact, lastSubchapter, projects, matchProjects, readReceipt,
-  finalOrders, ordersSince, ordersByName, orderForNotice, demandInitiator, demandForNotice, projectManager, priorityUser,
+  receiptLines, finalOrders, ordersSince, ordersByName, orderForNotice, demandInitiator, demandForNotice, projectManager, priorityUser,
   readDialog, createReceipt, addOrderLine, addFreeLine, setLineQty, setLineDes, setHeader, attach, deleteAttachment, setDialog, finalizeReceipt, cancelReceipt, receiptStatus, deleteLines,
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
   PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
