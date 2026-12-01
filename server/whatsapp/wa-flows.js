@@ -790,7 +790,11 @@ async function flowMeetingFollowupRequest({ actor, dry, out, state, t }) {
 // 📅 "הפגישה נדחתה ל-10" / "תזיז את הפגישה עם גולן ל-10:30" — מהיומן, אחרי "כן" (‎Meetings.moveAsk‎ / ‎moveConfirm‎)
 async function flowCalendarMoveRequest({ actor, out, state, t }) {
   if (actor?.type !== 'user' || (state.awaiting && state.draft && state.draft.kind !== 'menu')) return NEXT;
-  const r = await Meetings.moveAsk(actor, t).catch((err) => ({ text: `לא הצלחתי לקרוא את היומן: ${err.message}` }));
+  // 🔒 לעובד — רק מה שהוא יכול לפתור (‎MeetingError‎); תקלה טכנית — ליומן הבוט (סריקת אבטחה 01.12.26)
+  const r = await Meetings.moveAsk(actor, t).catch((err) => (err instanceof Meetings.MeetingError
+    ? { text: `לא הצלחתי לקרוא את היומן: ${err.message}` }
+    : { text: 'לא הצלחתי לקרוא את היומן כרגע. נסו שוב בעוד כמה דקות 🙏', error: String(err?.message ?? err) }));
+  if (r?.error) return out(r.text, { draft: null }, { action: 'calendar_move', status: 'error', result: r.error.slice(0, 200) });
   if (!r) return NEXT;
   if (!r.draft) return out(r.text, { draft: null }, { action: 'calendar_move', status: 'unclear', result: r.text.split('\n')[0].slice(0, 200) });
   return out(r.text, { draft: r.draft, awaiting: true }, { action: 'calendar_move', status: 'ok', result: `שאלה: להזיז "${r.draft.title}"`, buttons: [WaUi.BTN.yes, WaUi.BTN.no] });
@@ -807,7 +811,8 @@ async function flowOnCalendarMove(ctx) {
       const text = await Meetings.moveConfirm(actor, d);
       return out(text, { draft: null }, { action: 'calendar_move', status: 'ok', result: `${d.self ? 'הוזזה' : 'בקשה למארגן'}: ${d.title}`.slice(0, 200) });
     } catch (err) {
-      return out(`לא הצלחתי להזיז את הפגישה: ${err.message}`, { draft: null }, { action: 'calendar_move', status: 'error', result: err.message.slice(0, 200) });
+      const text = err instanceof Meetings.MeetingError ? `לא הצלחתי להזיז את הפגישה: ${err.message}` : 'לא הצלחתי להזיז את הפגישה כרגע. נסו שוב בעוד כמה דקות 🙏';
+      return out(text, { draft: null }, { action: 'calendar_move', status: 'error', result: String(err?.message ?? err).slice(0, 200) });
     }
   }
   if (WaUi.sameLabel(t, WaUi.BTN.no) || WaUi.NO.test(n)) return out('בסדר — הפגישה נשארת כמו שהיא.', { draft: null }, { action: 'calendar_move', status: 'ok', result: 'לא הוזזה' });
