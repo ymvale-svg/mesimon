@@ -1277,6 +1277,37 @@ test('🧾 הסדר: פרויקט מהבקשה ("לנהריה") ← תת פרק 
   assert.deepEqual(pr.wrote('addDemandLine')[0].args[2], { part: 'M-1', qty: 10, chapter: '310', topic: '310-40' });
 });
 
+test('📋 הרשימות — פעם אחת מפריוריטי; פרויקט או תת פרק חדש שאינו ברשימה השמורה — מפריוריטי מיד, ונמצא', async (t) => {
+  H.at(t);
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  const box = { projects: [...PROJECTS], parts: [PARTS[0], PARTS[1]], pn: 0, cn: 0 };
+  priority(t, { projects: async () => { box.pn += 1; return box.projects; }, projectChapters: async () => { box.cn += 1; return box.parts; } });
+  partsAi(t);
+  const { say } = H.chat(t, u);
+  await say('דרישת רכש');
+  await say('אלעד 49 צפון');
+  await say(BTN.cancel);
+  await say('דרישת רכש');
+  let r = await say('אלעד 49 צפון');
+  assert.equal(box.pn, 1, 'הפרויקטים — פעם אחת');
+  assert.equal(box.cn, 1, 'תתי הפרקים — פעם אחת');
+  // תת פרק חדש בפריוריטי
+  box.parts = PARTS;
+  t.mock.timers.tick(61000);
+  r = await say('חניון משותף');
+  assert.match(r.text, /איזו דרישה\?|📍 חלק בפרויקט: \*חניון משותף\* \(230\)/);
+  assert.equal(box.cn, 2);
+  await say(BTN.cancel);
+  // פרויקט חדש בפריוריטי
+  box.projects = [...PROJECTS, { code: 'PR3', des: 'מבואות חיפה 207' }];
+  box.parts = [];
+  await say('דרישת רכש');
+  r = await say('מבואות חיפה 207');
+  assert.match(r.text, /פרויקט: \*מבואות חיפה 207\* \(PR3\)/);
+  assert.equal(box.pn, 2);
+});
+
 test('📍 חלק אחד בפרויקט — בלי שאלה; בלי תתי פרקים — כמו קודם', async (t) => {
   H.at(t);
   H.companies(t, 'test11');

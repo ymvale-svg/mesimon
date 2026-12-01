@@ -27,6 +27,7 @@ const WhatsApp = require('../integrations').Whatsapp;
 const Auth = require('../core').Auth;
 const P = require('../core').Permissions;
 const Prefs = require('./priority-prefs');
+const Lists = require('./priority-lists');
 const Access = require('./priority-access');
 const Chain = require('./priority-chain');
 const LineCmd = require('./line-commands');
@@ -793,7 +794,7 @@ async function chooseBuilding(s, pre = []) {
   if (s.editOf || s.building !== undefined || !s.project?.code) return null;
   let list = null;
   try {
-    list = await Priority.projectChapters(s.company, s.project.code);
+    list = await Lists.chapters(s.company, s.project.code);
   } catch (err) {
     console.error('[משימון] בניינים בכרטיס הפרויקט:', err.message);
     s.building = null;
@@ -890,7 +891,7 @@ function pickCode(s, t, codes) {
 }
 
 const GR = require('./goods-receipt');
-const projectsOf = (company) => GR._projectsOf(company);
+const projectsOf = (company, opts) => GR._projectsOf(company, opts);
 
 /**
  * 📁 הפרויקט מתוך הבקשה ("דרישת רכש לנהריה — 10 שקי מלט"): קוד (PR…), השם המלא, או מילה בשם (לא מספר, 3 אותיות
@@ -1028,6 +1029,7 @@ function back(s, note) {
 }
 
 async function projectAnswer(s, t, all) {
+  all = all ?? [];
   const byBtn = (s.projectOptions ?? []).find((p) => sameLabel(t, p.btn ?? label(p.des)));
   const code = t.match(/PR\d+/i)?.[0]?.toUpperCase();
   let p = byBtn ?? (code ? all.find((x) => x.code === code) : null);
@@ -1037,7 +1039,15 @@ async function projectAnswer(s, t, all) {
     if (!p && NO.test(t)) return askProject(s, all, [], null, '📁 לאיזה פרויקט, אם כך?');
   }
   if (!p) {
-    const found = await GR._findProjects(all, t);
+    let found = await GR._findProjects(all, t);
+    // 📋 לא נמצא ברשימה השמורה — אולי פרויקט חדש: הרשימה מפריוריטי עכשיו, ומחפשים שוב
+    if (!found.list.length) {
+      const newer = await projectsOf(s.company, { fresh: true }).catch(() => all);
+      if (newer.length !== all.length || newer.some((x) => !all.some((y) => y.code === x.code && y.des === x.des))) {
+        all = newer;
+        found = await GR._findProjects(all, t);
+      }
+    }
     if (!found.list.length && found.unrelated) return null;
     if (found.list.length === 1 && found.by === 'code') p = found.list[0];
     else if (found.list.length === 1) {
@@ -1641,7 +1651,12 @@ async function step(user, s, t, file, { reaction, stale = false }) {
     }
     case 'building': {
       if (file) return reply(s, 'קודם הבניין — ואז הרשימה.', s.lastButtons ?? []);
-      const b = pickBuilding(s, t);
+      let b = pickBuilding(s, t);
+      // 📋 לא נמצא ברשימה השמורה — אולי תת פרק חדש: הרשימה מפריוריטי עכשיו, ומחפשים שוב
+      if (!b && t.split(/\s+/).length < 6) {
+        const newer = await Lists.freshChapters(s.company, s.project.code).catch(() => null);
+        if (newer?.length) { s.buildings = newer; b = pickBuilding(s, t); }
+      }
       if (!b) return t.split(/\s+/).length >= 6 ? null : askBuilding(s, [], '📍 לא מצאתי חלק כזה בפרויקט. לאיזה חלק?');
       const had = (s.items ?? []).length;
       setBuilding(s, b);

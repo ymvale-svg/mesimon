@@ -33,6 +33,7 @@ const D = require('../core').Db;
 const Claude = require('../integrations').Claude;
 const { BTN, labels, sameLabel } = require('../whatsapp').WaUi;
 const Prefs = require('./priority-prefs');
+const Lists = require('./priority-lists');
 const Access = require('./priority-access');
 const Chain = require('./priority-chain');
 const Parts = require('./pd-parts');
@@ -506,8 +507,9 @@ function projectAliases() {
   return block.split('\n').map((l) => l.match(/^-\s*(.+?)\s*=\s*(.+)$/)).filter(Boolean).map((m) => ({ key: m[1], add: m[2].replace(/,/g, ' ') }));
 }
 
-async function projectsOf(company) {
-  const list = (await Priority.projects(company)).map((p) => ({ ...p }));
+/** הפרויקטים של החברה (מהרשימה השמורה, ‎priority-lists.js‎), עם הכינויים. ‎fresh‎ — פרויקט שלא נמצא: מפריוריטי עכשיו */
+async function projectsOf(company, { fresh = false } = {}) {
+  const list = ((await (fresh ? Lists.freshProjects(company) : Lists.projects(company))) ?? []).map((p) => ({ ...p }));
   for (const a of projectAliases()) {
     for (const p of Priority.matchProjects(list, a.key, { all: true })) {
       const orig = list.find((x) => x.code === p.code);

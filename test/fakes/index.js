@@ -56,6 +56,8 @@ const WRITES = ['createReceipt', 'addOrderLine', 'addFreeLine', 'setLineQty', 's
  */
 function priority(t, reads = {}, { writes = {}, enabled = true } = {}) {
   const log = [];
+  // הרשימות השמורות מפריוריטי (‎priority-lists.js‎) — כל בדיקה מתחילה בלעדיהן, ורואה את הזיוף שלה
+  require('../../server/priority/priority-lists')._reset();
   t.mock.method(Priority, 'isEnabled', () => enabled);
   for (const name of Object.keys(Priority)) {
     if (typeof Priority[name] !== 'function' || name === 'isEnabled' || /^[A-Z]/.test(name)) continue;

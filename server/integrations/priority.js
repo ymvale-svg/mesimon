@@ -580,9 +580,9 @@ const isCodingError = (err) => /תת פרק|משאב/.test(String(err?.message ?
  * בלי המבוטלים. נשמר לשעה. אם המסך אינו זמין — מהפרויקטים שבהזמנות ובקבלות.
  */
 const projectCache = new Map();
-async function projects(company) {
+async function projects(company, { force = false } = {}) {
   const hit = projectCache.get(company);
-  if (hit && Date.now() - hit.at < 3600000) return hit.list;
+  if (!force && hit && Date.now() - hit.at < 3600000) return hit.list;
   let list = [];
   try {
     // ‎BUD_WARHSNAME‎ — המחסן של הפרויקט; לשם נקלטת הסחורה
