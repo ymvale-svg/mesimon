@@ -50,19 +50,28 @@ function reset() {
 function world(t, { docs = {}, blocked = ['NOAPI'], meta = META } = {}) {
   const first = require('../../../server/priority/priority-settings').companies().find((c) => !c.test).code;
   const blockErr = () => Object.assign(new Error('לא ניתן להפעיל API למסך זה.'), { status: 400 });
+  const calls = [];
   const pr = Fakes.priority(t, {
     approvalScreens: async () => Priority.parseApprovalScreens(meta),
     waitingDoc: async (c, s, no) => {
       if (blocked.includes(s.screen)) throw blockErr();
+      if (no !== '__probe__') calls.push(['one', c, s.screen, no]);
       return (docs[s.screen] ?? []).find((d) => d[s.key] === no) ?? null;
     },
     waitingDocs: async (c, s) => {
       if (blocked.includes(s.screen)) throw blockErr();
+      calls.push(['full', c, s.screen]);
       return c === first ? (docs[s.screen] ?? []) : [];
+    },
+    // הכותרות בלבד — בלי רשימת המאשרים
+    waitingHeads: async (c, s) => {
+      if (blocked.includes(s.screen)) throw blockErr();
+      calls.push(['heads', c, s.screen]);
+      return (c === first ? (docs[s.screen] ?? []) : []).map((d) => Object.fromEntries(Object.entries(d).filter(([k]) => k !== s.approvers)));
     },
     priorityUsers: async () => PR_USERS
   });
-  return { pr, first, docs };
+  return { pr, first, docs, calls };
 }
 
 test('parseApprovalScreens — רק מסך עם סטטוס ומאשרים (או "החותם הבא"), עם המפתח והשדות שקיימים', () => {
@@ -293,4 +302,87 @@ test('באג (01.12.26): רשימת המשתמשים של פריוריטי לא 
   });
   await W.sweep({ force: true });
   assert.deepEqual((await W.forUser(golan.id)).items.map((x) => x.docno), ['PO1']);
+});
+
+// ---------------------------------------------------------------- 💰 רק מה שחדש או השתנה (01.12.26)
+
+test('💰 סבב: אחרי קריאה מלאה — רק הכותרות; מסמך שלא השתנה לא נקרא שוב, חדש או שאושר בו — נקרא לבד עם המאשרים', async (t) => {
+  reset();
+  const docs = { PORDERS: [
+    PO('PO1', [{ USERLOGIN: 'GolanB', UFLAG: null }], { USERLOGIN: 'GolanB' }),
+    PO('PO2', [{ USERLOGIN: 'GolanB', UFLAG: 'Y', UDATE: '2026-11-20T10:00:00Z' }, { USERLOGIN: 'GiladK', UFLAG: null }], { USERLOGIN: 'GolanB' })
+  ] };
+  const { first, calls } = world(t, { docs });
+  await W.sweep({ force: true });
+  assert.ok(calls.some((c) => c[0] === 'full' && c[2] === 'PORDERS'), 'הסבב הראשון — מלא');
+  assert.equal(D.get('SELECT COUNT(*) AS n FROM priority_waiting').n, 2);
+
+  calls.length = 0;
+  await W.sweep({ force: true });
+  assert.deepEqual(calls.filter((c) => c[1] === first && c[2] === 'PORDERS'), [['heads', first, 'PORDERS']], 'שום דבר לא השתנה — רק הכותרות');
+
+  // גולן אישר ב-PO1 (בהזמנה ‎USERLOGIN‎ בכותרת הוא החותם הנוכחי), ונכנס PO3
+  docs.PORDERS[0] = PO('PO1', [{ USERLOGIN: 'GolanB', UFLAG: 'Y', UDATE: '2026-12-01T09:00:00Z' }, { USERLOGIN: 'GiladK', UFLAG: null }], { USERLOGIN: 'GiladK' });
+  docs.PORDERS.push(PO('PO3', [{ USERLOGIN: 'GolanB', UFLAG: null }], { USERLOGIN: 'GolanB' }));
+  calls.length = 0;
+  await W.sweep({ force: true });
+  assert.deepEqual(calls.filter((c) => c[1] === first && c[2] === 'PORDERS').map((c) => c.slice(0, 1).concat(c.slice(3))), [['heads'], ['one', 'PO1'], ['one', 'PO3']]);
+  assert.deepEqual((await W.forUser(golan.id)).items.filter((i) => i.role === 'sign').map((i) => i.docno), ['PO3'], 'PO1 כבר לא אצלו');
+  assert.deepEqual((await W.forUser(gilad.id)).items.filter((i) => i.role === 'sign').map((i) => i.docno).sort(), ['PO1', 'PO2'], 'PO1 עבר לגלעד; PO2 — כמו שנשמר');
+
+  // PO2 אושר סופית — יצא מהכותרות, נמחק בלי קריאה
+  docs.PORDERS.splice(1, 1);
+  calls.length = 0;
+  await W.sweep({ force: true });
+  assert.deepEqual(calls.filter((c) => c[1] === first && c[2] === 'PORDERS').map((c) => c[0]), ['heads']);
+  assert.deepEqual((await W.forUser(gilad.id)).items.map((i) => i.docno), ['PO1']);
+});
+
+test('💰 סבב: פעם בשעה — קריאה מלאה, גם בלי שינוי בכותרת (ליתר ביטחון)', async (t) => {
+  reset();
+  const docs = { PORDERS: [PO('PO1', [{ USERLOGIN: 'GolanB', UFLAG: null }], { USERLOGIN: 'GolanB' })] };
+  const { first, calls } = world(t, { docs });
+  await W.sweep({ force: true });
+  // הקריאה המלאה האחרונה — לפני יותר משעה
+  const st = D.getSetting('priority_waiting_state', {});
+  D.setSetting('priority_waiting_state', { ...st, full: Object.fromEntries(Object.keys(st.full).map((k) => [k, new Date(Date.now() - W.FULL_EVERY - 1000).toISOString()])) });
+  calls.length = 0;
+  await W.sweep({ force: true });
+  assert.deepEqual(calls.filter((c) => c[1] === first && c[2] === 'PORDERS').map((c) => c[0]), ['full']);
+});
+
+test('💰 סבב: הרבה מסמכים השתנו (למשל אחרי העדכון, בלי טביעת אצבע שמורה) — קריאה מלאה אחת, לא אחד-אחד', async (t) => {
+  reset();
+  const docs = { PORDERS: Array.from({ length: W.MAX_SINGLE + 1 }, (_, i) => PO(`PO${i}`, [{ USERLOGIN: 'GolanB', UFLAG: null }], { USERLOGIN: 'GolanB' })) };
+  const { first, calls } = world(t, { docs });
+  await W.sweep({ force: true });
+  D.run('UPDATE priority_waiting SET head = NULL');
+  calls.length = 0;
+  await W.sweep({ force: true });
+  assert.deepEqual(calls.filter((c) => c[1] === first && c[2] === 'PORDERS').map((c) => c[0]), ['heads', 'full']);
+  assert.equal(D.get('SELECT COUNT(*) AS n FROM priority_waiting WHERE head IS NOT NULL').n, W.MAX_SINGLE + 1);
+});
+
+test('💰 מסך בלי רשימת מאשרים (רק "החותם הבא") — הכותרת היא הכול: תמיד הקריאה הרגילה, בלי כותרות', async (t) => {
+  reset();
+  const docs = { DINVOICES: [{ IVNUM: 'T1', STATDES: 'ממתין לאישור', NEXTSIGNUSERLOGIN: 'GolanB', SUPDES: 'ספק' }] };
+  const { first, calls } = world(t, { docs });
+  await W.sweep({ force: true });
+  await W.sweep({ force: true });
+  assert.deepEqual(calls.filter((c) => c[1] === first && c[2] === 'DINVOICES').map((c) => c[0]), ['full', 'full']);
+});
+
+test('💰 הכותרת נקראת בלי המאשרים, ועם השדות שמשתנים באישור (‎marks‎ — רק מה שקיים במסך)', async (t) => {
+  const meta = META.replace('<Property Name="USERLOGIN" Type="Edm.String"/><NavigationProperty Name="PORDERITEMS_SUBFORM"',
+    '<Property Name="USERLOGIN" Type="Edm.String"/><Property Name="UDATE" Type="Edm.DateTimeOffset"/><NavigationProperty Name="PORDERITEMS_SUBFORM"');
+  const po = Priority.parseApprovalScreens(meta).find((s) => s.screen === 'PORDERS');
+  assert.deepEqual(po.marks, ['UDATE']);
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async (url) => { urls.push(decodeURIComponent(String(url))); return new Response(JSON.stringify({ value: [] }), { status: 200, headers: { 'content-type': 'application/json' } }); });
+  t.after(() => Priority.configure(null));
+  Priority.configure({ credentials: () => ({ host: 'prio.test', ini: 'x.ini', user: 'API', password: 'PAT' }) });
+  await Priority.waitingHeads('test11', po);
+  await Priority.waitingDocs('test11', po);
+  assert.ok(urls[0].includes('$select=ORDNAME,') && urls[0].includes(',UDATE') && !urls[0].includes('$expand'), urls[0]);
+  assert.ok(urls[1].includes(',UDATE') && urls[1].includes('$expand=PORDERUSER_SUBFORM'), urls[1]);
 });

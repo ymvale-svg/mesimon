@@ -9,7 +9,7 @@
  *   2. מסמך שכבר שמור (‎payment_items‎, פתוח) עם אותה טביעת אצבע — **משתמשים במה שנשמר**, בלי שום קריאה.
  *   3. חדש, או שטביעת האצבע השתנתה (שורה חויבה, סכום תוקן) — **קוראים מה-API רק אותו** (‎Priority.payReceipts(c, docno)‎).
  *   4. מסמך שבדוח אבל לא עומד בתנאי הרשימה (חשבון חלקי שעוד לא "אושרה") — נזכר (‎payment_report_skip‎) ונבדק שוב רק כשטביעת
- *      האצבע משתנה, או אחרי ‎RECHECK_DAYS‎.
+ *      האצבע משתנה, או אחרי ‎RECHECK_HOURS‎ — כלומר ברענון של הבוקר למחרת: חשבון חלקי שאושר היום נכנס לרשימה תוך יום.
  *   5. מסמך שלא בדוח — לא חוזר, ו-‎persist‎ מסמן "יצא מהרשימה", כמו קודם.
  * הדוח נכשל או לא זמין — הקורא חוזר לקריאה המלאה מה-API (‎payments.js‎, ‎collect‎).
  *
@@ -20,7 +20,9 @@ const Reports = require('../integrations').PriorityReports;
 
 const ORG = 1;
 const SKIP_KEY = 'payment_report_skip';    // ‎{ ref: { key, at } }‎ — מסמכים שבדוח ולא ברשימה
-const RECHECK_DAYS = 3;
+// פעם ביום (02.12.26; היה 3 ימים — חשבון חלקי שאושר בלי שינוי בסכום נכנס לרשימה באיחור של עד 3 ימים). 20 ולא 24 —
+// הרענון של הבוקר למחרת מגיע לפעמים מעט לפני שעברו 24 שעות. אלה מעט מסמכים (בדוח ועוד לא אושרו) — כמה שורות ביום
+const RECHECK_HOURS = 20;
 const FROM = '2015-01-01';                 // הדוח מתחיל כברירת מחדל בתחילת השנה — מסמך ישן יותר היה נעלם
 
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date());
@@ -131,7 +133,7 @@ async function collect(company, type, { report, fetchOne, toItem, now = Date.now
       continue;
     }
     const sk = skip[ref];
-    if (!s && sk && sk.key === info.key && now - sk.at < RECHECK_DAYS * 86400000) { stats.skipped += 1; continue; }
+    if (!s && sk && sk.key === info.key && now - sk.at < RECHECK_HOURS * 3600000) { stats.skipped += 1; continue; }
     const raw = await fetchOne(company, docno);
     stats.fetched += 1;
     const it = raw ? toItem(raw, company) : null;
@@ -149,4 +151,4 @@ async function collect(company, type, { report, fetchOne, toItem, now = Date.now
   return { items, stats };
 }
 
-module.exports = { receipts, partials, openInvoices, transfers, collect, available: () => Reports.available(), SKIP_KEY, RECHECK_DAYS };
+module.exports = { receipts, partials, openInvoices, transfers, collect, available: () => Reports.available(), SKIP_KEY, RECHECK_HOURS };

@@ -1407,6 +1407,11 @@ const deleteSupplierPart = (company, supname, kline) => call(company, 'DELETE', 
 const WAIT_FIELDS = ['STATDES', 'NEXTSIGNUSERLOGIN', 'USERLOGIN', 'CDES', 'SUPDES', 'CUSTDES', 'PROJDES', 'DISPRICE', 'QPRICE', 'TOTPRICE',
   'CURDATE', 'IVDATE', 'OWNERLOGIN', 'CODEDES', 'TYPEDES'];
 const APPROVER_FIELDS = ['USERLOGIN', 'ALTUSERLOGIN', 'UFLAG', 'UDATE'];
+/**
+ * שדות בכותרת שמשתנים כשמישהו מאשר — לזיהוי "השתנה" בסבב בלי לקרוא את רשימת המאשרים (01.12.26). נבדק ב-a160226: בהזמנה
+ * ובחוזה ‎USERLOGIN‎ הוא החותם הנוכחי; בחשבון חלקי — ‎MED_USERLOGIN‎ ו-‎UDATE‎; בחשבון עסקה — ‎NEXTSIGNUSERLOGIN‎ (כבר בשדות)
+ */
+const HEAD_MARKS = ['UDATE', 'UFLAG', 'MED_USERLOGIN', 'MED_UDATE'];
 
 /**
  * מסכים עם סבב מאשרים, מתוך רשימת המסכים של פריוריטי (‎$metadata‎ — XML). טהור, לבדיקות.
@@ -1432,7 +1437,11 @@ function parseApprovalScreens(xml) {
       if (sub.includes('USERLOGIN') && sub.includes('UFLAG')) { approvers = nav[1]; approverFields = APPROVER_FIELDS.filter((f) => sub.includes(f)); break; }
     }
     if (!approvers && !own.includes('NEXTSIGNUSERLOGIN')) continue;
-    out.push({ screen: name, key, approvers, approverFields, fields: WAIT_FIELDS.filter((f) => own.includes(f) && f !== key) });
+    out.push({
+      screen: name, key, approvers, approverFields,
+      fields: WAIT_FIELDS.filter((f) => own.includes(f) && f !== key),
+      marks: HEAD_MARKS.filter((f) => own.includes(f) && f !== key)
+    });
   }
   return out.sort((a, b) => a.screen.localeCompare(b.screen));
 }
@@ -1445,15 +1454,23 @@ async function approvalScreens(company) {
 /** "המסך סגור ל-API" — מנהל פריוריטי צריך לפתוח אותו */
 const isBlockedScreen = (err) => /לא ניתן להפעיל API/.test(String(err?.message ?? ''));
 
-function waitQuery(s, filter, top) {
-  const sel = [s.key, ...s.fields].join(',');
-  const exp = s.approvers ? `&$expand=${s.approvers}($select=${s.approverFields.join(',')})` : '';
+function waitQuery(s, filter, top, { approvers = true } = {}) {
+  const sel = [s.key, ...s.fields, ...(s.marks ?? [])].join(',');
+  const exp = s.approvers && approvers ? `&$expand=${s.approvers}($select=${s.approverFields.join(',')})` : '';
   return `${s.screen}?$filter=${enc(filter)}&$select=${sel}${exp}&$top=${top}`;
 }
 
 /** המסמכים שממתינים לאישור במסך אחד (כל סטטוס שיש בו "לאישור"). ‎s‎ — מ-‎approvalScreens‎ */
 async function waitingDocs(company, s) {
   return rows(await call(company, 'GET', waitQuery(s, "contains(STATDES,'לאישור')", 500))).map(strip);
+}
+
+/**
+ * 💰 רק הכותרות של הממתינים — בלי רשימת המאשרים (שורה אחת למסמך במכסה, במקום שורה ועוד שורה לכל מאשר). לסבב: מסמך שהכותרת
+ * שלו לא השתנתה — נשאר כמו שנשמר; חדש או השתנה — נקרא לבד, עם המאשרים (‎waitingDoc‎)
+ */
+async function waitingHeads(company, s) {
+  return rows(await call(company, 'GET', waitQuery(s, "contains(STATDES,'לאישור')", 500, { approvers: false }))).map(strip);
 }
 
 /** מסמך אחד, בכל סטטוס — לבדיקה אחרי שהעובד חזר מפריוריטי. ‎null‎ — לא נמצא */
@@ -1539,6 +1556,6 @@ module.exports = {
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
   PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart,
-  parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingDoc, docLink, tenantOf,
+  parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docLink, tenantOf,
   _call: call
 };
