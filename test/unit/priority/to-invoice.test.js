@@ -19,7 +19,7 @@ const plain = user({ full_name: 'עובד רגיל' });
 
 function item(ref, o = {}) {
   const [company, type, docno] = ref.split(':');
-  const data = { ref, company, type, docno, supplier: { code: '601997', name: 'דאר אלביאן' }, project: { code: '', name: '' }, amount: 1.18, invoiceNo: 'INV-1', ...o.data };
+  const data = { ref, company, type, docno, supplier: { code: '601997', name: 'דאר אלביאן' }, project: { code: '', name: '' }, amount: 1.18, ...o.data };
   D.run(`INSERT OR REPLACE INTO payment_items (ref, org_id, company, type, docno, stage, amount, data, first_seen, last_seen, stage_at)
     VALUES (?,1,?,?,?,?,?,?,?,?,?)`, ref, company, type, docno, o.stage ?? 'open', 1.18, JSON.stringify(data), D.nowIso(), D.nowIso(), D.nowIso());
 }
@@ -38,21 +38,31 @@ test('supports — בינתיים רק קבלות סחורה', () => {
   assert.equal(T.supports('deal'), false);
 });
 
-test('create — קבלה על בסיס חשבונית (יש מס\' חשבונית): נוצרת מיד, בלי שאלה; הקבלה נמשכת; הקישור לחשבונית', async (t) => {
+test('create — מספר החשבונית מהחלון: טיוטת חשבונית לספק של המסמך, הקבלה נמשכת; הקישור לחשבונית', async (t) => {
   reset();
-  item('test11:receipt:GR26000047', { data: { booknum: 'RL117457', invoiceNo: 'INV-5541' } });
+  item('test11:receipt:GR26000047', { data: { booknum: 'RL117457' } });
   const p = Fakes.priority(t, {}, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T12' }) } });
-  const r = await T.create(actor(fin), 'test11:receipt:GR26000047');
+  const r = await T.create(actor(fin), 'test11:receipt:GR26000047', { booknum: 'INV-5541' });
   assert.equal(r.ivnum, 'T12');
   assert.equal(r.existing, false);
   assert.match(r.link, /priform@PINVOICES:T12:test11:/);
   const [co, args] = p.wrote('createSupplierInvoice')[0].args;
   assert.equal(co, 'test11');
   assert.equal(args.supname, '601997');
-  assert.equal(args.booknum, 'INV-5541', 'מספר החשבונית שבקבלה');
+  assert.equal(args.booknum, 'INV-5541');
   assert.match(args.date, /^\d{4}-\d{2}-\d{2}$/);
   assert.deepEqual(p.wrote('pullToInvoice')[0].args, ['test11', 'T12', 'GR26000047']);
   assert.equal(D.getSetting(T.MAP, {})['test11:receipt:GR26000047'].ivnum, 'T12');
+});
+
+test('create — קבלה שכבר מקושרת לחשבונית בפריוריטי (IVBOODNUM): פותחים אותה, בלי ליצור', async (t) => {
+  reset();
+  item('test11:receipt:GR6', { data: { linkedInvoice: 'GI26000005' } });
+  const p = Fakes.priority(t, {});
+  const r = await T.create(actor(fin), 'test11:receipt:GR6');
+  assert.deepEqual({ ivnum: r.ivnum, existing: r.existing }, { ivnum: 'GI26000005', existing: true });
+  assert.match(r.link, /PINVOICES:GI26000005/);
+  assert.equal(p.writes.length, 0);
 });
 
 test('create — לחיצה שנייה: החשבונית עוד קיימת ומושכת את התעודה — אותה, בלי ליצור', async (t) => {
@@ -70,7 +80,7 @@ test('create — החשבונית הקודמת נמחקה במסך (או שהת�
   item('test11:receipt:GR2');
   D.setSetting(T.MAP, { 'test11:receipt:GR2': { company: 'test11', ivnum: 'T12', docno: 'GR2' } });
   const p = Fakes.priority(t, { supplierInvoice: async () => ({ IVNUM: 'T12', docs: [] }) }, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T13' }) } });
-  const r = await T.create(actor(admin), 'test11:receipt:GR2');
+  const r = await T.create(actor(admin), 'test11:receipt:GR2', { booknum: '9' });
   assert.equal(r.ivnum, 'T13');
   assert.equal(p.wrote('pullToInvoice').length, 1);
 });
@@ -79,7 +89,7 @@ test('create — המשיכה נכשלה: הטיוטא נשמרת, והשגיא�
   reset();
   item('test11:receipt:GR3');
   Fakes.priority(t, {}, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T14' }), pullToInvoice: async () => { throw new Error('התעודה אינה מיועדת לחיוב'); } } });
-  await assert.rejects(() => T.create(actor(fin), 'test11:receipt:GR3'), (err) => {
+  await assert.rejects(() => T.create(actor(fin), 'test11:receipt:GR3', { booknum: '1' }), (err) => {
     assert.ok(err instanceof T.ToInvoiceError);
     assert.match(err.message, /נוצרה טיוטא T14, אבל משיכת GR3 נכשלה: התעודה אינה מיועדת לחיוב/);
     assert.match(err.link, /PINVOICES:T14/);
@@ -112,7 +122,7 @@ test('draftsFor — הטיוטאות שנוצרו, עם הקישור', () => {
 
 test('create — אין מספר חשבונית במסמך: מבקשים אותו (428, האסמכתא כהצעה), ובלי לכתוב כלום; עם המספר מהחלון — נוצרת', async (t) => {
   reset();
-  item('test11:receipt:GR7', { data: { booknum: '88412', invoiceNo: '' } });
+  item('test11:receipt:GR7', { data: { booknum: '88412' } });
   const p = Fakes.priority(t, {}, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T30' }) } });
   await assert.rejects(() => T.create(actor(fin), 'test11:receipt:GR7'), (err) => {
     assert.equal(err.status, 428);
@@ -126,16 +136,9 @@ test('create — אין מספר חשבונית במסמך: מבקשים אות�
   assert.equal(p.wrote('createSupplierInvoice')[0].args[1].booknum, '7781');
 });
 
-test('create — מספר מהחלון גובר על מה שבמסמך', async (t) => {
-  reset();
-  item('test11:receipt:GR8', { data: { invoiceNo: 'OLD' } });
-  const p = Fakes.priority(t, {}, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T31' }) } });
-  await T.create(actor(fin), 'test11:receipt:GR8', { booknum: 'NEW' });
-  assert.equal(p.wrote('createSupplierInvoice')[0].args[1].booknum, 'NEW');
-});
 
-test('fromReceipt — "מס\' חשבונית" של הקבלה (IVBOODNUM) נשמר כ-invoiceNo', () => {
+test('fromReceipt — "מס\' חשבונית" של הקבלה (IVBOODNUM, קישור לחשבונית קיימת) נשמר כ-linkedInvoice', () => {
   const Payments = require('../../../server/priority/payments');
-  assert.equal(Payments.fromReceipt({ DOCNO: 'GR1', CURDATE: '2026-10-01T00:00:00Z', IVBOODNUM: ' 5541 ', TRANSORDER_P_SUBFORM: [] }, 'a160226').invoiceNo, '5541');
-  assert.equal(Payments.fromReceipt({ DOCNO: 'GR2', CURDATE: '2026-10-01T00:00:00Z', TRANSORDER_P_SUBFORM: [] }, 'a160226').invoiceNo, '');
+  assert.equal(Payments.fromReceipt({ DOCNO: 'GR1', CURDATE: '2026-10-01T00:00:00Z', IVBOODNUM: ' 5541 ', TRANSORDER_P_SUBFORM: [] }, 'a160226').linkedInvoice, '5541');
+  assert.equal(Payments.fromReceipt({ DOCNO: 'GR2', CURDATE: '2026-10-01T00:00:00Z', TRANSORDER_P_SUBFORM: [] }, 'a160226').linkedInvoice, '');
 });

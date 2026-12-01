@@ -114,8 +114,9 @@ function fromReceipt(r, company) {
   const date = isoDay(r.CURDATE);
   const due = Priority.dueDate(r.MED_MXPAYCODE, date);
   return {
-    // ‎invoiceNo‎ — "מס' חשבונית" בקבלה (‎IVBOODNUM‎), כשהקבלה נקלטה על בסיס חשבונית — לכפתור "חשבונית ספק" (‎to-invoice.js‎)
-    ...base(company, 'receipt', r.DOCNO, r), invoiceNo: String(r.IVBOODNUM ?? '').trim(), date, payCode: r.MED_MXPAYCODE ?? '', terms: r.MED_MXPAYCODE ? Priority.payLabel(r.MED_MXPAYCODE) : '',
+    // ‎linkedInvoice‎ — "מס' חשבונית" בקבלה (‎IVBOODNUM‎): קישור לחשבונית **שכבר קיימת בפריוריטי** (נבדק 01.12.26 — ערך שאינו
+    // חשבונית קיימת נדחה). לכפתור "חשבונית ספק" — פותחים אותה ולא יוצרים חדשה (‎to-invoice.js‎)
+    ...base(company, 'receipt', r.DOCNO, r), linkedInvoice: String(r.IVBOODNUM ?? '').trim(), date, payCode: r.MED_MXPAYCODE ?? '', terms: r.MED_MXPAYCODE ? Priority.payLabel(r.MED_MXPAYCODE) : '',
     due, payDay: payDay(due), amount, total: num(r.TOTPRICE),
     invoices: [...new Set(billed.map((l) => l.IVNUM))], partialInvoiced: billed.length > 0,
     initiator: r.USERLOGIN ?? '', people: logins(r.USERLOGIN, r.OWNERLOGIN)
