@@ -66,18 +66,20 @@ test('מעבר לדוחות: מסמך שנשמר מקריאה מלאה (בלי �
   assert.equal(r.items[0].reportKey, '1:10.00');
 });
 
-test('מסמך בדוח שלא עומד בתנאי (חשבון חלקי שעוד לא "אושרה") — נזכר, ולא נקרא שוב עד שישתנה או עד 3 ימים', async () => {
+test('מסמך בדוח שלא עומד בתנאי (חשבון חלקי שעוד לא "אושרה") — נזכר; באותו יום לא נקרא שוב, ולמחרת — כן (אולי אושר)', async () => {
   clean();
   const { calls, fetchOne } = api();                              // ה-API: לא עומד בתנאי (‎null‎)
   const report = reportOf([['PC1', '500.00:2026-11-01']]);
-  const day = 86400000;
-  await FromReports.collect('a', 'partial', { report, fetchOne, toItem, now: 1000 });
-  await FromReports.collect('a', 'partial', { report, fetchOne, toItem, now: 1000 + day });
-  assert.deepEqual(calls, ['PC1'], 'יום אחרי — לא שוב');
-  await FromReports.collect('a', 'partial', { report: reportOf([['PC1', '600.00:2026-11-01']]), fetchOne, toItem, now: 1000 + day });
-  assert.deepEqual(calls, ['PC1', 'PC1'], 'השתנה — שוב');
-  await FromReports.collect('a', 'partial', { report: reportOf([['PC1', '600.00:2026-11-01']]), fetchOne, toItem, now: 1000 + 4 * day });
-  assert.equal(calls.length, 3, 'אחרי 3 ימים — שוב (אולי אושר)');
+  const hour = 3600000;
+  const t0 = Date.parse('2026-12-01T07:30:00Z');                  // הרענון של הבוקר
+  await FromReports.collect('a', 'partial', { report, fetchOne, toItem, now: t0 });
+  await FromReports.collect('a', 'partial', { report, fetchOne, toItem, now: t0 + 5 * hour });
+  assert.deepEqual(calls, ['PC1'], 'כניסה למסך באותו יום — לא שוב');
+  await FromReports.collect('a', 'partial', { report: reportOf([['PC1', '600.00:2026-11-01']]), fetchOne, toItem, now: t0 + 6 * hour });
+  assert.deepEqual(calls, ['PC1', 'PC1'], 'הסכום השתנה — מיד');
+  // הרענון של הבוקר למחרת — גם אם הגיע מעט לפני שעברו 24 שעות
+  await FromReports.collect('a', 'partial', { report: reportOf([['PC1', '600.00:2026-11-01']]), fetchOne, toItem, now: t0 + 6 * hour + 22 * hour });
+  assert.equal(calls.length, 3, 'למחרת — שוב: חשבון שאושר נכנס לרשימה תוך יום, לא תוך 3 ימים');
 });
 
 test('הזיכרון של "לא עומד בתנאי" — לכל חברה וסוג בנפרד; מסמך שיצא מהדוח נשכח', async () => {
