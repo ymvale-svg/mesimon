@@ -29,6 +29,8 @@ const FOUND_KEY = 'priority_waiting_found';
 const STATE_KEY = 'priority_waiting_state';
 const EVERY = 10 * 60 * 1000;
 const DISCOVER_EVERY = 24 * 60 * 60 * 1000;
+// מסך שסומן "תקלה" — נבדק שוב אחרי שעה, לא אחרי יום (באג 01.12.26: אחרי שבנק הטרנזקציות נגמר, הרשימה נשארה ריקה יום שלם)
+const ERROR_RETRY = 60 * 60 * 1000;
 const REFRESH_GAP = 60 * 1000;
 const NEW_DAYS = 7;
 const WARN_DAYS = 3;
@@ -80,7 +82,9 @@ function signerOf(doc, s) {
 
 async function discover({ force = false } = {}) {
   const prev = found();
-  if (!force && prev?.at && Date.now() - Date.parse(prev.at) < DISCOVER_EVERY) return prev;
+  const age = prev?.at ? Date.now() - Date.parse(prev.at) : Infinity;
+  const hasErrors = (prev?.screens ?? []).some((s) => s.status === 'error');
+  if (!force && age < DISCOVER_EVERY && !(hasErrors && age >= ERROR_RETRY)) return prev;
   const cos = companies();
   if (!cos.length || !Priority.isEnabled()) return prev;
   let list;
@@ -98,6 +102,11 @@ async function discover({ force = false } = {}) {
     try {
       await Priority.waitingDoc(cos[0].code, s, '__probe__');
     } catch (err) {
+      // 🚫 בנק הטרנזקציות נגמר / מגבלת קריאות — זה לא המסך. עוצרים בלי לשמור: מה שנמצא קודם נשאר (באג 01.12.26)
+      if (Priority.isLimitError(err)) {
+        console.error('[משימון] ממתין לאישורך — הגילוי נעצר, פריוריטי חוסם קריאות:', err.message);
+        return prev;
+      }
       status = Priority.isBlockedScreen(err) ? 'blocked' : 'error';
       error = String(err.message ?? '').slice(0, 200);
     }
@@ -162,7 +171,16 @@ async function runSweep() {
     if (!ids.has(login)) ids.set(login, (await Approvals.mesimonUserFor(login).catch(() => ({ user: null }))).user?.id ?? null);
     return ids.get(login);
   };
-  const prUsers = await Priority.priorityUsers().catch(() => []);
+  // בלי רשימת המשתמשים אי אפשר לקשר חותם לעובד — עוצרים, ולא דורסים את הקישור שכבר יש (באג 01.12.26: בנק הטרנזקציות נגמר)
+  let prUsers;
+  try {
+    prUsers = await Priority.priorityUsers();
+  } catch (err) {
+    const stopped = { at: D.nowIso(), errors: [`משתמשי פריוריטי: ${String(err.message).slice(0, 160)}`] };
+    D.setSetting(STATE_KEY, stopped);
+    console.error('[משימון] ממתין לאישורך — הסבב נעצר, רשימת המשתמשים לא נקראה:', err.message);
+    return stopped;
+  }
   const nameOf = (login) => prUsers.find((u) => u.USERLOGIN === login)?.SNAME || login || '';
   // מסמך שנפתח בבוט — בפריוריטי הבעלים הוא משתמש ה-API; מי באמת פתח — בשרשרת (‎priority_docs‎)
   const bot = new Map(D.all("SELECT company, docno, user_id, full_name FROM priority_docs pd JOIN users u ON u.id = pd.user_id WHERE pd.org_id = ? AND pd.docno <> '' ORDER BY pd.id", ORG)
@@ -171,11 +189,15 @@ async function runSweep() {
   const now = D.nowIso();
   const errors = [];
   const jobs = cos.flatMap((c) => screens.map((s) => ({ c, s })));
+  let limited = false;
   await pool(jobs, PARALLEL, async ({ c, s }) => {
+    if (limited) return;
     let docs;
     try {
       docs = await Priority.waitingDocs(c.code, s);
     } catch (err) {
+      // 🚫 מגבלת קריאות — שאר הקריאות ייכשלו גם הן; מה שכבר בטבלה נשאר כמו שהוא
+      if (Priority.isLimitError(err)) { limited = true; errors.push(`פריוריטי חוסם קריאות: ${String(err.message).slice(0, 120)}`); return; }
       if (!Priority.isBlockedScreen(err)) errors.push(`${c.code}/${s.screen}: ${String(err.message).slice(0, 160)}`);
       return;
     }
@@ -199,8 +221,9 @@ async function runSweep() {
     D.run(`DELETE FROM priority_waiting WHERE org_id = ? AND company = ? AND screen = ?${keep.length ? ` AND docno NOT IN (${marks})` : ''}`, ORG, c.code, s.screen, ...keep);
   });
   // מסך שכובה, או שכבר אינו ברשימה — השורות שלו יוצאות
-  const live = screens.map((s) => s.screen);
-  D.run(`DELETE FROM priority_waiting WHERE org_id = ?${live.length ? ` AND screen NOT IN (${live.map(() => '?').join(',')})` : ''}`, ORG, ...live);
+  // מסך שכובה, נסגר ל-API או כבר אינו ברשימה — השורות שלו יוצאות. מסך ב"תקלה" — נשאר עם מה שהיה (נבדק שוב אחרי שעה)
+  const keepScreens = (found()?.screens ?? []).filter((s) => s.status !== 'blocked' && typeOf(s.screen).on).map((s) => s.screen);
+  if (found()) D.run(`DELETE FROM priority_waiting WHERE org_id = ?${keepScreens.length ? ` AND screen NOT IN (${keepScreens.map(() => '?').join(',')})` : ''}`, ORG, ...keepScreens);
   const next = { at: now, errors: errors.slice(0, 20) };
   D.setSetting(STATE_KEY, next);
   if (errors.length) console.error(`[משימון] ממתין לאישורך — ${errors.length} קריאות נכשלו:`, errors.slice(0, 3).join(' | '));
