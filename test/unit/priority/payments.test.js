@@ -98,7 +98,7 @@ test('חשבון חלקי — מתאריך החשבון ולפי התנאי; ח�
 });
 
 // ---------------------------------------------------------------- מי רואה מה
-test('מורשה "תשלומים" — הכל בחברות שלו; עובד אחר — רק מה שיזם (בפריוריטי או דרך הבוט)', async (t) => {
+test('סימון "תשלומים" במטריצה לא נותן כלום (01.12.26) — רק הנהלה וכספים רואים הכל; עובד אחר — רק מה שיזם (בפריוריטי או דרך הבוט)', async (t) => {
   reset();
   fake(t, {
     a160226: { receipt: [gr('GR10'), gr('GR11', { USERLOGIN: 'API VPLANS', OWNERLOGIN: 'API VPLANS' })], partial: [pc('PC10')], deal: [deal('T10')] },
@@ -122,7 +122,11 @@ test('מורשה "תשלומים" — הכל בחברות שלו; עובד אח�
   assert.equal(all.items.find((i) => i.docno === 'GR20').initiatorName, 'Other', 'לא מוכר — שם המשתמש בפריוריטי');
 
   const a = await Payments.report(actor(acct), { today: TODAY });
-  assert.deepEqual(a.items.map((i) => i.docno).sort(), ['GR20', 'GR21'], 'רק החברות שלו');
+  assert.equal(a.scope, 'mine', 'סומן במטריצה — כמו כל עובד');
+  assert.deepEqual(a.items, []);
+  assert.equal(Access.can(actor(acct), 'payments'), false);
+  assert.deepEqual(Access.paymentCompanies(actor(acct), ['a160226', 'elad1']), []);
+  Access.save([]);
 
   const r = await Payments.report(actor(raviv), { today: TODAY });
   assert.equal(r.scope, 'mine');

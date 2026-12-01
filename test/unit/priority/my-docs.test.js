@@ -374,7 +374,7 @@ test('דרישות שנפתחו בפריוריטי: מנהל — של כל המ�
   assert.match(r.text, /של יוסי לוי/);
 });
 
-test('הנהלה וכספים — הכל, אבל רק בחברות שלהם לפי המטריצה של משימון פריוריטי', async (t) => {
+test('סימון "תשלומים" במטריצה לא נותן לראות מסמכים של אחרים (01.12.26) — רק הנהלה וכספים', async (t) => {
   reset(); fake(t);
   const Access = require('../../../server/priority/priority-access');
   const acct = user({ role: 'employee' });
@@ -382,12 +382,11 @@ test('הנהלה וכספים — הכל, אבל רק בחברות שלהם לפ
   pay('receipt', 'GR95', [999999], { company: 'elad1', stage: 'paid', paid_at: '2026-11-15', payment_ref: 'BT95' });
   pay('receipt', 'GR96', [999999], { company: 'a160226', stage: 'paid', paid_at: '2026-11-15', payment_ref: 'BT96' });
   const r = await ask(acct, 'שולמה הקבלה של ברזל הצפון?');
-  assert.match(r.text, /GR95/);
-  assert.doesNotMatch(r.text, /GR96/, 'חברה שאינה שלו במטריצה');
+  assert.doesNotMatch(r.text, /GR95|GR96/, 'סומן במטריצה — כמו כל עובד');
   Access.save([]);
 });
 
-test('כספים ששואלים "של <שם>" — גם אז רק בחברות שלהם לפי המטריצה (אבטחה, 27.11.26)', async (t) => {
+test('סומן "תשלומים" במטריצה ושואל "של <שם>" — לא רואה מסמכים של עובד מחוץ למחלקה (אבטחה, 27.11.26; 01.12.26)', async (t) => {
   reset(); fake(t);
   const Access = require('../../../server/priority/priority-access');
   const acct = user({ role: 'employee', full_name: 'מירב הכספים' });
@@ -396,9 +395,7 @@ test('כספים ששואלים "של <שם>" — גם אז רק בחברות ש
   pay('receipt', 'GR97', [yossi.id], { company: 'elad1', stage: 'paid', paid_at: '2026-11-15', payment_ref: 'BT97' });
   pay('receipt', 'GR98', [yossi.id], { company: 'a160226', stage: 'paid', paid_at: '2026-11-15', payment_ref: 'BT98' });
   const r = await ask(acct, 'שולמה הקבלה של יוסף?');
-  assert.match(r.text, /GR97/);
-  assert.doesNotMatch(r.text, /GR98/, 'חברה שאינה שלו במטריצה — גם כשמבקשים בשם');
-  assert.doesNotMatch(r.text, /BT98/);
+  assert.doesNotMatch(r.text, /GR97|GR98|BT97|BT98/, 'סומן במטריצה — כמו כל עובד, גם כשמבקשים בשם');
   Access.save([]);
 });
 
