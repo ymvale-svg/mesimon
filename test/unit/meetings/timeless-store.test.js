@@ -70,8 +70,9 @@ test('מסכים ובוט קוראים מהשמירה בלבד — בלי פני
   const dana = user({ role: 'member', email: 'dana@eshel.test' });
   const boss = user({ role: 'admin', email: 'boss2@eshel.test' });
   const today = iso(NOW).slice(0, 10);
-  D.run('INSERT OR REPLACE INTO timeless_months (month, at) VALUES (?,?)', today.slice(0, 7), iso(NOW));
   const from = iso(NOW - 2 * 86400000).slice(0, 10);
+  // שני החודשים של הטווח — ב-1 וב-2 לחודש הטווח נכנס לחודש הקודם (הבדיקה נכשלה ב-1.12.26)
+  for (const m of new Set([from.slice(0, 7), today.slice(0, 7)])) D.run('INSERT OR REPLACE INTO timeless_months (month, at) VALUES (?,?)', m, iso(NOW));
   assert.deepEqual((await Store.list(dana.id, from, today)).map((m) => m.id), ['mtg_a']);
   assert.equal((await Store.list(boss.id, from, today)).length, 2);
   const d = await Store.details(dana.id, 'mtg_a');
