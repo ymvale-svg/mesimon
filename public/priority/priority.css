@@ -508,6 +508,24 @@ table.defs td.ltr { text-align: right; direction: ltr; unicode-bidi: isolate; }
 .u-more summary { cursor: pointer; font-size: 14px; color: var(--soft); padding: 4px 0; }
 .u-months { gap: 6px; }
 
+/* 🧾 חשבונית ספק — החלון שמבקש את מספר החשבונית, כשאין במסמך */
+.pay-inv-dlg { border: 1px solid var(--border-strong); border-radius: 14px; padding: 20px; width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; background: var(--surface); color: var(--text); }
+.pay-inv-dlg::backdrop { background: rgb(0 0 0 / 35%); }
+.pay-inv-f { display: grid; gap: 10px; }
+.pay-inv-f h2 { margin: 0; font-size: 18px; }
+.pay-inv-f label { display: grid; gap: 4px; font-weight: 700; }
+/* 🧾 חלון "חשבונית ספק" — אפשרויות */
+.pay-inv-f fieldset { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; margin: 0; display: grid; gap: 4px; }
+.pay-inv-f legend { font-weight: 700; padding: 0 4px; }
+.pay-inv-opt { display: flex !important; align-items: flex-start; gap: 8px; font-weight: 400 !important; }
+.pay-inv-opt input { margin-top: 4px; }
+.pay-inv-opt a { margin-inline-start: 6px; }
+
+/* כפתורים שפותחים את פריוריטי — בכחול הטורקיז של פריוריטי (הלוגו: ‎#5BCEFB‎), גם בלוח התשלומים וגם ב"ממתין לאישורך" */
+:root { --prio: #5bcefb; --prio-hover: #38bdf8; --on-prio: #072a3f; }
+.btn.prio { background: var(--prio); border-color: var(--prio); color: var(--on-prio); }
+.btn.prio:hover:not(:disabled) { background: var(--prio-hover); border-color: var(--prio-hover); color: var(--on-prio); }
+
 /* 📤 ששלחתי לאישור — מצב בצבע (01.12.26): 🟠 ממתין · 🟢 אושר · 🔴 נדחה */
 .sent-sum { display: flex; gap: 8px; flex-wrap: wrap; padding: 12px 18px 0; }
 .sent-sum .sbtn { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 10px; padding: 5px 12px; background: var(--surface); font-weight: 600; }

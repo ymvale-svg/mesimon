@@ -1324,7 +1324,7 @@ const oneDoc = (field, docno) => (docno ? ` and ${field} eq '${q(docno)}'` : '')
 
 const payReceipts = async (company, docno = null) => rows(await call(company, 'GET',
   `DOCUMENTS_P?$filter=${enc(`STATDES eq '${PAY_STATUS.receipt}' and IVALL ne 'Y'${oneDoc('DOCNO', docno)}`)}`
-  + '&$select=DOCNO,CURDATE,SUPNAME,CDES,BOOKNUM,PROJDOCNO,PROJDES,QPRICE,PERCENT,DISPRICE,VAT,TOTPRICE,CODE,MED_MXPAYCODE,USERLOGIN,OWNERLOGIN'
+  + '&$select=DOCNO,CURDATE,SUPNAME,CDES,BOOKNUM,IVBOODNUM,PROJDOCNO,PROJDES,QPRICE,PERCENT,DISPRICE,VAT,TOTPRICE,CODE,MED_MXPAYCODE,USERLOGIN,OWNERLOGIN'
   + `&$expand=TRANSORDER_P_SUBFORM($select=KLINE,QPRICE,IVNUM)&$top=${PAY_TOP}`)).map(strip);
 
 const payPartials = async (company, docno = null) => rows(await call(company, 'GET',
@@ -1389,6 +1389,44 @@ async function payDocStatus(company, type, docno) {
   if (!path) return null;
   const r = rows(await call(company, 'GET', path))[0];
   return r ? { status: r.STATDES ?? '', invoiced: r.IVALL === 'Y' } : null;
+}
+
+/**
+ * 🗂 הספקים לאינדקס: מספר, שם, ח.פ. (‎COMPNUM‎ — "מס' חברה"; ‎VATNUM‎ כמעט תמיד ריק) והמספר הפנימי (‎SUP‎, עולה — ממוין ומסונן;
+ * נבדק 01.12.26). ‎afterSup‎ — רק ספקים שנפתחו אחרי. הדוח "רשימת ספקים" (‎SUPPLIERS‎, Web SDK) — בלי ח.פ., ולכן מה-API.
+ */
+async function suppliersIndex(company, afterSup = 0) {
+  const f = Number(afterSup) > 0 ? `&$filter=${enc(`SUP gt ${Number(afterSup)}`)}` : '';
+  return rows(await call(company, 'GET', `SUPPLIERS?$select=SUPNAME,SUPDES,COMPNUM,VATNUM,SUP${f}&$orderby=SUP&$top=10000`)).map(strip);
+}
+
+// ---------------------------------------------------------------------------
+// 🧾 "לחשבונית ספק" — מלוח התשלומים (נבדק ב-test11, 01.12.26; "אפיון — מעקב אישורים ותשלומים.md" סעיף 9). כתיבה —
+// רק לחברה שב-‎PRIORITY_COMPANIES‎ (‎companyUrl‎). טיוטא זמנית אי אפשר לבטל או למחוק דרך ה-API ("מחיקת חשבונית זמנית" במסך).
+// ---------------------------------------------------------------------------
+const pivKey = (ivnum) => `PINVOICES(IVNUM='${q(ivnum)}',DEBIT='D',IVTYPE='P')`;
+
+/** חשבונית ספק בטיוטא. ‎booknum‎ — מספר החשבונית של הספק. ‎{ IVNUM }‎ */
+async function createSupplierInvoice(company, { supname, booknum, date }) {
+  const r = await call(company, 'POST', 'PINVOICES', { SUPNAME: supname, BOOKNUM: String(booknum).slice(0, 20), IVDATE: `${String(date).slice(0, 10)}T00:00:00Z` });
+  if (!r?.IVNUM) throw new PriorityError('פריוריטי לא החזירה מספר חשבונית');
+  return { IVNUM: r.IVNUM };
+}
+
+/** משיכת תעודה (קבלת סחורה / חשבון חלקי) לחשבונית — כמו "משיכת תעודות" במסך */
+const pullToInvoice = (company, ivnum, docno) => call(company, 'POST', `${pivKey(ivnum)}/PIVDOC_SUBFORM`, { DOCNO: docno });
+
+/** קובץ לנספחים של חשבונית ספק (נבדק ב-test11, 01.12.26 — נוסף, ונמחק) */
+async function attachToInvoice(company, ivnum, { buf, mime, description }) {
+  const uri = `data:${mime || 'application/pdf'};base64,${buf.toString('base64')}`;
+  const r = await call(company, 'POST', `${pivKey(ivnum)}/EXTFILES_SUBFORM`, { EXTFILEDES: String(description ?? '').slice(0, 80), EXTFILENAME: uri });
+  return r?.EXTFILENUM ?? null;
+}
+
+/** מצב חשבונית ספק: ‎{ IVNUM, STATDES, TOTPRICE, docs: [DOCNO] }‎ או ‎null‎ (לא קיימת) */
+async function supplierInvoice(company, ivnum) {
+  const r = await call(company, 'GET', `${pivKey(ivnum)}?$select=IVNUM,STATDES,TOTPRICE&$expand=PIVDOC_SUBFORM($select=DOCNO)`).catch((e) => { if (e.status === 404) return null; throw e; });
+  return r ? { IVNUM: r.IVNUM, STATDES: r.STATDES ?? '', TOTPRICE: Number(r.TOTPRICE) || 0, docs: (r.PIVDOC_SUBFORM ?? []).map((x) => x.DOCNO) } : null;
 }
 
 /** פריט ל"מוצרים לספק". מחזיר ‎{ KLINE }‎ — המפתח למחיקה */
@@ -1572,6 +1610,7 @@ module.exports = {
   readDialog, createReceipt, addOrderLine, addFreeLine, setLineQty, setLineDes, setHeader, attach, deleteAttachment, setDialog, finalizeReceipt, cancelReceipt, receiptStatus, deleteLines,
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
   PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
+  createSupplierInvoice, pullToInvoice, supplierInvoice, attachToInvoice, suppliersIndex,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart,
   parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docHistory, docLink, tenantOf,
   _call: call

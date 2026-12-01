@@ -24,6 +24,8 @@ const Approvals = require('./priority-approvals');
 const Paid = require('./payments-paid');
 const Notify = require('./payments-notify');
 const FromReports = require('./payments-reports');
+const ToInvoice = require('./to-invoice');
+const SupplierIndex = require('./supplier-index');
 const Ports = require('../core').Ports;
 
 const ORG = 1;
@@ -113,7 +115,9 @@ function fromReceipt(r, company) {
   const date = isoDay(r.CURDATE);
   const due = Priority.dueDate(r.MED_MXPAYCODE, date);
   return {
-    ...base(company, 'receipt', r.DOCNO, r), date, payCode: r.MED_MXPAYCODE ?? '', terms: r.MED_MXPAYCODE ? Priority.payLabel(r.MED_MXPAYCODE) : '',
+    // ‎linkedInvoice‎ — "מס' חשבונית" בקבלה (‎IVBOODNUM‎): קישור לחשבונית **שכבר קיימת בפריוריטי** (נבדק 01.12.26 — ערך שאינו
+    // חשבונית קיימת נדחה). לכפתור "חשבונית ספק" — פותחים אותה ולא יוצרים חדשה (‎to-invoice.js‎)
+    ...base(company, 'receipt', r.DOCNO, r), linkedInvoice: String(r.IVBOODNUM ?? '').trim(), date, payCode: r.MED_MXPAYCODE ?? '', terms: r.MED_MXPAYCODE ? Priority.payLabel(r.MED_MXPAYCODE) : '',
     due, payDay: payDay(due), amount, total: num(r.TOTPRICE),
     invoices: [...new Set(billed.map((l) => l.IVNUM))], partialInvoiced: billed.length > 0,
     initiator: r.USERLOGIN ?? '', people: logins(r.USERLOGIN, r.OWNERLOGIN)
@@ -407,7 +411,12 @@ function dueToday(now = new Date()) {
 let timer = null;
 function start() {
   if (timer) return;
-  const tick = () => { if (Priority.isEnabled() && dueToday()) reload(); };
+  const tick = () => {
+    if (!Priority.isEnabled() || !dueToday()) return;
+    reload();
+    // 🗂 אינדקס הספקים (מספר ← ח.פ.) — פעם ביום, רק ספקים חדשים; בפעם הראשונה כולם (‎supplier-index.js‎)
+    SupplierIndex.sync().catch((err) => console.error('[משימון] אינדקס הספקים:', err.message));
+  };
   timer = setInterval(tick, EVERY_MS);
   timer.unref?.();
   setTimeout(tick, 60 * 1000).unref?.();
@@ -527,7 +536,10 @@ async function report(actor, f = {}) {
   return {
     scope: all ? 'all' : team.size ? 'team' : 'mine', view, viewCounts, today: f.today ?? todayIL(), run, runs, bucket,
     at: new Date(data.at).toISOString(), refreshing: refreshing(), types: TYPES, facets, byBucket, totals: totals(shown), items: shown,
-    errors: all ? data.errors : []
+    errors: all ? data.errors : [],
+    // 🧾 "לחשבונית ספק" — רק לכספים ולמנהל המערכת; ליד כל שורה שאפשר, והטיוטא שכבר נוצרה (‎to-invoice.js‎)
+    toInvoice: ToInvoice.allowed(actor) && view === 'pending'
+      ? { types: TYPES.map((t) => t.key).filter(ToInvoice.supports), drafts: ToInvoice.draftsFor(shown.map((i) => i.ref)) } : null
   };
 }
 

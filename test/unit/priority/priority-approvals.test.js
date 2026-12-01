@@ -88,7 +88,7 @@ test('messageFor — חברה אמיתית', () => {
   assert.match(t, /\*דרישת רכש PD26000123\*/);
   assert.match(t, /🏢 מורדות הכרמל נכסים · 📁 מבואות חיפה/);
   assert.match(t, /נפתחה ע"י דנה · 3 פריטים · מ-09\.11\.2026/);
-  assert.match(t, /האישור — בפריוריטי/);
+  assert.match(t, /💻 נכנסים במחשב למשימון פריוריטי ועוברים על מה שממתין לאישורך\.$/);
 });
 
 test('messageFor — סביבת בדיקה, פריט אחד, בלי בעלים', () => {
@@ -196,11 +196,6 @@ test('notifyDemand — חותם לא ממופה: התראה למנהלים פע�
   assert.ok(after > before, "מנהל המערכת קיבל התראה");
 });
 
-test('sweep — כבוי בלי חיבור לפריוריטי', async (t) => {
-  const w = t.mock.method(Priority, 'waitingDemands', async () => []);
-  assert.deepEqual(await A.sweep(async () => true, { force: true }), []);
-  assert.equal(w.mock.callCount(), 0);
-});
 
 test('sameName — כינוי בסוגריים, ט/ת, אותיות סופיות, כפולות; מילה אחת — לא', () => {
   assert.equal(A.sameName('חנה (חני) גנוט', 'חנה גנות'), true);
