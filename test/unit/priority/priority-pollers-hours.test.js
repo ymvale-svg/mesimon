@@ -11,7 +11,7 @@ const Ports = require('../../../server/core').Ports;
 const WaBot = require('../../../server/whatsapp/wa-bot');
 const PoNotify = require('../../../server/priority/po-notify');
 const Waiting = require('../../../server/priority/priority-waiting');
-const Approvals = require('../../../server/priority/priority-approvals');
+const SignerNotify = require('../../../server/priority/signer-notify');
 const PurchaseDemand = require('../../../server/priority/purchase-demand');
 const Settings = require('../../../server/priority/priority-settings');
 const WaActions = require('../../../server/whatsapp/wa-actions');
@@ -54,15 +54,13 @@ test('"ממתין לאישורך" — מחוץ לשעות העבודה אין ס
   assert.ok(calls.length > 0, 'רענון ידני — פונה לפריוריטי');
 });
 
-test('אישורי דרישות — מחוץ לשעות העבודה אין סבב; בשעות העבודה — יש', async (t) => {
-  t.mock.method(Settings, 'pdNotifyCompanies', () => ['test11']);
+test('הודעה לחותם הבא — מחוץ לשעות העבודה אין סבב; בכל מקרה — בלי קריאה לפריוריטי (מהטבלה)', async (t) => {
   const calls = priority(t);
   hours(t, false);
-  assert.deepEqual(await Approvals.sweep(async () => true), []);
-  assert.deepEqual(calls, []);
+  assert.deepEqual(await SignerNotify.sweep(async () => true), []);
   t.after(Ports.provide('waBot', { workHours: () => true }));
-  await Approvals.sweep(async () => true, { force: true });
-  assert.deepEqual(calls, ['waitingDemands'], 'בשעות העבודה — קורא את הדרישות');
+  await SignerNotify.sweep(async () => true, { force: true });
+  assert.deepEqual(calls, [], 'בלי קריאה לפריוריטי');
 });
 
 test('צירופי תת פרק ומשאב — נשמרים במסד לשבוע: הקטלוג נסרק פעם אחת, גם אחרי הפעלה מחדש', async (t) => {
