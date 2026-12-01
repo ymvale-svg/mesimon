@@ -143,6 +143,8 @@ module.exports = {
     console.error(`[משימון] תתי הפרקים והמשאבים מהדוח "רשימת מרכזי רווח" (${company}):`, err.message);
     return null;
   }),
+  /** תתי הפרקים והמשאבים כפי שנשמרו (בלי פנייה) — ‎null‎ כשעוד לא נקראו */
+  cachedCoding: (company) => entryOf(company, CODING)?.list ?? null,
   /** מתי נבדקה ומתי השתנתה הרשימה לאחרונה — ‎{ at, changed }‎ או ‎null‎ */
   info: (company, project = null) => { const e = entryOf(company, project ?? PROJECTS); return e ? { at: e.at, changed: e.changed } : null; },
   PREFIX,
