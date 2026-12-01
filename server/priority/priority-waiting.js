@@ -15,6 +15,10 @@
  *     "ששלחתי לאישור" (26.11.26) — מי שפתח את המסמך: ‎OWNERLOGIN‎, ואם המסמך נפתח בבוט (בפריוריטי — משתמש ה-API) —
  *     העובד שפתח אותו (‎priority_docs‎). מפריוריטי, ולכן גם אחורה — כל מה שממתין עכשיו, בלי קשר למתי נשלח.
  *   • **חזרה מפריוריטי** (‎check‎): בדיקה של מסמך אחד — אושר / עבר הלאה ← יוצא מהרשימה.
+ *   • **📤 ששלחתי — ההיסטוריה** (01.12.26, טבלה ‎priority_sent‎): מסמך שעובד שלח ויצא מרשימת הממתינים — נשמר, ובאותו סבב
+ *     נקרא פעם אחת עם יומן הסטטוסים (‎Priority.docHistory‎): אושר / נדחה, מתי ומי (‎decisionOf‎). מוצג (הוחלט 01.12.26):
+ *     🟠 ממתין — מהטבלה של הממתינים; 🟢 אושר — חשבון חלקי וחשבון עסקה עד שמשולמים (‎payment_items‎), השאר עד סוף החודש
+ *     שבו אושרו; 🔴 נדחה — עד סוף החודש, עם מי דחה (סיבה — אין שדה בפריוריטי).
  *
  * קריאה בלבד מפריוריטי — שום כתיבה, ולכן בכל החברות האמיתיות.
  */
@@ -43,6 +47,11 @@ const PARALLEL = 4;
 const FULL_EVERY = 60 * 60 * 1000;
 // יותר מזה השתנו מאז הסבב הקודם — קריאה מלאה אחת זולה מקריאות בודדות
 const MAX_SINGLE = 10;
+// 📤 ששלחתי — כמה מסמכים שיצאו מההמתנה נבדקים בכל סבב (קריאה אחת לכל אחד); ושמירה
+const RESOLVE_MAX = 30;
+const SENT_KEEP_DAYS = 200;
+/** מסמכים שמשולמים ישירות — "אושר" נשאר עד שמשולם; המפתח במסך התשלומים (‎payment_items.ref = חברה:סוג:מספר‎) */
+const PAID_TYPE = Object.freeze({ MED_DOCUMENTS_P: 'partial', DINVOICES: 'deal' });
 
 /** הסוגים המוכרים — שם בעברית ואייקון. כל מסך אחר עם מאשרים נכנס לבד, והמנהל נותן לו שם */
 const KNOWN = Object.freeze({
@@ -266,17 +275,102 @@ async function runSweep() {
       keep.push(docno);
     }
     const marks = keep.map(() => '?').join(',');
+    // 📤 מה שעובד שלח ויצא עכשיו מההמתנה — להיסטוריה, ונבדק בסוף הסבב (אושר / נדחה / בוטל)
+    for (const left of D.all(`SELECT * FROM priority_waiting WHERE org_id = ? AND company = ? AND screen = ? AND owner_user_id IS NOT NULL${keep.length ? ` AND docno NOT IN (${marks})` : ''}`,
+      ORG, c.code, s.screen, ...keep)) {
+      D.run(SENT_LEFT, ORG, left.company, left.screen, left.docno, left.owner_user_id, left.subtype, left.party, left.project, left.amount, left.signer, left.first_seen, now, now);
+    }
     D.run(`DELETE FROM priority_waiting WHERE org_id = ? AND company = ? AND screen = ?${keep.length ? ` AND docno NOT IN (${marks})` : ''}`, ORG, c.code, s.screen, ...keep);
   });
   // מסך שכובה, או שכבר אינו ברשימה — השורות שלו יוצאות
   // מסך שכובה, נסגר ל-API או כבר אינו ברשימה — השורות שלו יוצאות. מסך ב"תקלה" — נשאר עם מה שהיה (נבדק שוב אחרי שעה)
   const keepScreens = (found()?.screens ?? []).filter((s) => s.status !== 'blocked' && typeOf(s.screen).on).map((s) => s.screen);
   if (found()) D.run(`DELETE FROM priority_waiting WHERE org_id = ?${keepScreens.length ? ` AND screen NOT IN (${keepScreens.map(() => '?').join(',')})` : ''}`, ORG, ...keepScreens);
+  if (!limited) await resolveSent(now).catch((err) => errors.push(`ששלחתי: ${String(err.message).slice(0, 160)}`));
   const next = { at: now, full: fulls, reads, errors: errors.slice(0, 20) };
   D.setSetting(STATE_KEY, next);
   if (reads.heads) console.log(`[משימון] ממתין לאישורך — קריאה מלאה: ${reads.full}, כותרות בלבד: ${reads.heads}, מסמכים שהשתנו: ${reads.one}`);
   if (errors.length) console.error(`[משימון] ממתין לאישורך — ${errors.length} קריאות נכשלו:`, errors.slice(0, 3).join(' | '));
   return next;
+}
+
+// ---------------------------------------------------------------- 📤 ששלחתי — ההיסטוריה
+
+const SENT_LEFT = `INSERT INTO priority_sent (org_id, company, screen, docno, owner_user_id, status, subtype, party, project, amount, last_signer, sent_at, created_at, updated_at)
+  VALUES (?,?,?,?,?, 'left', ?,?,?,?,?,?,?,?)
+  ON CONFLICT(org_id, company, screen, docno) DO UPDATE SET owner_user_id = excluded.owner_user_id, status = 'left', subtype = excluded.subtype,
+    party = excluded.party, project = excluded.project, amount = excluded.amount, last_signer = excluded.last_signer,
+    sent_at = COALESCE(priority_sent.sent_at, excluded.sent_at), decided_at = NULL, decided_by = NULL, updated_at = excluded.updated_at`;
+
+/**
+ * מה קרה למסמך שיצא מההמתנה — מהסטטוס שלו ומיומן הסטטוסים. טהור, לבדיקות. ‎{ status, docStatus, at, by }‎:
+ * ‎ok‎ אושר · ‎bad‎ נדחה · ‎gone‎ בוטל / חזר לטיוטא / לא נמצא · ‎back‎ חזר להמתנה. ‎at‎ / ‎by‎ — השינוי שאחרי ההמתנה האחרונה ביומן
+ * (מי אישר / מי דחה); אין יומן — ‎null‎.
+ */
+function decisionOf(d) {
+  if (!d) return { status: 'gone', docStatus: '', at: null, by: null };
+  const st = String(d.STATDES ?? '');
+  if (/לאישור/.test(st)) return { status: 'back', docStatus: st, at: null, by: null };
+  const log = (Array.isArray(d.DOCTODOLISTLOG_SUBFORM) ? d.DOCTODOLISTLOG_SUBFORM : []).filter((x) => x?.UDATE)
+    .sort((a, b) => String(a.UDATE).localeCompare(String(b.UDATE)));
+  const lastWait = log.map((x) => /לאישור/.test(String(x.STATDES ?? ''))).lastIndexOf(true);
+  const step = (lastWait >= 0 ? log[lastWait + 1] : null) ?? log.at(-1) ?? null;
+  const at = step?.UDATE ?? null;
+  const by = step?.USERLOGIN ?? null;
+  if (/נדח|דחי/.test(st)) return { status: 'bad', docStatus: st, at, by };
+  if (/מבוטל|טיוט|פתיחה\s*חוזרת/.test(st)) return { status: 'gone', docStatus: st, at, by };
+  return { status: 'ok', docStatus: st, at, by };
+}
+
+/** המסמכים שיצאו מההמתנה ועוד לא נבדקו — עד ‎RESOLVE_MAX‎ בכל סבב. מגבלת קריאות — עוצרים (ננסה בסבב הבא) */
+async function resolveSent(now) {
+  const screens = new Map((found()?.screens ?? []).map((s) => [s.screen, s]));
+  for (const r of D.all("SELECT * FROM priority_sent WHERE org_id = ? AND status = 'left' ORDER BY updated_at LIMIT ?", ORG, RESOLVE_MAX)) {
+    const s = screens.get(r.screen);
+    let d = null;
+    if (s) {
+      try {
+        d = await Priority.docHistory(r.company, s, r.docno);
+      } catch (err) {
+        if (Priority.isLimitError(err)) return;
+        continue;
+      }
+    }
+    const v = decisionOf(d);
+    D.run('UPDATE priority_sent SET status = ?, doc_status = ?, decided_at = ?, decided_by = ?, updated_at = ? WHERE id = ?',
+      v.status, v.docStatus, v.at ?? (v.status === 'ok' || v.status === 'bad' ? now : null), v.by, now, r.id);
+  }
+  D.run('DELETE FROM priority_sent WHERE org_id = ? AND updated_at < ?', ORG, new Date(Date.now() - SENT_KEEP_DAYS * DAY).toISOString());
+}
+
+const monthIL = (iso) => (iso ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit' }).format(new Date(iso)) : '');
+
+/**
+ * מה שהעובד שלח ושכבר הוכרע — לתצוגה (הוחלט 01.12.26): נדחה — עד סוף החודש; אושר — חשבון חלקי וחשבון עסקה עד שמשולמים,
+ * השאר עד סוף החודש שבו אושרו. מסמך שחזר להמתנה — רק מהטבלה של הממתינים.
+ */
+function sentHistory(userId, names, waitingKeys) {
+  const thisMonth = monthIL(new Date().toISOString());
+  const out = [];
+  for (const h of D.all("SELECT * FROM priority_sent WHERE org_id = ? AND owner_user_id = ? AND status IN ('ok','bad')", ORG, userId)) {
+    if (waitingKeys.has(`${h.company}:${h.screen}:${h.docno}`)) continue;
+    const decidedMonth = monthIL(h.decided_at ?? h.updated_at);
+    let pay = null;
+    if (h.status === 'ok' && PAID_TYPE[h.screen]) {
+      const p = D.get('SELECT stage, pay_day FROM payment_items WHERE ref = ?', `${h.company}:${PAID_TYPE[h.screen]}:${h.docno}`);
+      if (p?.stage === 'paid' || p?.stage === 'cancelled') continue;
+      pay = { stage: p?.stage ?? 'none', payDay: p?.pay_day ?? '' };
+    } else if (decidedMonth !== thisMonth) continue;
+    const t = typeOf(h.screen);
+    out.push({
+      id: -h.id, screen: h.screen, type: t.name || h.subtype || FALLBACK_NAME, icon: t.icon, isNew: false,
+      docno: h.docno, company: h.company, companyName: names.get(h.company) ?? h.company, project: h.project, party: h.party, amount: h.amount,
+      owner: '', since: h.sent_at, days: daysSince(h.decided_at), level: '', role: 'sent', state: h.status,
+      decidedAt: h.decided_at, decidedBy: h.decided_by ?? '', docStatus: h.doc_status, pay, altFor: null, waitingFor: null,
+      link: Priority.docLink(h.company, h.screen, h.docno)
+    });
+  }
+  return out;
 }
 
 let running = null;
@@ -323,6 +417,8 @@ function card(r, userId, names) {
     days,
     level: days >= LATE_DAYS ? 'late' : days >= WARN_DAYS ? 'warn' : '',
     role,
+    // 📤 ששלחתי: מה שבטבלה של הממתינים — תמיד "ממתין"
+    state: role === 'sent' ? 'wait' : null,
     altFor: role === 'alt' ? (r.signer ?? '') : null,
     // "ששלחתי לאישור" — אצל מי זה עכשיו
     waitingFor: role === 'sent' ? (r.signer ?? '') : null,
@@ -335,10 +431,12 @@ async function forUser(userId) {
   const rows = D.all('SELECT * FROM priority_waiting WHERE org_id = ? AND (signer_user_id = ? OR alt_user_id = ? OR owner_user_id = ?)', ORG, userId, userId, userId);
   const names = new Map(Settings.companies().map((c) => [c.code, c.name]));
   const cards = rows.map((r) => card(r, userId, names));
-  const prUsers = cards.some((c) => c.role !== 'sign') ? await Priority.priorityUsers().catch(() => []) : [];
+  const history = sentHistory(userId, names, new Set(rows.map((r) => `${r.company}:${r.screen}:${r.docno}`)));
+  const prUsers = cards.some((c) => c.role !== 'sign') || history.length ? await Priority.priorityUsers().catch(() => []) : [];
   const nameOf = (login) => prUsers.find((u) => u.USERLOGIN === login)?.SNAME || login;
-  const items = cards.map((c) => (c.role === 'alt' ? { ...c, altFor: nameOf(c.altFor) }
-    : c.role === 'sent' ? { ...c, waitingFor: c.waitingFor ? nameOf(c.waitingFor) : '' } : c));
+  const items = [...cards.map((c) => (c.role === 'alt' ? { ...c, altFor: nameOf(c.altFor) }
+    : c.role === 'sent' ? { ...c, waitingFor: c.waitingFor ? nameOf(c.waitingFor) : '' } : c)),
+  ...history.map((h) => ({ ...h, decidedBy: h.decidedBy ? nameOf(h.decidedBy) : '' }))];
   items.sort((a, b) => (b.days - a.days) || String(a.since ?? '').localeCompare(String(b.since ?? '')) || a.docno.localeCompare(b.docno));
   return { items, at: state().at ?? null };
 }
@@ -442,5 +540,5 @@ const screenSpec = (screen) => activeScreens().find((s) => s.screen === screen) 
 module.exports = {
   FULL_EVERY, MAX_SINGLE,
   KNOWN, FALLBACK_NAME, WARN_DAYS, LATE_DAYS, screenSpec,
-  signerOf, headOf, discover, sweep, forUser, refresh, check, adminView, setType, mapUser, start, typeOf
+  signerOf, headOf, decisionOf, PAID_TYPE, discover, sweep, forUser, refresh, check, adminView, setType, mapUser, start, typeOf
 };

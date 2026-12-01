@@ -47,7 +47,7 @@ function reset() {
 }
 
 /** זיוף פריוריטי: ‎docs[screen]‎ — מה שממתין בחברה הראשונה; ‎blocked‎ — מסכים סגורים ל-API */
-function world(t, { docs = {}, blocked = ['NOAPI'], meta = META } = {}) {
+function world(t, { docs = {}, blocked = ['NOAPI'], meta = META, history = {} } = {}) {
   const first = require('../../../server/priority/priority-settings').companies().find((c) => !c.test).code;
   const blockErr = () => Object.assign(new Error('לא ניתן להפעיל API למסך זה.'), { status: 400 });
   const calls = [];
@@ -69,6 +69,8 @@ function world(t, { docs = {}, blocked = ['NOAPI'], meta = META } = {}) {
       calls.push(['heads', c, s.screen]);
       return (c === first ? (docs[s.screen] ?? []) : []).map((d) => Object.fromEntries(Object.entries(d).filter(([k]) => k !== s.approvers)));
     },
+    // 📤 ששלחתי: המסמך עם יומן הסטטוסים, כשיצא מההמתנה
+    docHistory: async (c, s, no) => history[no] ?? null,
     priorityUsers: async () => PR_USERS
   });
   return { pr, first, docs, calls };
@@ -385,4 +387,105 @@ test('💰 הכותרת נקראת בלי המאשרים, ועם השדות שמ
   await Priority.waitingDocs('test11', po);
   assert.ok(urls[0].includes('$select=ORDNAME,') && urls[0].includes(',UDATE') && !urls[0].includes('$expand'), urls[0]);
   assert.ok(urls[1].includes(',UDATE') && urls[1].includes('$expand=PORDERUSER_SUBFORM'), urls[1]);
+});
+
+
+// ---------------------------------------------------------------- 📤 ששלחתי — ההיסטוריה (01.12.26)
+
+test('decisionOf — אושר / נדחה (מי ומתי מיומן הסטטוסים), בוטל, חזר להמתנה', () => {
+  const log = (...xs) => xs.map(([UDATE, STATDES, USERLOGIN]) => ({ UDATE, STATDES, USERLOGIN }));
+  // דרישה / הזמנה שנדחתה: רשימת המאשרים ריקה — מי דחה רק ביומן
+  assert.deepEqual(W.decisionOf({ STATDES: 'נדחתה', DOCTODOLISTLOG_SUBFORM: log(['2026-11-19T13:27:00Z', 'מחכה לאישור', 'Hani'], ['2026-11-29T15:11:00Z', 'נדחתה', 'ShikmaB'], ['2026-11-19T12:35:00Z', 'טיוטא', 'Hani']) }),
+    { status: 'bad', docStatus: 'נדחתה', at: '2026-11-29T15:11:00Z', by: 'ShikmaB' });
+  // אושרה ואחר כך נשלחה לספק — מי אישר: השינוי שאחרי ההמתנה
+  assert.deepEqual(W.decisionOf({ STATDES: 'נשלחה לספק', DOCTODOLISTLOG_SUBFORM: log(['2026-12-01T08:00:00Z', 'מחכה לאישור', 'Hani'], ['2026-12-02T09:00:00Z', 'אושרה', 'GiladK'], ['2026-12-02T10:00:00Z', 'נשלחה לספק', 'Hani']) }),
+    { status: 'ok', docStatus: 'נשלחה לספק', at: '2026-12-02T09:00:00Z', by: 'GiladK' });
+  assert.equal(W.decisionOf({ STATDES: 'מבוטלת' }).status, 'gone');
+  assert.equal(W.decisionOf({ STATDES: 'טיוטא' }).status, 'gone');
+  assert.equal(W.decisionOf({ STATDES: 'מחכה לאישור' }).status, 'back');
+  assert.equal(W.decisionOf(null).status, 'gone');
+  assert.equal(W.decisionOf({ STATDES: 'אושרה' }).by, null, 'בלי יומן — לא ידוע מי');
+});
+
+const thisMonth = () => new Date().toISOString();
+const lastMonth = () => new Date(Date.now() - 40 * 86400000).toISOString();
+
+test('ששלחתי: מסמך שיצא מההמתנה — נבדק פעם אחת; נדחה ומי דחה, אושר ומי אישר; גם מה שעוד ממתין', async (t) => {
+  reset();
+  D.run('DELETE FROM priority_sent');
+  const ronit = user({ full_name: 'רונית ל', email: 'ronit2@corp.test', status: 'active' });
+  D.setSetting('priority_user_map', { RonitL: ronit.id });
+  const mine = (no, extra = {}) => PO(no, [{ USERLOGIN: 'GolanB' }], { OWNERLOGIN: 'RonitL', ...extra });
+  const history = {};
+  const w = world(t, { docs: { PORDERS: [mine('PO-A'), mine('PO-B'), mine('PO-C')] }, history });
+  await W.sweep({ force: true });
+  assert.deepEqual((await W.forUser(ronit.id)).items.map((x) => [x.docno, x.state]).sort(), [['PO-A', 'wait'], ['PO-B', 'wait'], ['PO-C', 'wait']]);
+  // PO-A נדחתה, PO-B אושרה; PO-C עוד ממתינה
+  history['PO-A'] = { ORDNAME: 'PO-A', STATDES: 'נדחתה', DOCTODOLISTLOG_SUBFORM: [{ UDATE: thisMonth(), STATDES: 'נדחתה', USERLOGIN: 'GolanB' }] };
+  history['PO-B'] = { ORDNAME: 'PO-B', STATDES: 'אושרה', DOCTODOLISTLOG_SUBFORM: [{ UDATE: '2026-01-01T00:00:00Z', STATDES: 'מחכה לאישור', USERLOGIN: 'RonitL' }, { UDATE: thisMonth(), STATDES: 'אושרה', USERLOGIN: 'GiladK' }] };
+  w.docs.PORDERS = [mine('PO-C')];
+  D.setSetting('priority_waiting_state', { ...D.getSetting('priority_waiting_state', {}), full: {} });   // קריאה מלאה
+  await W.sweep({ force: true });
+  const r = (await W.forUser(ronit.id)).items;
+  const by = Object.fromEntries(r.map((x) => [x.docno, x]));
+  assert.equal(by['PO-C'].state, 'wait');
+  assert.equal(by['PO-A'].state, 'bad');
+  assert.equal(by['PO-A'].decidedBy, 'גולן ב');
+  assert.equal(by['PO-B'].state, 'ok');
+  assert.equal(by['PO-B'].decidedBy, 'גלעד כ');
+  assert.ok(by['PO-A'].id < 0, 'מההיסטוריה — בלי בדיקה כשחוזרים מפריוריטי');
+  assert.equal(D.all("SELECT * FROM priority_sent WHERE status = 'left'").length, 0, 'כל מה שיצא — נבדק');
+  // סבב נוסף — לא קורא שוב את מה שכבר הוכרע
+  let reads = 0;
+  t.mock.restoreAll();
+  world(t, { docs: { PORDERS: [mine('PO-C')] }, history: new Proxy(history, { get: (o, k) => { reads += 1; return o[k]; } }) });
+  await W.sweep({ force: true });
+  assert.equal(reads, 0);
+  D.setSetting('priority_user_map', {});
+});
+
+test('ששלחתי: אושר — חשבון חלקי עד שמשולם; הזמנה וחוזה — עד סוף החודש שבו אושרו; נדחה — רק החודש', () => {
+  reset();
+  D.run('DELETE FROM priority_sent');
+  D.run("DELETE FROM payment_items WHERE ref LIKE 'X1:%'");
+  const ronit = user({ full_name: 'רונית ל', email: 'ronit3@corp.test', status: 'active' });
+  const row = (screen, docno, status, decided) => D.run(`INSERT INTO priority_sent (org_id, company, screen, docno, owner_user_id, status, decided_at, decided_by, created_at, updated_at)
+    VALUES (1, 'X1', ?, ?, ?, ?, ?, 'GolanB', ?, ?)`, screen, docno, ronit.id, status, decided, decided, decided);
+  row('PORDERS', 'PO-NOW', 'ok', thisMonth());
+  row('PORDERS', 'PO-OLD', 'ok', lastMonth());
+  row('MED_PORDERS', 'CO-OLD', 'ok', lastMonth());
+  row('MED_DOCUMENTS_P', 'PC-OPEN', 'ok', lastMonth());
+  row('MED_DOCUMENTS_P', 'PC-PAID', 'ok', thisMonth());
+  row('DINVOICES', 'T-NONE', 'ok', lastMonth());
+  row('PORDERS', 'PO-REJ-NOW', 'bad', thisMonth());
+  row('PORDERS', 'PO-REJ-OLD', 'bad', lastMonth());
+  const pay = (ref, stage, payDay = '2026-12-15') => D.run(`INSERT INTO payment_items (ref, org_id, company, type, docno, stage, amount, pay_day, first_pay_day, invoices, data, first_seen, last_seen, stage_at)
+    VALUES (?, 1, 'X1', ?, ?, ?, 0, ?, ?, '[]', '{}', ?, ?, ?)`, ref, ref.split(':')[1], ref.split(':')[2], stage, payDay, payDay, thisMonth(), thisMonth(), thisMonth());
+  pay('X1:partial:PC-OPEN', 'open');
+  pay('X1:partial:PC-PAID', 'paid');
+  return W.forUser(ronit.id).then(({ items }) => {
+    const got = Object.fromEntries(items.map((x) => [x.docno, x]));
+    assert.deepEqual(Object.keys(got).sort(), ['PC-OPEN', 'PO-NOW', 'PO-REJ-NOW', 'T-NONE'].sort());
+    assert.deepEqual(got['PC-OPEN'].pay, { stage: 'open', payDay: '2026-12-15' });
+    assert.deepEqual(got['T-NONE'].pay, { stage: 'none', payDay: '' });
+    assert.equal(got['PO-NOW'].pay, null);
+  });
+});
+
+test('ששלחתי: מגבלת קריאות בזמן הבדיקה — נשאר "יצא", ונבדק בסבב הבא', async (t) => {
+  reset();
+  D.run('DELETE FROM priority_sent');
+  const ronit = user({ full_name: 'רונית ל', email: 'ronit4@corp.test', status: 'active' });
+  D.setSetting('priority_user_map', { RonitL: ronit.id });
+  const w = world(t, { docs: { PORDERS: [PO('PO-L', [{ USERLOGIN: 'GolanB' }], { OWNERLOGIN: 'RonitL' })] } });
+  await W.sweep({ force: true });
+  t.mock.restoreAll();
+  w.docs.PORDERS = [];
+  const pr = world(t, { docs: w.docs });
+  t.mock.method(Priority, 'docHistory', async () => { throw limitErr(); });
+  D.setSetting('priority_waiting_state', { ...D.getSetting('priority_waiting_state', {}), full: {} });
+  await W.sweep({ force: true });
+  assert.equal(D.get("SELECT status FROM priority_sent WHERE docno = 'PO-L'").status, 'left');
+  D.setSetting('priority_user_map', {});
+  void pr;
 });
