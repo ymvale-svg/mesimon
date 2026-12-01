@@ -1,0 +1,169 @@
+'use strict';
+/**
+ * 📄 דוחות מפריוריטי דרך ה-Web SDK — **בלי מכסת הטרנזקציות**.
+ *
+ * למה (01.12.26, "תוכנית — חיסכון בטרנזקציות פריוריטי.md"): קריאה דרך ה-REST API (‎priority.js‎) — וגם קריאת מסך דרך
+ * ה-Web SDK — נספרת במכסת הטרנזקציות החודשית, שורה-שורה. **הרצת דוח** (תוכנית שמפיקה דוח) דרך ה-Web SDK לא נספרת: נבדק
+ * ב-01.12.26 עם הדוח "ספירת טרנזקציות API" (‎RESTUSE‎) לפני ואחרי — המונה לא זז. לכן רשימות גדולות (קבלות שלא חויבו,
+ * חשבונות חלקיים בלי חשבונית) נקראות מדוח, וה-API רק לשורה שחדשה או שהשתנתה (‎priority/payments-reports.js‎).
+ *
+ * החיבור: אותו משתמש API (‎Priority.connection()‎). בענן של פריוריטי השירות ב-‎/wcf/service.svc‎ (לא ב-‎/wcf/wcf/Service.svc‎
+ * שהספרייה מניחה) — כתובת שמסתיימת ב-‎.svc‎ הספרייה לוקחת כמו שהיא. בלי ‎appid‎ / ‎appkey‎ — עובד (נבדק).
+ *
+ * הספרייה (‎priority-web-sdk‎) — **אופציונלית**: בלעדיה (מחשב מקומי בלי ‎npm install‎) ‎available()‎ שקר, והקוראים חוזרים ל-API.
+ *
+ * 🔒 רק דוחות מהרשימה ‎REPORTS‎ — ה-Web SDK מריץ גם תוכניות שמעדכנות נתונים ("סגירת חשבוניות", "מחיקת…"). דוח חדש — מוסיפים
+ * לרשימה אחרי שבדקו שהוא דוח קריאה בלבד. שדות הקלט — תמיד במפורש: פריוריטי זוכרת את הערכים מההרצה הקודמת של המשתמש.
+ */
+const Priority = require('./priority');
+
+/** הדוחות המותרים: השם הפנימי ← הסוג (‎P‎ — תוכנית שמפיקה דוח, ‎R‎ — דוח) */
+const REPORTS = Object.freeze({
+  DOC_DEBIT_S: 'P',          // סחורה שנתקבלה וטרם חויבה
+  MEDR_PPCNOINVOICE: 'P',    // חשבונות חלקיים ללא חשבונית
+  NOINVDINV: 'R',            // חשבוניות עסקה ללא חשבוניות רכש
+  RESTUSE: 'P'               // ספירת טרנזקציות API
+});
+
+const TIMEOUT_MS = 3 * 60 * 1000;
+const SESSION_MS = 6 * 60 * 60 * 1000;
+const MAX_STEPS = 20;
+// "דו"ח ריק" / "אף רשומה לא עמדה בתנאי" — דוח בלי שורות, לא תקלה
+const EMPTY = /ריק|אף רשומה/;
+
+let sdk;
+function loadSdk() {
+  if (sdk === undefined) {
+    // ‎MESIMON_WEB_SDK_OFF‎ — כבוי בכוונה (בבדיקות; או בשרת, אם צריך לחזור ל-API בלי לפרוס מחדש)
+    if (process.env.MESIMON_WEB_SDK_OFF) sdk = null;
+    else try { sdk = require('priority-web-sdk'); } catch { sdk = null; }
+  }
+  return sdk;
+}
+
+/** אפשר להריץ דוחות: יש חיבור לפריוריטי, והספרייה מותקנת */
+const available = () => Priority.isEnabled() && Boolean(loadSdk());
+
+class ReportError extends Error {}
+const errorOf = (e) => (e instanceof Error ? e : new ReportError(String(e?.message ?? e?.text ?? JSON.stringify(e ?? '')).slice(0, 300)));
+
+// התחברות אחת לכל התהליך (הספרייה שומרת אותה בעצמה); מתחברים שוב כשהפרטים השתנו, אחרי ‎SESSION_MS‎, או אחרי תקלה
+let session = null;   // ‎{ key, at }‎
+async function ensureLogin(company) {
+  const c = Priority.connection();
+  const key = `${c.host}|${c.ini}|${c.user}|${c.password}`;
+  if (session?.key === key && Date.now() - session.at < SESSION_MS) return;
+  await loadSdk().login({
+    url: `https://${c.host}/wcf/service.svc`, tabulaini: c.ini, language: 1, profile: { company },
+    appname: 'mesimon', username: c.user, password: c.password, devicename: 'mesimon', appid: '', appkey: ''
+  });
+  session = { key, at: Date.now() };
+}
+
+// הרצה אחת בכל פעם — לספרייה יש מצב אחד לכל התהליך
+let chain = Promise.resolve();
+function serial(fn) {
+  const p = chain.then(fn, fn);
+  chain = p.catch(() => {});
+  return p;
+}
+
+function withTimeout(p, ms, what) {
+  let t;
+  return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new ReportError(`${what}: עבר הזמן`)), ms); t.unref?.(); })]).finally(() => clearTimeout(t));
+}
+
+/** תוכן הדוח מתוך ‎datauri‎ (‎data:text/html;base64,…‎). הכתובת (‎url‎) דורשת התחברות של דפדפן — לא משתמשים בה */
+function fromDataUri(uri) {
+  const m = /^data:([^;,]+)?(;base64)?,(.*)$/s.exec(String(uri ?? ''));
+  if (!m) return null;
+  return (m[2] ? Buffer.from(m[3], 'base64') : Buffer.from(decodeURIComponent(m[3]))).toString('utf8').replace(/^﻿/, '');
+}
+
+/**
+ * הרצת דוח. ‎fields‎ — ערכי שדות הקלט **לפי הכותרת** (‎{ 'מתאריך': '2015-01-01' }‎); שדה שלא נמסר — ריק.
+ * ‎{ html, empty }‎ — ‎empty‎: פריוריטי אמרה שאין שורות.
+ */
+async function runNow(company, name, { fields = {} } = {}) {
+  const type = REPORTS[name];
+  if (!type) throw new ReportError(`הדוח ${name} אינו ברשימת הדוחות המותרים`);
+  await ensureLogin(company);
+  let d = await loadSdk().procStart(name, type, null, company);
+  let html = null;
+  for (let i = 0; i < MAX_STEPS && d; i++) {
+    const p = d.proc;
+    if (d.type === 'inputFields') {
+      const list = d.input?.EditFields ?? d.EditFields ?? [];
+      d = await p.inputFields(1, { EditFields: list.map((x) => ({ field: x.field, op: 0, value: String(fields[String(x.title ?? '').trim()] ?? ''), op2: 0, value2: '' })) });
+    } else if (d.type === 'inputOptions') {
+      const opts = d.input?.Options ?? d.Options ?? [];
+      d = await p.inputOptions(1, (opts.find((o) => o.selected) ?? opts[0])?.id ?? 1);
+    } else if (d.type === 'message') {
+      const text = String(d.message ?? '');
+      if (d.messagetype === 'error') {
+        await p.cancel?.().catch(() => {});
+        if (EMPTY.test(text)) return { html: '', empty: true };
+        throw new ReportError(`${name}: ${text}`.slice(0, 300));
+      }
+      d = await p.message(1);
+    } else if (d.type === 'reportOptions') {
+      const fmts = d.formats ?? d.Formats ?? [];
+      d = await p.reportOptions(1, (fmts.find?.((x) => x.selected) ?? fmts[0])?.format ?? -1);
+    } else if (d.type === 'displayUrl') {
+      html = fromDataUri((d.Urls ?? d.urls ?? [])[0]?.datauri) ?? html;
+      d = await p.continueProc();
+    } else if (d.type === 'end') {
+      break;
+    } else {
+      d = await p.continueProc();
+    }
+  }
+  if (html == null) throw new ReportError(`${name}: הדוח לא חזר`);
+  return { html, empty: false };
+}
+
+/** הרצת דוח — אחת בכל פעם, עם תקרת זמן. תקלה — ההתחברות הבאה מחדש */
+function run(company, name, opts = {}) {
+  if (!available()) return Promise.reject(new ReportError('הדוחות מפריוריטי אינם זמינים (אין חיבור או שהספרייה לא מותקנת)'));
+  return serial(() => withTimeout(runNow(company, name, opts), TIMEOUT_MS, name).catch((e) => { session = null; throw errorOf(e); }));
+}
+
+// ---------------------------------------------------------------------------
+// פענוח — טבלת הדוח (‎HTML‎) לשורות
+// ---------------------------------------------------------------------------
+
+const decode = (s) => String(s ?? '').replace(/<[^>]+>/g, '').replace(/&nbsp;|&#160;/gi, ' ').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/&amp;/g, '&').replace(/ /g, ' ').trim();
+const cellsOf = (tr) => [...tr.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map((m) => decode(m[1]));
+
+/**
+ * הטבלה של הדוח: שורת הכותרת היא הראשונה שמכילה את כל ‎expect‎ (כותרות עמודות). אחריה — כל שורה באותו מספר תאים היא
+ * רשומה (‎{ [כותרת]: ערך }‎), ושורה של תא אחד היא כותרת קבוצה (למשל "מס' ספק: 601211, ספק: …") — נשמרת ב-‎_group‎.
+ */
+function table(html, expect = []) {
+  const trs = [...String(html ?? '').matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)].map((m) => cellsOf(m[1]));
+  const h = trs.findIndex((c) => expect.every((e) => c.includes(e)));
+  if (h < 0) return { header: null, rows: [] };
+  const header = trs[h];
+  const rows = [];
+  let group = '';
+  for (const c of trs.slice(h + 1)) {
+    const filled = c.filter(Boolean);
+    if (filled.length === 1 && c.length !== header.length) { group = filled[0]; continue; }
+    if (c.length !== header.length) continue;
+    rows.push({ ...Object.fromEntries(header.map((k, i) => [k, c[i]])), _group: group });
+  }
+  return { header, rows };
+}
+
+/** ‎'3,848.30'‎ ← 3848.3 */
+const number = (s) => { const n = Number(String(s ?? '').replace(/[,\s₪]/g, '')); return Number.isFinite(n) ? n : 0; };
+/** ‎'26/10/26'‎ / ‎'26/10/2026'‎ ← ‎'2026-10-26'‎ */
+function isoDate(s) {
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/.exec(String(s ?? '').trim());
+  if (!m) return '';
+  const y = m[3].length === 2 ? `20${m[3]}` : m[3];
+  return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+}
+
+module.exports = { REPORTS, available, run, table, number, isoDate, ReportError, _setSdk: (s) => { sdk = s; session = null; }, _fromDataUri: fromDataUri };

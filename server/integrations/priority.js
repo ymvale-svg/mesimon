@@ -73,6 +73,8 @@ const base = () => {
   return `https://${c.host || DEFAULT_HOST}/odata/Priority/${c.ini || DEFAULT_INI}`;
 };
 const isEnabled = () => { const c = credentials(); return Boolean(c.user && c.password); };
+/** פרטי החיבור (שרת, קובץ סביבה, משתמש, סיסמה) — לדוחות דרך ה-Web SDK (‎priority-reports.js‎), באותו משתמש */
+const connection = () => { const c = credentials(); return { host: c.host || DEFAULT_HOST, ini: c.ini || DEFAULT_INI, user: c.user ?? '', password: c.password ?? '' }; };
 const allowed = () => (provider?.writable
   ? [...provider.writable()]
   : String(process.env.PRIORITY_COMPANIES || 'test11').split(',').map((s) => s.trim()).filter(Boolean));
@@ -1285,13 +1287,16 @@ async function supplierParts(company, supname) {
 const PAY_STATUS = Object.freeze({ receipt: 'סופית', partial: 'אושרה', deal: 'מאושרת' });
 const PAY_TOP = 5000;
 
-const payReceipts = async (company) => rows(await call(company, 'GET',
-  `DOCUMENTS_P?$filter=${enc(`STATDES eq '${PAY_STATUS.receipt}' and IVALL ne 'Y'`)}`
+// ‎docno‎ — מסמך אחד בלבד (כשהדוח מפריוריטי הראה שהוא חדש או השתנה — ‎priority/payments-reports.js‎)
+const oneDoc = (field, docno) => (docno ? ` and ${field} eq '${q(docno)}'` : '');
+
+const payReceipts = async (company, docno = null) => rows(await call(company, 'GET',
+  `DOCUMENTS_P?$filter=${enc(`STATDES eq '${PAY_STATUS.receipt}' and IVALL ne 'Y'${oneDoc('DOCNO', docno)}`)}`
   + '&$select=DOCNO,CURDATE,SUPNAME,CDES,BOOKNUM,PROJDOCNO,PROJDES,QPRICE,PERCENT,DISPRICE,VAT,TOTPRICE,CODE,MED_MXPAYCODE,USERLOGIN,OWNERLOGIN'
   + `&$expand=TRANSORDER_P_SUBFORM($select=KLINE,QPRICE,IVNUM)&$top=${PAY_TOP}`)).map(strip);
 
-const payPartials = async (company) => rows(await call(company, 'GET',
-  `MED_DOCUMENTS_P?$filter=${enc(`STATDES eq '${PAY_STATUS.partial}'`)}`
+const payPartials = async (company, docno = null) => rows(await call(company, 'GET',
+  `MED_DOCUMENTS_P?$filter=${enc(`STATDES eq '${PAY_STATUS.partial}'${oneDoc('DOCNO', docno)}`)}`
   + `&$select=DOCNO,CURDATE,SUPNAME,CDES,ORDNAME,BOOKNUM,PROJDOCNO,PROJDES,TOTPRICE,CODE,MED_PAYCODE,USERLOGIN,OWNERLOGIN&$top=${PAY_TOP}`)).map(strip);
 
 const payDeals = async (company) => rows(await call(company, 'GET',
@@ -1491,7 +1496,7 @@ async function screenDocs(company, s, filter, top = 30) {
 }
 
 module.exports = {
-  onUsage, _rowsIn: rowsIn, _entityOf: entityOf,
+  connection, onUsage, _rowsIn: rowsIn, _entityOf: entityOf,
   newParts, rankParts,
   myDemands, ordersOfDemand, projectOrders, screenDocs,
   suppliersByWords, ordersByProject, supplierContact, warehouseAddress, projectChapters,
