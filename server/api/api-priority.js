@@ -22,6 +22,7 @@ const Access = require('../priority').PriorityAccess;
 const Docs = require('../priority').PriorityDocs;
 const Waiting = require('../priority').PriorityWaiting;
 const Desk = require('../priority').PriorityDesk;
+const Usage = require('../priority').PriorityUsage;
 const PdParts = require('../priority').PdParts;
 const PoPricelist = require('../priority').PoPricelist;
 const Payments = require('../priority').Payments;
@@ -97,6 +98,13 @@ function register(router) {
     const actor = adminOnly(ctx);
     const b = await readJson(req);
     sendJson(res, 200, asBad(() => Settings.save(b, { by: who(actor) })));
+  });
+
+  // 📊 צריכת הטרנזקציות של החודש (‎?month=YYYY-MM‎) — לגרף במסך ההגדרות
+  router.get('/api/priority/usage', async (req, res, ctx) => {
+    adminOnly(ctx);
+    const m = parseUrl(req).searchParams.get('month');
+    sendJson(res, 200, Usage.month({ month: /^\d{4}-\d{2}$/.test(m ?? '') ? m : null }));
   });
 
   router.post('/api/priority/settings/test', async (req, res, ctx) => {

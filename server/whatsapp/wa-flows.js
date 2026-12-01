@@ -791,9 +791,13 @@ async function flowMeetingFollowupRequest({ actor, dry, out, state, t }) {
 async function flowCalendarMoveRequest({ actor, out, state, t }) {
   if (actor?.type !== 'user' || (state.awaiting && state.draft && state.draft.kind !== 'menu')) return NEXT;
   // 🔒 לעובד — רק מה שהוא יכול לפתור (‎MeetingError‎); תקלה טכנית — ליומן הבוט (סריקת אבטחה 01.12.26)
-  const r = await Meetings.moveAsk(actor, t).catch((err) => (err instanceof Meetings.MeetingError
+  const calErr = (err) => (err instanceof Meetings.MeetingError
     ? { text: `לא הצלחתי לקרוא את היומן: ${err.message}` }
-    : { text: 'לא הצלחתי לקרוא את היומן כרגע. נסו שוב בעוד כמה דקות 🙏', error: String(err?.message ?? err) }));
+    : { text: 'לא הצלחתי לקרוא את היומן כרגע. נסו שוב בעוד כמה דקות 🙏', error: String(err?.message ?? err) });
+  // "מתי הפגישה שלי עם ידלין?" — תשובה מהיומן (לא חיפוש במייל)
+  const when = await Meetings.whenAnswer(actor, t).catch((err) => ({ error: true, ...calErr(err) }));
+  if (when) return out(when.text, {}, { action: 'calendar_when', status: when.error ? 'error' : 'ok', result: (typeof when.error === 'string' ? when.error : when.text.split('\n')[0]).slice(0, 200) });
+  const r = await Meetings.moveAsk(actor, t).catch(calErr);
   if (r?.error) return out(r.text, { draft: null }, { action: 'calendar_move', status: 'error', result: r.error.slice(0, 200) });
   if (!r) return NEXT;
   if (!r.draft) return out(r.text, { draft: null }, { action: 'calendar_move', status: 'unclear', result: r.text.split('\n')[0].slice(0, 200) });

@@ -47,3 +47,15 @@ test('"הפגישה נדחתה" — תקלה בקריאת היומן לא נשל
   const r = await say('הפגישה נדחתה ל 10');
   assert.doesNotMatch(r.text, /Cannot read properties|TypeError/);
 });
+
+test('"מתי הפגישה שלי עם …?" — תקלה בקריאת היומן לא נשלחת לעובד כמו שהיא, ונרשמת ביומן הבוט', async (t) => {
+  H.at(t);
+  const u = H.worker();
+  t.mock.method(Meetings, 'whenAnswer', async () => { throw new Error(RAW); });
+  const { say } = H.chat(t, u);
+  const r = await say('מתי הפגישה שלי עם ידלין?');
+  assert.match(r.text, /לא הצלחתי לקרוא את היומן כרגע/);
+  assert.doesNotMatch(r.text, /Google החזיר|internal-detail-xyz/);
+  const row = H.D.get("SELECT result FROM wa_log WHERE user_id = ? AND action = 'calendar_when' ORDER BY id DESC LIMIT 1", u.id);
+  assert.match(row.result, /internal-detail-xyz/);
+});
