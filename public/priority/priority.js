@@ -903,7 +903,7 @@
       if (e.target.closest('.pay-inv-go')) {
         cell.innerHTML = `<form class="pay-inv-f"><label>מספר החשבונית של הספק<input name="booknum" required maxlength="20" autocomplete="off"></label>
           <label>תאריך<input name="date" type="date" value="${new Date().toISOString().slice(0, 10)}"></label>
-          <span class="row-actions"><button class="btn small primary" type="submit">יצירה בפריוריטי</button><button class="btn small pay-inv-x" type="button">ביטול</button></span></form>`;
+          <span class="row-actions"><button class="btn small pri" type="submit">יצירה בפריוריטי</button><button class="btn small pay-inv-x" type="button">ביטול</button></span></form>`;
         cell.querySelector('input[name="booknum"]').focus();
         return;
       }
