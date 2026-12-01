@@ -26,7 +26,6 @@ const Notify = require('./payments-notify');
 const FromReports = require('./payments-reports');
 const ToInvoice = require('./to-invoice');
 const SupplierIndex = require('./supplier-index');
-const MailInvoices = require('./mail-invoices');
 const Ports = require('../core').Ports;
 
 const ORG = 1;
@@ -540,9 +539,7 @@ async function report(actor, f = {}) {
     errors: all ? data.errors : [],
     // 🧾 "לחשבונית ספק" — רק לכספים ולמנהל המערכת; ליד כל שורה שאפשר, והטיוטא שכבר נוצרה (‎to-invoice.js‎)
     toInvoice: ToInvoice.allowed(actor) && view === 'pending'
-      ? { types: TYPES.map((t) => t.key).filter(ToInvoice.supports), drafts: ToInvoice.draftsFor(shown.map((i) => i.ref)),
-        // 📎 חשבונית מהמייל שמתאימה לשורה לפי הח.פ. (‎mail-invoices.js‎)
-        mail: MailInvoices.match(shown) } : null
+      ? { types: TYPES.map((t) => t.key).filter(ToInvoice.supports), drafts: ToInvoice.draftsFor(shown.map((i) => i.ref)) } : null
   };
 }
 

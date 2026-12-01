@@ -1,21 +1,22 @@
 'use strict';
 /**
- * 🧾 "לחשבונית ספק" — כפתור בלוח התשלומים (הוחלט 01.12.26; "אפיון — מעקב אישורים ותשלומים.md" סעיף 9).
+ * 🧾 "חשבונית ספק" — כפתור בלוח התשלומים (הוחלט 01–02.12.26; "אפיון — מעקב אישורים ותשלומים.md" סעיף 9).
  *
- * מי: רק מחלקת כספים / הנהלת חשבונות (‎PriorityAccess.isFinance‎) ומנהל מערכת. לחיצה ליד שורה ← משימון יוצר בפריוריטי, בחברה
- * של המסמך, **חשבונית ספק בטיוטא** ומושך לתוכה את התעודה (כמו "משיכת תעודות" במסך) ← מחזיר קישור שפותח את החשבונית בפריוריטי,
- * והעובד משלים שם ומשייך את התשלום.
+ * מי: רק מחלקת כספים / הנהלת חשבונות (‎PriorityAccess.isFinance‎) ומנהל מערכת. בינתיים — קבלות סחורה (חשבון חלקי — אחרי בדיקה).
  *
- *   • **שלב ראשון — קבלות סחורה** (נבדק ב-test11). חשבון חלקי וחשבון עסקה — אחרי בדיקה (חשבון חלקי צריך מאשר ב-test11;
- *     חשבון עסקה — לברר איך הוא הופך לחשבונית).
- *   • **לא פעמיים:** החשבונית שנוצרה לכל שורה נשמרת (‎payments_to_invoice‎). לחיצה שנייה — אם היא עוד קיימת ומושכת את התעודה,
- *     מחזירים אותה; נמחקה במסך, או שהתעודה הוסרה ממנה — יוצרים חדשה.
- *   • **מספר החשבונית** (הוחלט 01.12.26): פריוריטי מחייבת אותו ביצירה (נבדק ב-test11: "חסר מספר חשבונית"). אין אותו בנתונים —
- *     **חלון קטן שמבקש אותו** (‎need: 'booknum'‎, עם האסמכתא כהצעה). כך גם בחשבון חלקי. התאריך — היום; העובד מתקן במסך.
- *     **קבלה שכבר מקושרת לחשבונית בפריוריטי** (‎IVBOODNUM‎ — "מס' חשבונית" בקבלה הוא קישור לחשבונית קיימת, לא טקסט חופשי:
- *     נבדק 01.12.26) — פותחים את החשבונית הזו, לא יוצרים חדשה. איפה נרשם מספר החשבונית של הספק בקבלה — המשתמש בודק (02.12.26).
- *   • המשיכה נכשלה אחרי שהחשבונית נוצרה — הטיוטא נשארת (אי אפשר למחוק דרך ה-API), וחוזרים עם הקישור אליה ועם הסיבה.
- *   • חשבון הוצאה — עוד לא: בחשבונית שנמשכה מתעודה פריוריטי שמה את החשבון לבד בפקודת היומן (נבדק). לברר אם צריך הצעה.
+ * **הלחיצה פותחת חלון** (‎options‎) — ורק בו ההצעות:
+ *   • **חשבוניות מהמייל של הספק**, לפי הח.פ. (‎mail-invoices.js‎) — הטובה ראשונה; צפייה בקובץ.
+ *   • **קבלות לשייך** — כל הקבלות הפתוחות של אותו ספק באותה חברה; **חשבונית אחת על כמה קבלות** (הוחלט 02.12.26). מסומנות מראש:
+ *     זו שנלחצה, ומה שהחשבונית מהמייל מכסה (לפי התעודות שבה או הסכום).
+ *   • **מספר החשבונית** — מהחשבונית מהמייל; אין — העובד מקליד (האסמכתא כהצעה). פריוריטי מחייבת אותו ביצירה (נבדק ב-test11).
+ * **"פתיחה בפריוריטי"** (‎create‎) ← חשבונית ספק **בטיוטא** בחברה של הקבלות ← משיכת כל הקבלות שסומנו ← **קובץ החשבונית מהמייל
+ * בנספחים** (‎EXTFILES_SUBFORM‎, נבדק ב-test11) ← הקישור נפתח בלשונית חדשה, והעובד משלים שם ומשייך את התשלום.
+ *
+ *   • **לא פעמיים:** הטיוטא נשמרת לכל קבלה שבה (‎payments_to_invoice‎) ומוצגת בשורה ("פתיחה בפריוריטי · T12"). לחיצה שנייה — אם היא
+ *     עוד מושכת את הקבלה, אותה; נמחקה במסך — חדשה.
+ *   • **קבלה שכבר מקושרת לחשבונית בפריוריטי** (‎IVBOODNUM‎ — קישור לחשבונית קיימת, לא טקסט חופשי; נבדק 01.12.26) — אותה.
+ *   • משיכה שנכשלה אחרי שהחשבונית נוצרה — הטיוטא נשארת (אי אפשר למחוק דרך ה-API), וחוזרים עם הקישור אליה ועם הסיבה.
+ *     הנספח נכשל — החשבונית בכל זאת נפתחת, עם הודעה.
  */
 const D = require('../core').Db;
 const Priority = require('../integrations').Priority;
@@ -48,53 +49,119 @@ function draftsFor(refs) {
 }
 
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date());
+const parse = (t) => { try { return JSON.parse(t) ?? {}; } catch { return {}; } };
 
-/**
- * יצירת חשבונית ספק לשורה ‎ref‎ (‎חברה:סוג:מספר‎). ‎{ booknum }‎ — מהחלון, כשלמסמך אין מספר חשבונית. ‎{ ivnum, link, existing }‎.
- * חסר מספר — ‎ToInvoiceError‎ עם ‎status 428‎, ‎need: 'booknum'‎ ו-‎suggest‎ (האסמכתא).
- * ‎mailId‎ — חשבונית מהמייל שהותאמה לשורה (‎mail-invoices.js‎): מספר החשבונית ממנה, בלי חלון; אחרי היצירה — משויכת לשורה.
- * זורק ‎ToInvoiceError‎ עם הודעה לעובד (‎status‎ ל-HTTP; ‎link‎ כשנוצרה טיוטא והמשיכה נכשלה).
- */
-async function create(actor, ref, { booknum, mailId } = {}) {
+/** שורה מהלוח עם הנתונים שלה. ‎null‎ — לא קיימת */
+function rowOf(ref) {
+  const row = D.get('SELECT ref, company, type, docno, stage, data FROM payment_items WHERE org_id = ? AND ref = ?', ORG, String(ref ?? ''));
+  return row ? { ...row, it: parse(row.data) } : null;
+}
+
+/** בדיקות לפני הכל — זורק עם הודעה לעובד */
+function check(actor, row) {
   if (!allowed(actor)) throw new ToInvoiceError('רק מחלקת כספים ומנהל המערכת יכולים ליצור חשבונית ספק מהלוח', { status: 403 });
-  const row = D.get("SELECT ref, company, type, docno, stage, data FROM payment_items WHERE org_id = ? AND ref = ?", ORG, String(ref ?? ''));
   if (!row) throw new ToInvoiceError('השורה לא נמצאה בלוח התשלומים — לרענן את הלוח', { status: 404 });
   if (!supports(row.type)) throw new ToInvoiceError('בינתיים — רק קבלות סחורה. חשבון חלקי וחשבון עסקה — בקרוב', { status: 400 });
-  if (row.stage !== 'open') throw new ToInvoiceError('המסמך כבר לא ממתין לחשבונית (עבר לחשבונית או בוטל) — לרענן את הלוח', { status: 409 });
-  let it;
-  try { it = JSON.parse(row.data); } catch { it = {}; }
-  const supname = it?.supplier?.code;
-  if (!supname) throw new ToInvoiceError('חסר הספק של המסמך — לרענן את הלוח', { status: 409 });
+  if (row.stage !== 'open') throw new ToInvoiceError(`${row.docno} כבר לא ממתין לחשבונית (עבר לחשבונית או בוטל) — לרענן את הלוח`, { status: 409 });
+  if (!row.it?.supplier?.code) throw new ToInvoiceError('חסר הספק של המסמך — לרענן את הלוח', { status: 409 });
+}
 
-  // כבר נוצרה — אם היא עוד שם ומושכת את התעודה, אותה
+/** הקבלות הפתוחות של אותו ספק באותה חברה (לשיוך כמה קבלות לחשבונית אחת), שעוד אין להן טיוטא. זו שנלחצה — ראשונה */
+function siblings(row) {
+  const made = drafts();
+  return D.all("SELECT ref, company, type, docno, stage, data FROM payment_items WHERE org_id = ? AND company = ? AND stage = 'open'", ORG, row.company)
+    .map((r) => ({ ...r, it: parse(r.data) }))
+    .filter((r) => supports(r.type) && r.it?.supplier?.code === row.it.supplier.code && !r.it.linkedInvoice && (!made[r.ref] || r.ref === row.ref))
+    .map((r) => ({ ref: r.ref, docno: r.docno, booknum: r.it.booknum ?? '', amount: Number(r.it.amount) || 0, date: r.it.date ?? '', currency: r.it.currency ?? '' }))
+    .sort((a, b) => (a.ref === row.ref ? -1 : b.ref === row.ref ? 1 : String(a.date).localeCompare(String(b.date))));
+}
+
+/** כבר יש חשבונית לשורה (טיוטא שעוד מושכת אותה, או קישור בפריוריטי) — ‎{ ivnum, link }‎ או ‎null‎ */
+async function existingOf(row) {
+  if (row.it.linkedInvoice) return { ivnum: row.it.linkedInvoice, link: Priority.docLink(row.company, 'PINVOICES', row.it.linkedInvoice) };
   const prev = drafts()[row.ref];
-  if (prev) {
-    const iv = await Priority.supplierInvoice(row.company, prev.ivnum).catch(() => null);
-    if (iv && iv.docs.includes(row.docno)) return { ivnum: iv.IVNUM, link: Priority.docLink(row.company, 'PINVOICES', iv.IVNUM), existing: true };
-  }
+  if (!prev) return null;
+  const iv = await Priority.supplierInvoice(row.company, prev.ivnum).catch(() => null);
+  return iv && iv.docs.includes(row.docno) ? { ivnum: iv.IVNUM, link: Priority.docLink(row.company, 'PINVOICES', iv.IVNUM) } : null;
+}
 
-  // הקבלה כבר מקושרת לחשבונית בפריוריטי — אותה
-  if (it.linkedInvoice) return { ivnum: it.linkedInvoice, link: Priority.docLink(row.company, 'PINVOICES', it.linkedInvoice), existing: true };
-  // מספר החשבונית — מהחלון, או מהחשבונית שהגיעה במייל (אותו ח.פ.); אין — מבקשים
-  const mail = mailId ? MailInvoices.forRow(mailId, { ...it, company: row.company, ref: row.ref }) : null;
+/**
+ * מה מציגים בחלון אחרי הלחיצה: ‎{ existing }‎ — כבר יש חשבונית; אחרת ‎{ supplier, company, receipts, mails, mailId, booknum, suggest }‎ —
+ * הקבלות הפתוחות של הספק (‎checked‎ — מסומנות מראש), החשבוניות מהמייל (הטובה ראשונה), ומספר מוצע.
+ */
+async function options(actor, ref) {
+  const row = rowOf(ref);
+  check(actor, row);
+  const existing = await existingOf(row);
+  if (existing) return { existing };
+  const rows = siblings(row);
+  const first = rows.find((r) => r.ref === row.ref);
+  const mails = MailInvoices.candidates(row.company, row.it.supplier.code, rows, first);
+  const best = mails[0]?.strength === 'strong' ? mails[0] : null;
+  const pre = new Set(best ? best.refs : []);
+  pre.add(row.ref);
+  return {
+    supplier: { code: row.it.supplier.code, name: row.it.supplier.name ?? '' }, company: row.company,
+    receipts: rows.map((r) => ({ ...r, checked: pre.has(r.ref) })),
+    mails: mails.map((m) => ({ ...m, file: `/api/priority/payments/mail-invoice/${m.id}/file` })),
+    mailId: best?.id ?? null,
+    booknum: best?.number || '', suggest: row.it.booknum ?? ''
+  };
+}
+
+/**
+ * יצירה: ‎{ refs, booknum, mailId }‎ — הקבלות לשייך (תמיד כולל ‎ref‎), מספר החשבונית (או מהחשבונית מהמייל), והחשבונית מהמייל
+ * (לנספחים). ‎{ ivnum, link, existing, attached, warning, docs }‎. זורק ‎ToInvoiceError‎ (‎status‎; ‎need: 'booknum'‎ כשחסר מספר;
+ * ‎link‎ כשנוצרה טיוטא והמשיכה נכשלה).
+ */
+async function create(actor, ref, { refs, booknum, mailId } = {}) {
+  const row = rowOf(ref);
+  check(actor, row);
+  const existing = await existingOf(row);
+  if (existing) return { ...existing, existing: true };
+
+  // הקבלות: זו שנלחצה, ועוד קבלות פתוחות של אותו ספק באותה חברה בלבד
+  const allowedRefs = new Map(siblings(row).map((r) => [r.ref, r]));
+  const want = [...new Set([row.ref, ...(Array.isArray(refs) ? refs.map(String) : [])])];
+  const bad = want.filter((r) => !allowedRefs.has(r));
+  if (bad.length) throw new ToInvoiceError(`אפשר לשייך רק קבלות פתוחות של אותו ספק באותה חברה (${bad.map((r) => r.split(':').pop()).join(', ')})`, { status: 400 });
+  const docs = want.map((r) => allowedRefs.get(r));
+
+  const mail = mailId ? MailInvoices.forRow(mailId, row.company, row.it.supplier.code, want) : null;
   const bn = String(booknum ?? '').trim() || String(mail?.doc_number ?? '').trim();
-  if (!bn) throw new ToInvoiceError('מה מספר החשבונית של הספק?', { status: 428, need: 'booknum', suggest: String(it.booknum ?? '').trim() });
+  if (!bn) throw new ToInvoiceError('מה מספר החשבונית של הספק?', { status: 428, need: 'booknum', suggest: String(row.it.booknum ?? '').trim() });
+
   let ivnum;
   try {
-    ({ IVNUM: ivnum } = await Priority.createSupplierInvoice(row.company, { supname, booknum: bn, date: today() }));
+    ({ IVNUM: ivnum } = await Priority.createSupplierInvoice(row.company, { supname: row.it.supplier.code, booknum: bn, date: today() }));
   } catch (err) {
     throw new ToInvoiceError(`פריוריטי לא יצרה את החשבונית: ${err.message}`, { status: 502 });
   }
   const link = Priority.docLink(row.company, 'PINVOICES', ivnum);
-  D.setSetting(MAP, { ...drafts(), [row.ref]: { company: row.company, ivnum, docno: row.docno, at: D.nowIso(), by: actor.id } });
-  try {
-    await Priority.pullToInvoice(row.company, ivnum, row.docno);
-  } catch (err) {
-    throw new ToInvoiceError(`נוצרה טיוטא ${ivnum}, אבל משיכת ${row.docno} נכשלה: ${err.message}. אפשר להשלים במסך בפריוריטי.`, { status: 502, link, ivnum });
+  const map = drafts();
+  for (const d of docs) map[d.ref] = { company: row.company, ivnum, docno: d.docno, at: D.nowIso(), by: actor.id };
+  D.setSetting(MAP, map);
+  for (const d of docs) {
+    try {
+      await Priority.pullToInvoice(row.company, ivnum, d.docno);
+    } catch (err) {
+      throw new ToInvoiceError(`נוצרה טיוטא ${ivnum}, אבל משיכת ${d.docno} נכשלה: ${err.message}. אפשר להשלים במסך בפריוריטי.`, { status: 502, link, ivnum });
+    }
   }
-  if (mail) MailInvoices.link(mail.id, row.ref);
-  console.log(`[משימון] לחשבונית ספק: ${row.ref} ← ${ivnum}${mail ? ` (חשבונית מהמייל ${mail.doc_number})` : ''} (משתמש ${actor.id})`);
-  return { ivnum, link, existing: false };
+  // 📎 קובץ החשבונית מהמייל — לנספחים
+  let attached = false;
+  let warning = '';
+  if (mail) {
+    MailInvoices.link(mail.id, row.ref);
+    try {
+      const f = await MailInvoices.file(mail.id);
+      if (f) { await Priority.attachToInvoice(row.company, ivnum, { buf: f.buf, mime: f.mime, description: `חשבונית ${bn} (מהמייל)` }); attached = true; }
+    } catch (err) {
+      warning = `הקובץ מהמייל לא צורף לנספחים (${err.message}) — אפשר לצרף במסך.`;
+    }
+  }
+  console.log(`[משימון] חשבונית ספק: ${docs.map((d) => d.docno).join(', ')} ← ${ivnum}${mail ? ` (מהמייל ${bn}${attached ? ', בנספחים' : ''})` : ''} (משתמש ${actor.id})`);
+  return { ivnum, link, existing: false, attached, warning, docs: docs.map((d) => d.docno) };
 }
 
-module.exports = { allowed, supports, create, draftsFor, ToInvoiceError, MAP };
+module.exports = { allowed, supports, options, create, draftsFor, siblings, ToInvoiceError, MAP };

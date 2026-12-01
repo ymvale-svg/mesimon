@@ -64,35 +64,38 @@ test('sync — כל החברות האמיתיות, פעם ביום; חברה ש�
   assert.deepEqual(again.map((x) => x.company), ['elad1'], 'מה שנכשל — שוב; מה שהצליח היום — לא');
 });
 
-test('match — לפי הח.פ.: מפנה לאסמכתא / אותו סכום — ודאי; חשבונית אחת לשורה', () => {
+const rc = (ref, booknum, amount) => ({ ref, docno: ref.split(':').pop(), booknum, amount });
+
+test('candidates — לפי הח.פ. בלבד, הטובה ראשונה: מפנה לאסמכתאות — מכסה את הקבלות האלה', () => {
   reset();
   sup('a160226', '601997', '510242670');
-  const byRef = mail({ vat: '510242670', number: '5541', total: 999, refs: ['RL-117457'] });
-  const byAmount = mail({ vat: '510242670', number: '5542', total: 12450.6 });
+  const rows = [rc('a160226:receipt:GR1', 'RL1', 590), rc('a160226:receipt:GR2', 'RL2', 300), rc('a160226:receipt:GR3', 'RL3', 10)];
+  const weak = mail({ vat: '510242670', number: '9', total: 5 });
+  const two = mail({ vat: '510242670', number: '5541', total: 890, refs: ['RL-1', 'RL 2'] });
   mail({ vat: '999999999', number: 'X', total: 590 });
-  const m = MI.match([row('a160226:receipt:GR1', { booknum: 'RL117457', amount: 590 }), row('a160226:receipt:GR2', { booknum: '88412', amount: 12450.6 }), row('a160226:receipt:GR3', { booknum: '1', amount: 7 })], NOW);
-  assert.deepEqual({ id: m['a160226:receipt:GR1'].id, s: m['a160226:receipt:GR1'].strength }, { id: byRef, s: 'strong' });
-  assert.deepEqual({ id: m['a160226:receipt:GR2'].id, n: m['a160226:receipt:GR2'].number }, { id: byAmount, n: '5542' });
-  assert.equal(m['a160226:receipt:GR3'], undefined, 'אין חשבונית שמתאימה — ולא ח.פ. של ספק אחר');
+  const c = MI.candidates('a160226', '601997', rows, rows[0], NOW);
+  assert.deepEqual(c.map((m) => m.id), [two, weak]);
+  assert.deepEqual(c[0].refs, ['a160226:receipt:GR1', 'a160226:receipt:GR2'], 'חשבונית אחת על שתי קבלות');
+  assert.equal(c[0].strength, 'strong');
+  assert.equal(c[1].strength, 'maybe');
 });
 
-test('match — חשבונית אחת וספק עם שורה אחת: "סביר"; כמה שורות בלי סימן — לא משייכים', () => {
-  reset();
-  sup('a160226', '601997', '510242670');
-  mail({ vat: '510242670', number: '77', total: 100 });
-  assert.equal(MI.match([row('a160226:receipt:GR1', { amount: 5 })], NOW)['a160226:receipt:GR1'].strength, 'likely');
-  assert.deepEqual(MI.match([row('a160226:receipt:GR1', { amount: 5 }), row('a160226:partial:PC1', { amount: 6 })], NOW), {});
+test('coverOf — אותו סכום כמו הקבלה שנלחצה, או כמו כל הקבלות הפתוחות של הספק', () => {
+  const rows = [rc('r1', '', 100), rc('r2', '', 50.5)];
+  assert.deepEqual(MI.coverOf({ total: 100.4, refs: '[]' }, rows, rows[0]), { refs: ['r1'], score: 2 });
+  assert.deepEqual(MI.coverOf({ total: 150.5, refs: '[]' }, rows, rows[0]), { refs: ['r1', 'r2'], score: 2 });
+  assert.deepEqual(MI.coverOf({ total: 7, refs: '[]' }, rows, rows[0]), { refs: ['r1'], score: 0 });
 });
 
-test('match — חשבונית שכבר שויכה לשורה נשארת איתה, ולא מוצעת לאחרת; ישנה מחצי שנה — לא', () => {
+test('candidates — שכבר שויכה לשורה אחרת: לא מוצעת; ישנה מחצי שנה — לא; ספק בלי ח.פ. — כלום', () => {
   reset();
   sup('a160226', '601997', '510242670');
   const id = mail({ vat: '510242670', number: '5541', total: 590 });
   MI.link(id, 'a160226:receipt:GR9');
   mail({ vat: '510242670', number: 'OLD', total: 590, at: '2026-01-01T00:00:00.000Z' });
-  const m = MI.match([row('a160226:receipt:GR1', { amount: 590 }), row('a160226:receipt:GR9', { amount: 1 })], NOW);
-  assert.equal(m['a160226:receipt:GR9'].id, id);
-  assert.equal(m['a160226:receipt:GR1'], undefined);
+  assert.deepEqual(MI.candidates('a160226', '601997', [rc('a160226:receipt:GR1', '', 590)], null, NOW), []);
+  assert.equal(MI.candidates('a160226', '601997', [rc('a160226:receipt:GR9', '', 590)], null, NOW)[0].id, id, 'של השורה עצמה — כן');
+  assert.deepEqual(MI.candidates('a160226', 'NOPE', [], null, NOW), []);
 });
 
 test('to-invoice — עם חשבונית מהמייל: המספר ממנה, בלי חלון; אחרי היצירה — משויכת לשורה', async (t) => {
@@ -101,9 +104,12 @@ test('to-invoice — עם חשבונית מהמייל: המספר ממנה, בל
   const id = mail({ vat: '510242670', number: '5541', total: 1.18 });
   D.run(`INSERT INTO payment_items (ref, org_id, company, type, docno, stage, amount, data, first_seen, last_seen, stage_at) VALUES (?,1,'test11','receipt','GR1','open',1.18,?,?,?,?)`,
     'test11:receipt:GR1', JSON.stringify({ supplier: { code: '601997' }, booknum: '88412' }), NOW, NOW, NOW);
+  t.mock.method(MI, 'file', async () => ({ buf: Buffer.from('%PDF'), mime: 'application/pdf', name: 'inv.pdf' }));
   const p = Fakes.priority(t, {}, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T40' }) } });
   const r = await T.create(actor(admin), 'test11:receipt:GR1', { mailId: id });
   assert.equal(r.ivnum, 'T40');
+  assert.equal(r.attached, true, 'הקובץ מהמייל בנספחים');
+  assert.equal(p.wrote('attachToInvoice')[0].args[1], 'T40');
   assert.equal(p.wrote('createSupplierInvoice')[0].args[1].booknum, '5541');
   assert.equal(D.get('SELECT linked_ref FROM mail_goods_docs WHERE id = ?', id).linked_ref, 'test11:receipt:GR1');
 });
@@ -116,4 +122,64 @@ test('to-invoice — חשבונית מהמייל של ספק אחר (ח.פ. אח
     'test11:receipt:GR2', JSON.stringify({ supplier: { code: '601997' } }), NOW, NOW, NOW);
   Fakes.priority(t, {});
   await assert.rejects(() => T.create(actor(admin), 'test11:receipt:GR2', { mailId: other }), (e) => e.status === 428);
+});
+
+function pi(ref, data) {
+  const [company, type, docno] = ref.split(':');
+  D.run(`INSERT OR REPLACE INTO payment_items (ref, org_id, company, type, docno, stage, amount, data, first_seen, last_seen, stage_at) VALUES (?,1,?,?,?,'open',?,?,?,?,?)`,
+    ref, company, type, docno, data.amount ?? 1, JSON.stringify({ supplier: { code: '601997', name: 'דאר אלביאן' }, ...data }), NOW, NOW, NOW);
+}
+
+test('options — החלון: הקבלות הפתוחות של אותו ספק באותה חברה (זו שנלחצה ראשונה), החשבונית מהמייל הטובה, והקבלות שהיא מכסה מסומנות', async (t) => {
+  reset();
+  sup('test11', '601997', '510242670');
+  pi('test11:receipt:GR1', { booknum: 'RL1', amount: 590, date: '2026-10-02' });
+  pi('test11:receipt:GR2', { booknum: 'RL2', amount: 300, date: '2026-10-01' });
+  pi('test11:receipt:GR3', { booknum: 'RL3', amount: 10, date: '2026-10-03' });
+  pi('test11:receipt:GR4', { booknum: 'RL4', amount: 1, supplier: { code: 'OTHER' } });
+  pi('elad1:receipt:GR5', { booknum: 'RL5', amount: 1 });
+  const id = mail({ vat: '510242670', number: '5541', total: 890, refs: ['RL1', 'RL2'] });
+  Fakes.priority(t, {});
+  const o = await T.options(actor(admin), 'test11:receipt:GR1');
+  assert.deepEqual(o.receipts.map((r) => [r.docno, r.checked]), [['GR1', true], ['GR2', true], ['GR3', false]]);
+  assert.equal(o.mailId, id);
+  assert.equal(o.booknum, '5541');
+  assert.match(o.mails[0].file, new RegExp(`/mail-invoice/${id}/file`));
+});
+
+test('create — כמה קבלות לחשבונית אחת: כולן נמשכות, וכולן מסומנות עם אותה טיוטא', async (t) => {
+  reset();
+  pi('test11:receipt:GR1', { amount: 590 });
+  pi('test11:receipt:GR2', { amount: 300 });
+  const p = Fakes.priority(t, {}, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T50' }) } });
+  const r = await T.create(actor(admin), 'test11:receipt:GR1', { refs: ['test11:receipt:GR2'], booknum: '77' });
+  assert.deepEqual(r.docs, ['GR1', 'GR2']);
+  assert.deepEqual(p.wrote('pullToInvoice').map((w) => w.args[2]), ['GR1', 'GR2']);
+  assert.equal(p.wrote('createSupplierInvoice').length, 1);
+  const map = D.getSetting(T.MAP, {});
+  assert.equal(map['test11:receipt:GR1'].ivnum, 'T50');
+  assert.equal(map['test11:receipt:GR2'].ivnum, 'T50');
+});
+
+test('create — קבלה של ספק אחר או של חברה אחרת: לא משייכים, ולא כותבים כלום', async (t) => {
+  reset();
+  pi('test11:receipt:GR1', { amount: 1 });
+  pi('test11:receipt:GR4', { amount: 1, supplier: { code: 'OTHER' } });
+  pi('elad1:receipt:GR5', { amount: 1 });
+  const p = Fakes.priority(t, {});
+  await assert.rejects(() => T.create(actor(admin), 'test11:receipt:GR1', { refs: ['test11:receipt:GR4', 'elad1:receipt:GR5'], booknum: '1' }), (e) => e.status === 400 && /GR4, GR5/.test(e.message));
+  assert.equal(p.writes.length, 0);
+});
+
+test('create — הנספח נכשל: החשבונית בכל זאת נוצרת, עם אזהרה', async (t) => {
+  reset();
+  sup('test11', '601997', '510242670');
+  pi('test11:receipt:GR1', { amount: 1 });
+  const id = mail({ vat: '510242670', number: '88', total: 1 });
+  t.mock.method(MI, 'file', async () => { throw new Error('Gmail לא זמין'); });
+  Fakes.priority(t, {}, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T60' }) } });
+  const r = await T.create(actor(admin), 'test11:receipt:GR1', { mailId: id });
+  assert.equal(r.ivnum, 'T60');
+  assert.equal(r.attached, false);
+  assert.match(r.warning, /לא צורף לנספחים \(Gmail לא זמין\)/);
 });

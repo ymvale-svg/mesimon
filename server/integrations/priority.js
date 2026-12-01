@@ -1416,6 +1416,13 @@ async function createSupplierInvoice(company, { supname, booknum, date }) {
 /** משיכת תעודה (קבלת סחורה / חשבון חלקי) לחשבונית — כמו "משיכת תעודות" במסך */
 const pullToInvoice = (company, ivnum, docno) => call(company, 'POST', `${pivKey(ivnum)}/PIVDOC_SUBFORM`, { DOCNO: docno });
 
+/** קובץ לנספחים של חשבונית ספק (נבדק ב-test11, 01.12.26 — נוסף, ונמחק) */
+async function attachToInvoice(company, ivnum, { buf, mime, description }) {
+  const uri = `data:${mime || 'application/pdf'};base64,${buf.toString('base64')}`;
+  const r = await call(company, 'POST', `${pivKey(ivnum)}/EXTFILES_SUBFORM`, { EXTFILEDES: String(description ?? '').slice(0, 80), EXTFILENAME: uri });
+  return r?.EXTFILENUM ?? null;
+}
+
 /** מצב חשבונית ספק: ‎{ IVNUM, STATDES, TOTPRICE, docs: [DOCNO] }‎ או ‎null‎ (לא קיימת) */
 async function supplierInvoice(company, ivnum) {
   const r = await call(company, 'GET', `${pivKey(ivnum)}?$select=IVNUM,STATDES,TOTPRICE&$expand=PIVDOC_SUBFORM($select=DOCNO)`).catch((e) => { if (e.status === 404) return null; throw e; });
@@ -1586,7 +1593,7 @@ module.exports = {
   readDialog, createReceipt, addOrderLine, addFreeLine, setLineQty, setLineDes, setHeader, attach, deleteAttachment, setDialog, finalizeReceipt, cancelReceipt, receiptStatus, deleteLines,
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
   PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
-  createSupplierInvoice, pullToInvoice, supplierInvoice, suppliersIndex,
+  createSupplierInvoice, pullToInvoice, supplierInvoice, attachToInvoice, suppliersIndex,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart,
   parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docLink, tenantOf,
   _call: call
