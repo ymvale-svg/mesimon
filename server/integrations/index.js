@@ -10,6 +10,7 @@ module.exports = {
   get Claude() { return require('./claude'); },
   get AiUsage() { return require('./ai-usage'); },
   get Priority() { return require('./priority'); },
+  get PriorityReports() { return require('./priority-reports'); },
   get Whatsapp() { return require('./whatsapp'); },
   get Gmail() { return require('./gmail'); },
   get GoogleAuth() { return require('./google-auth'); },
