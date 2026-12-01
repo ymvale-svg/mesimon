@@ -111,7 +111,7 @@ const companies = () => Settings.pdNotifyCompanies();
 
 function messageFor(company, d, owner) {
   const c = Priority.companyOf(company);
-  const items = (d.PRDITEMS_SUBFORM ?? []).length;
+  const items = d.items ?? (d.PRDITEMS_SUBFORM ?? []).length;
   return [
     `🛒 ממתינה לך בפריוריטי *דרישת רכש ${d.PRDNO}* לאישורך.`,
     `${Priority.isTest(company) ? `🧪 ${company} (סביבת בדיקה)` : `🏢 ${c.name}`}${d.PROJDES ? ` · 📁 ${d.PROJDES}` : ''}`,
@@ -168,6 +168,8 @@ async function notifyDemand(company, d, send) {
     }
     return { signer, user: m.user, sent: false, why: 'אין טלפון בפרופיל' };
   }
+  // מספר הפריטים — רק עכשיו, כשההודעה יוצאת (הסבב קורא בלי שורות)
+  if (d.items == null && !d.PRDITEMS_SUBFORM) d.items = await Priority.demandItems(company, d.PRDNO).catch(() => 0);
   const res = await send(m.user.id, messageFor(company, d, await ownerName(d.OWNERLOGIN || d.INITUSERLOGIN)));
   if (res === 'later') return { signer, user: m.user, sent: false, later: true, why: 'מחוץ לשעות הפעילות' };
   const fails = D.getSetting(FAILED, {}) ?? {};
