@@ -10,9 +10,9 @@
  *     חשבון עסקה — לברר איך הוא הופך לחשבונית).
  *   • **לא פעמיים:** החשבונית שנוצרה לכל שורה נשמרת (‎payments_to_invoice‎). לחיצה שנייה — אם היא עוד קיימת ומושכת את התעודה,
  *     מחזירים אותה; נמחקה במסך, או שהתעודה הוסרה ממנה — יוצרים חדשה.
- *   • **בלי הקלדה** (הוחלט 01.12.26): כפתור אחד, והכל נמשך מהתעודה. פריוריטי מחייבת "מספר חשבונית" (‎BOOKNUM‎) ותאריך כבר ביצירה
- *     (נבדק ב-test11: "חסר מספר חשבונית", "חסר תאריך") — לכן ממלאים זמנית את האסמכתא של התעודה (ואם אין — מספר התעודה) ואת
- *     התאריך של היום, והעובד מתקן במסך בפריוריטי. מספר שכבר קיים לספק — ניסיון שני עם מספר התעודה.
+ *   • **מספר החשבונית** (הוחלט 01.12.26): פריוריטי מחייבת אותו ביצירה (נבדק ב-test11: "חסר מספר חשבונית"). קבלה שנקלטה על בסיס
+ *     חשבונית — יש לה "מס' חשבונית" (‎IVBOODNUM‎, ‎invoiceNo‎) ← נוצרת מיד, בלי שום שאלה. אין — **חלון קטן שמבקש את המספר**
+ *     (‎need: 'booknum'‎, עם האסמכתא כהצעה). כך גם בחשבון חלקי (אין בו שדה כזה — תמיד החלון). התאריך — היום; העובד מתקן במסך.
  *   • המשיכה נכשלה אחרי שהחשבונית נוצרה — הטיוטא נשארת (אי אפשר למחוק דרך ה-API), וחוזרים עם הקישור אליה ועם הסיבה.
  *   • חשבון הוצאה — עוד לא: בחשבונית שנמשכה מתעודה פריוריטי שמה את החשבון לבד בפקודת היומן (נבדק). לברר אם צריך הצעה.
  */
@@ -48,10 +48,11 @@ function draftsFor(refs) {
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date());
 
 /**
- * יצירת חשבונית ספק לשורה ‎ref‎ (‎חברה:סוג:מספר‎). ‎{ ivnum, link, existing }‎.
+ * יצירת חשבונית ספק לשורה ‎ref‎ (‎חברה:סוג:מספר‎). ‎{ booknum }‎ — מהחלון, כשלמסמך אין מספר חשבונית. ‎{ ivnum, link, existing }‎.
+ * חסר מספר — ‎ToInvoiceError‎ עם ‎status 428‎, ‎need: 'booknum'‎ ו-‎suggest‎ (האסמכתא).
  * זורק ‎ToInvoiceError‎ עם הודעה לעובד (‎status‎ ל-HTTP; ‎link‎ כשנוצרה טיוטא והמשיכה נכשלה).
  */
-async function create(actor, ref) {
+async function create(actor, ref, { booknum } = {}) {
   if (!allowed(actor)) throw new ToInvoiceError('רק מחלקת כספים ומנהל המערכת יכולים ליצור חשבונית ספק מהלוח', { status: 403 });
   const row = D.get("SELECT ref, company, type, docno, stage, data FROM payment_items WHERE org_id = ? AND ref = ?", ORG, String(ref ?? ''));
   if (!row) throw new ToInvoiceError('השורה לא נמצאה בלוח התשלומים — לרענן את הלוח', { status: 404 });
@@ -69,17 +70,15 @@ async function create(actor, ref) {
     if (iv && iv.docs.includes(row.docno)) return { ivnum: iv.IVNUM, link: Priority.docLink(row.company, 'PINVOICES', iv.IVNUM), existing: true };
   }
 
-  // מספר החשבונית — זמני, מהתעודה (פריוריטי מחייבת); העובד מתקן במסך
-  const tries = [...new Set([String(it.booknum ?? '').trim(), row.docno].filter(Boolean))];
+  // מספר החשבונית: מהקבלה (נקלטה על בסיס חשבונית), או מהחלון; אין — מבקשים
+  const bn = String(booknum ?? '').trim() || String(it.invoiceNo ?? '').trim();
+  if (!bn) throw new ToInvoiceError('מה מספר החשבונית של הספק?', { status: 428, need: 'booknum', suggest: String(it.booknum ?? '').trim() });
   let ivnum;
-  let last = null;
-  for (const bn of tries) {
-    try {
-      ({ IVNUM: ivnum } = await Priority.createSupplierInvoice(row.company, { supname, booknum: bn, date: today() }));
-      break;
-    } catch (err) { last = err; }
+  try {
+    ({ IVNUM: ivnum } = await Priority.createSupplierInvoice(row.company, { supname, booknum: bn, date: today() }));
+  } catch (err) {
+    throw new ToInvoiceError(`פריוריטי לא יצרה את החשבונית: ${err.message}`, { status: 502 });
   }
-  if (!ivnum) throw new ToInvoiceError(`פריוריטי לא יצרה את החשבונית: ${last?.message ?? 'שגיאה'}`, { status: 502 });
   const link = Priority.docLink(row.company, 'PINVOICES', ivnum);
   D.setSetting(MAP, { ...drafts(), [row.ref]: { company: row.company, ivnum, docno: row.docno, at: D.nowIso(), by: actor.id } });
   try {

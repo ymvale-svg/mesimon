@@ -19,7 +19,7 @@ const plain = user({ full_name: 'עובד רגיל' });
 
 function item(ref, o = {}) {
   const [company, type, docno] = ref.split(':');
-  const data = { ref, company, type, docno, supplier: { code: '601997', name: 'דאר אלביאן' }, project: { code: '', name: '' }, amount: 1.18, ...o.data };
+  const data = { ref, company, type, docno, supplier: { code: '601997', name: 'דאר אלביאן' }, project: { code: '', name: '' }, amount: 1.18, invoiceNo: 'INV-1', ...o.data };
   D.run(`INSERT OR REPLACE INTO payment_items (ref, org_id, company, type, docno, stage, amount, data, first_seen, last_seen, stage_at)
     VALUES (?,1,?,?,?,?,?,?,?,?,?)`, ref, company, type, docno, o.stage ?? 'open', 1.18, JSON.stringify(data), D.nowIso(), D.nowIso(), D.nowIso());
 }
@@ -38,9 +38,9 @@ test('supports — בינתיים רק קבלות סחורה', () => {
   assert.equal(T.supports('deal'), false);
 });
 
-test('create — בלי הקלדה: טיוטת חשבונית לספק של המסמך, מספר זמני מהאסמכתא, ומשיכת הקבלה; הקישור לחשבונית', async (t) => {
+test('create — קבלה על בסיס חשבונית (יש מס\' חשבונית): נוצרת מיד, בלי שאלה; הקבלה נמשכת; הקישור לחשבונית', async (t) => {
   reset();
-  item('test11:receipt:GR26000047', { data: { booknum: 'RL117457' } });
+  item('test11:receipt:GR26000047', { data: { booknum: 'RL117457', invoiceNo: 'INV-5541' } });
   const p = Fakes.priority(t, {}, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T12' }) } });
   const r = await T.create(actor(fin), 'test11:receipt:GR26000047');
   assert.equal(r.ivnum, 'T12');
@@ -49,7 +49,7 @@ test('create — בלי הקלדה: טיוטת חשבונית לספק של המ
   const [co, args] = p.wrote('createSupplierInvoice')[0].args;
   assert.equal(co, 'test11');
   assert.equal(args.supname, '601997');
-  assert.equal(args.booknum, 'RL117457', 'האסמכתא של התעודה — זמני, העובד מתקן במסך');
+  assert.equal(args.booknum, 'INV-5541', 'מספר החשבונית שבקבלה');
   assert.match(args.date, /^\d{4}-\d{2}-\d{2}$/);
   assert.deepEqual(p.wrote('pullToInvoice')[0].args, ['test11', 'T12', 'GR26000047']);
   assert.equal(D.getSetting(T.MAP, {})['test11:receipt:GR26000047'].ivnum, 'T12');
@@ -110,15 +110,32 @@ test('draftsFor — הטיוטאות שנוצרו, עם הקישור', () => {
   assert.equal(d['test11:receipt:GR9'].ivnum, 'T20');
 });
 
-test('create — האסמכתא כבר קיימת כחשבונית של הספק: ניסיון שני עם מספר התעודה; בלי אסמכתא — מספר התעודה', async (t) => {
+test('create — אין מספר חשבונית במסמך: מבקשים אותו (428, האסמכתא כהצעה), ובלי לכתוב כלום; עם המספר מהחלון — נוצרת', async (t) => {
   reset();
-  item('test11:receipt:GR7', { data: { booknum: '88412' } });
-  item('test11:receipt:GR8');
-  const tried = [];
-  const p = Fakes.priority(t, {}, { writes: { createSupplierInvoice: async (c, a) => { tried.push(a.booknum); if (a.booknum === '88412') throw new Error('מספר חשבונית קיים לספק'); return { IVNUM: `T${tried.length + 20}` }; } } });
-  await T.create(actor(fin), 'test11:receipt:GR7');
-  assert.deepEqual(tried, ['88412', 'GR7']);
-  await T.create(actor(fin), 'test11:receipt:GR8');
-  assert.equal(tried.at(-1), 'GR8');
-  assert.equal(p.wrote('pullToInvoice').length, 2);
+  item('test11:receipt:GR7', { data: { booknum: '88412', invoiceNo: '' } });
+  const p = Fakes.priority(t, {}, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T30' }) } });
+  await assert.rejects(() => T.create(actor(fin), 'test11:receipt:GR7'), (err) => {
+    assert.equal(err.status, 428);
+    assert.equal(err.need, 'booknum');
+    assert.equal(err.suggest, '88412');
+    return true;
+  });
+  assert.equal(p.writes.length, 0, 'לא נכתב כלום לפני שיש מספר');
+  const r = await T.create(actor(fin), 'test11:receipt:GR7', { booknum: ' 7781 ' });
+  assert.equal(r.ivnum, 'T30');
+  assert.equal(p.wrote('createSupplierInvoice')[0].args[1].booknum, '7781');
+});
+
+test('create — מספר מהחלון גובר על מה שבמסמך', async (t) => {
+  reset();
+  item('test11:receipt:GR8', { data: { invoiceNo: 'OLD' } });
+  const p = Fakes.priority(t, {}, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T31' }) } });
+  await T.create(actor(fin), 'test11:receipt:GR8', { booknum: 'NEW' });
+  assert.equal(p.wrote('createSupplierInvoice')[0].args[1].booknum, 'NEW');
+});
+
+test('fromReceipt — "מס\' חשבונית" של הקבלה (IVBOODNUM) נשמר כ-invoiceNo', () => {
+  const Payments = require('../../../server/priority/payments');
+  assert.equal(Payments.fromReceipt({ DOCNO: 'GR1', CURDATE: '2026-10-01T00:00:00Z', IVBOODNUM: ' 5541 ', TRANSORDER_P_SUBFORM: [] }, 'a160226').invoiceNo, '5541');
+  assert.equal(Payments.fromReceipt({ DOCNO: 'GR2', CURDATE: '2026-10-01T00:00:00Z', TRANSORDER_P_SUBFORM: [] }, 'a160226').invoiceNo, '');
 });

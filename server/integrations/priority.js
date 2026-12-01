@@ -1324,7 +1324,7 @@ const oneDoc = (field, docno) => (docno ? ` and ${field} eq '${q(docno)}'` : '')
 
 const payReceipts = async (company, docno = null) => rows(await call(company, 'GET',
   `DOCUMENTS_P?$filter=${enc(`STATDES eq '${PAY_STATUS.receipt}' and IVALL ne 'Y'${oneDoc('DOCNO', docno)}`)}`
-  + '&$select=DOCNO,CURDATE,SUPNAME,CDES,BOOKNUM,PROJDOCNO,PROJDES,QPRICE,PERCENT,DISPRICE,VAT,TOTPRICE,CODE,MED_MXPAYCODE,USERLOGIN,OWNERLOGIN'
+  + '&$select=DOCNO,CURDATE,SUPNAME,CDES,BOOKNUM,IVBOODNUM,PROJDOCNO,PROJDES,QPRICE,PERCENT,DISPRICE,VAT,TOTPRICE,CODE,MED_MXPAYCODE,USERLOGIN,OWNERLOGIN'
   + `&$expand=TRANSORDER_P_SUBFORM($select=KLINE,QPRICE,IVNUM)&$top=${PAY_TOP}`)).map(strip);
 
 const payPartials = async (company, docno = null) => rows(await call(company, 'GET',

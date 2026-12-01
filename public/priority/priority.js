@@ -896,25 +896,53 @@
     // רענון ברקע רץ עכשיו — מציגים את הנתונים הקודמים, ואחרי כמה שניות מביאים את החדשים (בלי לגעת בפריוריטי מהדפדפן)
     clearTimeout(payPoll);
     if (r.refreshing) payPoll = setTimeout(() => { if (routeOf() === 'payments' && main.querySelector('.pay')) payments().catch(() => {}); }, 15000);
-    // 🧾 חשבונית ספק: לחיצה ← טיוטא בפריוריטי עם התעודה משוכה (הספק, הפרויקט והשורות — מהתעודה) ← נפתחת בלשונית חדשה
-    main.querySelector('.pay-body')?.addEventListener('click', async (e) => {
-      const go = e.target.closest('.pay-inv-go');
-      if (!go) return;
-      const cell = go.closest('.pay-inv');
-      // הלשונית נפתחת עכשיו (בתוך הלחיצה — אחרת הדפדפן חוסם), והכתובת נקבעת כשהחשבונית מוכנה
+    // 🧾 חשבונית ספק: לחיצה ← טיוטא בפריוריטי עם התעודה משוכה (הספק, הפרויקט והשורות — מהתעודה) ← נפתחת בלשונית חדשה.
+    // למסמך יש מספר חשבונית (קבלה שנקלטה על בסיס חשבונית) — מיד; אין — חלון קטן שמבקש אותו (האסמכתא כהצעה)
+    const toInvoice = async (cell, booknum) => {
+      const go = cell.querySelector('.pay-inv-go');
+      // הלשונית נפתחת בתוך הלחיצה (אחרת הדפדפן חוסם), והכתובת נקבעת כשהחשבונית מוכנה
       const win = window.open('', '_blank');
-      go.disabled = true; go.textContent = 'פותח…';
+      if (go) { go.disabled = true; go.textContent = 'פותח…'; }
       try {
-        const res = await api('POST', '/api/priority/payments/to-invoice', { ref: cell.dataset.ref });
+        const res = await api('POST', '/api/priority/payments/to-invoice', { ref: cell.dataset.ref, booknum });
         cell.innerHTML = invLink(res);
         toast(res.existing ? `החשבונית ${res.ivnum} כבר קיימת — נפתחת בפריוריטי` : `נוצרה טיוטא ${res.ivnum} — נפתחת בפריוריטי`);
         if (win) win.location.href = res.link; else window.open(res.link, '_blank', 'noopener');
       } catch (err) {
         win?.close();
+        if (go) { go.disabled = false; go.textContent = 'חשבונית ספק'; }
+        if (err.data?.need === 'booknum') return askBooknum(cell, err.data.suggest);
         toast(err.message, true);
         if (err.data?.link) cell.innerHTML = invLink(err.data);
-        else { go.disabled = false; go.textContent = 'חשבונית ספק'; }
       }
+    };
+    const askBooknum = (cell, suggest) => {
+      const tr = cell.closest('tr');
+      const doc = tr?.querySelector('[data-label="מסמך"] .ltr-inline')?.textContent ?? '';
+      const sup = tr?.querySelector('.pay-sup')?.firstChild?.textContent ?? '';
+      const dlg = document.createElement('dialog');
+      dlg.className = 'pay-inv-dlg';
+      dlg.innerHTML = `<form method="dialog" class="pay-inv-f">
+          <h2>חשבונית ספק</h2>
+          <p class="muted">${esc(sup)} · <span class="ltr-inline">${esc(doc)}</span> — אין במסמך מספר חשבונית.</p>
+          <label>מספר החשבונית של הספק<input name="booknum" required maxlength="20" autocomplete="off" value="${esc(suggest ?? '')}"></label>
+          ${suggest ? '<p class="muted small">הוצע לפי האסמכתא של התעודה — לתקן אם צריך.</p>' : ''}
+          <div class="row-actions"><button class="btn pri" type="submit" value="ok">פתיחה בפריוריטי</button><button class="btn" type="submit" value="cancel" formnovalidate>ביטול</button></div>
+        </form>`;
+      document.body.append(dlg);
+      dlg.addEventListener('close', () => dlg.remove());
+      dlg.querySelector('form').addEventListener('submit', (e) => {
+        if (e.submitter?.value !== 'ok') return;
+        const v = dlg.querySelector('input').value.trim();
+        if (!v) { e.preventDefault(); return; }
+        toInvoice(cell, v);
+      });
+      dlg.showModal();
+      dlg.querySelector('input').select();
+    };
+    main.querySelector('.pay-body')?.addEventListener('click', (e) => {
+      const go = e.target.closest('.pay-inv-go');
+      if (go) toInvoice(go.closest('.pay-inv'));
     });
     main.querySelector('.pay-refresh').addEventListener('click', async (e) => {
       const b = e.currentTarget;

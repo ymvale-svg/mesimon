@@ -160,10 +160,10 @@ function register(router) {
     const actor = userOnly(ctx);
     const b = await readJson(req);
     try {
-      sendJson(res, 200, await ToInvoice.create(actor, b?.ref));
+      sendJson(res, 200, await ToInvoice.create(actor, b?.ref, { booknum: b?.booknum }));
     } catch (err) {
       if (!(err instanceof ToInvoice.ToInvoiceError)) throw err;
-      sendJson(res, err.status ?? 400, { error: err.message, link: err.link ?? null, ivnum: err.ivnum ?? null });
+      sendJson(res, err.status ?? 400, { error: err.message, link: err.link ?? null, ivnum: err.ivnum ?? null, need: err.need ?? null, suggest: err.suggest ?? '' });
     }
   });
 
