@@ -109,6 +109,21 @@ test('תשלומים בטלפון: הטבלה הופכת לכרטיסים, וכ�
   assert.match(mob, /table\.t\.pay-t td \{[^}]*border: 0/);
 });
 
+test('תשלומים: כל שורה — שולם (ירוק, עם התאריך) או לא שולם (אדום בהיר)', () => {
+  const pay = js.slice(js.indexOf('async function payments('), js.indexOf('// ---------------------------------------------------------------- 📊'));
+  // "נראה ששולם" — עוד לא שולם: לא מסמנים בירוק תשלום שלא אושר
+  assert.match(pay, /const isPaid = \(i\) => i\.paidHow !== 'guess' && \(r\.view === 'paid' \|\| Boolean\(i\.paidAt\)\)/);
+  assert.match(pay, /<tr class="\$\{isPaid\(i\) \? 'pay-paid' : 'pay-unpaid'\}">/);
+  assert.match(pay, /שולם \$\{dm\(i\.paidAt\)\}/);
+  assert.match(pay, /לא שולם/);
+  assert.match(css, /\.pay-t tr\.pay-paid td \{[^}]*background: var\(--ok-bg\)/);
+  assert.match(css, /\.pay-t tr\.pay-unpaid td \{[^}]*background: var\(--bad-bg\)/);
+  // בטלפון השורה היא כרטיס — הצבע על הכרטיס כולו
+  const mob = css.slice(css.indexOf('/* כרטיסי המועד'));
+  assert.match(mob, /\.pay-t tr\.pay-paid \{[^}]*background: var\(--ok-bg\)/);
+  assert.match(mob, /\.pay-t tr\.pay-unpaid \{[^}]*background: var\(--bad-bg\)/);
+});
+
 test('שם קובץ בעברית ואנגלית נקרא כמו שנכתב: "תעודת משלוח 881.jpg" (לא "jpg.881")', () => {
   const src = js.slice(js.indexOf('const LTR_TAIL'), js.indexOf('const fname'));
   const LTR_TAIL = eval(src.replace(/^const LTR_TAIL = /, '').replace(/;\s*$/, ''));

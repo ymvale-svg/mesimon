@@ -402,6 +402,9 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: flex; flex-directio
 .pay-t td.pay-amt, .pay-t td.num { white-space: nowrap; }
 
 .pay-head .row-actions { flex: none; }
+/* שולם — ירוק; לא שולם — אדום בהיר */
+.pay-t tr.pay-paid td { background: var(--ok-bg); }
+.pay-t tr.pay-unpaid td { background: var(--bad-bg); }
 @media (max-width: 760px) {
   /* כרטיסי המועד: פס אחד שגולל לרוחב, במקום שלוש שורות */
   .pay-buckets { flex-wrap: nowrap; overflow-x: auto; scroll-snap-type: x proximity; margin-inline: -16px; padding: 2px 16px 6px; scrollbar-width: none; }
@@ -418,6 +421,10 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: flex; flex-directio
   .pay-t thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .pay-t tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 12px 2px; border-top: 1px solid var(--border); }
   .pay-t tbody tr:first-child { border-top: 0; }
+  .pay-t tr.pay-paid { background: var(--ok-bg); }
+  .pay-t tr.pay-unpaid { background: var(--bad-bg); }
+  .pay-t tr.pay-paid, .pay-t tr.pay-unpaid { padding-inline: 10px; border-radius: 10px; margin-top: 6px; border-top: 0; }
+  table.t.pay-t tr td { background: none; }
   table.t.pay-t td { display: inline; border: 0; padding: 0; white-space: normal; min-width: 0 !important; font-size: 13px; color: var(--soft); order: 3; }
   table.t.pay-t td .small { display: inline; font-size: 12.5px; }
   table.t.pay-t td .small::before { content: " · "; }
