@@ -1029,6 +1029,33 @@ CREATE TABLE IF NOT EXISTS priority_waiting (
   UNIQUE(org_id, company, screen, docno)
 );
 CREATE INDEX IF NOT EXISTS idx_priority_waiting_signer ON priority_waiting(signer_user_id);
+/*
+ * 📤 "ששלחתי לאישור" — ההיסטוריה (‎priority/priority-waiting.js‎, 01.12.26): מסמך שעובד שלח ויצא מרשימת הממתינים.
+ * ‎status‎: left (יצא, עוד לא נבדק) · ok (אושר) · bad (נדחה) · gone (בוטל / חזר לטיוטא / לא נמצא) · back (חזר להמתנה).
+ * ‎decided_by‎ — שם המשתמש בפריוריטי שאישר / דחה (מיומן הסטטוסים); ‎sent_at‎ — כשנכנס להמתנה.
+ */
+CREATE TABLE IF NOT EXISTS priority_sent (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  org_id         INTEGER NOT NULL DEFAULT 1,
+  company        TEXT    NOT NULL,
+  screen         TEXT    NOT NULL,
+  docno          TEXT    NOT NULL,
+  owner_user_id  INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  status         TEXT    NOT NULL DEFAULT 'left',
+  doc_status     TEXT    NOT NULL DEFAULT '',
+  subtype        TEXT    NOT NULL DEFAULT '',
+  party          TEXT    NOT NULL DEFAULT '',
+  project        TEXT    NOT NULL DEFAULT '',
+  amount         REAL,
+  last_signer    TEXT,
+  sent_at        TEXT,
+  decided_at     TEXT,
+  decided_by     TEXT,
+  created_at     TEXT    NOT NULL,
+  updated_at     TEXT    NOT NULL,
+  UNIQUE(org_id, company, screen, docno)
+);
+CREATE INDEX IF NOT EXISTS idx_priority_sent_owner ON priority_sent(owner_user_id, status);
 CREATE INDEX IF NOT EXISTS idx_priority_waiting_alt ON priority_waiting(alt_user_id);
 /* ספק בפנייה — ‎status‎: pending / no_email / whatsapp (נייד בלי מייל) / wa_link (קיבל העובד קישור) / sent / replied / declined / failed / skipped. ‎offer‎ — מה חולץ מהתשובה */
 CREATE TABLE IF NOT EXISTS rfq_vendors (
