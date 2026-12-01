@@ -407,7 +407,22 @@ async function getOrder(company, ordname) {
 /** הזמנות בסטטוס סופי, החדשות קודם */
 async function finalOrders(company, statuses, top = 200) {
   const f = statuses.map((s) => `STATDES eq '${q(s)}'`).join(' or ');
-  return rows(await call(company, 'GET', `PORDERS?$filter=${enc(f)}&$select=ORDNAME,STATDES,CURVERSION,CURDATE,PRDNO&$orderby=ORD desc&$top=${top}`));
+  return rows(await call(company, 'GET', `PORDERS?$filter=${enc(f)}&$select=ORD,ORDNAME,STATDES,CURVERSION,CURDATE,PRDNO&$orderby=ORD desc&$top=${top}`));
+}
+
+/*
+ * 🧾 רק מה שחדש או ממתין (שלב 2 בתוכנית המאוחדת, 01.12.26): להזמנות אין תאריך עדכון ב-API, אבל יש מספר פנימי עולה (‎ORD‎).
+ * ‎ordersSince‎ — הזמנות (בכל סטטוס) שנפתחו אחרי ‎ord‎; ‎ordersByName‎ — הזמנות מסוימות (שעוד לא סופיות) לפי מספר.
+ */
+const ORDER_SEL = '$select=ORD,ORDNAME,STATDES,CURVERSION,CURDATE,PRDNO';
+const ordersSince = async (company, ord) => rows(await call(company, 'GET',
+  `PORDERS?$filter=${enc(`ORD gt ${Number(ord) || 0}`)}&${ORDER_SEL}&$orderby=ORD&$top=200`));
+async function ordersByName(company, names) {
+  const out = [];
+  for (const part of chunks([...new Set(names.filter(Boolean))], SUP_CHUNK)) {
+    out.push(...rows(await call(company, 'GET', `PORDERS?$filter=${enc(anyOf('ORDNAME', part))}&${ORDER_SEL}&$top=${part.length}`)));
+  }
+  return out;
 }
 
 /** הזמנה מלאה להתראה: כותרת, שורות עם מחירים, ואיש הקשר / כתובת האספקה */
@@ -1502,7 +1517,7 @@ module.exports = {
   suppliersByWords, ordersByProject, supplierContact, warehouseAddress, projectChapters,
   COMPANIES, DEFAULT_HOST, DEFAULT_INI, configure, syncCompanies, ping, isEnabled, allowed, companyOf, isTest, resolveCompany, companiesByName, PriorityError,
   GENERAL, NO_VAT_CODE, TAX_CODES, PAY_TERMS, DEFAULT_PAY, payTerm, payLabel, payFromText, dueDate, projectWarehouses, warehouses, warehouseExists, defaultWarehouse, supplierHistory, recentLines, partByCode, findPartsByText, searchParts, generalCoding, warehouseOf, findSuppliers, supplierByCode, findReceiptByBooknum, getOrder, openOrders, findPartExact, lastSubchapter, projects, matchProjects, readReceipt,
-  finalOrders, orderForNotice, demandInitiator, demandForNotice, projectManager, priorityUser,
+  finalOrders, ordersSince, ordersByName, orderForNotice, demandInitiator, demandForNotice, projectManager, priorityUser,
   readDialog, createReceipt, addOrderLine, addFreeLine, setLineQty, setLineDes, setHeader, attach, deleteAttachment, setDialog, finalizeReceipt, cancelReceipt, receiptStatus, deleteLines,
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
   PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
