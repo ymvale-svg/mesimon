@@ -159,8 +159,8 @@
   // האפיון: "אפיון — מסך אישורים במשימון פריוריטי.md". אין שום דבר שממתין — האזור לא קיים בכלל.
   const Waiting = (() => {
     const ALT = '__alt';
-    const SENT = '__sent';
-    let box = null, data = { items: [], at: null }, filter = 'all', opened = null, sentState = 'all';
+    // ‎tab‎ — שתי לשוניות שוות (הוחלט 01.12.26): ‎mine‎ ממתין לאישורי · ‎sent‎ שלחתי לאישור. ‎null‎ — עוד לא נבחרה (הראשונה שיש בה משהו)
+    let box = null, data = { items: [], at: null }, filter = 'all', opened = null, sentState = 'all', tab = null;
     // 📤 ששלחתי (01.12.26): 🟠 ממתין · 🟢 אושר (חשבון חלקי ועסקה — עד שמשולם; השאר — עד סוף החודש) · 🔴 נדחה (החודש, ומי דחה)
     const STATE = { wait: ['ממתין', 'p-warn'], ok: ['אושר', 'p-ok'], bad: ['נדחה', 'p-bad'] };
     const stateOf = (w) => w.state ?? 'wait';
@@ -190,28 +190,31 @@
 
     function draw() {
       if (!box) return;
-      // "הכל" והמונה — רק מה שהעובד הוא החותם בו. כמחליף — רק בלחיצה על "כמחליף" (הוחלט 24.11.26);
-      // מה שהעובד שלח לאישור — רק בלחיצה על "ששלחתי לאישור" (26.11.26)
+      // "ממתין לאישורי": "הכל" והמונה — רק מה שהעובד הוא החותם בו; כמחליף — בכפתור "כמחליף" (הוחלט 24.11.26).
+      // "שלחתי לאישור" — לשונית משלה, עם מצב בצבע (הוחלט 01.12.26)
       const items = data.items.filter((w) => (w.role ?? (w.altFor ? 'alt' : 'sign')) === 'sign');
       const alt = data.items.filter((w) => (w.role ?? (w.altFor ? 'alt' : 'sign')) === 'alt');
       const sent = data.items.filter((w) => w.role === 'sent');
       if (!items.length && !alt.length && !sent.length) { box.innerHTML = ''; return; }
       const types = [...new Set(items.map((w) => w.type))];
-      if (filter === ALT ? !alt.length : filter === SENT ? !sent.length : (filter !== 'all' && !types.includes(filter))) filter = 'all';
+      if (filter === ALT ? !alt.length : (filter !== 'all' && !types.includes(filter))) filter = 'all';
+      if (tab === null) tab = items.length || alt.length || !sent.length ? 'mine' : 'sent';
       const ORDER = { wait: 0, bad: 1, ok: 2 };
       const sentShown = sent.filter((w) => sentState === 'all' || stateOf(w) === sentState)
         .sort((a, b) => ORDER[stateOf(a)] - ORDER[stateOf(b)] || (b.days - a.days));
-      const shown = filter === ALT ? alt : filter === SENT ? sentShown : items.filter((w) => filter === 'all' || w.type === filter);
-      const isSent = filter === SENT;
+      const isSent = tab === 'sent';
+      const shown = isSent ? sentShown : filter === ALT ? alt : items.filter((w) => filter === 'all' || w.type === filter);
+      const tabBtn = (k, label, n) => `<button type="button" role="tab" class="seg-t" data-t="${k}" aria-selected="${tab === k}">${label} <span class="cnt num">${n}</span></button>`;
       const cnt = (k) => sent.filter((w) => stateOf(w) === k).length;
       const sbtn = (k, label, cls) => `<button class="sbtn" data-s="${k}" aria-pressed="${sentState === k}">${cls ? `<span class="pill ${cls}"><span class="sdot"></span>${label}</span>` : label} <b class="num">${k === 'all' ? sent.length : cnt(k)}</b></button>`;
       box.innerHTML = `<section class="appr" aria-labelledby="appr-h">
-        <div class="appr-head"><h2 id="appr-h">ממתין לאישורך <span class="badge num">${items.length}</span></h2>
+        <div class="appr-head"><h2 id="appr-h">אישורים בפריוריטי</h2>
           <span class="fresh"><span id="appr-at">${esc(ago(data.at))}</span> <button class="btn small" id="appr-refresh">${ui('refresh')} רענון</button></span></div>
-        ${types.length > 1 || alt.length || sent.length ? `<div class="chips" role="group" aria-label="סינון לפי סוג"><button class="chip" data-f="all" aria-pressed="${filter === 'all'}">הכל <b class="num">${items.length}</b></button>${types.length > 1 ? types.map((t) => `<button class="chip" data-f="${esc(t)}" aria-pressed="${filter === t}">${esc(t)} <b class="num">${items.filter((w) => w.type === t).length}</b></button>`).join('') : ''}${alt.length ? `<button class="chip chip-alt" data-f="${ALT}" aria-pressed="${filter === ALT}">כמחליף <b class="num">${alt.length}</b></button>` : ''}${sent.length ? `<button class="chip chip-alt chip-sent" data-f="${SENT}" aria-pressed="${filter === SENT}">ששלחתי לאישור <b class="num">${sent.length}</b></button>` : ''}</div>` : ''}
+        <div class="seg" role="tablist" aria-label="אישורים">${tabBtn('mine', 'ממתין לאישורי', items.length)}${tabBtn('sent', 'שלחתי לאישור', sent.length)}</div>
+        ${!isSent && (types.length > 1 || alt.length) ? `<div class="chips" role="group" aria-label="סינון לפי סוג"><button class="chip" data-f="all" aria-pressed="${filter === 'all'}">הכל <b class="num">${items.length}</b></button>${types.length > 1 ? types.map((t) => `<button class="chip" data-f="${esc(t)}" aria-pressed="${filter === t}">${esc(t)} <b class="num">${items.filter((w) => w.type === t).length}</b></button>`).join('') : ''}${alt.length ? `<button class="chip chip-alt" data-f="${ALT}" aria-pressed="${filter === ALT}">כמחליף <b class="num">${alt.length}</b></button>` : ''}</div>` : ''}
         ${isSent ? `<div class="sent-sum" role="group" aria-label="סינון לפי מצב">${sbtn('all', 'הכל')}${sbtn('wait', 'ממתין', 'p-warn')}${sbtn('ok', 'אושר', 'p-ok')}${sbtn('bad', 'נדחה', 'p-bad')}</div>
           <p class="muted appr-none">מה ששלחת לאישור: מה שממתין עכשיו, מה שנדחה החודש, ומה שאושר — חשבון חלקי וחשבון עסקה עד שמשולמים, השאר עד סוף החודש.</p>` : ''}
-        ${shown.length ? '' : `<p class="muted appr-none">${isSent ? 'אין מסמכים במצב הזה.' : 'אין מסמכים שממתינים לחתימה שלך.'}</p>`}
+        ${shown.length ? '' : `<p class="muted appr-none">${isSent ? (sent.length ? 'אין מסמכים במצב הזה.' : 'אין מסמכים ששלחת לאישור.') : 'אין מסמכים שממתינים לחתימה שלך.'}</p>`}
         <div class="scroll appr-wide"${shown.length ? '' : ' hidden'}><table class="t appr-t">
           ${isSent ? '<thead><tr><th>מצב</th><th>סוג</th><th>מספר</th><th>חברה ופרויקט</th><th>ספק / קבלן</th><th>סכום</th><th>פרטים</th><th><span class="sr-only">פתיחה</span></th></tr></thead>'
             : '<thead><tr><th>סוג</th><th>מספר</th><th>חברה ופרויקט</th><th>ספק / קבלן</th><th>סכום</th><th>הוגש ע״י</th><th>ממתין</th><th><span class="sr-only">פתיחה</span></th></tr></thead>'}
@@ -259,6 +262,8 @@
       box = el; data = d ?? { items: [], at: null };
       draw();
       el.addEventListener('click', (e) => {
+        const tb = e.target.closest('[data-t]');
+        if (tb) { tab = tb.dataset.t; draw(); box.querySelector(`[data-t="${CSS.escape(tab)}"]`)?.focus(); return; }
         const sb = e.target.closest('[data-s]');
         if (sb) { sentState = sb.dataset.s; draw(); box.querySelector(`[data-s="${CSS.escape(sentState)}"]`)?.focus(); return; }
         const f = e.target.closest('[data-f]');

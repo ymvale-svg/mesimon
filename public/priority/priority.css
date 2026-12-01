@@ -521,3 +521,10 @@ table.defs td.ltr { text-align: right; direction: ltr; unicode-bidi: isolate; }
 .appr-card.st-bad { box-shadow: inset -4px 0 0 var(--bad); }
 .appr-card.st-wait { box-shadow: inset -4px 0 0 var(--warn); }
 .appr-t td .sub { display: block; }
+
+/* ✍️ שתי לשוניות שוות — ממתין לאישורי · שלחתי לאישור (01.12.26) */
+.appr .seg { display: flex; padding: 0 18px; border-bottom: 1px solid var(--border); overflow-x: auto; }
+.appr .seg-t { border: 0; background: none; padding: 12px 16px 10px; font-weight: 700; font-size: 16px; color: var(--soft); border-bottom: 3px solid transparent; display: inline-flex; gap: 8px; align-items: center; white-space: nowrap; }
+.appr .seg-t[aria-selected="true"] { color: var(--brand-ink); border-bottom-color: var(--brand); }
+.appr .seg-t .cnt { background: var(--surface-2); color: var(--text); border-radius: 999px; padding: 0 8px; font-size: 13px; }
+.appr .seg-t[aria-selected="true"] .cnt { background: var(--brand); color: var(--on-brand); }
