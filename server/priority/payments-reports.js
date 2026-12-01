@@ -63,6 +63,51 @@ async function partials(company) {
   return out;
 }
 
+// ---------------------------------------------------------------------------
+// "שולם" (‎payments-paid.js‎) — מדוחות, בלי כרטיסי הספקים מה-API (שלב 1 בתוכנית המאוחדת, 01.12.26)
+// ---------------------------------------------------------------------------
+
+/**
+ * חשבוניות הספקים שעוד לא שולמו — ‎SUPNOTRECON‎ ("חשבוניות פתוחות", כל החשבונות): מספר החשבונית (‎GI…‎ וכו') ← היתרה
+ * שנשארה (‎הפרש‎). חשבונית שיצאה מהדוח — הותאמה בכרטיס, כלומר שולמה. ‎Map(ivnum → { left, total })‎.
+ */
+async function openInvoices(company) {
+  const { html } = await Reports.run(company, 'SUPNOTRECON', { fields: { 'חשבון': '*', 'תאריך חשבונית': '' } });
+  const out = new Map();
+  for (const r of Reports.table(html, ['חשבונית', 'הפרש', 'סכום החשבונית']).rows) {
+    const iv = r['חשבונית'];
+    const left = Reports.number(r['הפרש']);
+    if (!iv || !left) continue;
+    const prev = out.get(iv);
+    out.set(iv, { left: (prev?.left ?? 0) + left, total: Reports.number(r['סכום החשבונית']) });
+  }
+  return out;
+}
+
+/**
+ * העברות בנקאיות — ‎QINVOICES2‎ ("העברות בנקאיות — דו"ח מפורט"): לכל שורת תשלום — מספר ההעברה (‎BT…‎), תאריך התשלום, הספק,
+ * החשבונית שהיא משלמת (‎מספר חשבונית פנימי‎ — ריק כשההעברה לא נקשרה לחשבונית) והסכום.
+ * ‎[{ ref, date, supplier, ivnum, amount }]‎.
+ */
+async function transfers(company) {
+  const { html } = await Reports.run(company, 'QINVOICES2', { fields: { 'מספר תשלום': '*' } });
+  const out = [];
+  for (const r of Reports.table(html, ['מספר חשבונית פנימי', 'סכום התשלום']).rows) {
+    const pay = r._groups?.['מספר תשלום'] ?? '';
+    const ref = /מספר תשלום:\s*([^,\s]+)/.exec(pay)?.[1] ?? '';
+    if (!ref) continue;
+    out.push({
+      ref,
+      // ‎ת. התשלום‎ — מתי יצא בפועל; בלעדיו ‎תאריך‎ (של המסמך)
+      date: Reports.isoDate(/ת\. התשלום:\s*([\d/]+)/.exec(pay)?.[1] ?? /תאריך:\s*([\d/]+)/.exec(pay)?.[1] ?? ''),
+      supplier: /חשבון ספק:\s*([^,\s]+)/.exec(r._groups?.['חשבון ספק'] ?? '')?.[1] ?? '',
+      ivnum: r['מספר חשבונית פנימי'] ?? '',
+      amount: Reports.number(r['סכום התשלום'])
+    });
+  }
+  return out;
+}
+
 /**
  * הרשימה של חברה וסוג מתוך הדוח. ‎fetchOne(docno)‎ — המסמך הגולמי מה-API (‎null‎ — לא עומד בתנאי); ‎toItem(raw)‎ — כמו בקריאה
  * המלאה. ‎{ items, stats: { report, kept, fetched, skipped } }‎.
@@ -104,4 +149,4 @@ async function collect(company, type, { report, fetchOne, toItem, now = Date.now
   return { items, stats };
 }
 
-module.exports = { receipts, partials, collect, available: () => Reports.available(), SKIP_KEY, RECHECK_DAYS };
+module.exports = { receipts, partials, openInvoices, transfers, collect, available: () => Reports.available(), SKIP_KEY, RECHECK_DAYS };

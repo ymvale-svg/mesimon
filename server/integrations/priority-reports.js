@@ -22,6 +22,8 @@ const REPORTS = Object.freeze({
   DOC_DEBIT_S: 'P',          // סחורה שנתקבלה וטרם חויבה
   MEDR_PPCNOINVOICE: 'P',    // חשבונות חלקיים ללא חשבונית
   NOINVDINV: 'R',            // חשבוניות עסקה ללא חשבוניות רכש
+  SUPNOTRECON: 'R',          // חשבוניות פתוחות (ספקים) — "שולם"
+  QINVOICES2: 'P',           // העברות בנקאיות — דו"ח מפורט — "שולם": מתי ובאיזו העברה
   RESTUSE: 'P'               // ספירת טרנזקציות API
 });
 
@@ -138,7 +140,8 @@ const cellsOf = (tr) => [...tr.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].
 
 /**
  * הטבלה של הדוח: שורת הכותרת היא הראשונה שמכילה את כל ‎expect‎ (כותרות עמודות). אחריה — כל שורה באותו מספר תאים היא
- * רשומה (‎{ [כותרת]: ערך }‎), ושורה של תא אחד היא כותרת קבוצה (למשל "מס' ספק: 601211, ספק: …") — נשמרת ב-‎_group‎.
+ * רשומה (‎{ [כותרת]: ערך }‎), ושורה של תא אחד היא כותרת קבוצה (למשל "מס' ספק: 601211, ספק: …") — האחרונה ב-‎_group‎,
+ * וכולן לפי הקידומת שלהן (עד ה-‎:‎ הראשון) ב-‎_groups‎ — כשיש כמה רמות ("מספר תשלום: BT…" ומתחתיה "חשבון ספק: …").
  */
 function table(html, expect = []) {
   const trs = [...String(html ?? '').matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)].map((m) => cellsOf(m[1]));
@@ -147,11 +150,16 @@ function table(html, expect = []) {
   const header = trs[h];
   const rows = [];
   let group = '';
+  const groups = {};
   for (const c of trs.slice(h + 1)) {
     const filled = c.filter(Boolean);
-    if (filled.length === 1 && c.length !== header.length) { group = filled[0]; continue; }
+    if (filled.length === 1 && c.length !== header.length) {
+      group = filled[0];
+      groups[group.split(':')[0].trim()] = group;
+      continue;
+    }
     if (c.length !== header.length) continue;
-    rows.push({ ...Object.fromEntries(header.map((k, i) => [k, c[i]])), _group: group });
+    rows.push({ ...Object.fromEntries(header.map((k, i) => [k, c[i]])), _group: group, _groups: { ...groups } });
   }
   return { header, rows };
 }
