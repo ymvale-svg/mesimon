@@ -830,12 +830,12 @@
     const first = (i) => (r.view === 'pending'
       ? `${i.payDay ? dm(i.payDay) : '<span class="pill p-warn">חסר</span>'}${i.bucket === 'late' ? ' <span class="pill p-bad">באיחור</span>' : ''}${i.paidHow === 'guess' ? `<div>${payCell(i)}</div>` : ''}`
       : payCell(i));
-    // 🧾 "לחשבונית ספק" (כספים ומנהל מערכת): טיוטא שכבר נוצרה — קישור; אחרת כפתור (בינתיים — קבלות סחורה)
+    // 🧾 "חשבונית ספק" (כספים ומנהל מערכת): טיוטא שכבר נוצרה — קישור; אחרת כפתור (בינתיים — קבלות סחורה)
     const invLink = (d) => `<a class="btn small" href="${esc(d.link)}" target="_blank" rel="noopener">פתיחה בפריוריטי · <span class="ltr-inline">${esc(d.ivnum)}</span></a>`;
     const invCell = (i) => {
       const d = r.toInvoice?.drafts?.[i.ref];
       if (d) return invLink(d);
-      return r.toInvoice?.types.includes(i.type) ? '<button type="button" class="btn small pay-inv-go">לחשבונית ספק</button>' : '';
+      return r.toInvoice?.types.includes(i.type) ? '<button type="button" class="btn small pay-inv-go">חשבונית ספק</button>' : '';
     };
     const rows = r.items.map((i) => `<tr>
         ${r.view === 'pending' ? `<td class="num pay-day" data-label="מועד">${first(i)}</td>` : `<td class="num pay-day" data-label="${firstCol}">${first(i)}</td>`}
@@ -896,35 +896,24 @@
     // רענון ברקע רץ עכשיו — מציגים את הנתונים הקודמים, ואחרי כמה שניות מביאים את החדשים (בלי לגעת בפריוריטי מהדפדפן)
     clearTimeout(payPoll);
     if (r.refreshing) payPoll = setTimeout(() => { if (routeOf() === 'payments' && main.querySelector('.pay')) payments().catch(() => {}); }, 15000);
-    // 🧾 לחשבונית ספק: מספר החשבונית של הספק ותאריך ← טיוטא בפריוריטי עם התעודה ← קישור שפותח אותה
+    // 🧾 חשבונית ספק: לחיצה ← טיוטא בפריוריטי עם התעודה משוכה (הספק, הפרויקט והשורות — מהתעודה) ← נפתחת בלשונית חדשה
     main.querySelector('.pay-body')?.addEventListener('click', async (e) => {
-      const cell = e.target.closest('.pay-inv');
-      if (!cell) return;
-      if (e.target.closest('.pay-inv-go')) {
-        cell.innerHTML = `<form class="pay-inv-f"><label>מספר החשבונית של הספק<input name="booknum" required maxlength="20" autocomplete="off"></label>
-          <label>תאריך<input name="date" type="date" value="${new Date().toISOString().slice(0, 10)}"></label>
-          <span class="row-actions"><button class="btn small pri" type="submit">יצירה בפריוריטי</button><button class="btn small pay-inv-x" type="button">ביטול</button></span></form>`;
-        cell.querySelector('input[name="booknum"]').focus();
-        return;
-      }
-      if (e.target.closest('.pay-inv-x')) { cell.innerHTML = '<button type="button" class="btn small pay-inv-go">לחשבונית ספק</button>'; }
-    });
-    main.querySelector('.pay-body')?.addEventListener('submit', async (e) => {
-      const f = e.target.closest('.pay-inv-f');
-      if (!f) return;
-      e.preventDefault();
-      const cell = f.closest('.pay-inv');
-      const go = f.querySelector('[type="submit"]');
-      go.disabled = true; go.textContent = 'יוצר…';
+      const go = e.target.closest('.pay-inv-go');
+      if (!go) return;
+      const cell = go.closest('.pay-inv');
+      // הלשונית נפתחת עכשיו (בתוך הלחיצה — אחרת הדפדפן חוסם), והכתובת נקבעת כשהחשבונית מוכנה
+      const win = window.open('', '_blank');
+      go.disabled = true; go.textContent = 'פותח…';
       try {
-        const res = await api('POST', '/api/priority/payments/to-invoice', { ref: cell.dataset.ref, booknum: f.booknum.value, date: f.date.value });
+        const res = await api('POST', '/api/priority/payments/to-invoice', { ref: cell.dataset.ref });
         cell.innerHTML = invLink(res);
         toast(res.existing ? `החשבונית ${res.ivnum} כבר קיימת — נפתחת בפריוריטי` : `נוצרה טיוטא ${res.ivnum} — נפתחת בפריוריטי`);
-        window.open(res.link, '_blank', 'noopener');
+        if (win) win.location.href = res.link; else window.open(res.link, '_blank', 'noopener');
       } catch (err) {
+        win?.close();
         toast(err.message, true);
         if (err.data?.link) cell.innerHTML = invLink(err.data);
-        else { go.disabled = false; go.textContent = 'יצירה בפריוריטי'; }
+        else { go.disabled = false; go.textContent = 'חשבונית ספק'; }
       }
     });
     main.querySelector('.pay-refresh').addEventListener('click', async (e) => {
