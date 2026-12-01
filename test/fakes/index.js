@@ -65,7 +65,7 @@ function priority(t, reads = {}, { writes = {}, enabled = true } = {}) {
     else if (WRITES.includes(name)) {
       t.mock.method(Priority, name, async (...a) => { log.push({ name, args: a }); return writes[name] ? writes[name](...a) : {}; });
     } else if (['allowed', 'companyOf', 'isTest', 'resolveCompany', 'companiesByName', 'payTerm', 'payLabel', 'payFromText', 'dueDate',
-      'nextSigner', 'rankParts', 'isNoApproversError', 'isCodingError', 'isLimitError', 'matchProjects', 'parseApprovalScreens', 'isBlockedScreen', 'docLink', 'tenantOf'].includes(name)) {
+      'nextSigner', 'rankParts', 'isNoApproversError', 'isCodingError', 'isLimitError', 'matchProjects', 'parseApprovalScreens', 'isBlockedScreen', 'docLink', 'tenantOf', 'chapterFormOf', 'setChapterForm'].includes(name)) {
       continue; // עזרים טהורים — האמיתיים
     } else {
       t.mock.method(Priority, name, async () => { throw new Error(`פריוריטי.${name} לא זויף בבדיקה`); });

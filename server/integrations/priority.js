@@ -331,6 +331,9 @@ async function warehouseAddress(company, code) {
  * ‎[{ chapter, chapterDes, topics: [{ topic, topicDes }] }]‎ · ‎[]‎ — לפרויקט אין · ‎null‎ — הטבלה לא נמצאה בפריוריטי.
  */
 const chapterForm = new Map();
+/** שם הטבלה שנמצאה — כדי לשמור אותה במסד (‎priority-lists.js‎) ולא לחפש שוב אחרי הפעלה מחדש (החיפוש — עד 40 טבלאות) */
+const chapterFormOf = (company) => chapterForm.get(company);
+const setChapterForm = (company, form) => { if (form !== undefined) chapterForm.set(company, form); };
 async function projectSubforms(company) {
   const c = credentials();
   const res = await fetch(`${companyUrl(company, 'GET')}$metadata`, {
@@ -1565,7 +1568,7 @@ module.exports = {
   connection, onUsage, _rowsIn: rowsIn, _entityOf: entityOf,
   newParts, rankParts,
   myDemands, ordersOfDemand, projectOrders, screenDocs,
-  suppliersByWords, ordersByProject, supplierContact, warehouseAddress, projectChapters,
+  suppliersByWords, ordersByProject, supplierContact, warehouseAddress, projectChapters, chapterFormOf, setChapterForm,
   COMPANIES, DEFAULT_HOST, DEFAULT_INI, configure, syncCompanies, ping, isEnabled, allowed, companyOf, isTest, resolveCompany, companiesByName, PriorityError,
   GENERAL, NO_VAT_CODE, TAX_CODES, PAY_TERMS, DEFAULT_PAY, payTerm, payLabel, payFromText, dueDate, projectWarehouses, warehouses, warehouseExists, defaultWarehouse, supplierHistory, recentLines, partByCode, findPartsByText, searchParts, generalCoding, warehouseOf, findSuppliers, supplierByCode, findReceiptByBooknum, getOrder, openOrders, findPartExact, lastSubchapter, projects, matchProjects, readReceipt,
   receiptLines, finalOrders, ordersSince, ordersByName, orderForNotice, demandInitiator, demandForNotice, projectManager, priorityUser,
