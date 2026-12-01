@@ -2,12 +2,14 @@
 /**
  * מחשבונים דטרמיניסטיים לכלי ה-AI (tool use).
  *
- * ארבעה מחשבונים, כל אחד העתקה נאמנה של סקריפט Python מסקיל של skills-il:
+ * ארבעה מחשבונים, כל אחד העתקה נאמנה של סקריפט Python מסקיל של skills-il,
+ * ומחשבון אחד משלנו (calc_boq — כתבי כמויות, לסוכן boq):
  *   • calc_payroll                 — ברוטו לנטו (israeli-payroll-calculator, ‏calculate_payroll.py)
  *   • calc_purchase_tax            — מס רכישה (israeli-real-estate, ‏calculate_mas_rechisha.py)
  *   • calc_fine_deadlines          — מועדי ערעור על דוח (israeli-fines-fighter, ‏deadline-calculator.py)
  *   • calc_urban_renewal_majority  — רוב נדרש בהתחדשות עירונית (israeli-urban-renewal-owner-guide,
  *                                    ‏majority_threshold.py)
+ *   • calc_boq                     — סיכום ובדיקה של כתב כמויות / הצעת מחיר / חשבון חלקי (boq)
  *
  * אותם קבועים, מדרגות, עיגול ומקרי קצה כמו ב-Python. הקבועים מרוכזים בטבלאות
  * בראש הקובץ — שם מעדכנים אותם כל שנה.
@@ -739,6 +741,185 @@ function calcUrbanRenewalMajority(raw) {
 }
 
 // ===========================================================================
+// כתב כמויות (boq) — מחשבון משלנו
+// ===========================================================================
+
+const BOQ_VAT_RATE = 0.18; // מע"מ מ-1.1.2025
+const BOQ_MAX_LINES = 2000;
+const BOQ_LINES_ECHO = 150; // מעבר לזה — לא מחזירים את כל השורות, רק פרקים וממצאים
+const BOQ_TOLERANCE_ABS = 1; // ש"ח — הפרש עיגול שלא מדווח
+const BOQ_TOLERANCE_REL = 0.001;
+
+// היחידות המקובלות בכתבי כמויות בישראל, והכתיבים החלופיים שלהן
+const BOQ_UNITS = {
+  'מ"ק': ['מק', 'מ"ק', 'קוב', 'm3', 'מ3'],
+  'מ"ר': ['מר', 'מ"ר', 'm2', 'מ2'],
+  'מ"א': ['מא', 'מ"א', 'מטר', 'מ\'', 'מ', 'm', 'מטר אורך'],
+  "יח'": ['יח', "יח'", 'יחידה', 'יחידות', 'pcs', 'ea'],
+  "קומפ'": ['קומפ', "קומפ'", 'קומפלט', 'ק"פ', 'קפ', 'פאושלי', 'פאושל', 'ls'],
+  'טון': ['טון', 't', 'ton'],
+  'ק"ג': ['קג', 'ק"ג', 'kg'],
+  'ליטר': ['ליטר', "ל'", 'l'],
+  'ש"ע': ['שע', 'ש"ע', 'שעה', 'שעות', 'שעת עבודה', 'h'],
+  'י"ע': ['יע', 'י"ע', 'יום', 'ימים', 'יום עבודה'],
+  'חודש': ['חודש', 'חודשים', "חוד'"],
+};
+const BOQ_UNIT_ALIASES = new Map();
+for (const [unit, aliases] of Object.entries(BOQ_UNITS)) {
+  for (const a of [unit, ...aliases]) BOQ_UNIT_ALIASES.set(a.toLowerCase(), unit);
+}
+
+function boqUnit(raw) {
+  const s = String(raw ?? '').trim().replace(/[״“”]/g, '"').replace(/[׳`’]/g, "'").replace(/\s+/g, ' ');
+  if (!s) return { unit: '', known: false };
+  const u = BOQ_UNIT_ALIASES.get(s.toLowerCase()) ?? BOQ_UNIT_ALIASES.get(s.replace(/["'.]/g, '').toLowerCase());
+  return u ? { unit: u, known: true } : { unit: s, known: false };
+}
+
+const money = (x) => pyRound(x, 2);
+
+function boqChapter(line) {
+  if (line.chapter != null && String(line.chapter).trim()) return String(line.chapter).trim();
+  const m = String(line.code ?? '').trim().match(/^(\d{1,3})[.\-/ ]/);
+  return m ? m[1].padStart(2, '0') : 'ללא פרק';
+}
+
+function calcBoq(rawInput) {
+  const input = checkObject(rawInput);
+  checkUnknownKeys(input, ['lines', 'discount_pct', 'contingency_pct', 'vat_rate', 'base_index', 'current_index']);
+  const lines = input.lines;
+  if (!Array.isArray(lines) || !lines.length) fail('חסר שדה חובה: lines (רשימת שורות)');
+  if (lines.length > BOQ_MAX_LINES) fail(`יותר מדי שורות (${lines.length}); לכל היותר ${BOQ_MAX_LINES} — פצל לפי פרקים`);
+  const discountPct = num(input, 'discount_pct', { def: 0, min: -100, max: 100 });
+  const contingencyPct = num(input, 'contingency_pct', { def: 0, min: 0, max: 100 });
+  const vatRate = num(input, 'vat_rate', { def: BOQ_VAT_RATE, min: 0, max: 1 });
+  const baseIndex = num(input, 'base_index', { min: 0 });
+  const currentIndex = num(input, 'current_index', { min: 0 });
+  if ((baseIndex === undefined) !== (currentIndex === undefined)) fail('להצמדה צריך גם base_index וגם current_index');
+  if (baseIndex === 0) fail('השדה base_index חייב להיות גדול מ-0');
+
+  const issues = [];
+  const out = [];
+  const chapters = new Map();
+  const seen = new Map();
+  let subtotal = 0;
+  let executedSubtotal = 0;
+  let hasExecuted = false;
+
+  lines.forEach((l, i) => {
+    if (l == null || typeof l !== 'object' || Array.isArray(l)) fail(`שורה ${i + 1}: חייבת להיות אובייקט`);
+    checkUnknownKeys(l, ['code', 'chapter', 'description', 'unit', 'qty', 'unit_price', 'total', 'executed_qty']);
+    const row = i + 1;
+    const ref = String(l.code ?? '').trim() || `שורה ${row}`;
+    const qty = num(l, 'qty', { required: true });
+    const price = num(l, 'unit_price', {});
+    const stated = num(l, 'total', {});
+    const executed = num(l, 'executed_qty', { min: 0 });
+    const { unit, known } = boqUnit(l.unit);
+    const issue = (type, note) => issues.push({ row, code: ref, type, note });
+
+    const code = String(l.code ?? '').trim();
+    if (code) {
+      if (seen.has(code)) issue('duplicate_code', `הסעיף ${code} מופיע פעמיים (גם בשורה ${seen.get(code)})`);
+      else seen.set(code, row);
+    }
+    if (!unit) issue('missing_unit', 'אין יחידת מידה');
+    else if (!known) issue('unknown_unit', `יחידה לא מוכרת: "${unit}" — לוודא שזו יחידת מדידה ולא טעות`);
+    if (qty === 0) issue('zero_qty', 'כמות 0');
+    if (qty < 0) issue('negative_qty', 'כמות שלילית — זיכוי? לוודא שזו כוונה');
+    if (unit === "קומפ'" && qty !== 1) issue('lump_sum_qty', `סעיף קומפלט עם כמות ${qty} (בדרך כלל 1)`);
+
+    let total;
+    if (price === undefined) {
+      if (stated === undefined) issue('missing_price', 'אין מחיר יחידה — הסעיף לא נכנס לסכום');
+      total = stated ?? 0;
+    } else {
+      if (price < 0) issue('negative_price', 'מחיר יחידה שלילי — לוודא שזו כוונה');
+      total = money(qty * price);
+      if (stated !== undefined) {
+        const diff = money(stated - total);
+        if (Math.abs(diff) > Math.max(BOQ_TOLERANCE_ABS, Math.abs(total) * BOQ_TOLERANCE_REL)) {
+          issue('arithmetic', `כתוב ${stated}, אבל ${qty} × ${price} = ${total} (הפרש ${diff})`);
+        }
+      }
+    }
+    subtotal += total;
+
+    const ch = boqChapter(l);
+    const c = chapters.get(ch) ?? { chapter: ch, lines: 0, total: 0, executed_total: 0 };
+    c.lines += 1;
+    c.total += total;
+
+    const o = { row, code: code || null, description: String(l.description ?? '').trim(), unit, qty, unit_price: price ?? null, total };
+    if (stated !== undefined) o.stated_total = stated;
+    if (executed !== undefined) {
+      hasExecuted = true;
+      const unitPrice = price ?? (qty ? total / qty : 0);
+      const exTotal = money(executed * unitPrice);
+      o.executed_qty = executed;
+      o.executed_total = exTotal;
+      o.executed_pct = qty > 0 ? pyRound((executed / qty) * 100, 1) : null;
+      executedSubtotal += exTotal;
+      c.executed_total += exTotal;
+      if (qty > 0 && executed > qty) {
+        issue('overrun', `בוצע ${executed} ${unit} מתוך ${qty} בכתב הכמויות (${o.executed_pct}%) — חריגה שדורשת אישור`);
+      }
+    }
+    chapters.set(ch, c);
+    out.push(o);
+  });
+
+  // בלתי צפוי הוא רזרבה בתקציב — לא חלק מחשבון על מה שבוצע
+  const summarize = (sub, { reserve = true } = {}) => {
+    const s = money(sub);
+    const discount = money(-s * discountPct / 100);
+    const afterDiscount = money(s + discount);
+    const contingency = reserve ? money(afterDiscount * contingencyPct / 100) : 0;
+    let beforeIndex = money(afterDiscount + contingency);
+    const t = { subtotal: s, discount, after_discount: afterDiscount, contingency };
+    if (baseIndex !== undefined) {
+      t.indexation = money(beforeIndex * (currentIndex / baseIndex - 1));
+      beforeIndex = money(beforeIndex + t.indexation);
+    }
+    t.before_vat = beforeIndex;
+    t.vat = money(beforeIndex * vatRate);
+    t.total_with_vat = money(beforeIndex + t.vat);
+    return t;
+  };
+
+  const chapterList = [...chapters.values()]
+    .sort((a, b) => a.chapter.localeCompare(b.chapter, 'he', { numeric: true }))
+    .map((c) => {
+      const r = { chapter: c.chapter, lines: c.lines, total: money(c.total) };
+      r.share_pct = subtotal ? pyRound((c.total / subtotal) * 100, 1) : 0;
+      if (hasExecuted) r.executed_total = money(c.executed_total);
+      return r;
+    });
+
+  const result = {
+    line_count: lines.length,
+    totals: summarize(subtotal),
+    chapters: chapterList,
+    issues,
+  };
+  if (hasExecuted) {
+    result.executed = summarize(executedSubtotal, { reserve: false });
+    result.executed.pct_of_contract = subtotal ? pyRound((executedSubtotal / subtotal) * 100, 1) : 0;
+  }
+  if (lines.length <= BOQ_LINES_ECHO) result.lines = out;
+  else result.lines_note = `${lines.length} שורות — הוחזרו רק פרקים וממצאים`;
+  result.meta = {
+    vat_rate: vatRate,
+    discount_pct: discountPct,
+    contingency_pct: contingencyPct,
+    order: 'סכום ← הנחה ← בלתי צפוי ← הצמדה ← מע"מ',
+    source: 'boq',
+    note: 'חישוב אריתמטי בלבד על הנתונים שנמסרו; הכמויות והמחירים — באחריות מי שמסר אותם',
+  };
+  return result;
+}
+
+// ===========================================================================
 // הגדרות הכלים
 // ===========================================================================
 
@@ -836,6 +1017,49 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'calc_boq',
+    description:
+      'מסכם ובודק כתב כמויות, הצעת מחיר של קבלן או חשבון חלקי: סכום לכל שורה (כמות × מחיר יחידה), סיכום לפי פרקים, ' +
+      'הנחה, בלתי צפוי (רק על הסכום המתוכנן, לא על מה שבוצע), הצמדה למדד (מדד בסיס ← מדד נוכחי) ומע"מ (ברירת מחדל 18%). ' +
+      'בודק: טעויות חשבון (כשנמסר total כפי שכתוב במסמך), סעיף כפול, יחידה חסרה או לא מוכרת, כמות 0, ' +
+      'קומפלט עם כמות שאינה 1, מחיר חסר, וחריגה של כמות שבוצעה מהכמות בחוזה (executed_qty). ' +
+      'יחידות מוכרות: ' + Object.keys(BOQ_UNITS).join(', ') + '. ' +
+      'להשוואת הצעות — קריאה נפרדת לכל הצעה. עד ' + BOQ_MAX_LINES + ' שורות.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        lines: {
+          type: 'array',
+          minItems: 1,
+          maxItems: BOQ_MAX_LINES,
+          description: 'שורות כתב הכמויות, כפי שהן במסמך',
+          items: {
+            type: 'object',
+            properties: {
+              code: { type: 'string', description: 'מספר הסעיף, למשל 02.01.0010. הפרק נגזר מהמספר שלפני הנקודה הראשונה' },
+              chapter: { type: 'string', description: 'אופציונלי: הפרק, אם אינו נגזר מהמספר' },
+              description: { type: 'string', description: 'תיאור הסעיף' },
+              unit: { type: 'string', description: 'יחידת מידה, כפי שכתובה' },
+              qty: { type: 'number', description: 'הכמות בכתב הכמויות' },
+              unit_price: { type: 'number', description: 'מחיר יחידה בש"ח, לפני מע"מ' },
+              total: { type: 'number', description: 'הסכום כפי שכתוב במסמך (לבדיקת החשבון). אם אין מחיר יחידה — הסכום הזה נספר' },
+              executed_qty: { type: 'number', minimum: 0, description: 'חשבון חלקי: הכמות שבוצעה עד כה (מצטבר)' },
+            },
+            required: ['qty'],
+            additionalProperties: false,
+          },
+        },
+        discount_pct: { type: 'number', minimum: -100, maximum: 100, description: 'הנחה באחוזים על כל הסכום (שלילי = תוספת). ברירת מחדל 0' },
+        contingency_pct: { type: 'number', minimum: 0, maximum: 100, description: 'בלתי צפוי באחוזים, אחרי ההנחה. ברירת מחדל 0' },
+        vat_rate: { type: 'number', minimum: 0, maximum: 1, description: 'שיעור מע"מ כשבר עשרוני. ברירת מחדל 0.18' },
+        base_index: { type: 'number', exclusiveMinimum: 0, description: 'הצמדה: מדד הבסיס (למשל מדד תשומות הבנייה בחודש ההצעה)' },
+        current_index: { type: 'number', exclusiveMinimum: 0, description: 'הצמדה: המדד הנוכחי / הקובע' },
+      },
+      required: ['lines'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 const RUNNERS = {
@@ -843,6 +1067,7 @@ const RUNNERS = {
   calc_purchase_tax: calcPurchaseTax,
   calc_fine_deadlines: calcFineDeadlines,
   calc_urban_renewal_majority: calcUrbanRenewalMajority,
+  calc_boq: calcBoq,
 };
 
 function run(name, input) {

@@ -11,6 +11,7 @@ const ReplyWatch = require('../mail').ReplyWatch;
 const WaUi = require('./wa-ui');
 const MailActions = require('../mail').MailActions;
 const Rfq = require('../priority').Rfq;
+const PurchaseDemand = require('../priority').PurchaseDemand;
 const MeetCoord = require('../meetings').MeetingCoord;
 const { channel, currentMsg, doneEmoji, firstName, hooks, inHours, isConfigured, localDate, log, mailAlertUsers, orgUsers, react, sendButtons, sendText, splitMessage, workHours } = require('./wa-base');
 const { CANCEL, LIST_SHOWN, RANGES, chatOf, formatList, saveChat } = require('./wa-private');
@@ -215,6 +216,8 @@ async function replyWatchTick() {
  */
 const instinctOn = () => Boolean(WaActions.byKey('instinct')?.enabled);
 const rfqAsk = (actor) => (instinctOn() ? (text) => Instinct.search(actor.id, text) : null);
+// 🌐 דרישת רכש — המוצרים של יצרן שלא בקטלוג: אינסטינקט קודם (בלי קרדיטים), ‎purchase-demand.js‎ (29.11.26)
+PurchaseDemand.setHooks({ instinct: (userId) => (instinctOn() ? (text) => Instinct.search(userId, text) : null) });
 
 /**
  * 🛒 לא הסתדרנו לבד (לא נמצאו ספקים / החיפוש נכשל) — הבקשה לאינסטינקט, והתשובה שלו לעובד. בלי "לא מצאתי" ובלי

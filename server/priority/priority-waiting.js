@@ -9,12 +9,22 @@
  *     מסך סגור ל-API — התראה פעם אחת: לבקש ממנהל פריוריטי לפתוח.
  *   • **סבב — כל 10 דקות** (‎sweep‎): בכל חברה ובכל מסך פעיל — המסמכים בסטטוס "…לאישור", והחותם הבא לפי כלל אחד
  *     (‎signerOf‎). נשמר בטבלה ‎priority_waiting‎; מסמך שלא חזר — נמחק. המסך קורא מהטבלה, מיד.
- *   • **העובד** (‎forUser‎): מה שהוא החותם הבא בו, או המחליף של החותם. הוותיק קודם.
+ *     💰 רק מה שחדש או השתנה (01.12.26, ‎readScreen‎): בסבב — רק הכותרות; מסמך שהכותרת שלו כמו שנשמרה (‎head‎) — נשאר;
+ *     חדש או השתנה — נקרא לבד, עם המאשרים. פעם בשעה (‎FULL_EVERY‎) — קריאה מלאה, ליתר ביטחון.
+ *   • **העובד** (‎forUser‎): מה שהוא החותם הבא בו, המחליף של החותם, ומה שהוא שלח לאישור (‎role‎). הוותיק קודם.
+ *     "ששלחתי לאישור" (26.11.26) — מי שפתח את המסמך: ‎OWNERLOGIN‎, ואם המסמך נפתח בבוט (בפריוריטי — משתמש ה-API) —
+ *     העובד שפתח אותו (‎priority_docs‎). מפריוריטי, ולכן גם אחורה — כל מה שממתין עכשיו, בלי קשר למתי נשלח.
  *   • **חזרה מפריוריטי** (‎check‎): בדיקה של מסמך אחד — אושר / עבר הלאה ← יוצא מהרשימה.
+ *   • **📤 ששלחתי — ההיסטוריה** (01.12.26, טבלה ‎priority_sent‎): מסמך שעובד שלח ויצא מרשימת הממתינים — נשמר, ובאותו סבב
+ *     נקרא פעם אחת עם יומן הסטטוסים (‎Priority.docHistory‎): אושר / נדחה, מתי ומי (‎decisionOf‎). מוצג (הוחלט 01.12.26):
+ *     🟠 ממתין — מהטבלה של הממתינים; 🟢 אושר — חשבון חלקי וחשבון עסקה עד שמשולמים (‎payment_items‎), השאר עד סוף החודש
+ *     שבו אושרו; 🔴 נדחה — עד סוף החודש, עם מי דחה (סיבה — אין שדה בפריוריטי).
  *
  * קריאה בלבד מפריוריטי — שום כתיבה, ולכן בכל החברות האמיתיות.
  */
 const D = require('../core').Db;
+const Ports = require('../core').Ports;
+const workHours = () => !Ports.has('waBot') || Ports.get('waBot').workHours();
 const Priority = require('../integrations').Priority;
 const Settings = require('./priority-settings');
 const Approvals = require('./priority-approvals');
@@ -25,12 +35,23 @@ const FOUND_KEY = 'priority_waiting_found';
 const STATE_KEY = 'priority_waiting_state';
 const EVERY = 10 * 60 * 1000;
 const DISCOVER_EVERY = 24 * 60 * 60 * 1000;
+// מסך שסומן "תקלה" — נבדק שוב אחרי שעה, לא אחרי יום (באג 01.12.26: אחרי שבנק הטרנזקציות נגמר, הרשימה נשארה ריקה יום שלם)
+const ERROR_RETRY = 60 * 60 * 1000;
 const REFRESH_GAP = 60 * 1000;
 const NEW_DAYS = 7;
 const WARN_DAYS = 3;
 const LATE_DAYS = 7;
 const DAY = 86400000;
 const PARALLEL = 4;
+// 💰 קריאה מלאה (עם רשימת המאשרים) — פעם בשעה לכל חברה ומסך; בין לבין — רק הכותרות, ומסמך חדש או שהשתנה נקרא לבד (01.12.26)
+const FULL_EVERY = 60 * 60 * 1000;
+// יותר מזה השתנו מאז הסבב הקודם — קריאה מלאה אחת זולה מקריאות בודדות
+const MAX_SINGLE = 10;
+// 📤 ששלחתי — כמה מסמכים שיצאו מההמתנה נבדקים בכל סבב (קריאה אחת לכל אחד); ושמירה
+const RESOLVE_MAX = 30;
+const SENT_KEEP_DAYS = 200;
+/** מסמכים שמשולמים ישירות — "אושר" נשאר עד שמשולם; המפתח במסך התשלומים (‎payment_items.ref = חברה:סוג:מספר‎) */
+const PAID_TYPE = Object.freeze({ MED_DOCUMENTS_P: 'partial', DINVOICES: 'deal' });
 
 /** הסוגים המוכרים — שם בעברית ואייקון. כל מסך אחר עם מאשרים נכנס לבד, והמנהל נותן לו שם */
 const KNOWN = Object.freeze({
@@ -76,7 +97,9 @@ function signerOf(doc, s) {
 
 async function discover({ force = false } = {}) {
   const prev = found();
-  if (!force && prev?.at && Date.now() - Date.parse(prev.at) < DISCOVER_EVERY) return prev;
+  const age = prev?.at ? Date.now() - Date.parse(prev.at) : Infinity;
+  const hasErrors = (prev?.screens ?? []).some((s) => s.status === 'error');
+  if (!force && age < DISCOVER_EVERY && !(hasErrors && age >= ERROR_RETRY)) return prev;
   const cos = companies();
   if (!cos.length || !Priority.isEnabled()) return prev;
   let list;
@@ -94,6 +117,11 @@ async function discover({ force = false } = {}) {
     try {
       await Priority.waitingDoc(cos[0].code, s, '__probe__');
     } catch (err) {
+      // 🚫 בנק הטרנזקציות נגמר / מגבלת קריאות — זה לא המסך. עוצרים בלי לשמור: מה שנמצא קודם נשאר (באג 01.12.26)
+      if (Priority.isLimitError(err)) {
+        console.error('[משימון] ממתין לאישורך — הגילוי נעצר, פריוריטי חוסם קריאות:', err.message);
+        return prev;
+      }
       status = Priority.isBlockedScreen(err) ? 'blocked' : 'error';
       error = String(err.message ?? '').slice(0, 200);
     }
@@ -140,11 +168,46 @@ async function pool(items, n, fn) {
   }));
 }
 
-const UPSERT = `INSERT INTO priority_waiting (org_id, company, screen, docno, status, signer, signer_user_id, alt, alt_user_id, subtype, party, project, amount, owner, since, first_seen, seen_at)
-  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+const UPSERT = `INSERT INTO priority_waiting (org_id, company, screen, docno, status, signer, signer_user_id, alt, alt_user_id, subtype, party, project, amount, owner,
+  owner_login, owner_user_id, since, first_seen, seen_at, head)
+  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
   ON CONFLICT(org_id, company, screen, docno) DO UPDATE SET status = excluded.status, signer = excluded.signer, signer_user_id = excluded.signer_user_id,
     alt = excluded.alt, alt_user_id = excluded.alt_user_id, subtype = excluded.subtype, party = excluded.party, project = excluded.project,
-    amount = excluded.amount, owner = excluded.owner, since = excluded.since, seen_at = excluded.seen_at`;
+    amount = excluded.amount, owner = excluded.owner, owner_login = excluded.owner_login, owner_user_id = excluded.owner_user_id,
+    since = excluded.since, seen_at = excluded.seen_at, head = excluded.head`;
+
+/** "טביעת האצבע" של הכותרת — כל השדות שנקראו בלי רשימת המאשרים. השתנתה — מישהו אישר, או שהמסמך תוקן */
+function headOf(d, s) {
+  return JSON.stringify([...s.fields, ...(s.marks ?? [])].map((f) => d?.[f] ?? null));
+}
+
+/**
+ * המסמכים הממתינים במסך אחד, בחברה אחת — לשמירה. ‎{ docs, unchanged, mode }‎: ‎docs‎ — לשמור (עם המאשרים); ‎unchanged‎ —
+ * מספרי מסמכים שהכותרת שלהם כמו שנשמרה (נשארים כמו שהם). ‎mode‎: ‎full‎ / ‎heads‎.
+ */
+async function readScreen(c, s, { lastFull, nowMs }) {
+  const full = () => Priority.waitingDocs(c.code, s).then((docs) => ({ docs, unchanged: [], mode: 'full' }));
+  // מסך בלי רשימת מאשרים — הכותרת היא הכול; ושעה עברה — קריאה מלאה, ליתר ביטחון
+  if (!s.approvers || !lastFull || nowMs - lastFull >= FULL_EVERY) return full();
+  const stored = new Map(D.all('SELECT docno, head FROM priority_waiting WHERE org_id = ? AND company = ? AND screen = ?', ORG, c.code, s.screen)
+    .map((r) => [r.docno, r.head]));
+  const heads = await Priority.waitingHeads(c.code, s);
+  const unchanged = [];
+  const changed = [];
+  for (const h of heads) {
+    const docno = String(h[s.key] ?? '').trim();
+    if (!docno) continue;
+    if (stored.has(docno) && stored.get(docno) === headOf(h, s)) unchanged.push(docno);
+    else changed.push(docno);
+  }
+  if (changed.length > MAX_SINGLE) return full();
+  const docs = [];
+  for (const docno of changed) {
+    const d = await Priority.waitingDoc(c.code, s, docno);
+    if (d && /לאישור/.test(String(d.STATDES ?? ''))) docs.push(d);
+  }
+  return { docs, unchanged, mode: 'heads' };
+}
 
 async function runSweep() {
   await discover();
@@ -156,46 +219,167 @@ async function runSweep() {
     if (!ids.has(login)) ids.set(login, (await Approvals.mesimonUserFor(login).catch(() => ({ user: null }))).user?.id ?? null);
     return ids.get(login);
   };
-  const prUsers = await Priority.priorityUsers().catch(() => []);
+  // בלי רשימת המשתמשים אי אפשר לקשר חותם לעובד — עוצרים, ולא דורסים את הקישור שכבר יש (באג 01.12.26: בנק הטרנזקציות נגמר)
+  let prUsers;
+  try {
+    prUsers = await Priority.priorityUsers();
+  } catch (err) {
+    const stopped = { at: D.nowIso(), full: state().full ?? {}, errors: [`משתמשי פריוריטי: ${String(err.message).slice(0, 160)}`] };
+    D.setSetting(STATE_KEY, stopped);
+    console.error('[משימון] ממתין לאישורך — הסבב נעצר, רשימת המשתמשים לא נקראה:', err.message);
+    return stopped;
+  }
   const nameOf = (login) => prUsers.find((u) => u.USERLOGIN === login)?.SNAME || login || '';
+  // מסמך שנפתח בבוט — בפריוריטי הבעלים הוא משתמש ה-API; מי באמת פתח — בשרשרת (‎priority_docs‎)
+  const bot = new Map(D.all("SELECT company, docno, user_id, full_name FROM priority_docs pd JOIN users u ON u.id = pd.user_id WHERE pd.org_id = ? AND pd.docno <> '' ORDER BY pd.id", ORG)
+    .map((r) => [`${r.company}:${r.docno}`, r]));
+  const isApi = (login) => /^api\b/i.test(String(login ?? '').trim());
   const now = D.nowIso();
+  const nowMs = Date.parse(now);
   const errors = [];
+  const fulls = { ...(state().full ?? {}) };
+  const reads = { full: 0, heads: 0, one: 0 };
   const jobs = cos.flatMap((c) => screens.map((s) => ({ c, s })));
+  let limited = false;
   await pool(jobs, PARALLEL, async ({ c, s }) => {
-    let docs;
+    if (limited) return;
+    let docs, unchanged, mode;
+    const fk = `${c.code}:${s.screen}`;
     try {
-      docs = await Priority.waitingDocs(c.code, s);
+      ({ docs, unchanged, mode } = await readScreen(c, s, { lastFull: Date.parse(fulls[fk] ?? '') || 0, nowMs }));
     } catch (err) {
+      // 🚫 מגבלת קריאות — שאר הקריאות ייכשלו גם הן; מה שכבר בטבלה נשאר כמו שהוא
+      if (Priority.isLimitError(err)) { limited = true; errors.push(`פריוריטי חוסם קריאות: ${String(err.message).slice(0, 120)}`); return; }
       if (!Priority.isBlockedScreen(err)) errors.push(`${c.code}/${s.screen}: ${String(err.message).slice(0, 160)}`);
       return;
     }
-    const keep = [];
+    if (mode === 'full') { fulls[fk] = now; reads.full += 1; } else { reads.heads += 1; reads.one += docs.length; }
+    const keep = [...unchanged];
+    if (unchanged.length) {
+      D.run(`UPDATE priority_waiting SET seen_at = ? WHERE org_id = ? AND company = ? AND screen = ? AND docno IN (${unchanged.map(() => '?').join(',')})`,
+        now, ORG, c.code, s.screen, ...unchanged);
+    }
     for (const d of docs) {
       const docno = String(d[s.key] ?? '').trim();
       if (!docno) continue;
       const g = signerOf(d, s);
+      const b = bot.get(`${c.code}:${docno}`);
+      // בחלק מהמסכים (חוזים) ‎OWNERLOGIN‎ הוא השם בעברית ("חנה (חני) גנוט") ולא שם המשתמש — מתרגמים לפי השם
+      const rawOwner = String(d.OWNERLOGIN ?? '').trim();
+      const ownerLogin = (rawOwner && !prUsers.some((u) => u.USERLOGIN === rawOwner) ? prUsers.find((u) => u.SNAME === rawOwner)?.USERLOGIN : null) || rawOwner || null;
+      const ownerId = b?.user_id ?? (ownerLogin && !isApi(ownerLogin) ? await userId(ownerLogin) : null);
       D.run(UPSERT, ORG, c.code, s.screen, docno, String(d.STATDES ?? ''), g.signer, await userId(g.signer), g.alt, await userId(g.alt),
         String(d.CODEDES || d.TYPEDES || '').slice(0, 80), String(d.CDES || d.SUPDES || d.CUSTDES || '').slice(0, 120), String(d.PROJDES ?? '').slice(0, 120),
         amountOf(d),
-        nameOf(d.OWNERLOGIN), g.since, now, now);
+        b?.full_name ?? nameOf(ownerLogin), ownerLogin, ownerId, g.since, now, now, headOf(d, s));
       keep.push(docno);
     }
     const marks = keep.map(() => '?').join(',');
+    // 📤 מה שעובד שלח ויצא עכשיו מההמתנה — להיסטוריה, ונבדק בסוף הסבב (אושר / נדחה / בוטל)
+    for (const left of D.all(`SELECT * FROM priority_waiting WHERE org_id = ? AND company = ? AND screen = ? AND owner_user_id IS NOT NULL${keep.length ? ` AND docno NOT IN (${marks})` : ''}`,
+      ORG, c.code, s.screen, ...keep)) {
+      D.run(SENT_LEFT, ORG, left.company, left.screen, left.docno, left.owner_user_id, left.subtype, left.party, left.project, left.amount, left.signer, left.first_seen, now, now);
+    }
     D.run(`DELETE FROM priority_waiting WHERE org_id = ? AND company = ? AND screen = ?${keep.length ? ` AND docno NOT IN (${marks})` : ''}`, ORG, c.code, s.screen, ...keep);
   });
   // מסך שכובה, או שכבר אינו ברשימה — השורות שלו יוצאות
-  const live = screens.map((s) => s.screen);
-  D.run(`DELETE FROM priority_waiting WHERE org_id = ?${live.length ? ` AND screen NOT IN (${live.map(() => '?').join(',')})` : ''}`, ORG, ...live);
-  const next = { at: now, errors: errors.slice(0, 20) };
+  // מסך שכובה, נסגר ל-API או כבר אינו ברשימה — השורות שלו יוצאות. מסך ב"תקלה" — נשאר עם מה שהיה (נבדק שוב אחרי שעה)
+  const keepScreens = (found()?.screens ?? []).filter((s) => s.status !== 'blocked' && typeOf(s.screen).on).map((s) => s.screen);
+  if (found()) D.run(`DELETE FROM priority_waiting WHERE org_id = ?${keepScreens.length ? ` AND screen NOT IN (${keepScreens.map(() => '?').join(',')})` : ''}`, ORG, ...keepScreens);
+  if (!limited) await resolveSent(now).catch((err) => errors.push(`ששלחתי: ${String(err.message).slice(0, 160)}`));
+  const next = { at: now, full: fulls, reads, errors: errors.slice(0, 20) };
   D.setSetting(STATE_KEY, next);
+  if (reads.heads) console.log(`[משימון] ממתין לאישורך — קריאה מלאה: ${reads.full}, כותרות בלבד: ${reads.heads}, מסמכים שהשתנו: ${reads.one}`);
   if (errors.length) console.error(`[משימון] ממתין לאישורך — ${errors.length} קריאות נכשלו:`, errors.slice(0, 3).join(' | '));
   return next;
+}
+
+// ---------------------------------------------------------------- 📤 ששלחתי — ההיסטוריה
+
+const SENT_LEFT = `INSERT INTO priority_sent (org_id, company, screen, docno, owner_user_id, status, subtype, party, project, amount, last_signer, sent_at, created_at, updated_at)
+  VALUES (?,?,?,?,?, 'left', ?,?,?,?,?,?,?,?)
+  ON CONFLICT(org_id, company, screen, docno) DO UPDATE SET owner_user_id = excluded.owner_user_id, status = 'left', subtype = excluded.subtype,
+    party = excluded.party, project = excluded.project, amount = excluded.amount, last_signer = excluded.last_signer,
+    sent_at = COALESCE(priority_sent.sent_at, excluded.sent_at), decided_at = NULL, decided_by = NULL, updated_at = excluded.updated_at`;
+
+/**
+ * מה קרה למסמך שיצא מההמתנה — מהסטטוס שלו ומיומן הסטטוסים. טהור, לבדיקות. ‎{ status, docStatus, at, by }‎:
+ * ‎ok‎ אושר · ‎bad‎ נדחה · ‎gone‎ בוטל / חזר לטיוטא / לא נמצא · ‎back‎ חזר להמתנה. ‎at‎ / ‎by‎ — השינוי שאחרי ההמתנה האחרונה ביומן
+ * (מי אישר / מי דחה); אין יומן — ‎null‎.
+ */
+function decisionOf(d) {
+  if (!d) return { status: 'gone', docStatus: '', at: null, by: null };
+  const st = String(d.STATDES ?? '');
+  if (/לאישור/.test(st)) return { status: 'back', docStatus: st, at: null, by: null };
+  const log = (Array.isArray(d.DOCTODOLISTLOG_SUBFORM) ? d.DOCTODOLISTLOG_SUBFORM : []).filter((x) => x?.UDATE)
+    .sort((a, b) => String(a.UDATE).localeCompare(String(b.UDATE)));
+  const lastWait = log.map((x) => /לאישור/.test(String(x.STATDES ?? ''))).lastIndexOf(true);
+  const step = (lastWait >= 0 ? log[lastWait + 1] : null) ?? log.at(-1) ?? null;
+  const at = step?.UDATE ?? null;
+  const by = step?.USERLOGIN ?? null;
+  if (/נדח|דחי/.test(st)) return { status: 'bad', docStatus: st, at, by };
+  if (/מבוטל|טיוט|פתיחה\s*חוזרת/.test(st)) return { status: 'gone', docStatus: st, at, by };
+  return { status: 'ok', docStatus: st, at, by };
+}
+
+/** המסמכים שיצאו מההמתנה ועוד לא נבדקו — עד ‎RESOLVE_MAX‎ בכל סבב. מגבלת קריאות — עוצרים (ננסה בסבב הבא) */
+async function resolveSent(now) {
+  const screens = new Map((found()?.screens ?? []).map((s) => [s.screen, s]));
+  for (const r of D.all("SELECT * FROM priority_sent WHERE org_id = ? AND status = 'left' ORDER BY updated_at LIMIT ?", ORG, RESOLVE_MAX)) {
+    const s = screens.get(r.screen);
+    let d = null;
+    if (s) {
+      try {
+        d = await Priority.docHistory(r.company, s, r.docno);
+      } catch (err) {
+        if (Priority.isLimitError(err)) return;
+        continue;
+      }
+    }
+    const v = decisionOf(d);
+    D.run('UPDATE priority_sent SET status = ?, doc_status = ?, decided_at = ?, decided_by = ?, updated_at = ? WHERE id = ?',
+      v.status, v.docStatus, v.at ?? (v.status === 'ok' || v.status === 'bad' ? now : null), v.by, now, r.id);
+  }
+  D.run('DELETE FROM priority_sent WHERE org_id = ? AND updated_at < ?', ORG, new Date(Date.now() - SENT_KEEP_DAYS * DAY).toISOString());
+}
+
+const monthIL = (iso) => (iso ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit' }).format(new Date(iso)) : '');
+
+/**
+ * מה שהעובד שלח ושכבר הוכרע — לתצוגה (הוחלט 01.12.26): נדחה — עד סוף החודש; אושר — חשבון חלקי וחשבון עסקה עד שמשולמים,
+ * השאר עד סוף החודש שבו אושרו. מסמך שחזר להמתנה — רק מהטבלה של הממתינים.
+ */
+function sentHistory(userId, names, waitingKeys) {
+  const thisMonth = monthIL(new Date().toISOString());
+  const out = [];
+  for (const h of D.all("SELECT * FROM priority_sent WHERE org_id = ? AND owner_user_id = ? AND status IN ('ok','bad')", ORG, userId)) {
+    if (waitingKeys.has(`${h.company}:${h.screen}:${h.docno}`)) continue;
+    const decidedMonth = monthIL(h.decided_at ?? h.updated_at);
+    let pay = null;
+    if (h.status === 'ok' && PAID_TYPE[h.screen]) {
+      const p = D.get('SELECT stage, pay_day FROM payment_items WHERE ref = ?', `${h.company}:${PAID_TYPE[h.screen]}:${h.docno}`);
+      if (p?.stage === 'paid' || p?.stage === 'cancelled') continue;
+      pay = { stage: p?.stage ?? 'none', payDay: p?.pay_day ?? '' };
+    } else if (decidedMonth !== thisMonth) continue;
+    const t = typeOf(h.screen);
+    out.push({
+      id: -h.id, screen: h.screen, type: t.name || h.subtype || FALLBACK_NAME, icon: t.icon, isNew: false,
+      docno: h.docno, company: h.company, companyName: names.get(h.company) ?? h.company, project: h.project, party: h.party, amount: h.amount,
+      owner: '', since: h.sent_at, days: daysSince(h.decided_at), level: '', role: 'sent', state: h.status,
+      decidedAt: h.decided_at, decidedBy: h.decided_by ?? '', docStatus: h.doc_status, pay, altFor: null, waitingFor: null,
+      link: Priority.docLink(h.company, h.screen, h.docno)
+    });
+  }
+  return out;
 }
 
 let running = null;
 /** סבב: פעם ב-10 דקות לכל היותר (‎force‎ — עכשיו). סבב שכבר רץ — מחכים לו */
 async function sweep({ force = false } = {}) {
   if (!Priority.isEnabled()) return null;
+  // 💰 ברקע — רק בשעות העבודה: כל סבב קורא כל מסך אישורים בכל חברה, עם המאשרים (דוח הטרנזקציות, 30.11.26).
+  // "רענון" במסך (‎force‎) — תמיד
+  if (!force && !workHours()) return null;
   if (running) return running;
   const at = state().at;
   if (!force && at && Date.now() - Date.parse(at) < EVERY) return null;
@@ -214,7 +398,8 @@ function card(r, userId, names) {
   const t = typeOf(r.screen);
   const f = (found()?.screens ?? []).find((s) => s.screen === r.screen);
   const days = daysSince(r.since);
-  const asAlt = Number(r.signer_user_id) !== Number(userId) && Number(r.alt_user_id) === Number(userId);
+  const me = Number(userId);
+  const role = Number(r.signer_user_id) === me ? 'sign' : Number(r.alt_user_id) === me ? 'alt' : 'sent';
   return {
     id: r.id,
     screen: r.screen,
@@ -231,17 +416,27 @@ function card(r, userId, names) {
     since: r.since,
     days,
     level: days >= LATE_DAYS ? 'late' : days >= WARN_DAYS ? 'warn' : '',
-    altFor: asAlt ? (r.signer ?? '') : null,
+    role,
+    // 📤 ששלחתי: מה שבטבלה של הממתינים — תמיד "ממתין"
+    state: role === 'sent' ? 'wait' : null,
+    altFor: role === 'alt' ? (r.signer ?? '') : null,
+    // "ששלחתי לאישור" — אצל מי זה עכשיו
+    waitingFor: role === 'sent' ? (r.signer ?? '') : null,
     link: Priority.docLink(r.company, r.screen, r.docno)
   };
 }
 
-/** מה שממתין לעובד — כחותם הבא או כמחליף. הוותיק קודם. ‎{ items, at }‎ */
+/** מה שממתין לעובד — כחותם הבא, כמחליף, ומה ששלח לאישור (‎role‎: sign / alt / sent). הוותיק קודם. ‎{ items, at }‎ */
 async function forUser(userId) {
-  const rows = D.all('SELECT * FROM priority_waiting WHERE org_id = ? AND (signer_user_id = ? OR alt_user_id = ?)', ORG, userId, userId);
+  const rows = D.all('SELECT * FROM priority_waiting WHERE org_id = ? AND (signer_user_id = ? OR alt_user_id = ? OR owner_user_id = ?)', ORG, userId, userId, userId);
   const names = new Map(Settings.companies().map((c) => [c.code, c.name]));
-  const prUsers = rows.some((r) => Number(r.alt_user_id) === Number(userId) && Number(r.signer_user_id) !== Number(userId)) ? await Priority.priorityUsers().catch(() => []) : [];
-  const items = rows.map((r) => card(r, userId, names)).map((c) => (c.altFor ? { ...c, altFor: prUsers.find((u) => u.USERLOGIN === c.altFor)?.SNAME || c.altFor } : c));
+  const cards = rows.map((r) => card(r, userId, names));
+  const history = sentHistory(userId, names, new Set(rows.map((r) => `${r.company}:${r.screen}:${r.docno}`)));
+  const prUsers = cards.some((c) => c.role !== 'sign') || history.length ? await Priority.priorityUsers().catch(() => []) : [];
+  const nameOf = (login) => prUsers.find((u) => u.USERLOGIN === login)?.SNAME || login;
+  const items = [...cards.map((c) => (c.role === 'alt' ? { ...c, altFor: nameOf(c.altFor) }
+    : c.role === 'sent' ? { ...c, waitingFor: c.waitingFor ? nameOf(c.waitingFor) : '' } : c)),
+  ...history.map((h) => ({ ...h, decidedBy: h.decidedBy ? nameOf(h.decidedBy) : '' }))];
   items.sort((a, b) => (b.days - a.days) || String(a.since ?? '').localeCompare(String(b.since ?? '')) || a.docno.localeCompare(b.docno));
   return { items, at: state().at ?? null };
 }
@@ -262,14 +457,16 @@ async function refresh(userId) {
  * ‎{ gone, docno, status, next }‎ — ‎next‎: השם של החותם הבא, אם עוד ממתין (אצל מישהו אחר).
  */
 async function check(userId, id) {
-  const r = D.get('SELECT * FROM priority_waiting WHERE id = ? AND org_id = ? AND (signer_user_id = ? OR alt_user_id = ?)', Number(id), ORG, userId, userId);
+  const r = D.get('SELECT * FROM priority_waiting WHERE id = ? AND org_id = ? AND (signer_user_id = ? OR alt_user_id = ? OR owner_user_id = ?)', Number(id), ORG, userId, userId, userId);
   if (!r) return { gone: true, docno: '', status: '', next: '' };
+  const sentOnly = Number(r.signer_user_id) !== Number(userId) && Number(r.alt_user_id) !== Number(userId);
   const s = (found()?.screens ?? []).find((x) => x.screen === r.screen);
   if (!s) return { gone: false, docno: r.docno, status: r.status, next: '' };
   const doc = await Priority.waitingDoc(r.company, s, r.docno);
   const waiting = doc && /לאישור/.test(String(doc.STATDES ?? ''));
   const g = waiting ? signerOf(doc, s) : { signer: null, alt: null };
-  if (waiting && g.signer === r.signer && g.alt === r.alt) return { gone: false, docno: r.docno, status: doc.STATDES, next: '' };
+  // ששלחתי — יוצא רק כשכבר אינו ממתין (חותם אחר — הסבב הבא יעדכן אצל מי)
+  if (waiting && (sentOnly || (g.signer === r.signer && g.alt === r.alt))) return { gone: false, docno: r.docno, status: doc.STATDES, next: '' };
   D.run('DELETE FROM priority_waiting WHERE id = ?', r.id);
   let next = '';
   if (waiting && g.signer) {
@@ -337,7 +534,11 @@ function start() {
   setTimeout(tick, 45000).unref?.();
 }
 
+/** ההגדרה של מסך אחד (מפתח, שדות, רשימת מאשרים) — מהגילוי האחרון. ‎null‎ — לא נמצא או כבוי */
+const screenSpec = (screen) => activeScreens().find((s) => s.screen === screen) ?? null;
+
 module.exports = {
-  KNOWN, FALLBACK_NAME, WARN_DAYS, LATE_DAYS,
-  signerOf, discover, sweep, forUser, refresh, check, adminView, setType, mapUser, start, typeOf
+  FULL_EVERY, MAX_SINGLE,
+  KNOWN, FALLBACK_NAME, WARN_DAYS, LATE_DAYS, screenSpec,
+  signerOf, headOf, decisionOf, PAID_TYPE, discover, sweep, forUser, refresh, check, adminView, setType, mapUser, start, typeOf
 };

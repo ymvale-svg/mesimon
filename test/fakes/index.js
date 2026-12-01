@@ -65,7 +65,7 @@ function priority(t, reads = {}, { writes = {}, enabled = true } = {}) {
     else if (WRITES.includes(name)) {
       t.mock.method(Priority, name, async (...a) => { log.push({ name, args: a }); return writes[name] ? writes[name](...a) : {}; });
     } else if (['allowed', 'companyOf', 'isTest', 'resolveCompany', 'companiesByName', 'payTerm', 'payLabel', 'payFromText', 'dueDate',
-      'nextSigner', 'isNoApproversError', 'isCodingError', 'matchProjects', 'parseApprovalScreens', 'isBlockedScreen', 'docLink', 'tenantOf'].includes(name)) {
+      'nextSigner', 'rankParts', 'isNoApproversError', 'isCodingError', 'isLimitError', 'matchProjects', 'parseApprovalScreens', 'isBlockedScreen', 'docLink', 'tenantOf'].includes(name)) {
       continue; // עזרים טהורים — האמיתיים
     } else {
       t.mock.method(Priority, name, async () => { throw new Error(`פריוריטי.${name} לא זויף בבדיקה`); });
@@ -74,4 +74,21 @@ function priority(t, reads = {}, { writes = {}, enabled = true } = {}) {
   return { writes: log, wrote: (name) => log.filter((w) => w.name === name) };
 }
 
-module.exports = { whatsapp, claude, priority, WRITES };
+/**
+ * 🆕 ‎Priority.newParts‎ מקטלוג מזויף: ‎catalog()‎ — הפריטים בקטלוג עכשיו (כרטיסי ‎LOGPART‎). כל קריאה מחזירה מה שנוסף
+ * לקטלוג מאז הקריאה הקודמת; הראשונה (‎after = null‎ — נקודת ההתחלה) — כלום. ‎calls‎ — כמה פעמים נקרא.
+ */
+function newParts(catalog) {
+  const seen = new Set();
+  const fn = async (company, after) => {
+    fn.calls += 1;
+    const now = catalog();
+    const fresh = after == null ? [] : now.filter((p) => !seen.has(p.PARTNAME));
+    for (const p of now) seen.add(p.PARTNAME);
+    return { last: (Number(after) || 0) + 1, parts: fresh };
+  };
+  fn.calls = 0;
+  return fn;
+}
+
+module.exports = { whatsapp, claude, priority, newParts, WRITES };
