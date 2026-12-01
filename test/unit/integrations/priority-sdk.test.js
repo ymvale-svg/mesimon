@@ -128,16 +128,16 @@ test('שלב שדורש קלט (inputFields) — עוצרים ולא ממשיכ�
 });
 
 // ---------------------------------------------------------------------------
-// ‎Priority.printReceipt‎ — השמירה על החברות לפני כל פנייה
+// ‎Priority.printOrder‎ — השמירה על החברות לפני כל פנייה
 // ---------------------------------------------------------------------------
 
-test('printReceipt: בלי חיבור מוגדר — שגיאה ברורה, בלי לטעון את הספרייה ובלי רשת', async () => {
-  assert.throws(() => Priority.printReceipt('test11', 'GR26000019'), /החיבור לפריוריטי אינו מוגדר/);
+test('printOrder: בלי חיבור מוגדר — שגיאה ברורה, בלי לטעון את הספרייה ובלי רשת', async () => {
+  assert.throws(() => Priority.printOrder('test11', 'PO26000015'), /החיבור לפריוריטי אינו מוגדר/);
 });
 
-test('printReceipt: חברה שהבוט לא מכיר — נחסם לפני כל פנייה', async (t) => {
+test('printOrder: חברה שהבוט לא מכיר — נחסם לפני כל פנייה', async (t) => {
   t.mock.method(Priority, 'isEnabled', () => true);
   process.env.PRIORITY_USER = 'u'; process.env.PRIORITY_PASSWORD = 'p';
   t.after(() => { delete process.env.PRIORITY_USER; delete process.env.PRIORITY_PASSWORD; });
-  assert.throws(() => Priority.printReceipt('nosuch1', 'GR1'), /nosuch1 אינה פתוחה לבוט/);
+  assert.throws(() => Priority.printOrder('nosuch1', 'PO1'), /nosuch1 אינה פתוחה לבוט/);
 });

@@ -1555,12 +1555,11 @@ function sdkCreds(company) {
 }
 
 /**
- * תעודת קבלת סחורה כפי שפריוריטי מדפיס אותה ("הדפסת תעודת קבלה מספק", ‎WWWSHOWDOC_P‎), כ-PDF.
- * גם טיוטא — פריוריטי מדפיס את הסטטוס בכותרת.
+ * הזמנת רכש כפי שפריוריטי מדפיס אותה ("הדפסת הזמנת רכש", ‎WWWSHOWPORDER‎), כ-PDF — ההזמנה שהספק מקבל.
  * @returns {Promise<Buffer>}
  */
-function printReceipt(company, docno) {
-  return Sdk.printPdf(sdkCreds(company), { company, form: 'DOCUMENTS_P', docno, procedure: 'WWWSHOWDOC_P' });
+function printOrder(company, ordname) {
+  return Sdk.printPdf(sdkCreds(company), { company, form: 'PORDERS', key: 'ORDNAME', docno: ordname, procedure: 'WWWSHOWPORDER' });
 }
 
 async function screenDocs(company, s, filter, top = 30) {
@@ -1580,6 +1579,6 @@ module.exports = {
   PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart,
   parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docLink, tenantOf,
-  printReceipt,
+  printOrder,
   _call: call
 };

@@ -608,50 +608,6 @@ test('🏷️ סופית — מספר ה-GR נכתב על המסמך (במקום
   assert.ok(r.files.some((c) => /GR26000123/.test(c.body[2]?.fileName ?? '')), 'נשלחה לעובד');
 });
 
-// ---------------------------------------------------------------------------
-// 📄 ההדפסה הרשמית של פריוריטי (Web SDK, 29.11.26)
-// ---------------------------------------------------------------------------
-
-const OFFICIAL = Buffer.from('%PDF-1.4 official print');
-
-test('📄 סופית — העובד מקבל את ה-GR כפי שפריוריטי מדפיס אותו (Web SDK), עם הכיתוב "ההדפסה של פריוריטי"', async (t) => {
-  H.companies(t, 'test11');
-  const u = H.worker();
-  const printed = [];
-  priority(t, { reads: { printReceipt: async (c, docno) => { printed.push([c, docno]); return OFFICIAL; } } });
-  ai(t, doc());
-  const { say } = H.chat(t, u);
-  await toProject(say);
-  await say('נהריה מגרש 12');
-  const draft = await say(BTN.done);
-  assert.deepEqual(printed, [], 'הטיוטא — ה-PDF לבדיקה של משימון, לא ההדפסה הרשמית');
-  assert.ok(draft.files.some((c) => /טיוטא/.test(c.body[2]?.fileName ?? '')));
-  await say(BTN.approve);
-  const r = await say(BTN.confirmFinal);
-  assert.match(r.text, /נקלטה כסופית/);
-  assert.deepEqual(printed, [['test11', 'GR26000123']]);
-  const f = r.files.map((c) => c.body[2]).find((x) => x?.fileName === 'GR26000123.pdf');
-  assert.ok(f, 'ההדפסה הרשמית נשלחה לעובד');
-  assert.ok(f.buf.equals(OFFICIAL));
-  assert.match(f.caption ?? '', /ההדפסה של פריוריטי/);
-});
-
-test('📄 ההדפסה הרשמית נכשלה — הקבלה סופית כרגיל, בלי קובץ ובלי הודעת שגיאה לעובד', async (t) => {
-  H.companies(t, 'test11');
-  const u = H.worker();
-  priority(t, { reads: { printReceipt: async () => { throw new Error('אין חיבור ל-Web SDK של פריוריטי'); } } });
-  ai(t, doc());
-  const { say } = H.chat(t, u);
-  await toProject(say);
-  await say('נהריה מגרש 12');
-  await say(BTN.done);
-  await say(BTN.approve);
-  const r = await say(BTN.confirmFinal);
-  assert.match(r.text, /נקלטה כסופית/);
-  assert.doesNotMatch(r.text, /Web SDK|שגיאה|תקלה/);
-  assert.ok(!r.files.some((c) => c.body[2]?.fileName === 'GR26000123.pdf'));
-});
-
 test('🏷️ החותמת לא הצליחה (קובץ שאי אפשר לקרוא) — הקבלה סופית כרגיל, בלי חותמת', async (t) => {
   H.companies(t, 'test11');
   const u = H.worker();
@@ -959,11 +915,11 @@ test('קבלה בלי הזמנה — לא נרשמת לדוח, ובלי סימו
 // ---------------------------------------------------------------------------
 
 /** קבלה בלי הזמנה, בטון 5 קוב בתעודה — "קיבלתי רק 3" — עד "נקלטה כסופית" ושאלת החוסר */
-async function toShortage(t, { supplierEmail = 'orders@beton.example', print = null } = {}) {
+async function toShortage(t, { supplierEmail = 'orders@beton.example' } = {}) {
   H.at(t);
   H.companies(t, 'test11');
   const u = grWorker();
-  const pr = priority(t, { reads: { supplierContact: async () => ({ email: supplierEmail, phone: '04-1234567', contact: null }), ...(print ? { printReceipt: print } : {}) } });
+  const pr = priority(t, { reads: { supplierContact: async () => ({ email: supplierEmail, phone: '04-1234567', contact: null }) } });
   H.claude(t, {
     extract: () => doc(),
     project: () => ({ codes: [], question: '', unrelated: false }),
@@ -1001,26 +957,6 @@ test('📧 חוסר מול התעודה: אחרי "סופית" — "לשלוח �
   assert.match(m.subject, /בטון הצפון · תעודה 5501 · GR26000123/);
   assert.match(m.text, /1\. בטון ב-30 — בתעודה 5, התקבל בפועל 3 קוב \(חסר 2\)/);
   assert.deepEqual(m.attachments.map((f) => f.fileName), ['GR26000123.pdf', 'תמונה 1.jpg']);
-});
-
-test('📧 חוסר — לספק נשלחת ההדפסה הרשמית של פריוריטי, לא ה-PDF "טיוטא לבדיקה" של משימון', async (t) => {
-  const { sent, say } = await toShortage(t, { print: async () => OFFICIAL });
-  const before = sent.length;
-  await say(BTN.yes);
-  const m = sent.slice(before).find((x) => /חוסר \/ פגם/.test(x.subject));
-  const pdf = m.attachments.find((f) => f.fileName === 'GR26000123.pdf');
-  assert.ok(Buffer.from(pdf.buf).equals(OFFICIAL));
-});
-
-test('📧 חוסר — ההדפסה הרשמית נכשלה: מצורף ה-PDF של משימון במקומה, והמייל יוצא', async (t) => {
-  const { sent, say } = await toShortage(t, { print: async () => { throw new Error('נפל'); } });
-  const before = sent.length;
-  const a = await say(BTN.yes);
-  assert.match(a.text, /נשלח לספק/);
-  const m = sent.slice(before).find((x) => /חוסר \/ פגם/.test(x.subject));
-  const pdf = m.attachments.find((f) => f.fileName === 'GR26000123.pdf');
-  assert.ok(pdf && !Buffer.from(pdf.buf).equals(OFFICIAL));
-  assert.equal(Buffer.from(pdf.buf).subarray(0, 4).toString(), '%PDF');
 });
 
 test('📧 חוסר — אין מייל לספק בכרטיס: נשלח לרכש כנמענת ראשית, והעובד יודע', async (t) => {
