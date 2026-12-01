@@ -73,6 +73,8 @@ const base = () => {
   return `https://${c.host || DEFAULT_HOST}/odata/Priority/${c.ini || DEFAULT_INI}`;
 };
 const isEnabled = () => { const c = credentials(); return Boolean(c.user && c.password); };
+/** פרטי החיבור (שרת, קובץ סביבה, משתמש, סיסמה) — לדוחות דרך ה-Web SDK (‎priority-reports.js‎), באותו משתמש */
+const connection = () => { const c = credentials(); return { host: c.host || DEFAULT_HOST, ini: c.ini || DEFAULT_INI, user: c.user ?? '', password: c.password ?? '' }; };
 const allowed = () => (provider?.writable
   ? [...provider.writable()]
   : String(process.env.PRIORITY_COMPANIES || 'test11').split(',').map((s) => s.trim()).filter(Boolean));
@@ -405,7 +407,22 @@ async function getOrder(company, ordname) {
 /** הזמנות בסטטוס סופי, החדשות קודם */
 async function finalOrders(company, statuses, top = 200) {
   const f = statuses.map((s) => `STATDES eq '${q(s)}'`).join(' or ');
-  return rows(await call(company, 'GET', `PORDERS?$filter=${enc(f)}&$select=ORDNAME,STATDES,CURVERSION,CURDATE,PRDNO&$orderby=ORD desc&$top=${top}`));
+  return rows(await call(company, 'GET', `PORDERS?$filter=${enc(f)}&$select=ORD,ORDNAME,STATDES,CURVERSION,CURDATE,PRDNO&$orderby=ORD desc&$top=${top}`));
+}
+
+/*
+ * 🧾 רק מה שחדש או ממתין (שלב 2 בתוכנית המאוחדת, 01.12.26): להזמנות אין תאריך עדכון ב-API, אבל יש מספר פנימי עולה (‎ORD‎).
+ * ‎ordersSince‎ — הזמנות (בכל סטטוס) שנפתחו אחרי ‎ord‎; ‎ordersByName‎ — הזמנות מסוימות (שעוד לא סופיות) לפי מספר.
+ */
+const ORDER_SEL = '$select=ORD,ORDNAME,STATDES,CURVERSION,CURDATE,PRDNO';
+const ordersSince = async (company, ord) => rows(await call(company, 'GET',
+  `PORDERS?$filter=${enc(`ORD gt ${Number(ord) || 0}`)}&${ORDER_SEL}&$orderby=ORD&$top=200`));
+async function ordersByName(company, names) {
+  const out = [];
+  for (const part of chunks([...new Set(names.filter(Boolean))], SUP_CHUNK)) {
+    out.push(...rows(await call(company, 'GET', `PORDERS?$filter=${enc(anyOf('ORDNAME', part))}&${ORDER_SEL}&$top=${part.length}`)));
+  }
+  return out;
 }
 
 /** הזמנה מלאה להתראה: כותרת, שורות עם מחירים, ואיש הקשר / כתובת האספקה */
@@ -497,6 +514,17 @@ async function supplierHistory(company, supname, top = 30) {
 }
 
 /** שורות (לא 000) מ-300 קבלות הסחורה האחרונות של החברה — לאינדקס הקידוד */
+/*
+ * 📦 קבלות סחורה עם השורות (כל השורות, גם 000) — רק מה שנפתח אחרי ‎afterDoc‎ (המספר הפנימי ‎DOC‎, עולה); בלי ‎afterDoc‎ —
+ * ה-‎top‎ האחרונות. ‎[{ DOC, DOCNO, lines }]‎ — לאינדקס השורות של קבלת הסחורה (‎priority/gr-lines.js‎, שלב 3 בתוכנית המאוחדת).
+ */
+async function receiptLines(company, { afterDoc = null, top = 300 } = {}) {
+  const f = `STATDES ne 'מבוטלת'${afterDoc ? ` and DOC gt ${Number(afterDoc) || 0}` : ''}`;
+  const grs = rows(await call(company, 'GET',
+    `DOCUMENTS_P?$filter=${enc(f)}&$select=DOC,DOCNO&$orderby=DOC%20desc&$top=${top}&$expand=TRANSORDER_P_SUBFORM($select=${LINE_SEL})`));
+  return grs.map((g) => ({ DOC: Number(g.DOC) || 0, DOCNO: g.DOCNO, lines: (g.TRANSORDER_P_SUBFORM ?? []).map(strip) }));
+}
+
 async function recentLines(company, top = 300) {
   const grs = rows(await call(company, 'GET',
     `DOCUMENTS_P?$filter=${enc("STATDES ne 'מבוטלת'")}&$select=DOCNO&$orderby=CURDATE%20desc&$top=${top}`
@@ -1065,8 +1093,14 @@ async function demandCodes(company) {
 
 /** כל הדרישות שמחכות לאישור בחברה, עם המאשרים ומספר השורות */
 async function waitingDemands(company) {
+  // בלי שורות הדרישה (‎PRDITEMS‎ — 26K שורות בנובמבר, רק בשביל "3 פריטים" בהודעה): את המספר קוראים רק כשהודעה יוצאת (‎demandItems‎)
   return rows(await call(company, 'GET', `PURDEMANDS?$filter=${enc("STATDES eq 'מחכה לאישור'")}&$select=${PD_SEL}`
-    + `&$expand=PDUSER_SUBFORM($select=${PDUSER_SEL}),PRDITEMS_SUBFORM($select=KLINE)&$top=200`));
+    + `&$expand=PDUSER_SUBFORM($select=${PDUSER_SEL})&$top=200`));
+}
+
+/** כמה שורות בדרישה — רק כשהודעה לחותם באמת יוצאת (‎priority-approvals.js‎) */
+async function demandItems(company, prdno) {
+  return rows(await call(company, 'GET', `${pdKey(prdno)}/PRDITEMS_SUBFORM?$select=KLINE`)).length;
 }
 
 /**
@@ -1285,13 +1319,16 @@ async function supplierParts(company, supname) {
 const PAY_STATUS = Object.freeze({ receipt: 'סופית', partial: 'אושרה', deal: 'מאושרת' });
 const PAY_TOP = 5000;
 
-const payReceipts = async (company) => rows(await call(company, 'GET',
-  `DOCUMENTS_P?$filter=${enc(`STATDES eq '${PAY_STATUS.receipt}' and IVALL ne 'Y'`)}`
+// ‎docno‎ — מסמך אחד בלבד (כשהדוח מפריוריטי הראה שהוא חדש או השתנה — ‎priority/payments-reports.js‎)
+const oneDoc = (field, docno) => (docno ? ` and ${field} eq '${q(docno)}'` : '');
+
+const payReceipts = async (company, docno = null) => rows(await call(company, 'GET',
+  `DOCUMENTS_P?$filter=${enc(`STATDES eq '${PAY_STATUS.receipt}' and IVALL ne 'Y'${oneDoc('DOCNO', docno)}`)}`
   + '&$select=DOCNO,CURDATE,SUPNAME,CDES,BOOKNUM,PROJDOCNO,PROJDES,QPRICE,PERCENT,DISPRICE,VAT,TOTPRICE,CODE,MED_MXPAYCODE,USERLOGIN,OWNERLOGIN'
   + `&$expand=TRANSORDER_P_SUBFORM($select=KLINE,QPRICE,IVNUM)&$top=${PAY_TOP}`)).map(strip);
 
-const payPartials = async (company) => rows(await call(company, 'GET',
-  `MED_DOCUMENTS_P?$filter=${enc(`STATDES eq '${PAY_STATUS.partial}'`)}`
+const payPartials = async (company, docno = null) => rows(await call(company, 'GET',
+  `MED_DOCUMENTS_P?$filter=${enc(`STATDES eq '${PAY_STATUS.partial}'${oneDoc('DOCNO', docno)}`)}`
   + `&$select=DOCNO,CURDATE,SUPNAME,CDES,ORDNAME,BOOKNUM,PROJDOCNO,PROJDES,TOTPRICE,CODE,MED_PAYCODE,USERLOGIN,OWNERLOGIN&$top=${PAY_TOP}`)).map(strip);
 
 const payDeals = async (company) => rows(await call(company, 'GET',
@@ -1370,6 +1407,11 @@ const deleteSupplierPart = (company, supname, kline) => call(company, 'DELETE', 
 const WAIT_FIELDS = ['STATDES', 'NEXTSIGNUSERLOGIN', 'USERLOGIN', 'CDES', 'SUPDES', 'CUSTDES', 'PROJDES', 'DISPRICE', 'QPRICE', 'TOTPRICE',
   'CURDATE', 'IVDATE', 'OWNERLOGIN', 'CODEDES', 'TYPEDES'];
 const APPROVER_FIELDS = ['USERLOGIN', 'ALTUSERLOGIN', 'UFLAG', 'UDATE'];
+/**
+ * שדות בכותרת שמשתנים כשמישהו מאשר — לזיהוי "השתנה" בסבב בלי לקרוא את רשימת המאשרים (01.12.26). נבדק ב-a160226: בהזמנה
+ * ובחוזה ‎USERLOGIN‎ הוא החותם הנוכחי; בחשבון חלקי — ‎MED_USERLOGIN‎ ו-‎UDATE‎; בחשבון עסקה — ‎NEXTSIGNUSERLOGIN‎ (כבר בשדות)
+ */
+const HEAD_MARKS = ['UDATE', 'UFLAG', 'MED_USERLOGIN', 'MED_UDATE'];
 
 /**
  * מסכים עם סבב מאשרים, מתוך רשימת המסכים של פריוריטי (‎$metadata‎ — XML). טהור, לבדיקות.
@@ -1395,7 +1437,11 @@ function parseApprovalScreens(xml) {
       if (sub.includes('USERLOGIN') && sub.includes('UFLAG')) { approvers = nav[1]; approverFields = APPROVER_FIELDS.filter((f) => sub.includes(f)); break; }
     }
     if (!approvers && !own.includes('NEXTSIGNUSERLOGIN')) continue;
-    out.push({ screen: name, key, approvers, approverFields, fields: WAIT_FIELDS.filter((f) => own.includes(f) && f !== key) });
+    out.push({
+      screen: name, key, approvers, approverFields,
+      fields: WAIT_FIELDS.filter((f) => own.includes(f) && f !== key),
+      marks: HEAD_MARKS.filter((f) => own.includes(f) && f !== key)
+    });
   }
   return out.sort((a, b) => a.screen.localeCompare(b.screen));
 }
@@ -1408,15 +1454,23 @@ async function approvalScreens(company) {
 /** "המסך סגור ל-API" — מנהל פריוריטי צריך לפתוח אותו */
 const isBlockedScreen = (err) => /לא ניתן להפעיל API/.test(String(err?.message ?? ''));
 
-function waitQuery(s, filter, top) {
-  const sel = [s.key, ...s.fields].join(',');
-  const exp = s.approvers ? `&$expand=${s.approvers}($select=${s.approverFields.join(',')})` : '';
+function waitQuery(s, filter, top, { approvers = true } = {}) {
+  const sel = [s.key, ...s.fields, ...(s.marks ?? [])].join(',');
+  const exp = s.approvers && approvers ? `&$expand=${s.approvers}($select=${s.approverFields.join(',')})` : '';
   return `${s.screen}?$filter=${enc(filter)}&$select=${sel}${exp}&$top=${top}`;
 }
 
 /** המסמכים שממתינים לאישור במסך אחד (כל סטטוס שיש בו "לאישור"). ‎s‎ — מ-‎approvalScreens‎ */
 async function waitingDocs(company, s) {
   return rows(await call(company, 'GET', waitQuery(s, "contains(STATDES,'לאישור')", 500))).map(strip);
+}
+
+/**
+ * 💰 רק הכותרות של הממתינים — בלי רשימת המאשרים (שורה אחת למסמך במכסה, במקום שורה ועוד שורה לכל מאשר). לסבב: מסמך שהכותרת
+ * שלו לא השתנתה — נשאר כמו שנשמר; חדש או השתנה — נקרא לבד, עם המאשרים (‎waitingDoc‎)
+ */
+async function waitingHeads(company, s) {
+  return rows(await call(company, 'GET', waitQuery(s, "contains(STATDES,'לאישור')", 500, { approvers: false }))).map(strip);
 }
 
 /** מסמך אחד, בכל סטטוס — לבדיקה אחרי שהעובד חזר מפריוריטי. ‎null‎ — לא נמצא */
@@ -1491,17 +1545,17 @@ async function screenDocs(company, s, filter, top = 30) {
 }
 
 module.exports = {
-  onUsage, _rowsIn: rowsIn, _entityOf: entityOf,
+  connection, onUsage, _rowsIn: rowsIn, _entityOf: entityOf,
   newParts, rankParts,
   myDemands, ordersOfDemand, projectOrders, screenDocs,
   suppliersByWords, ordersByProject, supplierContact, warehouseAddress, projectChapters,
   COMPANIES, DEFAULT_HOST, DEFAULT_INI, configure, syncCompanies, ping, isEnabled, allowed, companyOf, isTest, resolveCompany, companiesByName, PriorityError,
   GENERAL, NO_VAT_CODE, TAX_CODES, PAY_TERMS, DEFAULT_PAY, payTerm, payLabel, payFromText, dueDate, projectWarehouses, warehouses, warehouseExists, defaultWarehouse, supplierHistory, recentLines, partByCode, findPartsByText, searchParts, generalCoding, warehouseOf, findSuppliers, supplierByCode, findReceiptByBooknum, getOrder, openOrders, findPartExact, lastSubchapter, projects, matchProjects, readReceipt,
-  finalOrders, orderForNotice, demandInitiator, demandForNotice, projectManager, priorityUser,
+  receiptLines, finalOrders, ordersSince, ordersByName, orderForNotice, demandInitiator, demandForNotice, projectManager, priorityUser,
   readDialog, createReceipt, addOrderLine, addFreeLine, setLineQty, setLineDes, setHeader, attach, deleteAttachment, setDialog, finalizeReceipt, cancelReceipt, receiptStatus, deleteLines,
-  PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
+  PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
   PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart,
-  parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingDoc, docLink, tenantOf,
+  parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docLink, tenantOf,
   _call: call
 };

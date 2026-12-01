@@ -17,3 +17,6 @@ Thumbs.db
 
 # uv — מותקן בבנייה בענן
 .bin/
+
+# תלות npm אופציונלית (priority-web-sdk) — מותקנת בשרת, לא נשמרת ב-git
+node_modules/

@@ -23,6 +23,7 @@ const Access = require('./priority-access');
 const Approvals = require('./priority-approvals');
 const Paid = require('./payments-paid');
 const Notify = require('./payments-notify');
+const FromReports = require('./payments-reports');
 const Ports = require('../core').Ports;
 
 const ORG = 1;
@@ -139,11 +140,19 @@ function fromDeal(r, company) {
   };
 }
 
+/*
+ * ‎read‎ — הקריאה המלאה מה-API. ‎report‎ / ‎one‎ — מהדוח של פריוריטי, ומה-API רק מסמך שחדש או השתנה (‎payments-reports.js‎,
+ * 01.12.26). חשבונות עסקה — רק מה-API (אין עדיין דוח מתאים).
+ */
+const firstOf = (p) => p.then((list) => list[0] ?? null);
 const SOURCES = {
-  receipt: { read: (c) => Priority.payReceipts(c), toItem: fromReceipt },
-  partial: { read: (c) => Priority.payPartials(c), toItem: fromPartial },
+  receipt: { read: (c) => Priority.payReceipts(c), toItem: fromReceipt, report: FromReports.receipts, one: (c, docno) => firstOf(Priority.payReceipts(c, docno)) },
+  partial: { read: (c) => Priority.payPartials(c), toItem: fromPartial, report: FromReports.partials, one: (c, docno) => firstOf(Priority.payPartials(c, docno)) },
   deal: { read: (c) => Priority.payDeals(c), toItem: fromDeal }
 };
+
+/** מהדוח — כשהוא זמין ומופעל (הגדרות פריוריטי ← ‎paymentsFromReports‎) */
+const fromReports = () => Settings.defaults().paymentsFromReports !== false && FromReports.available();
 
 /** עד ‎n‎ משימות במקביל */
 async function pool(tasks, n = PARALLEL) {
@@ -156,10 +165,21 @@ async function pool(tasks, n = PARALLEL) {
 
 /** קריאה מכל החברות. ‎{ items, errors, read: Set('חברה:סוג') }‎ — ‎read‎: מה שנקרא בהצלחה (רק בו מסמך שחסר "יצא") */
 async function collect(companies) {
+  const viaReport = fromReports();
   const jobs = companies.flatMap((c) => TYPE_KEYS.map((t) => async () => {
+    const src = SOURCES[t];
+    if (viaReport && src.report) {
+      try {
+        const r = await FromReports.collect(c, t, { report: src.report, fetchOne: src.one, toItem: src.toItem });
+        return { c, t, items: r.items, stats: r.stats };
+      } catch (err) {
+        // הדוח נכשל — הקריאה המלאה מה-API, כמו קודם (ונרשם ביומן השרת)
+        console.error(`[משימון] תשלומים — הדוח ל-${c}/${t} נכשל, קוראים מה-API:`, err.message);
+      }
+    }
     try {
-      const list = await SOURCES[t].read(c);
-      return { c, t, items: list.map((r) => SOURCES[t].toItem(r, c)).filter((x) => x && x.docno) };
+      const list = await src.read(c);
+      return { c, t, items: list.map((r) => src.toItem(r, c)).filter((x) => x && x.docno) };
     } catch (err) {
       return { c, t, error: err.message };
     }
@@ -168,11 +188,15 @@ async function collect(companies) {
   const items = [];
   const errors = [];
   const read = new Set();
+  const viaReports = { report: 0, kept: 0, fetched: 0, skipped: 0 };
   for (const r of results) {
     if (r.error) errors.push({ company: r.c, type: r.t, message: r.error });
     else { items.push(...r.items); read.add(`${r.c}:${r.t}`); }
+    if (r.stats) for (const k of Object.keys(viaReports)) viaReports[k] += r.stats[k] ?? 0;
   }
-  return { items, errors, read };
+  // כמה נקרא מה-API — כדי לראות שהחיסכון קורה
+  if (viaReports.report) console.log(`[משימון] תשלומים מהדוחות: ${viaReports.report} מסמכים, ${viaReports.kept} מהשמור, ${viaReports.fetched} נקראו מה-API, ${viaReports.skipped} דולגו`);
+  return { items, errors, read, viaReports };
 }
 
 // ---------------------------------------------------------------------------

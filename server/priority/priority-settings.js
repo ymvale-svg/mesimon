@@ -48,6 +48,8 @@ const DEFAULTS = Object.freeze({
   paidCc: {},
   // 📊 מכסת הטרנזקציות החודשית של פריוריטי (מתאפסת ב-1 בחודש) — לגרף ולהתראה (‎priority-usage.js‎). הערכים — מהחוזה עם
   // פריוריטי; ברירת המחדל לפי נובמבר 2026 (נחסם אחרי ~2.2M קריאות). ‎alertPct‎ — מאיזה אחוז מתריעים למנהלי המערכת
+  // 💰 רשימת התשלומים מהדוחות של פריוריטי (Web SDK, לא נספר במכסה) — ומה-API רק מסמך שחדש או השתנה (‎payments-reports.js‎)
+  paymentsFromReports: true,
   readQuota: 2000000,
   writeQuota: 50000,
   alertPct: 85
