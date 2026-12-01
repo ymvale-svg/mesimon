@@ -4729,7 +4729,7 @@ input.tp-input {
 .view-switch button, .seg button, .global-search .gs-ask { display: inline-flex; align-items: center; gap: 6px; }
 .view-switch button .li, .seg button .li, .gs-ask .li { width: 15px; height: 15px; }
 .mic-btn .li { width: 18px; height: 18px; }
-.today-btn .li { color: #d97706; }
+.today-btn .li { color: var(--warn); }
 .drawer-btn .li { width: 22px; height: 22px; }
 .alert > .li { width: 18px; height: 18px; margin-top: 1px; }
 h1 > .li, h2 > .li, .today-sec-head b > .li { vertical-align: -3px; color: var(--brand-ink); }

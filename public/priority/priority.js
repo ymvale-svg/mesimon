@@ -231,7 +231,7 @@
       draw();
       el.addEventListener('click', (e) => {
         const f = e.target.closest('[data-f]');
-        if (f) { filter = f.dataset.f; draw(); return; }
+        if (f) { filter = f.dataset.f; draw(); box.querySelector(`[data-f="${CSS.escape(filter)}"]`)?.focus(); return; }
         const o = e.target.closest('[data-open]');
         if (o) { opened = Number(o.dataset.open); return; }
         const b = e.target.closest('#appr-refresh');
@@ -895,6 +895,129 @@
     });
   }
 
+  // ---------------------------------------------------------------- 📊 צריכת טרנזקציות
+  /*
+   * שני גרפים נפרדים (קריאה / כתיבה — סדרי גודל שונים, ולכן לא ציר משותף): המונה המצטבר של החודש (קו מלא ושטח), הצפי
+   * עד סוף החודש בקצב של השבוע האחרון (מקווקו), קו ההתראה (85%, נקודות) וקו המכסה (קווקו ארוך) — כל קו עם תווית,
+   * לא רק צבע. מעבר עם העכבר / האצבע — היום, המצטבר והצריכה של אותו יום. טבלה מלאה מתחת ("לפי יום").
+   */
+  const compact = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}K` : String(Math.round(n)));
+  const full = (n) => Number(n).toLocaleString('he-IL');
+  const dayLabel = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString('he-IL', { day: 'numeric', month: 'numeric' });
+
+  // רוחב הציור לפי המסך — בטלפון ציור צר יותר, כדי שהטקסט לא יתכווץ (‎viewBox‎ מוקטן לרוחב הכרטיס)
+  const usageGeom = (narrow) => (narrow ? { W: 360, H: 220, P: { l: 40, r: 10, t: 14, b: 24 } } : { W: 640, H: 230, P: { l: 46, r: 14, t: 14, b: 26 } });
+
+  function usageChart(u, kind, narrow = false) {
+    const { W, H, P } = usageGeom(narrow);
+    const N = u.daysInMonth;
+    const quota = u.quota[kind] || 0;
+    const alert = quota * (u.alertPct / 100);
+    const total = u.totals[kind];
+    const proj = u.projection[kind];
+    const cum = kind === 'reads' ? 'cumReads' : 'cumWrites';
+    const yMax = Math.max(quota * 1.08, proj * 1.05, total * 1.05, 10);
+    const x = (d) => P.l + ((d - 1) / Math.max(1, N - 1)) * (W - P.l - P.r);
+    const y = (v) => H - P.b - (v / yMax) * (H - P.t - P.b);
+    const pts = u.days.map((d, i) => [x(i + 1), y(d[cum])]);
+    const line = pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join('');
+    const area = pts.length ? `${line}L${pts.at(-1)[0].toFixed(1)},${y(0)}L${pts[0][0].toFixed(1)},${y(0)}Z` : '';
+    const last = pts.at(-1);
+    const ticksY = quota ? [0, quota / 2, quota] : [0, yMax / 2, yMax];
+    const ticksX = [...new Set(narrow ? [1, 15, N] : [1, 8, 15, 22, N])];
+    const ref = (v, cls, label) => (v > 0 ? `<line class="u-ref ${cls}" x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}"/><text class="u-ref-t" x="${P.l + 4}" y="${y(v) - 5}" direction="rtl" text-anchor="end">${label}</text>` : '');
+    return `<svg class="u-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${kind === 'reads' ? 'קריאות' : 'כתיבות'} מצטברות החודש: ${full(total)}${quota ? ` מתוך ${full(quota)}` : ''}">
+      ${ticksY.map((v) => `<line class="u-gl" x1="${P.l}" x2="${W - P.r}" y1="${y(v)}" y2="${y(v)}"/><text class="u-axis" x="${P.l - 6}" y="${y(v) + 4}" text-anchor="end">${compact(v)}</text>`).join('')}
+      ${ticksX.map((d) => `<text class="u-axis" x="${x(d)}" y="${H - 8}" text-anchor="middle">${d}</text>`).join('')}
+      ${ref(alert, 'warn', `התראה ${u.alertPct}%`)}
+      ${ref(quota, 'bad', `מכסה ${compact(quota)}`)}
+      ${area ? `<path class="u-area" d="${area}"/>` : ''}
+      ${last && u.today && N > u.days.length ? `<path class="u-proj" d="M${last[0]},${last[1]}L${x(N)},${y(proj)}"/>` : ''}
+      ${line ? `<path class="u-line" d="${line}"/>` : ''}
+      ${last ? `<circle class="u-dot" cx="${last[0]}" cy="${last[1]}" r="4.5"/>` : ''}
+      <line class="u-cross" x1="0" x2="0" y1="${P.t}" y2="${H - P.b}" hidden/>
+      <circle class="u-hdot" r="4.5" hidden/>
+      <rect class="u-hit" x="${P.l}" y="${P.t}" width="${W - P.l - P.r}" height="${H - P.t - P.b}"/>
+    </svg>`;
+  }
+
+  function usageCard(u, kind, narrow) {
+    const quota = u.quota[kind] || 0;
+    const pct = u.pct[kind];
+    const pp = u.projectionPct[kind];
+    const state = pct >= 100 ? ['bad', 'alert', 'המכסה נגמרה'] : pct >= u.alertPct ? ['warn', 'alert', `מעל ${u.alertPct}%`]
+      : pp >= 100 ? ['warn', 'alert', 'בקצב הזה — חריגה'] : ['ok', 'check', 'תקין'];
+    return `<div class="u-card" data-kind="${kind}">
+      <div class="u-head">
+        <div><div class="u-title">${kind === 'reads' ? 'קריאות' : 'כתיבות'}</div>
+          <div class="u-big num">${full(u.totals[kind])}${quota ? `<span class="muted"> / ${compact(quota)}</span>` : ''}</div></div>
+        <span class="pill u-${state[0]}">${ui(state[1])}${esc(state[2])}${quota ? ` · ${pct}%` : ''}</span>
+      </div>
+      ${usageChart(u, kind, narrow)}
+      <div class="u-tip" hidden></div>
+      <div class="u-legend"><span><i class="k line"></i>בפועל</span>${u.today ? `<span><i class="k proj"></i>צפי לסוף החודש: <b class="num">${compact(u.projection[kind])}</b>${quota ? ` (${pp}%)` : ''}</span>` : ''}<span><i class="k warn"></i>${u.alertPct}%</span><span><i class="k bad"></i>מכסה</span></div>
+    </div>`;
+  }
+
+  /** מעבר עם העכבר / האצבע על הגרף — קו אנכי, נקודה ותווית: היום, המצטבר והצריכה של אותו יום */
+  function usageHover(card, u, kind, narrow) {
+    const svg = card.querySelector('.u-svg');
+    const tip = card.querySelector('.u-tip');
+    const cross = svg.querySelector('.u-cross');
+    const dot = svg.querySelector('.u-hdot');
+    const { W, H, P } = usageGeom(narrow);
+    const N = u.daysInMonth;
+    const cum = kind === 'reads' ? 'cumReads' : 'cumWrites';
+    const yMax = Math.max((u.quota[kind] || 0) * 1.08, u.projection[kind] * 1.05, u.totals[kind] * 1.05, 10);
+    const hide = () => { cross.setAttribute('hidden', ''); dot.setAttribute('hidden', ''); tip.hidden = true; };
+    const show = (ev) => {
+      if (!u.days.length) return;
+      const r = svg.getBoundingClientRect();
+      const vx = ((ev.clientX - r.left) / r.width) * W;
+      const i = Math.min(u.days.length - 1, Math.max(0, Math.round(((vx - P.l) / (W - P.l - P.r)) * (N - 1))));
+      const d = u.days[i];
+      const px = P.l + (i / Math.max(1, N - 1)) * (W - P.l - P.r);
+      const py = H - P.b - (d[cum] / yMax) * (H - P.t - P.b);
+      cross.setAttribute('x1', px); cross.setAttribute('x2', px); cross.removeAttribute('hidden');
+      dot.setAttribute('cx', px); dot.setAttribute('cy', py); dot.removeAttribute('hidden');
+      tip.innerHTML = `<b>${dayLabel(d.day)}</b><br>מצטבר: <span class="num">${full(d[cum])}</span><br>באותו יום: <span class="num">${full(d[kind])}</span>`;
+      tip.hidden = false;
+      const left = (px / W) * r.width;
+      tip.style.left = `${Math.min(r.width - tip.offsetWidth - 4, Math.max(4, left - tip.offsetWidth / 2))}px`;
+      // ‎offsetTop‎ אין ל-SVG — המיקום ביחס לכרטיס מהגבולות
+      const top = r.top - card.getBoundingClientRect().top + (py / H) * r.height - tip.offsetHeight - 10;
+      tip.style.top = `${Math.max(0, top)}px`;
+    };
+    const hit = svg.querySelector('.u-hit');
+    hit.addEventListener('pointermove', show);
+    hit.addEventListener('pointerdown', show);
+    hit.addEventListener('pointerleave', hide);
+  }
+
+  async function usagePanel(box, month = null) {
+    let u;
+    try { u = await api('GET', `/api/priority/usage${month ? `?month=${month}` : ''}`); } catch (e) { box.innerHTML = `<p class="note warn">${ui('alert')} ${esc(e.message)}</p>`; return; }
+    const now = new Date();
+    const months = [0, 1, 2].map((k) => { const d = new Date(now.getFullYear(), now.getMonth() - k, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; });
+    const mLabel = (m) => new Date(`${m}-15T12:00:00`).toLocaleDateString('he-IL', { month: 'long', year: 'numeric' });
+    const partial = u.since && u.since > `${u.month}-01`;
+    const narrow = box.clientWidth < 560;
+    box.innerHTML = `
+      <div class="row-actions u-months">${months.map((m) => `<button class="chip" type="button" data-m="${m}" aria-pressed="${m === u.month}">${esc(mLabel(m))}</button>`).join('')}</div>
+      ${partial ? `<p class="hint">${ui('alert')} המונה של משימון פועל מ-${esc(dayLabel(u.since))} — מה שנקרא לפני כן בחודש הזה לא נספר כאן.</p>` : ''}
+      <div class="u-grid">${usageCard(u, 'reads', narrow)}${usageCard(u, 'writes', narrow)}</div>
+      <details class="u-more"><summary>מי צורך — לפי מסך בפריוריטי</summary>
+        <div class="scroll"><table class="t"><thead><tr><th>מסך</th><th>קריאות</th><th>כתיבות</th></tr></thead><tbody>
+          ${u.entities.length ? u.entities.map((e) => `<tr><td class="ltr">${esc(e.key)}</td><td class="num">${full(e.reads)}</td><td class="num">${full(e.writes)}</td></tr>`).join('') : '<tr><td colspan="3" class="muted">עוד לא נספר כלום החודש</td></tr>'}
+        </tbody></table></div></details>
+      <details class="u-more"><summary>לפי יום</summary>
+        <div class="scroll"><table class="t"><thead><tr><th>יום</th><th>קריאות</th><th>מצטבר</th><th>כתיבות</th><th>מצטבר</th></tr></thead><tbody>
+          ${u.days.slice().reverse().map((d) => `<tr><td>${esc(dayLabel(d.day))}</td><td class="num">${full(d.reads)}</td><td class="num">${full(d.cumReads)}</td><td class="num">${full(d.writes)}</td><td class="num">${full(d.cumWrites)}</td></tr>`).join('')}
+        </tbody></table></div></details>`;
+    for (const kind of ['reads', 'writes']) usageHover(box.querySelector(`.u-card[data-kind="${kind}"]`), u, kind, narrow);
+    for (const b of box.querySelectorAll('.u-months .chip')) b.addEventListener('click', () => usagePanel(box, b.dataset.m));
+  }
+
   // ---------------------------------------------------------------- הגדרות
   async function settings() {
     const [s, log] = await Promise.all([api('GET', '/api/priority/settings'), api('GET', '/api/priority/log')]);
@@ -905,6 +1028,17 @@
 
     main.innerHTML = `
       ${s.testLock ? `<p class="note warn">${ui('alert')} סביבת בדיקות: אף חברה אינה פתוחה לכתיבה, מה שלא יישמר כאן.</p>` : ''}
+      <section class="panel" id="usage">
+        <div class="panel-h"><h2>צריכת טרנזקציות</h2><p>המונה של החודש — מתאפס ב-1 לחודש. קריאה = כל שורה שחוזרת מפריוריטי (כולל תתי-מסכים), כתיבה = פעולה. לפי הספירה של משימון — הקובע הוא דוח "ספירת טרנזקציות API" של פריוריטי. ב-${esc(s.defaults.alertPct ?? 85)}% מהמכסה, וב-100%, מנהלי המערכת מקבלים התראה.</p></div>
+        <div id="usage-body"><p class="muted">טוען…</p></div>
+        <div class="grid-form">
+          <label for="q-read">מכסת קריאות לחודש<input id="q-read" class="ltr num" inputmode="numeric" value="${esc(Number(s.defaults.readQuota ?? 2000000).toLocaleString('en-US'))}"></label>
+          <label for="q-write">מכסת כתיבות לחודש<input id="q-write" class="ltr num" inputmode="numeric" value="${esc(Number(s.defaults.writeQuota ?? 50000).toLocaleString('en-US'))}"></label>
+          <label for="q-pct">התראה מ-% מהמכסה<input id="q-pct" class="ltr num" type="number" min="50" max="99" value="${esc(s.defaults.alertPct ?? 85)}"></label>
+        </div>
+        <p class="hint">המכסות — מהחוזה עם פריוריטי. נשמרות בכפתור "שמירה" שבתחתית המסך.</p>
+      </section>
+
       <section class="panel">
         <div class="panel-h"><h2>חיבור לפריוריטי</h2><p>משתמש ה-API של הארגון. הסיסמה נשמרת מוצפנת ולא מוצגת שוב — כדי להחליף, מקלידים חדשה.</p></div>
         <div class="grid-form">
@@ -968,6 +1102,8 @@
         ${log.items.length ? `<ul class="log">${log.items.map((x) => `<li><span class="num muted">${new Date(x.at).toLocaleString('he-IL')}</span> · ${esc(x.by?.name ?? '—')}: ${x.changes.map(esc).join(' · ')}</li>`).join('')}</ul>` : '<p class="muted">אין שינויים עדיין.</p>'}
       </section>`;
 
+    usagePanel($('#usage-body'));
+
     // 💰 "מי עוד מקבל שולם" — ‎{ [מחלקה]: [משתמשים] }‎
     const paidCc = Object.fromEntries(Object.entries(s.defaults.paidCc ?? {}).map(([d, ids]) => [d, [...ids].map(Number)]));
     const deptName = (id) => (s.departments ?? []).find((d) => String(d.id) === String(id))?.name ?? `מחלקה ${id}`;
@@ -1030,7 +1166,7 @@
         $('#confirm').innerHTML = `<span class="dirty">פותחים כתיבה לחברה אמיתית: ${esc(opened.join(', '))}. ללחוץ שוב על "שמירה" כדי לאשר.</span>`;
         confirmed = true; return;
       }
-      const body = { connection: { host: $('#c-host').value, ini: $('#c-ini').value, user: $('#c-user').value }, companies, defaults: { buyerUserId: Number($('#b-user').value) || null, paidCc } };
+      const body = { connection: { host: $('#c-host').value, ini: $('#c-ini').value, user: $('#c-user').value }, companies, defaults: { buyerUserId: Number($('#b-user').value) || null, paidCc, readQuota: $('#q-read').value, writeQuota: $('#q-write').value, alertPct: Number($('#q-pct').value) } };
       if ($('#c-pass').value) body.connection.password = $('#c-pass').value;
       try {
         await api('PUT', '/api/priority/settings', body);

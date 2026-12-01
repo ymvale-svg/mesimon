@@ -15,6 +15,7 @@
  * לחיצה בלי מזהה (או על הודעה מלפני השינוי) — כמו קודם.
  */
 const D = require('../core').Db;
+const Workdays = require('../core').Workdays;
 
 const KEEP = 15;                          // שאלות אחרונות לכל עובד
 const TTL_MS = 2 * 24 * 60 * 60 * 1000;   // יומיים
@@ -71,9 +72,11 @@ function markAnsweredKey(userId, key, answer = '') {
  *         גם אם התראה אחרת הגיעה אחריה. אחרי שטופל, היא כבר לא "פתוחה" במסד — ולא נשלח פעמיים.
  *   'closed' — כבר נענתה (אותו כפתור), או שעברה ואי אפשר להחזיר
  */
-function decide(q, currentDraft, { text = '', alertOpen = () => false } = {}) {
+function decide(q, currentDraft, { text = '', alertOpen = () => false, today = Workdays.todayIL() } = {}) {
   if (!q || q.owner !== 'chat' || !q.awaiting || !q.draft) return 'free';
   if (draftKey(currentDraft) === q.key) return 'current';
+  // 🌙 סיכום הערב ("להעביר למחר?") שנדחק בשאלה אחרת (מייל לאישור) — חוזר כל עוד לא נענה, ורק לפני היום שאליו מעבירים (סקירה 1.12.26)
+  if (q.draft.kind === 'day_evening') return !q.answered && String(q.draft.to ?? '') > String(today) ? 'restore' : 'closed';
   if (RESTORABLE.has(q.draft.kind) && (!q.answered || (!ONCE.has(q.draft.kind) && q.answer && q.answer !== String(text ?? '').trim()))) return 'restore';
   if (q.draft.alert && q.draft.suggestionIds?.length && alertOpen(q.draft)) return 'restore';
   return 'closed';

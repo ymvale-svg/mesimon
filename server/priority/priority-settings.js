@@ -45,7 +45,14 @@ const DEFAULTS = Object.freeze({
   buyerEmail: '',
   // 💰 "שולם" — מי עוד מקבל הודעה על תשלום ממחלקה (‎payments.js‎, הוחלט 24.11.26): ‎{ [מזהה מחלקה]: [מזהי משתמשים] }‎.
   // למשל המזכירות מקבלת את כל ה"שולם" של מחלקת התכנון. בלי זה — מי שיזם ומנהל המחלקה שלו
-  paidCc: {}
+  paidCc: {},
+  // 📊 מכסת הטרנזקציות החודשית של פריוריטי (מתאפסת ב-1 בחודש) — לגרף ולהתראה (‎priority-usage.js‎). הערכים — מהחוזה עם
+  // פריוריטי; ברירת המחדל לפי נובמבר 2026 (נחסם אחרי ~2.2M קריאות). ‎alertPct‎ — מאיזה אחוז מתריעים למנהלי המערכת
+  // 💰 רשימת התשלומים מהדוחות של פריוריטי (Web SDK, לא נספר במכסה) — ומה-API רק מסמך שחדש או השתנה (‎payments-reports.js‎)
+  paymentsFromReports: true,
+  readQuota: 2000000,
+  writeQuota: 50000,
+  alertPct: 85
 });
 
 /** מה שהיה נכון עד היום — ממשתני הסביבה ומההגדרות הישנות */
@@ -210,6 +217,14 @@ function save(input, { org = DEFAULT_ORG, by = null } = {}) {
       defs.paidCc = out;
     }
     if ('draftTtlHours' in b.defaults) defs.draftTtlHours = Math.min(168, Math.max(1, Number(b.defaults.draftTtlHours) || DEFAULTS.draftTtlHours));
+    // 📊 מכסות ואחוז ההתראה — מספר שלם חיובי; אחוז בין 50 ל-99
+    for (const k of ['readQuota', 'writeQuota']) {
+      if (!(k in b.defaults)) continue;
+      const n = Math.round(Number(String(b.defaults[k]).replace(/[,\s]/g, '')));
+      if (!Number.isFinite(n) || n < 1) throw new Error(`מכסת ${k === 'readQuota' ? 'הקריאות' : 'הכתיבות'} חייבת להיות מספר חיובי`);
+      defs[k] = n;
+    }
+    if ('alertPct' in b.defaults) defs.alertPct = Math.min(99, Math.max(50, Math.round(Number(b.defaults.alertPct)) || DEFAULTS.alertPct));
   }
   const next = { connection: conn, companies: list, defaults: defs, updatedAt: D.nowIso(), updatedBy: by };
   D.setSetting(key(org), next);

@@ -246,9 +246,45 @@ const RecordingsView = (() => {
       el('div.rec-actions', {}, [
         el('button.btn.btn-sm.btn-primary', { onclick: () => RecordingPlayer.open(r.id) }, ['▶ צפייה ותמליל']),
         el('button.btn.btn-sm', { onclick: () => RecordingPlayer.open(r.id, { tab: 'summary' }) }, ['📋 סיכום ומשימות']),
-        el('button.btn.btn-sm.btn-ghost', { onclick: () => RecordingPlayer.open(r.id, { tab: 'ask' }) }, ['✨ שאל על הפגישה'])
+        el('button.btn.btn-sm.btn-ghost', { onclick: () => RecordingPlayer.open(r.id, { tab: 'ask' }) }, ['✨ שאל על הפגישה']),
+        // הקלטה ששלחת בוואטסאפ — אפשר לשייך אותה לפגישה אחרת
+        r.canRelink && r.audioId ? el('button.btn.btn-sm.btn-ghost', { onclick: () => relinkDialog(r) }, ['🔗 שיוך לפגישה']) : null
       ])
     ]);
+  }
+
+  /** 🔗 ההקלטה שויכה לפגישה הלא נכונה — בחירת הפגישה מהיומן / ממשימון, או נושא חופשי */
+  async function relinkDialog(r) {
+    let data;
+    try { data = await API.get(`/api/meeting-audio/${r.audioId}/relink`); } catch (err) { return UI.error(err); }
+    const when = (iso) => (iso ? new Date(iso).toLocaleString('he-IL', { weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '');
+    const save = async (body) => {
+      try {
+        const res = await API.post(`/api/meeting-audio/${r.audioId}/relink`, body);
+        UI.success(`ההקלטה שויכה ל"${res.title}"`);
+        dlg.close();
+        load();
+      } catch (err) { UI.error(err); }
+    };
+    const text = el('input', { type: 'text', placeholder: 'נושא ומשתתפים, למשל: הזמנות מסגרת עם דני ורותי' });
+    const free = el('button.btn.btn-primary', { type: 'button' }, ['שיוך']);
+    free.addEventListener('click', () => { if (!text.value.trim()) return text.focus(); save({ text: text.value.trim() }); });
+    const dlg = UI.modal({
+      title: '🔗 לאיזו פגישה שייכת ההקלטה?',
+      body: el('div', {}, [
+        el('div.mute-sm', { style: { marginBottom: '8px' }, text: `עכשיו: ${data.current?.title || '—'}` }),
+        data.options.length
+          ? el('div.rec-relink', { style: { display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '12px' } }, data.options.map((o) =>
+            el('button.btn', { type: 'button', style: { justifyContent: 'flex-start', textAlign: 'start' }, onclick: () => save({ source: o.source, ref: o.ref }) }, [
+              el('b', { text: o.title }),
+              el('span.mute-sm', { text: ` · ${when(o.start)}${o.people?.length ? ` · ${o.people.length} משתתפים` : ''}` })
+            ])))
+          : el('div.mute-sm', { style: { marginBottom: '12px' }, text: 'לא מצאתי פגישות ביומן או במשימון מהיממה וחצי שלפני ההקלטה.' }),
+        el('div', { style: { fontWeight: '700', marginBottom: '4px' }, text: 'או פגישה אחרת:' }),
+        text
+      ]),
+      footer: [free]
+    });
   }
 
   /** אבחון למנהל מערכת: כמה בקשות יצאו, מה Timeless אומר על המכסה, וה-429 האחרונים */

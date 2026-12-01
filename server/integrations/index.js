@@ -11,6 +11,7 @@ module.exports = {
   get AiUsage() { return require('./ai-usage'); },
   get Priority() { return require('./priority'); },
   get PrioritySdk() { return require('./priority-sdk'); },
+  get PriorityReports() { return require('./priority-reports'); },
   get Whatsapp() { return require('./whatsapp'); },
   get Gmail() { return require('./gmail'); },
   get GoogleAuth() { return require('./google-auth'); },

@@ -41,6 +41,7 @@ const Payments = require('./priority').Payments;
 const PdParts = require('./priority').PdParts;
 const BuyerNotices = require('./priority').BuyerNotices;
 const PriorityWaiting = require('./priority').PriorityWaiting;
+const PriorityUsage = require('./priority').PriorityUsage;
 const TimelessMedia = require('./meetings').TimelessMedia;
 const TimelessStore = require('./meetings').TimelessStore;
 
@@ -128,6 +129,9 @@ server.on('error', (err) => {
  * ‎MAIL_MEMORY_OFF=1‎ — מכבה רק את סריקת זיכרון המייל.
  */
 const SAFE_MODE = /^(1|true|yes)$/i.test(String(process.env.MESIMON_SAFE_MODE ?? '').trim());
+
+// 📊 מונה הטרנזקציות של פריוריטי — מעקב, לא עבודת רקע: פועל גם במצב חירום
+PriorityUsage.init();
 
 server.listen(PORT, HOST, () => {
   if (SAFE_MODE) {

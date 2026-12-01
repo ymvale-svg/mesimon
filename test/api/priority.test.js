@@ -46,7 +46,7 @@ test('עובד: רואה את עצמו, לא נכנס להגדרות ולהרש�
   assert.equal(me.json.docs.length, 7);
   assert.equal(me.json.docs.find((d) => d.key === 'payments').report, true, '💰 תשלומים — דוח, לא מסמך לקליטה');
   assert.equal(me.json.payments, 'mine', 'בלי הרשאה — רק מה שהוא יזם');
-  for (const [m, p] of [['GET', '/api/priority/settings'], ['PUT', '/api/priority/settings'], ['GET', '/api/priority/access'], ['PUT', '/api/priority/access'], ['GET', '/api/priority/log'], ['POST', '/api/priority/settings/test']]) {
+  for (const [m, p] of [['GET', '/api/priority/settings'], ['PUT', '/api/priority/settings'], ['GET', '/api/priority/access'], ['PUT', '/api/priority/access'], ['GET', '/api/priority/log'], ['POST', '/api/priority/settings/test'], ['GET', '/api/priority/usage']]) {
     assert.equal((await as(emp)(m, p, m === 'GET' ? undefined : {})).status, 403, `${m} ${p}`);
   }
 });
@@ -63,6 +63,19 @@ test('מנהל: שומר חיבור — הסיסמה לא חוזרת לעולם'
   const log = await as(admin)('GET', '/api/priority/log');
   assert.ok(log.json.items[0].changes.some((c) => c.includes('סיסמה')));
   assert.equal(log.text.includes('Very-Secret-9'), false);
+});
+
+test('📊 צריכת טרנזקציות: מנהל — החודש, המכסות ואחוז ההתראה; חודש לא תקין — החודש הנוכחי', async () => {
+  const r = await as(admin)('GET', '/api/priority/usage');
+  assert.equal(r.status, 200);
+  assert.match(r.json.month, /^\d{4}-\d{2}$/);
+  assert.ok(Array.isArray(r.json.days));
+  assert.deepEqual(r.json.quota, { reads: 2000000, writes: 50000 });
+  assert.equal(r.json.alertPct, 85);
+  const prev = await as(admin)('GET', '/api/priority/usage?month=2026-10');
+  assert.equal(prev.json.month, '2026-10');
+  assert.equal(prev.json.days.length, 31);
+  assert.equal((await as(admin)('GET', '/api/priority/usage?month=oops')).json.month, r.json.month);
 });
 
 test('מנהל: חברה לא תקינה — 400', async () => {

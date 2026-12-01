@@ -556,6 +556,7 @@ test('מק"טים לבנייה: "לחכות לרכש" ← נבנה ← בבוט 
   let built = false;
   const pr = priority(t, {
     searchParts: async (c, des) => (/בטון/.test(des) ? [B30, B40, ...(built ? [B77] : [])].map((p) => ({ p, score: 1 })) : []),
+    newParts: H.Fakes.newParts(() => [B30, B40, ...(built ? [B77] : [])]),
     partByCode: async (c, code) => (code === 'C-77' ? B77 : null)
   });
   ai(t);
@@ -674,7 +675,10 @@ test('מק"טים לבנייה: "רק המזוהים" ← נבנה ← "לבנו
   const u = buyerWorker();
   const B77 = part('C-77', 'בטון מובא ב-30 לתקרות');
   let built = false;
-  const pr = priority(t, { searchParts: async (c, des) => (/בטון/.test(des) ? [B30, B40, ...(built ? [B77] : [])].map((p) => ({ p, score: 1 })) : []) });
+  const pr = priority(t, {
+    searchParts: async (c, des) => (/בטון/.test(des) ? [B30, B40, ...(built ? [B77] : [])].map((p) => ({ p, score: 1 })) : []),
+    newParts: H.Fakes.newParts(() => [B30, B40, ...(built ? [B77] : [])])
+  });
   ai(t);
   buyer(t);
   const { say, wa } = H.chat(t, u);
@@ -949,7 +953,11 @@ test('נפתח מק"ט אחד מתוך שניים — העובד מקבל מיד
   H.at(t);                                       // בשעות העבודה — אחרת ההודעה נשמרת לבוקר
   const u = buyerWorker();
   let built = [];
-  priority(t, { findPartExact: async () => null, searchParts: async (c, des) => built.filter((x) => des.includes(x.key)).map((x) => ({ p: x.p, score: 3, full: true })) });
+  priority(t, {
+    findPartExact: async () => null,
+    searchParts: async (c, des) => built.filter((x) => des.includes(x.key)).map((x) => ({ p: x.p, score: 3, full: true })),
+    newParts: H.Fakes.newParts(() => built.map((x) => x.p))
+  });
   const { wa } = H.chat(t, u);
   const id = openRequest(u, [CABLE, HOSE]);
 
@@ -979,7 +987,11 @@ test('זיהוי ב-AI: הרכש ניסחה אחרת ("5*10", בלי היצרן)
   const u = buyerWorker();
   const other = newPart('90-10-0099', 'כבל N2XY 5*16');
   const same = newPart('90-10-0052', 'כבל N2XY 5*10 ממ"ר');
-  priority(t, { findPartExact: async () => null, searchParts: async () => [{ p: other, score: 2 }, { p: same, score: 2 }] });
+  priority(t, {
+    findPartExact: async () => null,
+    searchParts: async () => [{ p: other, score: 2 }, { p: same, score: 2 }],
+    newParts: H.Fakes.newParts(() => [other, same])
+  });
   const asked = [];
   let answer = '90-10-0052';
   H.claude(t, { built: (input) => { asked.push(input); return { code: answer, why: 'אותו כבל, 5X10' }; } });
@@ -992,8 +1004,11 @@ test('זיהוי ב-AI: הרכש ניסחה אחרת ("5*10", בלי היצרן)
   assert.equal(wa.texts().length, 0);
   assert.equal(Parts._row(id1).missing[0].built, null, 'ה-AI לא בטוח — גם התאמת המילים לא קובעת');
 
+  // הסבב רואה רק מה שחדש — מק"ט שה-AI לא היה בטוח בו לא חוזר לבד. "נפתח" מהרכש (‎force‎) — חיפוש לפי תיאור
   answer = '90-10-0052';
   await Parts.tick();
+  assert.equal(Parts._row(id1).missing[0].built, null, 'סבב רגיל — אין מק"ט חדש מאז');
+  await Parts.tick({ force: true });
   assert.equal(Parts._row(id1).missing[0].built.code, '90-10-0052');
   assert.match(wa.texts().join('\n'), /\(90-10-0052\)/);
   assert.equal(asked.at(-1).item.description, CABLE.description);
@@ -1348,6 +1363,7 @@ test('פער 1+2 (25.11.26): פריט חסר ← הודעה מיד בבוט למ
   let built = false;
   priority(t, {
     searchParts: async (c, des) => (/בטון/.test(des) ? [B30, B40, ...(built ? [B77] : [])].map((p) => ({ p, score: 1 })) : []),
+    newParts: H.Fakes.newParts(() => [B30, B40, ...(built ? [B77] : [])]),
     partByCode: async (c, code) => (code === 'C-77' ? B77 : null)
   });
   ai(t);
@@ -1497,4 +1513,216 @@ test('"התכוונת ל\'משקוף\'?": "לא" ← מבקשים לכתוב א�
   r = await say('לא, התכוונתי לחלון');
   assert.equal(seen.at(-1).asked, 'לא הבנתי את "משקור". התכוונת ל"משקוף"?');
   assert.match(r.text, /חלון/);
+});
+
+// ---------------------------------------------------------------------------
+// 🌐 פריט של יצרן שלא בקטלוג ("דבק של משקור") — הבוט מחפש ברשת את המוצרים שלו ושואל איזה (29.11.26)
+// ---------------------------------------------------------------------------
+
+const GLUES = [
+  { name: 'דבק אפוקסי משקור 1 ק"ג', url: 'https://maker.example/epoxy' },
+  { name: 'דבק פוליאוריתן משקור PU-40', url: 'https://maker.example/pu40' },
+  { name: 'דבק קרמיקה משקור 25 ק"ג', url: '' }
+];
+
+const PD = require('../../../server/priority/purchase-demand');
+
+/** אינסטינקט בבדיקה: ‎fn(userId) → ask‎ — או ‎null‎ (כבוי, ואז Claude מיד) */
+function instinct(t, fn = null) {
+  const orig = PD._hooks.instinct;
+  PD.setHooks({ instinct: fn });
+  t.after(() => PD.setHooks({ instinct: orig }));
+}
+
+/** ה-AI: "דבק של משקור" — לא בקטלוג; בדיקת התיאור מזהה את היצרן; החיפוש ברשת — ‎products‎ (או שגיאה) */
+function makerAi(t, { products = GLUES, specific = false, seen = [] } = {}) {
+  instinct(t, null);
+  return H.claude(t, {
+    edit: () => ({ action: 'add', adds: [{ description: 'שק מלט', qty: 10, unit: 'שק', note: '' }, { description: 'דבק של משקור', qty: 4, unit: "יח'", note: '' }], updates: [], removes: [], question: '' }),
+    match: (input) => ({ results: input.items.map((it) => (it.description === 'שק מלט'
+      ? { line: it.line, kind: 'exact', codes: ['M-1'], chapter: '20', topic: '20-10', why: '' }
+      : { line: it.line, kind: 'none', codes: [], chapter: '20', topic: '20-10', why: 'אין בקטלוג' })) }),
+    detail: (input) => ({ results: input.items.map((x) => ({ line: x.line, specific, question: 'איזה דבק?', maker: /משקור/.test(x.description) ? 'משקור' : '' })) }),
+    maker: (input, opts) => {
+      seen.push({ input, opts });
+      if (products instanceof Error) throw products;
+      return { products };
+    }
+  });
+}
+
+test('🌐 "דבק של משקור" ← "איזה מהמוצרים של משקור?" בכפתורים ← הנבחר, עם הקישור, יוצא לרכש', async (t) => {
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  const pr = priority(t);
+  const seen = [];
+  makerAi(t, { seen });
+  const sent = buyer(t);
+  const { say } = H.chat(t, u);
+
+  await toItems(say);
+  let r = await say('10 שקי מלט, 4 דבק של משקור');
+  assert.match(r.text, /🌐 \*דבק של משקור\* — 4 יח'/);
+  assert.match(r.text, /חיפשתי ברשת אצל \*משקור\* — איזה מהמוצרים שלהם\?/);
+  assert.match(r.text, /• \*דבק קרמיקה משקור 25 ק"ג\*/, 'השלישי — בטקסט');
+  assert.match(r.text, /https:\/\/maker\.example\/epoxy/);
+  assert.equal(r.buttons.length, 3, 'עד 3 כפתורים');
+  assert.equal(r.buttons.at(-1), 'אף אחד מאלה ❌');
+
+  // לרשת יוצא רק היצרן והפריט — בלי העובד, החברה או הפרויקט; ועם חיפוש ברשת
+  const q = JSON.stringify(seen[0].input);
+  assert.doesNotMatch(q, new RegExp(u.full_name));
+  assert.doesNotMatch(q, /אלעד|test11/);
+  assert.equal(seen[0].opts.serverTools?.[0]?.name, 'web_search');
+
+  r = await say(r.buttons[1]);                    // כפתור — הכיתוב הוא התשובה
+  assert.match(r.text, /✅ דבק של משקור ← \*דבק פוליאוריתן משקור PU-40\*/);
+  assert.match(r.text, /דבק פוליאוריתן משקור PU-40 — 4 יח'\n {3}🆕 לא בקטלוג — יישלח לרכש לבניית מק"ט · 🌐 משקור/);
+  assert.doesNotMatch(r.text, /תיאור מדויק/, 'השם המקצועי מספיק לבניית מק"ט');
+  H.assertButtons(r.buttons, [BTN.done, BTN.cancel]);
+
+  await say(BTN.done);
+  await say('לחכות לרכש ⏳');
+  assert.match(sent[0].text, /1\. דבק פוליאוריתן משקור PU-40 — 4 יח'.*🌐 משקור: https:\/\/maker\.example\/pu40/);
+  assert.match(sent[0].html, /<a href="https:\/\/maker\.example\/pu40">/);
+  assert.deepEqual(pr.writes, []);
+});
+
+test('🌐 "אף אחד מאלה" — הפריט נשאר כמו שנכתב (ואם הוא כללי — שואלים תיאור מדויק); השם בכתב חופשי — גם בחירה', async (t) => {
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  priority(t);
+  makerAi(t);
+  buyer(t);
+  const { say } = H.chat(t, u);
+
+  await toItems(say);
+  await say('10 שקי מלט, 4 דבק של משקור');
+  let r = await say('אף אחד מאלה ❌');
+  assert.match(r.text, /🆕 דבק של משקור ← יישלח לרכש כמו שכתבתם/);
+  assert.match(r.text, /איזה דבק\?/, 'לא מדויק — עדיין צריך תיאור');
+  H.assertButtons(r.buttons, ['להסיר את הפריט', BTN.cancel]);
+});
+
+test('🌐 שם המוצר בכתב חופשי (חלק ייחודי ממנו) — נבחר', async (t) => {
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  priority(t);
+  makerAi(t);
+  buyer(t);
+  const { say } = H.chat(t, u);
+
+  await toItems(say);
+  await say('10 שקי מלט, 4 דבק של משקור');
+  const r = await say('קרמיקה');
+  assert.match(r.text, /✅ דבק של משקור ← \*דבק קרמיקה משקור 25 ק"ג\*/);
+  assert.match(r.text, /דרישת רכש — 2 פריטים/);
+});
+
+test('🌐 החיפוש ברשת נכשל / לא מצא — לא עוצרים: ממשיכים כרגיל, בלי שאלת "איזה מהמוצרים"', async (t) => {
+  for (const products of [new Error('web down'), []]) {
+    await t.test(products instanceof Error ? 'נכשל' : 'לא מצא', async (t2) => {
+      H.companies(t2, 'test11');
+      const u = buyerWorker();
+      priority(t2);
+      makerAi(t2, { products, specific: true });
+      buyer(t2);
+      const { say } = H.chat(t2, u);
+      await toItems(say);
+      const r = await say('10 שקי מלט, 4 דבק של משקור');
+      assert.doesNotMatch(r.text, /איזה מהמוצרים/);
+      assert.match(r.text, /דבק של משקור — 4 יח'\n {3}🆕 לא בקטלוג — יישלח לרכש/);
+    });
+  }
+});
+
+test('🌐 אינסטינקט קודם (בלי קרדיטים): החיפוש ברקע, העובד ממשיך, והשאלה נשלחת אליו כשהתשובה מגיעה', async (t) => {
+  H.at(t);
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  priority(t);
+  const web = [];
+  makerAi(t, { seen: web });
+  const asked = [];
+  let answer;
+  const reply = new Promise((r) => { answer = r; });
+  instinct(t, (userId) => (text) => { asked.push({ userId, text }); return reply; });
+  buyer(t);
+  const { say, wa } = H.chat(t, u);
+
+  await toItems(say);
+  let r = await say('10 שקי מלט, 4 דבק של משקור');
+  assert.match(r.text, /דבק של משקור — 4 יח'\n {3}🔎 לא בקטלוג — מחפש ברשת את המוצרים של משקור…/);
+  assert.match(r.text, /אשלח את האפשרויות בעוד דקה-שתיים/);
+  assert.doesNotMatch(r.text, /איזה דבק\?/, 'לא שואלים "תיאור מדויק" בזמן שמחפשים');
+  H.assertButtons(r.buttons, [BTN.done, BTN.cancel]);
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].userId, u.id);
+  assert.match(asked[0].text, /"משקור"/);
+  assert.doesNotMatch(asked[0].text, new RegExp(`${u.full_name}|אלעד|test11`));
+
+  wa.clear();
+  answer('הנה מה שמצאתי:\n1. דבק אפוקסי משקור 1 ק"ג | https://maker.example/epoxy\n2. דבק פוליאוריתן משקור PU-40 | https://maker.example/pu40\nבהצלחה!');
+  await PD._makerIdle();
+  assert.equal(web.length, 0, 'אינסטינקט מצא — בלי חיפוש בקרדיטים');
+  const pushed = wa.calls.filter((c) => c.method !== 'sendReaction').map((c) => JSON.stringify(c)).join('\n');
+  assert.match(pushed, /איזה מהמוצרים שלהם/);
+  assert.match(pushed, /PU-40/);
+
+  r = await say('PU-40');
+  assert.match(r.text, /✅ דבק של משקור ← \*דבק פוליאוריתן משקור PU-40\*/);
+});
+
+test('🌐 אינסטינקט לא ענה — החיפוש של Claude ברשת (גיבוי)', async (t) => {
+  H.at(t);
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  priority(t);
+  const web = [];
+  makerAi(t, { seen: web });
+  instinct(t, () => async () => null);
+  buyer(t);
+  const { say, wa } = H.chat(t, u);
+  await toItems(say);
+  const r = await say('10 שקי מלט, 4 דבק של משקור');
+  await PD._makerIdle();
+  assert.equal(web.length, 1);
+  // החיפוש מהיר — השאלה יכולה לצאת עוד לפני שהתור נגמר
+  assert.match([r.text, ...wa.calls.map((c) => JSON.stringify(c))].join('\n'), /איזה מהמוצרים שלהם/);
+});
+
+test('🌐 "סיום" לפני שהחיפוש חזר — לא מחכים: הפריט יוצא כמו שנכתב', async (t) => {
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  priority(t);
+  makerAi(t, { specific: true });
+  instinct(t, () => () => new Promise(() => {}));
+  buyer(t);
+  const { say } = H.chat(t, u);
+  await toItems(say);
+  await say('10 שקי מלט, 4 דבק של משקור');
+  const r = await say(BTN.done);
+  assert.doesNotMatch(r.text, /איזה מהמוצרים/);
+  assert.match(r.text, /דבק של משקור/);
+  assert.match(r.text, /רק המזוהים|לחכות לרכש/);
+});
+
+test('🌐 התשובה של אינסטינקט נקראת בלי AI: "שם | קישור", או שורה עם קישור; הקדמה — לא', () => {
+  assert.deepEqual(PD._parseInstinct('מצאתי:\n- דבק X | https://a.example/x\n• דבק Y: https://a.example/y.\nאין עוד.'),
+    [{ name: 'דבק X', url: 'https://a.example/x' }, { name: 'דבק Y', url: 'https://a.example/y' }]);
+  assert.deepEqual(PD._parseInstinct('אין'), []);
+});
+
+// סקירה לילית 29.11: פריוריטי חסם את הקריאות ("API read transactions limit exceeded") — שני עובדים קיבלו "משהו השתבש,
+// נסו שוב" שוב ושוב. עכשיו: הודעה שאומרת מה קרה ומתי לנסות.
+test('פריוריטי חוסם קריאות (מגבלת שימוש) — העובד יודע שזו מגבלה זמנית, לא "משהו השתבש"', async (t) => {
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  priority(t, { projects: async () => { throw Object.assign(new Error('API read transactions limit exceeded'), { status: 429 }); } });
+  ai(t);
+  const { say } = H.chat(t, u);
+  const r = await say('דרישת רכש');
+  assert.match(r.text, /מגבלת השימוש/);
+  assert.match(r.text, /בעוד כמה דקות/);
+  assert.doesNotMatch(r.text, /משהו השתבש/);
 });

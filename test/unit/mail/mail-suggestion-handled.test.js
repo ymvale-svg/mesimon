@@ -45,3 +45,47 @@ test('הצעה שכבר נפתחה ממנה משימה — ההודעה אומר
   }
   assert.equal(D.get('SELECT COUNT(*) AS n FROM tasks').n, before);
 });
+
+/*
+ * המשך (29.11): הצעה מהממתינות (לא "מייל שאני בוחר/ת") — העובדת פתחה את המייל ב-Gmail ("המייל ↗") או ענתה עליו
+ * בזמן שהדיאלוג פתוח, והבדיקה "כבר נקרא / כבר נענה" (‎dropAnswered‎) סימנה את ההצעה ‎read‎ / ‎replied‎. היא עדיין
+ * רוצה את המשימה — "יצירת המשימה" יוצרת אותה.
+ */
+test('הצעה שירדה כי המייל נקרא / נענה בינתיים — "יצירת המשימה" יוצרת משימה', () => {
+  const u = user({ role: 'employee' });
+  for (const st of ['read', 'replied']) {
+    const id = suggestion(u, st);
+    const taskId = MailScan.approve(id, u, {});
+    assert.ok(taskId, st);
+    assert.equal(D.get('SELECT status FROM ai_suggestions WHERE id = ?', id).status, 'approved', st);
+  }
+});
+
+/*
+ * "הפוך למשימת AI" מהצעה (‎api-ai.js‎ → ‎MailScan.reopenable‎ / ‎markConverted‎) — אותו כלל כמו "יצירת המשימה":
+ * הצעה שדולגה, נדחתה, נקראה או נענתה בינתיים — נפתחת; שכבר נפתחה ממנה משימה — ההודעה אומרת איזו.
+ */
+test('"הפוך למשימת AI" — הצעה שנקראה / נענתה / דולגה בינתיים נפתחת ומסומנת', () => {
+  const u = user({ role: 'employee' });
+  for (const st of ['pending', 'skipped', 'rejected', 'read', 'replied']) {
+    const id = suggestion(u, st);
+    assert.equal(MailScan.reopenable(MailScan.suggestionById(id)), true, st);
+    const t = Number(D.run("INSERT INTO tasks (title, board_id, assignee_type, assignee_id, status, priority, created_at, created_by, status_changed_at) VALUES ('ai', 1, 'user', ?, 'new', 'normal', ?, ?, ?)",
+      u.id, D.nowIso(), u.id, D.nowIso()).lastInsertRowid);
+    assert.ok(MailScan.markConverted(id, u.id, t), st);
+    const row = D.get('SELECT status, task_id FROM ai_suggestions WHERE id = ?', id);
+    assert.deepEqual([row.status, row.task_id], ['approved', t], st);
+  }
+});
+
+test('"הפוך למשימת AI" — הצעה שכבר נפתחה ממנה משימה: לא נפתחת שוב, וההודעה אומרת איזו', () => {
+  const u = user({ role: 'employee' });
+  const t = Number(D.run("INSERT INTO tasks (title, board_id, assignee_type, assignee_id, status, priority, created_at, created_by, status_changed_at) VALUES ('לטפל בפרוטוקולים', 1, 'user', ?, 'new', 'normal', ?, ?, ?)",
+    u.id, D.nowIso(), u.id, D.nowIso()).lastInsertRowid);
+  const id = suggestion(u, 'approved', t);
+  const sug = MailScan.suggestionById(id);
+  assert.equal(MailScan.reopenable(sug), false);
+  assert.match(MailScan.handledText(sug), new RegExp(`#${t}`));
+  assert.equal(MailScan.markConverted(id, u.id, t + 1), null);
+  assert.equal(D.get('SELECT task_id FROM ai_suggestions WHERE id = ?', id).task_id, t);
+});

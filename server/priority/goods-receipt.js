@@ -39,6 +39,8 @@ const Chain = require('./priority-chain');
 const Parts = require('./pd-parts');
 const BuyerNotices = require('./buyer-notices');
 const LineCmd = require('./line-commands');
+const GrLines = require('./gr-lines');
+const Ports = require('../core').Ports;
 const GrStamp = require('./gr-stamp');
 const Priority = require('../integrations').Priority;
 const WhatsApp = require('../integrations').Whatsapp;
@@ -857,6 +859,35 @@ function everOpened(userId) {
   return Boolean(hit);
 }
 
+/*
+ * 🔒 טיוטא ישנה (רעיון מסקירה 25.11, נבנה 26.11): "כן, לסגור" על שאלה מאתמול — ה-GR עוד טיוטא, אבל השיחה כבר על מסמך
+ * אחר. ‎oldDraft‎ — באיזו חברה (מאלה שהעובד מורשה) ובאיזה מצב; ‎finalizeOld‎ — סגירה אחרי שאלה חדשה ("כן" שלו).
+ */
+const writableFor = (uid) => Access.filterForUser(uid, Priority.allowed().filter((c) => Priority.COMPANIES.some((x) => x.code === c)));
+async function oldDraft(userId, docno) {
+  if (!/^GR\d+$/.test(String(docno ?? ''))) return null;
+  for (const c of writableFor(userId)) {
+    const st = await Priority.receiptStatus(c, docno).catch(() => null);
+    if (st) return { company: c, docno, status: st };
+  }
+  return null;
+}
+async function finalizeOld(user, company, docno) {
+  if (!writableFor(user.id).includes(company)) return { text: 'החברה הזו כבר לא פתוחה לך לכתיבה מהבוט.', status: 'denied', result: `${docno}: חברה סגורה` };
+  const st = await Priority.receiptStatus(company, docno);
+  if (st === 'סופית') return { text: `✅ *${docno}* כבר סופית.`, status: 'ok', result: `${docno} כבר סופית` };
+  if (st !== 'טיוטא') return { text: `*${docno}* במצב "${st ?? 'לא נמצא'}" — לא סגרתי.`, status: 'ok', result: `${docno}: ${st ?? 'לא נמצא'}` };
+  try {
+    await Priority.finalizeReceipt(company, docno);
+  } catch (err) {
+    alertAdmins(user, { company, docno }, 'GR לא הפך לסופי', [err.message]);
+    return { text: `*${docno}* נשאר טיוטא — לא הפך לסופי. מנהל המערכת קיבל הודעה ויטפל.`, status: 'error', result: `סופית נכשלה: ${err.message}` };
+  }
+  D.setSetting(doneKey(user.id), { docno, company, supplier: '', at: Date.now() });
+  Chain.progress(user.id, 'receipt', { stage: 'done', docno, company, supplier: '' });
+  return { text: `✅ *קבלת סחורה ${docno}* נקלטה כסופית.`, status: 'ok', result: `GR סופי ${docno} (טיוטא ישנה)` };
+}
+
 async function resumeDraft(s, dup) {
   const gr = await Priority.readReceipt(s.company, dup.DOCNO);
   s.docno = dup.DOCNO;
@@ -1023,11 +1054,14 @@ const lineIndex = new Map(); // company → { at, lines }
 async function indexOf(company) {
   const hit = lineIndex.get(company);
   if (hit && Date.now() - hit.at < INDEX_TTL) return hit.lines;
-  const lines = (await Priority.recentLines(company).catch(() => [])).map((l) => ({ ...l, company }));
+  // מהמסד, ומרוענן רק בקבלות חדשות (‎gr-lines.js‎) — היה: 300 הקבלות האחרונות מה-API בכל ריענון
+  const lines = (await GrLines.recent(company).catch(() => [])).map((l) => ({ ...l, company }));
   lineIndex.set(company, { at: Date.now(), lines });
   return lines;
 }
 async function warmIndex() {
+  // 💰 רק בשעות העבודה — מחוץ להן אין קליטה, ואין טעם לקרוא מפריוריטי
+  if (Ports.has('waBot') && !Ports.get('waBot').workHours()) return;
   const stale = Priority.COMPANIES.filter((c) => c.vat && !c.test).find((c) => !lineIndex.has(c.code) || Date.now() - lineIndex.get(c.code).at > INDEX_TTL);
   if (stale) await indexOf(stale.code);
 }
@@ -1104,7 +1138,7 @@ async function codeLines(s) {
   }
   valid.sort((a, b) => b.n - a.n);
   const supGen = [...gen.values()].sort((a, b) => b.n - a.n)[0]?.h;
-  const general = await Priority.generalCoding(s.company).catch(() => null);
+  const general = await GrLines.generalCoding(s.company).catch(() => null);
   for (const l of todo) {
     if (valid.length) {
       const best = valid.length === 1 ? valid[0]
@@ -1420,7 +1454,7 @@ async function createDraft(user, s) {
       const line = { part: '000', description: whole ? l.description : `${qtyText(l.qty)} ${l.unit ?? ''} · ${l.description}`,
         qty: whole ? l.qty : 1, price: whole ? l.price : net, discount: whole ? l.discount : 0 };
       let used = null, last = null;
-      for (const g of [err.known, Priority.GENERAL, await Priority.generalCoding(c).catch(() => null)].filter(Boolean)) {
+      for (const g of [err.known, Priority.GENERAL, await GrLines.generalCoding(c).catch(() => null)].filter(Boolean)) {
         try { await Priority.addFreeLine(c, docno, { ...line, chapter: g.chapter, topic: g.topic }); used = g; break; } catch (e) { last = e; }
       }
       if (used && err.known) {
@@ -2132,7 +2166,7 @@ async function handle({ user, text = '', file = null, reaction = false, allow = 
     console.error('[משימון] קבלת סחורה:', err.message);
     save(user.id, s);
     alertAdmins(user, s, 'תקלה מול פריוריטי', [`שלב: ${s.step}`, err.message]);
-    return { replies: ['משהו השתבש מול פריוריטי. נסו שוב בעוד דקה, או *ביטול*.'], status: 'error', result: `שלב ${s.step}: ${err.message}` };
+    return { replies: [Priority.isLimitError(err) ? Priority.LIMIT_TEXT : 'משהו השתבש מול פריוריטי. נסו שוב בעוד דקה, או *ביטול*.'], status: 'error', result: `שלב ${s.step}: ${err.message}` };
   }
   if (out.s !== null) {
     const ns = out.s ?? s;
@@ -2374,7 +2408,7 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
       const rest = (lm ? lm[2] : t).trim();
       if (lm && !target.length) return reply(s, `אין שורה ${lm[1]} בלי הזמנה.`);
       if (/^(כללי|מק"?ט כללי|000)$/.test(rest)) {
-        const g = await Priority.generalCoding(s.company).catch(() => null);
+        const g = await GrLines.generalCoding(s.company).catch(() => null);
         target.forEach((l) => { l.part = generalPart(g, 'נבחר ע"י המקבל'); });
         return askParts(s);
       }
@@ -2640,7 +2674,7 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
       if (out.action === 'add' && out.adds?.length) {
         // שורה שחסרה — נוספת לטיוטא על המק"ט הכללי, עם הקידוד של שאר השורות (או הכללי של החברה)
         const like = s.lines.find((l) => l.part?.chapter) ?? null;
-        const g = like ? null : await Priority.generalCoding(s.company).catch(() => null);
+        const g = like ? null : await GrLines.generalCoding(s.company).catch(() => null);
         const problems = [];
         for (const a of out.adds) {
           const whole = Number.isInteger(Number(a.qty));
@@ -2716,4 +2750,4 @@ function view(userId) {
   };
 }
 
-module.exports = { _supplierAnswer: supplierAnswer, view, everOpened, markOpened, inMenu, dropMenu, isTrigger, isPriority, opens, active, pending, docId, pausedNote, abandon, switchCancels, wantsUndoFinal, handle, sweep, _jpegToPdf: jpegToPdf, _codeLines: codeLines, _orderDiffs: orderDiffs, _similarLines: similarLines, _askParts: askParts, _projectsOf: projectsOf, _findProjects: findProjects, _ai: ai, _load: load, _clear: (userId) => clear(userId, load(userId)) };
+module.exports = { _supplierAnswer: supplierAnswer, oldDraft, finalizeOld, view, everOpened, markOpened, inMenu, dropMenu, isTrigger, isPriority, opens, active, pending, docId, pausedNote, abandon, switchCancels, wantsUndoFinal, handle, sweep, _jpegToPdf: jpegToPdf, _codeLines: codeLines, _orderDiffs: orderDiffs, _similarLines: similarLines, _askParts: askParts, _projectsOf: projectsOf, _findProjects: findProjects, _ai: ai, _load: load, _clear: (userId) => clear(userId, load(userId)) };

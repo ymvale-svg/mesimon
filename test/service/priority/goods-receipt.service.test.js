@@ -797,7 +797,11 @@ test('פער 4 (25.11.26): קבלה בלי הזמנה עם 000 — בלי שאל
   const u = grWorker();
   let built = false;
   const NEW = { PARTNAME: 'B-31', PARTDES: 'בטון ב-30 מובא', STATDES: 'פעיל', BUD_SUBCHAPTERNAME: '20', BUD_SUBCHAPTERDES: 'שלד', BUD_SUBTOPICNAME: '20-10', BUD_SUBTOPICDES: 'בטון' };
-  const pr = priority(t, { reads: { findPartExact: async () => null, searchParts: async () => (built ? [{ p: NEW, score: 2, full: true }] : []) } });
+  const pr = priority(t, { reads: {
+    findPartExact: async () => null,
+    searchParts: async () => (built ? [{ p: NEW, score: 2, full: true }] : []),
+    newParts: H.Fakes.newParts(() => (built ? [NEW] : []))
+  } });
   ai(t, doc());
   const sent = buyer(t);
   const { say, wa } = H.chat(t, u);
@@ -1136,4 +1140,25 @@ test('ספק שנבחר ידנית לשם שבמסמך — בפעם הבאה, ב
   r = await say('קבלת סחורה', { file: H.photo('b.jpg') });
   assert.doesNotMatch(r.text, /לא מצאתי בפריוריטי ספק/);
   assert.match(r.text, /ספק: \*חברת חשמל לישראל\* \(S100\) — כמו בפעם הקודמת/);
+});
+
+// רעיון מסקירה 25.11 (נבנה 26.11): "כן, לסגור ✅" על שאלה מאתמול (GR שעוד טיוטא) — "השאלה כבר לא פתוחה", ו"לסגור תעודת
+// קבלת סחורה" פתח קליטה חדשה; הטיוטא נשארה פתוחה. עכשיו: הבוט שואל שוב על אותה תעודה, ו"כן" סוגר אותה.
+test('"כן, לסגור" על GR ישן שעדיין טיוטא — הבוט שואל שוב "להפוך את GR… לסופית?", ו"כן" סוגר', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const pr = priority(t, { reads: { receiptStatus: async (c, docno) => (docno === 'GR26000337' ? 'טיוטא' : null) } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  // שאלה ישנה על GR אחר (לא זו שבשיחה) — כמו לחיצה על כפתור מאתמול
+  const Q = require('../../../server/whatsapp/wa-questions');
+  Q.record(u.id, 'OLDGR', { owner: 'goods_receipt', draft: { doc: 'GR26000337' } });
+  let r = await say(BTN.confirmFinal, { press: 'OLDGR' });
+  assert.match(r.text, /GR26000337\* עדיין טיוטא/);
+  assert.match(r.text, /להפוך אותה לסופית\?/);
+  H.assertButtons(r.buttons, [BTN.confirmFinal, BTN.no]);
+  assert.equal(pr.wrote('finalizeReceipt').length, 0, 'עוד לא — רק שאלה');
+  r = await say(BTN.confirmFinal);
+  assert.match(r.text, /GR26000337\* נקלטה כסופית/);
+  assert.deepEqual(pr.wrote('finalizeReceipt').map((w) => w.args), [['test11', 'GR26000337']]);
 });
