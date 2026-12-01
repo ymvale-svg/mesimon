@@ -184,7 +184,8 @@
     const age = (w) => `<span class="pill ${w.level === 'late' ? 'p-bad' : w.level === 'warn' ? 'p-warn' : 'p-mute'}">${w.days === 0 ? 'היום' : w.days === 1 ? 'יום אחד' : `${w.days} ימים`}</span>`;
     const typeCell = (w) => `<span class="wt"><span class="wt-ic">${icon(w.icon)}</span><span>${esc(w.type)}${w.isNew ? ' <span class="pill p-brand">חדש</span>' : ''}${w.altFor ? `<span class="alt">כמחליף של ${esc(w.altFor)}</span>` : ''}</span></span>`;
     // מסמך שכבר הוכרע (‎id‎ שלילי — מההיסטוריה) — אין מה לבדוק כשחוזרים מפריוריטי
-    const openBtn = (w) => `<a class="btn pri small wo" href="${esc(w.link)}" target="_blank" rel="noopener"${w.id > 0 ? ` data-open="${w.id}"` : ''}>פתיחה בפריוריטי ${ui('ext')}<span class="sr-only"> — ${esc(w.type)} ${esc(w.docno)}</span></a>`;
+    // 📤 ששלחתי שאושר — בלי כפתור (הוחלט 01.12.26): אין מה לעשות בו. נדחה — עם כפתור, לתקן ולשלוח שוב
+    const openBtn = (w) => (w.role === 'sent' && stateOf(w) === 'ok' ? '' : `<a class="btn pri small wo" href="${esc(w.link)}" target="_blank" rel="noopener"${w.id > 0 ? ` data-open="${w.id}"` : ''}>פתיחה בפריוריטי ${ui('ext')}<span class="sr-only"> — ${esc(w.type)} ${esc(w.docno)}</span></a>`);
     const sumOf = (w) => money(w.amount) || '—';
 
     function draw() {

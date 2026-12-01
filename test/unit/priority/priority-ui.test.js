@@ -158,4 +158,6 @@ test('📤 ששלחתי לאישור (01.12.26): מצב בצבע — ממתין 
   assert.match(w, /נדחה ב-\$\{esc\(dmy\(w\.decidedAt\)\)\}\$\{who\}/);
   assert.match(w, /const ORDER = \{ wait: 0, bad: 1, ok: 2 \};/);
   assert.match(css, /tr\.st-bad td:first-child \{ box-shadow: inset -4px 0 0 var\(--bad\); \}/);
+  // אושר — בלי "פתיחה בפריוריטי"; ממתין ונדחה — עם
+  assert.match(w, /const openBtn = \(w\) => \(w\.role === 'sent' && stateOf\(w\) === 'ok' \? '' :/);
 });
