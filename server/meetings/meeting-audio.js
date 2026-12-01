@@ -223,6 +223,10 @@ function resolvePick(draft, text) {
   // לחיצה על כפתור מהודעה קודמת — לא נושא (באג 29.11.26: "📤 לשלוח למשתתפים" נקלט כנושא,
   // וההקלטה נשמרה כ"פגישה: 📤 לשלוח למשתתפים")
   if (isBotLabel(t)) return null;
+  // הוראה ולא נושא (באג 1.12.26: "תשלח פרוטוקול במייל" נשמר כ"פגישה: תשלח פרוטוקול במייל") — שואלים שוב
+  if (INSTRUCTION.test(t)) {
+    return { ask: 'קודם — לאיזו פגישה לשייך את ההקלטה? בחרו בכפתור, או כתבו נושא ומשתתפים.\nכשהסיכום מוכן — "📤 לשלוח למשתתפים" שולח אותו במייל.' };
+  }
   // לפי מילה מהנושא ("זו של רזבר")
   const words = t.split(/\s+/).filter((w) => w.length > 2);
   const hit = all.find((o) => words.some((w) => o.title.includes(w.replace(/^[והבלמש]/, '')) || o.title.includes(w)));
@@ -231,6 +235,9 @@ function resolvePick(draft, text) {
   if (t.length < 4 || t.length > 300) return null;
   return { meeting: freeMeeting(t) };
 }
+
+/** פתיחה בפועל ציווי של שליחה / סיכום — הוראה לבוט, לא נושא של פגישה */
+const INSTRUCTION = /^(?:תשלח|שלח|תשלחי|לשלוח|תעביר|העבר|תעבירי|להעביר|תסכם|סכם|תסכמי|לסכם|תכתוב|כתוב|תכתבי)(?:\s|$)/;
 
 /** כיתוב של כפתור של הבוט (‎BTN‎ כאן וב-‎WaUi.BTN‎) — לא תשובה בשפה חופשית */
 function isBotLabel(text) {

@@ -53,6 +53,18 @@ test('באג: כפתור מהודעה קודמת ("📤 לשלוח למשתתפ�
   assert.equal(MeetingAudio.resolvePick(draft, 'פגישה באתר הגפן').meeting.title, 'פגישה באתר הגפן');
 });
 
+test('באג 1.12.26: הוראה ("תשלח פרוטוקול במייל") כשהבוט שואל "לאיזו פגישה?" — לא נושא של פגישה, שואלים שוב', () => {
+  const draft = { kind: 'meeting_audio_pick', audioId: 1, options: [], more: [] };
+  for (const s of ['תשלח פרוטוקול במייל', 'שלח את הסיכום לכולם', 'תעביר סיכום במייל למשתתפים', 'תסכם לי את הפגישה']) {
+    const r = MeetingAudio.resolvePick(draft, s);
+    assert.ok(r && !r.meeting && r.ask, s);
+  }
+  // נושא אמיתי — עדיין פגישה חדשה
+  for (const s of ['דיון בנושא כפר גמלאים עם רועי ומיכאל', 'פגישת תיאום שליחת פרוטוקולים', 'ישיבת תכנון']) {
+    assert.ok(MeetingAudio.resolvePick(draft, s)?.meeting, s);
+  }
+});
+
 test('parseRelink — "ההקלטה האחרונה שייכת להזמנות מסגרת?", "לשייך לפגישה אחרת"; לא: "לאיזו פגישה שייכת המשימה?"', () => {
   const p = WaMeeting.parseRelink;
   assert.deepEqual(p('את ההקלטה האחרונה, שייכת להזמנות מסגרת?'), { target: 'הזמנות מסגרת' });
