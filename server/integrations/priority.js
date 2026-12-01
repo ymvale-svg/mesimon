@@ -1363,17 +1363,31 @@ const payInvoices = async (company, since, suppliers = null) => bySuppliers(supp
 /** שורות כרטיסי הספקים מ-‎since‎: ‎[{ supplier, ivnum, ref, pattern, debit, credit, date, recon }]‎. ‎suppliers‎ — רק הכרטיסים האלה */
 async function payLedger(company, since, suppliers = null) {
   const accs = await bySuppliers(suppliers, async (sups) => rows(await call(company, 'GET',
-    `ACCOUNTS_PAYABLE?${sups ? `$filter=${enc(anyOf('ACCNAME', sups))}&` : ''}$select=ACCNAME&$expand=ACCFNCITEMS_SUBFORM($select=IVNUM,FNCIREF1,FNCNUM,FNCPATNAME,DEBIT,CREDIT,FNCDATE,CURDATE,FRECONNUM;`
+    `ACCOUNTS_PAYABLE?${sups ? `$filter=${enc(anyOf('ACCNAME', sups))}&` : ''}$select=ACCNAME&$expand=ACCFNCITEMS_SUBFORM($select=IVNUM,FNCIREF1,FNCNUM,FNCPATNAME,DEBIT,CREDIT,FNCDATE,CURDATE,FRECONNUM,DETAILS;`
     + `$filter=CURDATE ge ${since}T00:00:00Z)&$top=${PAY_TOP}`)));
   const out = [];
   for (const a of accs) {
     for (const l of a.ACCFNCITEMS_SUBFORM ?? []) {
       const iv = [l.IVNUM, l.FNCIREF1].find((x) => x && x !== '0') ?? '';
-      out.push({ supplier: a.ACCNAME, ivnum: iv, ref: iv || String(l.FNCNUM ?? ''), pattern: l.FNCPATNAME ?? '',
-        debit: Number(l.DEBIT) || 0, credit: Number(l.CREDIT) || 0, date: String(l.FNCDATE ?? l.CURDATE ?? '').slice(0, 10), recon: Number(l.FRECONNUM) || 0 });
+      // תשלום שנרשם בפקודת יומן (לפני BT / CH): לפי הפרטים — "העב' ל…" = העברה, "שיק …" = המחאה (‎payments-paid.js‎, ‎kindOf‎)
+      const det = String(l.DETAILS ?? '');
+      const viaJournal = !iv && Number(l.DEBIT) > 0 ? (/העב|העברה/.test(det) ? 'העברה' : /שיק|צ'ק|המחא/.test(det) ? 'המחאה' : '') : '';
+      out.push({ supplier: a.ACCNAME, ivnum: iv, ref: iv || (viaJournal ? `${viaJournal} ${l.FNCNUM}` : String(l.FNCNUM ?? '')), pattern: l.FNCPATNAME ?? '',
+        debit: Number(l.DEBIT) || 0, credit: Number(l.CREDIT) || 0,
+        // חשבונית — תאריך המסמך (‎FNCDATE‎ בשורת החשבונית הוא מועד התשלום — תיקון 25.11.26: תשלום שהקדים את החשבונית לא זוהה,
+        // GI26000328 ← BT26000233); תשלום — תאריך הערך (בהמחאה — מועד הפירעון)
+        date: String((Number(l.DEBIT) ? l.FNCDATE ?? l.CURDATE : l.CURDATE ?? l.FNCDATE) ?? '').slice(0, 10), recon: Number(l.FRECONNUM) || 0 });
     }
   }
   return out;
+}
+
+/** ספקים לפי שם (חלק ממנו) או מספר — לבחירת ספק בתשלומים ("לפי ספק"). עד 15 שורות */
+async function paySuppliers(company, text) {
+  const t = String(text ?? '').trim();
+  if (t.length < 2) return [];
+  const f = /^\d+$/.test(t) ? `SUPNAME eq '${q(t)}' or contains(SUPDES,'${q(t)}')` : `contains(SUPDES,'${q(t)}')`;
+  return rows(await call(company, 'GET', `SUPPLIERS?$filter=${enc(f)}&$select=SUPNAME,SUPDES,STATDES&$top=15`)).map(strip);
 }
 
 /**
@@ -1571,7 +1585,7 @@ module.exports = {
   receiptLines, finalOrders, ordersSince, ordersByName, orderForNotice, demandInitiator, demandForNotice, projectManager, priorityUser,
   readDialog, createReceipt, addOrderLine, addFreeLine, setLineQty, setLineDes, setHeader, attach, deleteAttachment, setDialog, finalizeReceipt, cancelReceipt, receiptStatus, deleteLines,
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
-  PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
+  PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger, paySuppliers,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart,
   parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docHistory, docLink, tenantOf,
   _call: call

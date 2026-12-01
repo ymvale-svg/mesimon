@@ -11,6 +11,7 @@ const D = require('../core').Db;
 const T = require('../core').MailTemplates;
 const Mailer = require('../integrations').Mailer;
 const Settings = require('./priority-settings');
+const Paid = require('./payments-paid');
 
 const ORG = 1;
 const FROM_KEY = 'payments_notify_from';
@@ -48,15 +49,16 @@ function message(kind, d, row) {
   const doc = `${TYPE_LABEL[d.type] ?? d.type} ${d.docno}`;
   const sup = d.supplier?.name || d.supplier?.code || '';
   const company = Settings.companies().find((c) => c.code === d.company)?.name ?? d.company;
-  const subject = kind === 'paid' ? `💰 שולם: ${sup} — ${doc}` : `⏳ לא שולם ב-${dmy(d.payDay)}: ${sup} — ${doc}`;
+  const st = Paid.payStatus({ paidAt: row.paid_at, paymentRef: row.payment_ref }, D.nowIso().slice(0, 10));
+  const subject = kind === 'paid' ? `💰 ${st.kind === 'cheque-issued' ? 'הופקה המחאה' : 'שולם'}: ${sup} — ${doc}` : `⏳ לא שולם ב-${dmy(d.payDay)}: ${sup} — ${doc}`;
   const lines = [
     ['חברה', company], ['ספק', sup], ['מסמך', `${doc}${d.booknum ? ` (אסמכתא ${d.booknum})` : ''}`], ['סכום', money(d.amount)],
     ...(kind === 'paid'
-      ? [['שולם', `${dmy(row.paid_at) || '—'}${row.payment_ref ? ` · ${row.payment_ref}` : ''}${row.paid_how === 'amount' ? ' (זוהה לפי סכום)' : ''}`]]
+      ? [['תשלום', `${st.label || '—'}${row.paid_how === 'amount' ? ' (זוהה לפי סכום)' : ''}`]]
       : [['מועד התשלום', dmy(d.payDay)]]),
     ['פרויקט', d.project?.name ?? ''], ['יוזם', d.initiatorName || d.initiator || '']
   ].filter(([, v]) => v);
-  const intro = kind === 'paid' ? 'התשלום יצא.' : 'המסמך היה אמור להיות משולם ב-15 ועדיין מחכה. כדאי לבדוק עם הנהלת החשבונות.';
+  const intro = kind === 'paid' ? (st.kind === 'cheque-issued' ? 'הופקה המחאה לספק.' : 'התשלום יצא.') : 'המסמך היה אמור להיות משולם ב-15 ועדיין מחכה. כדאי לבדוק עם הנהלת החשבונות.';
   const link = appRoot() ? `${appRoot()}/priority/payments` : '';
   const html = T.shell({
     title: subject,
@@ -111,7 +113,8 @@ async function unpaid({ today }) {
   const run = `${String(today).slice(0, 8)}15`;
   if (run < notifyFrom()) return 0;
   let sent = 0;
-  const rows = D.all("SELECT * FROM payment_items WHERE org_id = ? AND stage = 'open' AND pay_day = ? AND paid_how <> 'guess'", ORG, run);
+  // עוד ממתין בפריוריטי, או כבר בחשבונית ועוד לא שולם (תוקן 25.11.26 — קודם רק הראשון)
+  const rows = D.all("SELECT * FROM payment_items WHERE org_id = ? AND stage IN ('open', 'invoiced') AND pay_day = ? AND paid_how <> 'guess'", ORG, run);
   for (const row of rows) {
     const n = json(row.notified, {});
     if (n.unpaid === run) continue;

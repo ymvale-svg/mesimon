@@ -470,7 +470,12 @@ function totals(items) {
 const VIEWS = ['pending', 'invoiced', 'paid'];
 const PAID_DAYS = 120;
 const json = (s, fb) => { try { return JSON.parse(s); } catch { return fb; } };
-const stageInfo = (r) => ({ invoices: json(r.invoices, []), paidAt: r.paid_at || '', paymentRef: r.payment_ref || '', paidHow: r.paid_how || '' });
+const stageInfo = (r) => {
+  const x = { invoices: json(r.invoices, []), paidAt: r.paid_at || '', paymentRef: r.payment_ref || '', paidHow: r.paid_how || '' };
+  // שולם בהעברה · המחאה הופקה (לפירעון) · המחאה נפרעה (הוחלט 25.11.26)
+  const st = Paid.payStatus(x, todayIL());
+  return { ...x, payKind: st.kind, payLabel: st.label };
+};
 
 /** ממתין לתשלום — ועם "נראה ששולם" (תשלום באותו סכום, ‎guess‎), מהמסד */
 function withGuess(items) {
@@ -532,6 +537,111 @@ async function report(actor, f = {}) {
 }
 
 // ---------------------------------------------------------------------------
+// לפי ספק — 6 חודשים אחורה (הוחלט 25.11.26): כל החשבוניות של הספק — שולמה (במה ומתי) / פתוחה / באיחור — וכל התשלומים שיצאו לו.
+// בתוכנית החיסכון בטרנזקציות (01.12.26): שולמה / פתוחה והעברות — **מהדוחות** (‎SUPNOTRECON‎, ‎QINVOICES2‎ — לא נספרים
+// במכסה; בזיכרון 30 דקות לחברה). מה-API רק מה שאין בדוחות, ורק לספק הזה: רשימת החשבוניות שלו (‎PINVOICES‎), ואת כרטיס
+// הספק — רק כשיש חשבונית שנסגרה בלי העברה (המחאה, פקודה). התוצאה בזיכרון 30 דקות. הדוחות לא זמינים — הכל מה-API, לספק הזה.
+// ---------------------------------------------------------------------------
+
+const HISTORY_MONTHS = 6;
+const HISTORY_TTL_MS = 30 * 60 * 1000;
+const forbidden = (msg) => Object.assign(new Error(msg), { status: 403 });
+const reportCache = new Map();    // company → { at, open, transfers }
+const historyCache = new Map();   // company:supplier → { at, value }
+
+/** מי רואה "לפי ספק": מי שרואה את כל התשלומים (הנהלה, כספים, מורשה) — בחברות שלו */
+function supplierAccess(actor, company) {
+  if (!Access.can(actor, 'payments')) throw forbidden('לפי ספק — למחלקת הכספים ולהנהלה');
+  if (!Access.paymentCompanies(actor, realCompanies()).includes(company)) throw forbidden('החברה אינה פתוחה לך');
+}
+
+async function suppliers(actor, { company, q: text }) {
+  supplierAccess(actor, company);
+  return (await Priority.paySuppliers(company, text)).map((s) => ({ code: s.SUPNAME, name: s.SUPDES ?? '', active: (s.STATDES ?? 'פעיל') === 'פעיל' }));
+}
+
+/** החשבוניות הפתוחות וההעברות של החברה — מהדוחות, 30 דקות בזיכרון. ‎null‎ — הדוחות לא זמינים */
+async function companyReports(company) {
+  const hit = reportCache.get(company);
+  if (hit && Date.now() - hit.at < HISTORY_TTL_MS) return hit;
+  if (!(Settings.defaults().paymentsFromReports !== false && FromReports.available())) return null;
+  try {
+    const v = { at: Date.now(), open: await FromReports.openInvoices(company), transfers: await FromReports.transfers(company) };
+    reportCache.set(company, v);
+    return v;
+  } catch (err) {
+    console.error(`[משימון] לפי ספק — הדוחות ל-${company} נכשלו, מה-API:`, err.message);
+    return null;
+  }
+}
+
+async function supplierHistory(actor, { company, supplier, today = todayIL(), months = HISTORY_MONTHS, fresh = false }) {
+  supplierAccess(actor, company);
+  if (!supplier) throw Object.assign(new Error('לא נבחר ספק'), { status: 400 });
+  const ck = `${company}:${supplier}`;
+  const hit = historyCache.get(ck);
+  if (!fresh && hit && Date.now() - hit.at < HISTORY_TTL_MS) return hit.value;
+  const d = new Date(`${today}T00:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() - months);
+  const since = d.toISOString().slice(0, 10);
+  const early = new Date(d.getTime() - Paid.EARLY_DAYS * 86400000).toISOString().slice(0, 10);   // תשלום שהקדים חשבונית
+  const [gis, info, rep] = await Promise.all([
+    Priority.payInvoices(company, since, [supplier]),
+    Priority.supplierByCode(company, supplier).catch(() => null),
+    companyReports(company)
+  ]);
+  const list = gis.filter((g) => !/^CV/i.test(g.IVNUM ?? ''));   // חשבונית זיכוי — לא חשבונית לתשלום
+  const paid = new Map();
+  let ledger = null;
+  let payments = [];
+  if (rep) {
+    const mine = rep.transfers.filter((t) => t.supplier === supplier);
+    const m = Paid.matchReports({ open: rep.open, transfers: mine, invoices: list.map((g) => g.IVNUM), supplierOf: () => supplier });
+    for (const [iv, p] of m.paid) paid.set(iv, p);
+    payments = mine.filter((t) => t.date >= since);
+    // נסגרה בלי העברה (המחאה, פקודה) — רק אז כרטיס הספק מה-API, רק לספק הזה
+    if (m.ask.length) ledger = await Priority.payLedger(company, early, [supplier]);
+  } else {
+    ledger = await Priority.payLedger(company, early, [supplier]);
+  }
+  if (ledger) {
+    const viaApi = Paid.matchLedger(ledger, { today });
+    for (const [iv, p] of viaApi.paid) if (!paid.has(iv) && !rep?.open.has(iv)) paid.set(iv, p);
+    const seen = new Set(payments.map((p) => p.ref));
+    for (const l of ledger) {
+      if (l.debit > 0 && ['transfer', 'cheque'].includes(Paid.kindOf(l)) && l.date >= since && !seen.has(l.ref)) {
+        payments.push({ ref: l.ref, date: l.date, amount: l.debit });
+        seen.add(l.ref);
+      }
+    }
+  }
+  const closes = new Map();
+  for (const [iv, p] of paid) for (const r of p.ref.split(', ')) closes.set(r, [...(closes.get(r) ?? []), iv]);
+  const invoices = list.map((g) => {
+    const p = paid.get(g.IVNUM);
+    const st = p ? Paid.payStatus({ paidAt: p.date, paymentRef: p.ref }, today) : { kind: '', label: '' };
+    const payDay = isoDay(g.PAYDATE);
+    return {
+      ivnum: g.IVNUM, date: isoDay(g.IVDATE), amount: num(g.TOTPRICE), payDay, docs: (g.PIVDOC_SUBFORM ?? []).map((x) => x.DOCNO).filter(Boolean),
+      paid: Boolean(p), paidAt: p?.date ?? '', paymentRef: p?.ref ?? '', paidHow: p?.how ?? '', payKind: st.kind, payLabel: st.label,
+      late: !p && Boolean(payDay) && payDay < today
+    };
+  }).sort((a, b) => b.date.localeCompare(a.date));
+  const pays = payments.map((p) => {
+    const st = Paid.payStatus({ paidAt: p.date, paymentRef: p.ref }, today);
+    return { ref: p.ref, date: p.date, amount: num(p.amount), payKind: st.kind, payLabel: st.label, invoices: closes.get(p.ref) ?? [] };
+  }).sort((a, b) => b.date.localeCompare(a.date));
+  const sum = (xs) => round2(xs.reduce((s, x) => s + x.amount, 0));
+  const value = {
+    company, supplier: { code: supplier, name: info?.SUPDES ?? '' }, since, today, fromReports: Boolean(rep), at: new Date().toISOString(),
+    invoices, payments: pays,
+    totals: { open: sum(invoices.filter((i) => !i.paid)), openCount: invoices.filter((i) => !i.paid).length, paid: sum(invoices.filter((i) => i.paid)), payments: sum(pays) }
+  };
+  historyCache.set(ck, { at: Date.now(), value });
+  return value;
+}
+
+// ---------------------------------------------------------------------------
 // ייצוא לאקסל
 // ---------------------------------------------------------------------------
 
@@ -542,8 +652,8 @@ const HEAD = ['מועד התשלום', 'סוג', 'חברה', 'ספק', 'מספר
 const WIDTHS = [13, 13, 22, 28, 14, 12, 11, 12, 13, 7, 26, 16, 34, 30];
 /** עמודת "תשלום": שולם / נראה ששולם / בחשבונית / ממתין */
 function payText(i) {
-  if (i.paidHow === 'guess') return `נראה ששולם ${dmy(i.paidAt)} (${i.paymentRef}) — לפי סכום`;
-  if (i.paidAt || i.paymentRef) return `שולם ${dmy(i.paidAt)}${i.paymentRef ? ` (${i.paymentRef})` : ''}${i.paidHow === 'amount' ? ' — לפי סכום' : ''}`;
+  if (i.paidHow === 'guess') return `נראה ששולם — ${i.payLabel} (לפי סכום)`;
+  if (i.paidAt || i.paymentRef) return `${i.payLabel}${i.paidHow === 'amount' ? ' (לפי סכום)' : ''}`;
   if (i.invoices?.length && !i.partialInvoiced) return `בחשבונית ${i.invoices.join(', ')}`;
   return 'ממתין';
 }
@@ -576,6 +686,6 @@ module.exports = {
   TYPES, STAGES, SOURCES, RESOLVERS,
   payDay, addRuns, nextRun, bucketOf, todayIL,
   dueToday, fromReceipt, fromPartial, fromDeal, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx,
-  attachOwners, hasMine, start, reload, stage2, VIEWS,
+  attachOwners, hasMine, start, reload, stage2, VIEWS, suppliers, supplierHistory,
   _reset
 };

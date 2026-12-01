@@ -34,7 +34,7 @@ test('‎matchReports‎: פתוחה — לא; יצאה + העברה — שול�
     open: await FromReports.openInvoices('a'), transfers: await FromReports.transfers('a'),
     invoices: ['GI26000001', 'GI26000002', 'GI26000003', 'GI26000005'], supplierOf: (iv) => (iv === 'GI26000005' ? '600009' : '600001')
   });
-  assert.deepEqual([...m.paid.entries()], [['GI26000001', { date: '2026-11-02', ref: 'BT26000010', how: 'recon' }]]);
+  assert.deepEqual([...m.paid.entries()], [['GI26000001', { date: '2026-11-02', ref: 'BT26000010', how: 'recon', kind: 'transfer' }]]);
   assert.deepEqual(m.ask, ['600009'], 'GI26000005 — יצאה בלי העברה');
   assert.deepEqual(m.left, [{ supplier: '600002', debit: 5000, date: '2026-11-05', ref: 'BT26000011' }], 'העברה בלי חשבונית — ל"נראה ששולם"');
 });
