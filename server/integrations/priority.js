@@ -1498,6 +1498,23 @@ function waitQuery(s, filter, top, { approvers = true } = {}) {
   return `${s.screen}?$filter=${enc(filter)}&$select=${sel}${exp}&$top=${top}`;
 }
 
+/**
+ * מסמך אחד עם יומן הסטטוסים שלו (‎DOCTODOLISTLOG_SUBFORM‎ — מי שינה את הסטטוס ומתי; קיים בכל מסכי האישורים, נבדק 01.12.26).
+ * ל"ששלחתי לאישור": מי אישר / מי דחה. בדרישה ובהזמנה פריוריטי מרוקנת את רשימת המאשרים כשדוחים — רק ביומן רואים מי.
+ * מסך בלי יומן — המסמך בלעדיו. ‎null‎ — לא נמצא.
+ */
+async function docHistory(company, s, docno) {
+  const log = 'DOCTODOLISTLOG_SUBFORM($select=UDATE,STATDES,USERLOGIN)';
+  const q1 = waitQuery(s, `${s.key} eq '${q(docno)}'`, 1);
+  const withLog = s.approvers ? q1.replace(`&$expand=${s.approvers}(`, `&$expand=${log},${s.approvers}(`) : `${q1}&$expand=${log}`;
+  try {
+    return rows(await call(company, 'GET', withLog)).map(strip)[0] ?? null;
+  } catch (err) {
+    if (/navigation property/i.test(String(err?.message ?? ''))) return rows(await call(company, 'GET', q1)).map(strip)[0] ?? null;
+    throw err;
+  }
+}
+
 /** המסמכים שממתינים לאישור במסך אחד (כל סטטוס שיש בו "לאישור"). ‎s‎ — מ-‎approvalScreens‎ */
 async function waitingDocs(company, s) {
   return rows(await call(company, 'GET', waitQuery(s, "contains(STATDES,'לאישור')", 500))).map(strip);
@@ -1595,6 +1612,6 @@ module.exports = {
   PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
   createSupplierInvoice, pullToInvoice, supplierInvoice, attachToInvoice, suppliersIndex,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart,
-  parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docLink, tenantOf,
+  parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docHistory, docLink, tenantOf,
   _call: call
 };

@@ -159,8 +159,22 @@
   // האפיון: "אפיון — מסך אישורים במשימון פריוריטי.md". אין שום דבר שממתין — האזור לא קיים בכלל.
   const Waiting = (() => {
     const ALT = '__alt';
-    const SENT = '__sent';
-    let box = null, data = { items: [], at: null }, filter = 'all', opened = null;
+    // ‎tab‎ — שתי לשוניות שוות (הוחלט 01.12.26): ‎mine‎ ממתין לאישורי · ‎sent‎ שלחתי לאישור. ‎null‎ — עוד לא נבחרה (הראשונה שיש בה משהו)
+    let box = null, data = { items: [], at: null }, filter = 'all', opened = null, sentState = 'all', tab = null;
+    // 📤 ששלחתי (01.12.26): 🟠 ממתין · 🟢 אושר (חשבון חלקי ועסקה — עד שמשולם; השאר — עד סוף החודש) · 🔴 נדחה (החודש, ומי דחה)
+    const STATE = { wait: ['ממתין', 'p-warn'], ok: ['אושר', 'p-ok'], bad: ['נדחה', 'p-bad'] };
+    const stateOf = (w) => w.state ?? 'wait';
+    const dmy = (iso) => (iso ? new Date(iso).toLocaleDateString('he-IL', { day: '2-digit', month: '2-digit' }) : '');
+    const PAY = { open: 'ממתין לתשלום', invoiced: 'בחשבונית', gone: 'בטיפול', none: 'עוד לא ברשימת התשלומים' };
+    const sentWhat = (w) => {
+      const st = stateOf(w);
+      if (st === 'wait') return w.waitingFor ? `ממתין ל<b>${esc(w.waitingFor)}</b>` : 'אין חותם ידוע';
+      const who = w.decidedBy ? ` ע״י <b>${esc(w.decidedBy)}</b>` : '';
+      if (st === 'bad') return `נדחה ב-${esc(dmy(w.decidedAt))}${who}`;
+      const pay = w.pay ? `<span class="sub">תשלום: ${esc(PAY[w.pay.stage] ?? 'בטיפול')}${w.pay.payDay && w.pay.stage === 'open' ? ` — ${esc(dmy(w.pay.payDay))}` : ''}</span>` : '';
+      return `אושר ב-${esc(dmy(w.decidedAt))}${who}${pay}`;
+    };
+    const statePill = (w) => `<span class="pill ${STATE[stateOf(w)][1]}"><span class="sdot"></span>${STATE[stateOf(w)][0]}</span>`;
     const money = (n) => (n === null || n === undefined ? '' : `₪ ${Math.round(n).toLocaleString('he-IL')}`);
     const ago = (iso) => {
       if (!iso) return '';
@@ -168,38 +182,56 @@
       return m < 1 ? 'עודכן עכשיו' : m < 60 ? `עודכן לפני ${m} דק׳` : `עודכן ב-${new Date(iso).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })}`;
     };
     const age = (w) => `<span class="pill ${w.level === 'late' ? 'p-bad' : w.level === 'warn' ? 'p-warn' : 'p-mute'}">${w.days === 0 ? 'היום' : w.days === 1 ? 'יום אחד' : `${w.days} ימים`}</span>`;
-    const typeCell = (w) => `<span class="wt"><span class="wt-ic">${icon(w.icon)}</span><span>${esc(w.type)}${w.isNew ? ' <span class="pill p-brand">חדש</span>' : ''}${w.altFor ? `<span class="alt">כמחליף של ${esc(w.altFor)}</span>` : ''}${w.role === 'sent' ? `<span class="alt">${w.waitingFor ? `ממתין ל${esc(w.waitingFor)}` : 'אין חותם ידוע'}</span>` : ''}</span></span>`;
-    const openBtn = (w) => `<a class="btn prio small wo" href="${esc(w.link)}" target="_blank" rel="noopener" data-open="${w.id}">פתיחה בפריוריטי ${ui('ext')}<span class="sr-only"> — ${esc(w.type)} ${esc(w.docno)}</span></a>`;
+    const typeCell = (w) => `<span class="wt"><span class="wt-ic">${icon(w.icon)}</span><span>${esc(w.type)}${w.isNew ? ' <span class="pill p-brand">חדש</span>' : ''}${w.altFor ? `<span class="alt">כמחליף של ${esc(w.altFor)}</span>` : ''}</span></span>`;
+    // מסמך שכבר הוכרע (‎id‎ שלילי — מההיסטוריה) — אין מה לבדוק כשחוזרים מפריוריטי
+    // 📤 ששלחתי שאושר — בלי כפתור (הוחלט 01.12.26): אין מה לעשות בו. נדחה — עם כפתור, לתקן ולשלוח שוב
+    const openBtn = (w) => (w.role === 'sent' && stateOf(w) === 'ok' ? '' : `<a class="btn prio small wo" href="${esc(w.link)}" target="_blank" rel="noopener"${w.id > 0 ? ` data-open="${w.id}"` : ''}>פתיחה בפריוריטי ${ui('ext')}<span class="sr-only"> — ${esc(w.type)} ${esc(w.docno)}</span></a>`);
     const sumOf = (w) => money(w.amount) || '—';
 
     function draw() {
       if (!box) return;
-      // "הכל" והמונה — רק מה שהעובד הוא החותם בו. כמחליף — רק בלחיצה על "כמחליף" (הוחלט 24.11.26);
-      // מה שהעובד שלח לאישור — רק בלחיצה על "ששלחתי לאישור" (26.11.26)
+      // "ממתין לאישורי": "הכל" והמונה — רק מה שהעובד הוא החותם בו; כמחליף — בכפתור "כמחליף" (הוחלט 24.11.26).
+      // "שלחתי לאישור" — לשונית משלה, עם מצב בצבע (הוחלט 01.12.26)
       const items = data.items.filter((w) => (w.role ?? (w.altFor ? 'alt' : 'sign')) === 'sign');
       const alt = data.items.filter((w) => (w.role ?? (w.altFor ? 'alt' : 'sign')) === 'alt');
       const sent = data.items.filter((w) => w.role === 'sent');
       if (!items.length && !alt.length && !sent.length) { box.innerHTML = ''; return; }
       const types = [...new Set(items.map((w) => w.type))];
-      if (filter === ALT ? !alt.length : filter === SENT ? !sent.length : (filter !== 'all' && !types.includes(filter))) filter = 'all';
-      const shown = filter === ALT ? alt : filter === SENT ? sent : items.filter((w) => filter === 'all' || w.type === filter);
+      if (filter === ALT ? !alt.length : (filter !== 'all' && !types.includes(filter))) filter = 'all';
+      if (tab === null) tab = items.length || alt.length || !sent.length ? 'mine' : 'sent';
+      const ORDER = { wait: 0, bad: 1, ok: 2 };
+      const sentShown = sent.filter((w) => sentState === 'all' || stateOf(w) === sentState)
+        .sort((a, b) => ORDER[stateOf(a)] - ORDER[stateOf(b)] || (b.days - a.days));
+      const isSent = tab === 'sent';
+      const shown = isSent ? sentShown : filter === ALT ? alt : items.filter((w) => filter === 'all' || w.type === filter);
+      const tabBtn = (k, label, n) => `<button type="button" role="tab" class="seg-t" data-t="${k}" aria-selected="${tab === k}">${label} <span class="cnt num">${n}</span></button>`;
+      const cnt = (k) => sent.filter((w) => stateOf(w) === k).length;
+      const sbtn = (k, label, cls) => `<button class="sbtn" data-s="${k}" aria-pressed="${sentState === k}">${cls ? `<span class="pill ${cls}"><span class="sdot"></span>${label}</span>` : label} <b class="num">${k === 'all' ? sent.length : cnt(k)}</b></button>`;
       box.innerHTML = `<section class="appr" aria-labelledby="appr-h">
-        <div class="appr-head"><h2 id="appr-h">ממתין לאישורך <span class="badge num">${items.length}</span></h2>
+        <div class="appr-head"><h2 id="appr-h">אישורים בפריוריטי</h2>
           <span class="fresh"><span id="appr-at">${esc(ago(data.at))}</span> <button class="btn small" id="appr-refresh">${ui('refresh')} רענון</button></span></div>
-        ${types.length > 1 || alt.length || sent.length ? `<div class="chips" role="group" aria-label="סינון לפי סוג"><button class="chip" data-f="all" aria-pressed="${filter === 'all'}">הכל <b class="num">${items.length}</b></button>${types.length > 1 ? types.map((t) => `<button class="chip" data-f="${esc(t)}" aria-pressed="${filter === t}">${esc(t)} <b class="num">${items.filter((w) => w.type === t).length}</b></button>`).join('') : ''}${alt.length ? `<button class="chip chip-alt" data-f="${ALT}" aria-pressed="${filter === ALT}">כמחליף <b class="num">${alt.length}</b></button>` : ''}${sent.length ? `<button class="chip chip-alt chip-sent" data-f="${SENT}" aria-pressed="${filter === SENT}">ששלחתי לאישור <b class="num">${sent.length}</b></button>` : ''}</div>` : ''}
-        ${shown.length ? '' : '<p class="muted appr-none">אין מסמכים שממתינים לחתימה שלך.</p>'}
-        ${filter === SENT ? '<p class="muted appr-none">מסמכים שפתחת ושממתינים עכשיו לאישור של אחרים — כל מה שממתין, גם מלפני משימון.</p>' : ''}
+        <div class="seg" role="tablist" aria-label="אישורים">${tabBtn('mine', 'ממתין לאישורי', items.length)}${tabBtn('sent', 'שלחתי לאישור', sent.length)}</div>
+        ${!isSent && (types.length > 1 || alt.length) ? `<div class="chips" role="group" aria-label="סינון לפי סוג"><button class="chip" data-f="all" aria-pressed="${filter === 'all'}">הכל <b class="num">${items.length}</b></button>${types.length > 1 ? types.map((t) => `<button class="chip" data-f="${esc(t)}" aria-pressed="${filter === t}">${esc(t)} <b class="num">${items.filter((w) => w.type === t).length}</b></button>`).join('') : ''}${alt.length ? `<button class="chip chip-alt" data-f="${ALT}" aria-pressed="${filter === ALT}">כמחליף <b class="num">${alt.length}</b></button>` : ''}</div>` : ''}
+        ${isSent ? `<div class="sent-sum" role="group" aria-label="סינון לפי מצב">${sbtn('all', 'הכל')}${sbtn('wait', 'ממתין', 'p-warn')}${sbtn('ok', 'אושר', 'p-ok')}${sbtn('bad', 'נדחה', 'p-bad')}</div>
+          <p class="muted appr-none">מה ששלחת לאישור: מה שממתין עכשיו, מה שנדחה החודש, ומה שאושר — חשבון חלקי וחשבון עסקה עד שמשולמים, השאר עד סוף החודש.</p>` : ''}
+        ${shown.length ? '' : `<p class="muted appr-none">${isSent ? (sent.length ? 'אין מסמכים במצב הזה.' : 'אין מסמכים ששלחת לאישור.') : 'אין מסמכים שממתינים לחתימה שלך.'}</p>`}
         <div class="scroll appr-wide"${shown.length ? '' : ' hidden'}><table class="t appr-t">
-          <thead><tr><th>סוג</th><th>מספר</th><th>חברה ופרויקט</th><th>ספק / קבלן</th><th>סכום</th><th>הוגש ע״י</th><th>ממתין</th><th><span class="sr-only">פתיחה</span></th></tr></thead>
-          <tbody>${shown.map((w) => w.done ? `<tr class="appr-done"><td colspan="8">${ui('check')} ${esc(w.done)}</td></tr>` : `<tr>
+          ${isSent ? '<thead><tr><th>מצב</th><th>סוג</th><th>מספר</th><th>חברה ופרויקט</th><th>ספק / קבלן</th><th>סכום</th><th>פרטים</th><th><span class="sr-only">פתיחה</span></th></tr></thead>'
+            : '<thead><tr><th>סוג</th><th>מספר</th><th>חברה ופרויקט</th><th>ספק / קבלן</th><th>סכום</th><th>הוגש ע״י</th><th>ממתין</th><th><span class="sr-only">פתיחה</span></th></tr></thead>'}
+          <tbody>${shown.map((w) => (w.done ? `<tr class="appr-done"><td colspan="8">${ui('check')} ${esc(w.done)}</td></tr>` : isSent ? `<tr class="st-${stateOf(w)}">
+            <td>${statePill(w)}</td><td>${typeCell(w)}</td><td class="ltr num">${esc(w.docno)}</td>
+            <td>${esc(w.companyName)}${w.project ? `<span class="sub">${esc(w.project)}</span>` : ''}</td>
+            <td class="wrap">${esc(w.party || '—')}</td><td class="num">${sumOf(w)}</td>
+            <td class="wrap">${sentWhat(w)}${stateOf(w) === 'wait' ? ` · ${age(w)}` : ''}</td><td>${openBtn(w)}</td></tr>` : `<tr>
             <td>${typeCell(w)}</td><td class="ltr num">${esc(w.docno)}</td>
             <td>${esc(w.companyName)}${w.project ? `<span class="sub">${esc(w.project)}</span>` : ''}</td>
-            <td class="wrap">${esc(w.party || '—')}</td><td class="num">${sumOf(w)}</td><td>${esc(w.owner || '—')}</td><td>${age(w)}</td><td>${openBtn(w)}</td></tr>`).join('')}</tbody></table></div>
-        <div class="appr-cards"${shown.length ? '' : ' hidden'}>${shown.map((w) => w.done ? `<div class="appr-card appr-done">${ui('check')} ${esc(w.done)}</div>` : `<div class="appr-card">
-            <div class="r1">${typeCell(w)}${age(w)}</div>
+            <td class="wrap">${esc(w.party || '—')}</td><td class="num">${sumOf(w)}</td><td>${esc(w.owner || '—')}</td><td>${age(w)}</td><td>${openBtn(w)}</td></tr>`)).join('')}</tbody></table></div>
+        <div class="appr-cards"${shown.length ? '' : ' hidden'}>${shown.map((w) => (w.done ? `<div class="appr-card appr-done">${ui('check')} ${esc(w.done)}</div>` : `<div class="appr-card${isSent ? ` st-${stateOf(w)}` : ''}">
+            <div class="r1">${typeCell(w)}${isSent ? statePill(w) : age(w)}</div>
             <div class="r2"><span class="ltr num">${esc(w.docno)}</span><span>${esc(w.companyName)}</span></div>
             <div class="r2"><span>${esc(w.party || w.project || '—')}</span><span class="num">${sumOf(w)}</span></div>
-            ${openBtn(w)}</div>`).join('')}</div>
+            ${isSent ? `<div class="r2"><span>${sentWhat(w)}</span></div>` : ''}
+            ${openBtn(w)}</div>`)).join('')}</div>
       </section>`;
     }
 
@@ -230,6 +262,10 @@
       box = el; data = d ?? { items: [], at: null };
       draw();
       el.addEventListener('click', (e) => {
+        const tb = e.target.closest('[data-t]');
+        if (tb) { tab = tb.dataset.t; draw(); box.querySelector(`[data-t="${CSS.escape(tab)}"]`)?.focus(); return; }
+        const sb = e.target.closest('[data-s]');
+        if (sb) { sentState = sb.dataset.s; draw(); box.querySelector(`[data-s="${CSS.escape(sentState)}"]`)?.focus(); return; }
         const f = e.target.closest('[data-f]');
         if (f) { filter = f.dataset.f; draw(); box.querySelector(`[data-f="${CSS.escape(filter)}"]`)?.focus(); return; }
         const o = e.target.closest('[data-open]');
