@@ -1323,6 +1323,53 @@ test('📋 הרשימות — פעם אחת מפריוריטי; פרויקט א�
   assert.equal(box.pn, 2);
 });
 
+test('📋 אין תתי פרקים בכרטיס הפרויקט — תתי הפרקים והמשאבים מהדוח "רשימת מרכזי רווח": שם בשפה חופשית, ואז המשאב', async (t) => {
+  H.at(t);
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  Prefs.set(u.id, 'test11', 'demandCode', '01');
+  const Reports = require('../../../server/integrations/priority-reports');
+  const row = (des, code) => `<tr><td></td><td></td><td>${des}</td><td>${code}</td></tr>`;
+  const chapters = [['עבודות עפר', '01'], ['עבודות בטון יצוק באתר', '02'], ['מוצרי בטון טרום ודרוך', '03'], ['עבודות בנייה', '04'], ['עבודות איטום', '05'],
+    ['נגרות אומן', '06'], ['מתקני תברואה', '07'], ['מתקני חשמל', '08'], ['עבודות טיח', '09'], ['חיבור חשמל זמני', '95']];
+  const html = '<table><tr><th>תאור עץ מרכזי רווח</th><th>קוד עץ מרכזי רווח</th><th>תאור מרכז רווח</th><th>מרכז רווח</th></tr>'
+    + '<tr><td>חתך: 3</td></tr>' + chapters.map(([d, c]) => row(d, c)).join('')
+    + '<tr><td>חתך: 4</td></tr>' + row('קבלן שלד', '02-10') + row('בטון לשלד כללי', '02-20') + row('חומרים לחשמל', '08-10') + row('קבלן חשמל', '08-20') + '</table>';
+  t.mock.method(Reports, 'available', () => true);
+  t.mock.method(Reports, 'run', async (c, name) => {
+    if (name === 'PROFITCENTERS') return { html, empty: false };
+    throw new Error('לא בבדיקה');
+  });
+  t.mock.method(console, 'error', () => {});
+  const pr = priority(t, { projectChapters: async () => null });
+  H.claude(t, {
+    edit: () => ({ action: 'add', adds: [{ description: 'שק מלט', qty: 10, unit: 'שק', note: '' }], updates: [], removes: [], question: '' }),
+    match: (input) => ({ results: input.items.map((it) => ({ line: it.line, kind: 'exact', codes: ['M-1'], chapter: '02', topic: '02-20', why: '' })) })
+  });
+  const { say } = H.chat(t, u);
+  await say('דרישת רכש');
+  let r = await say('אלעד 49 צפון');
+  assert.match(r.text, /לאיזה תת פרק\?\* \(למה זה מיועד\)/);
+  assert.doesNotMatch(r.text, /• עבודות טיח/, '10 תתי פרקים — לא כל הרשימה');
+  assert.match(r.text, /כתבו את שם תת הפרק במילים שלכם/);
+  r = await say('חשמל');                         // שתי התאמות — כפתורים
+  assert.match(r.text, /לאיזה מהם\?/);
+  H.assertButtons(r.buttons, ['מתקני חשמל', 'חיבור חשמל זמני']);
+  r = await say('עבודות בטון יצוק באתר');
+  assert.match(r.text, /📍 תת פרק: \*עבודות בטון יצוק באתר\* \(02\)/);
+  r = await say('10 שקי מלט');
+  assert.match(r.text, /לאיזה משאב\?/);
+  H.assertButtons(r.buttons, ['בטון לשלד כללי', 'קבלן שלד']);
+  r = await say('בטון לשלד כללי');
+  assert.match(r.text, /✅ M-1 שק מלט · עבודות בטון יצוק באתר \/ בטון לשלד כללי/);
+  await say(BTN.done);
+  assert.deepEqual(pr.wrote('addDemandLine')[0].args[2], { part: 'M-1', qty: 10, chapter: '02', topic: '02-20' });
+  // בפעם הבאה — תת הפרק האחרון הוא הכפתור הראשון
+  await say('דרישת רכש');
+  r = await say('אלעד 49 צפון');
+  assert.equal(r.buttons[0], 'עבודות בטון יצוק בא…', 'כיתוב הכפתור — עד 20 תווים');
+});
+
 test('📍 חלק אחד בפרויקט — בלי שאלה; בלי תתי פרקים — כמו קודם', async (t) => {
   H.at(t);
   H.companies(t, 'test11');

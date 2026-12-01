@@ -9,7 +9,10 @@
  *    נמחק, שם אחר); ‎changed‎ — מתי השתנתה לאחרונה.
  *  - **הפרויקטים — מהדוח "רשימת פרויקטים"** (‎PROJLIST‎, דרך ה-Web SDK): דוח **לא נספר** במכסת הטרנזקציות ("תוכנית —
  *    חיסכון בטרנזקציות פריוריטי.md"), ובלי הפרויקטים המבוטלים. הדוח לא זמין או נכשל — מה-API, כמו קודם.
- *  - **תתי הפרקים** — מכרטיס הפרויקט ב-API (אין דוח). שם הטבלה בכרטיס נמצא פעם אחת ונשמר כאן (‎form‎) — בלי לחפש שוב
+ *  - **תתי הפרקים והמשאבים של החברה — מהדוח "רשימת מרכזי רווח"** (‎PROFITCENTERS‎, גם הוא בלי מכסה): חתך 3 — תתי
+ *    הפרקים ("01 עבודות עפר"), חתך 4 — המשאבים ("01-20 מצעים"); משאב שייך לתת הפרק שהקוד שלו הוא התחילית עד ה-"-"
+ *    ("A120-020" ← "A120"). אלה בדיוק הקודים שנכתבים בשורת הדרישה. נבדק 01.12.26 ב-a160226: 124 תתי פרקים, 277 משאבים.
+ *  - **תתי הפרקים של פרויקט** — מכרטיס הפרויקט ב-API, כשיש בו טבלה כזו (ב-test11 וב-a160226 אין). שם הטבלה בכרטיס נמצא פעם אחת ונשמר כאן (‎form‎) — בלי לחפש שוב
  *    אחרי הפעלה מחדש (החיפוש עובר על עד 40 טבלאות, וכל שורה שחוזרת נספרת).
  *  - **חסר:** העובד כתב שם שאין ברשימה (פרויקט חדש, תת פרק חדש) ← ‎fresh*‎ מביא מיד מפריוריטי (לכל היותר פעם בדקה),
  *    ומחפשים שוב.
@@ -25,17 +28,19 @@ const MISS_GAP_MS = 60000;
 const PREFIX = 'priority_lists:';
 const keyOf = (company) => `priority_lists:${company}`;
 const PROJECTS = '__projects__';
+const CODING = '__coding__';
 
 const read = (company) => D.getSetting(keyOf(company), null) ?? { chapters: {} };
-const entryOf = (company, k) => (k === PROJECTS ? read(company).projects : read(company).chapters?.[k]) ?? null;
+const entryOf = (company, k) => (k === PROJECTS ? read(company).projects : k === CODING ? read(company).coding : read(company).chapters?.[k]) ?? null;
 
 function put(company, k, list) {
   const s = read(company);
-  const prev = k === PROJECTS ? s.projects : s.chapters?.[k];
+  const prev = k === PROJECTS ? s.projects : k === CODING ? s.coding : s.chapters?.[k];
   const now = Date.now();
   const same = prev && JSON.stringify(prev.list) === JSON.stringify(list);
   const e = { list, at: now, changed: same ? prev.changed : now };
   if (k === PROJECTS) s.projects = e;
+  else if (k === CODING) s.coding = e;
   else (s.chapters ??= {})[k] = e;
   D.setSetting(keyOf(company), s);
   return e;
@@ -85,6 +90,35 @@ async function projectsFromReport(company) {
 }
 const projectsFetcher = (company) => async () => (await projectsFromReport(company)) ?? Priority.projects(company, { force: true });
 
+/**
+ * תתי הפרקים והמשאבים של החברה מהדוח "רשימת מרכזי רווח" ‎[{ chapter, chapterDes, topics: [{ topic, topicDes }] }]‎,
+ * לפי הקוד. ‎null‎ — הדוח לא זמין או נכשל (ואז הבוט לא שואל על תת פרק, כמו קודם — בלי קריאה כבדה מה-API).
+ */
+async function codingFromReport(company) {
+  if (!Reports.available()) return null;
+  const { html, empty } = await Reports.run(company, 'PROFITCENTERS', { fields: { 'מרכז רווח': '*' } });
+  if (empty) return [];
+  const { header, rows } = Reports.table(html, ['מרכז רווח', 'תאור מרכז רווח']);
+  if (!header) return null;
+  const cut = (r) => String(r._groups?.['חתך'] ?? r._group ?? '').replace(/^.*:/, '').trim();
+  const chapters = new Map();
+  for (const r of rows.filter((x) => cut(x) === '3' && x['מרכז רווח'])) {
+    chapters.set(r['מרכז רווח'], { chapter: r['מרכז רווח'], chapterDes: r['תאור מרכז רווח'] ?? '', topics: [] });
+  }
+  for (const r of rows.filter((x) => cut(x) === '4' && x['מרכז רווח'])) {
+    const ch = chapters.get(r['מרכז רווח'].split('-')[0]);
+    if (ch && r['מרכז רווח'].includes('-')) ch.topics.push({ topic: r['מרכז רווח'], topicDes: r['תאור מרכז רווח'] ?? '' });
+  }
+  const byCode = (a, b) => a.localeCompare(b, 'en', { numeric: true });
+  for (const ch of chapters.values()) ch.topics.sort((a, b) => byCode(a.topic, b.topic));
+  return [...chapters.values()].sort((a, b) => byCode(a.chapter, b.chapter));
+}
+const codingFetcher = (company) => async () => {
+  const list = await codingFromReport(company);
+  if (list === null) throw new Error('הדוח "רשימת מרכזי רווח" אינו זמין');
+  return list;
+};
+
 /** שם הטבלה של תתי הפרקים בכרטיס הפרויקט — שמור במסד, כדי שפריוריטי לא תחפש אותה שוב */
 const chaptersFetcher = (company, project) => async () => {
   const s = read(company);
@@ -104,6 +138,11 @@ module.exports = {
   chapters: (company, project) => get(company, project, chaptersFetcher(company, project)),
   /** תת פרק שלא נמצא ברשימה — מפריוריטי עכשיו */
   freshChapters: (company, project) => fresh(company, project, chaptersFetcher(company, project)),
+  /** תתי הפרקים והמשאבים של החברה (מרכזי רווח, חתך 3 ו-4); ‎null‎ — הדוח לא זמין */
+  coding: (company) => get(company, CODING, codingFetcher(company)).catch((err) => {
+    console.error(`[משימון] תתי הפרקים והמשאבים מהדוח "רשימת מרכזי רווח" (${company}):`, err.message);
+    return null;
+  }),
   /** מתי נבדקה ומתי השתנתה הרשימה לאחרונה — ‎{ at, changed }‎ או ‎null‎ */
   info: (company, project = null) => { const e = entryOf(company, project ?? PROJECTS); return e ? { at: e.at, changed: e.changed } : null; },
   PREFIX,

@@ -154,3 +154,38 @@ test('שם הטבלה של תתי הפרקים — נשמר במסד, ואחרי
   await Lists.freshChapters('test11', 'PR2');
   assert.deepEqual(set.mock.calls.at(-1).arguments, ['test11', 'BUD_SUBCH_SUBFORM']);
 });
+
+// "רשימת מרכזי רווח" (‎PROFITCENTERS‎): חתך 3 — תתי פרקים, חתך 4 — משאבים, לפי התחילית של הקוד
+const PC_HTML = '<table><tr><td>רשימת מרכזי רווח</td></tr>'
+  + '<tr><th>תאור עץ מרכזי רווח</th><th>קוד עץ מרכזי רווח</th><th>תאור מרכז רווח</th><th>מרכז רווח</th></tr>'
+  + '<tr><td>חתך: 1</td></tr><tr><td></td><td></td><td>סקאי פארק</td><td>PR26000004</td></tr>'
+  + '<tr><td>חתך: 3</td></tr>'
+  + '<tr><td></td><td></td><td>עבודות עפר</td><td>01</td></tr>'
+  + '<tr><td></td><td></td><td>מתקני חשמל</td><td>08</td></tr>'
+  + '<tr><td></td><td></td><td>תשלומים</td><td>A120</td></tr>'
+  + '<tr><td>חתך: 4</td></tr>'
+  + '<tr><td></td><td></td><td>מצעים</td><td>01-20</td></tr>'
+  + '<tr><td></td><td></td><td>קבלן עבודות עפר</td><td>01-10</td></tr>'
+  + '<tr><td></td><td></td><td>תכנון</td><td>A120-030</td></tr>'
+  + '<tr><td></td><td></td><td>בלי תת פרק</td><td>77-00</td></tr></table>';
+
+test('תתי הפרקים והמשאבים — מהדוח "רשימת מרכזי רווח": חתך 3 / חתך 4, משאב לפי התחילית; פעם אחת', async (t) => {
+  counted(t, [P1]);
+  t.mock.method(Reports, 'available', () => true);
+  const run = t.mock.method(Reports, 'run', async () => ({ html: PC_HTML, empty: false }));
+  const list = await Lists.coding('test11');
+  assert.deepEqual(list, [
+    { chapter: '01', chapterDes: 'עבודות עפר', topics: [{ topic: '01-10', topicDes: 'קבלן עבודות עפר' }, { topic: '01-20', topicDes: 'מצעים' }] },
+    { chapter: '08', chapterDes: 'מתקני חשמל', topics: [] },
+    { chapter: 'A120', chapterDes: 'תשלומים', topics: [{ topic: 'A120-030', topicDes: 'תכנון' }] }
+  ]);
+  await Lists.coding('test11');
+  assert.equal(run.mock.calls.length, 1);
+  assert.deepEqual(run.mock.calls[0].arguments.slice(1), ['PROFITCENTERS', { fields: { 'מרכז רווח': '*' } }]);
+});
+
+test('הדוח "רשימת מרכזי רווח" לא זמין — null (בלי קריאה כבדה מה-API)', async (t) => {
+  counted(t, [P1]);
+  t.mock.method(console, 'error', () => {});
+  assert.equal(await Lists.coding('test11'), null);
+});
