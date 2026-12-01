@@ -817,7 +817,7 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
   // הודעה ראשונה ביום שהיא שיחה של ממש (שאלה, הקלטה, בקשה שאין לה פעולה) — עונים עליה בלבד; ה-Today לא
   // מתערבב בתשובה (10.11.26, ישראל: "למה התערבב המייל ללייסנטק עם כל היומיום שלי"). רק ברכה קצרה פותחת את ה-Today
   { const r = await flowGreeting({ actor, firstToday, t, todayReply, u, user }); if (r !== NEXT) return r; }
-  { const r = await flowIntentOther({ actor, out, u }); if (r !== NEXT) return r; }
+  { const r = await flowIntentOther({ actor, out, state, u }); if (r !== NEXT) return r; }
   { const r = await flowIntentDenied({ actor, out, u }); if (r !== NEXT) return r; }
 
   switch (u.intent) {
