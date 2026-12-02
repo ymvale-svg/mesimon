@@ -26,6 +26,8 @@ const Usage = require('../priority').PriorityUsage;
 const PdParts = require('../priority').PdParts;
 const PoPricelist = require('../priority').PoPricelist;
 const Payments = require('../priority').Payments;
+const ToInvoice = require('../priority').ToInvoice;
+const MailInvoices = require('../priority').MailInvoices;
 const Priority = require('../integrations').Priority;
 const { HttpError, badRequest, forbidden, readJson, sendJson, parseUrl } = require('../core').HttpKit;
 
@@ -152,6 +154,39 @@ function register(router) {
       'cache-control': 'private, no-cache'
     });
     res.end(buf);
+  });
+
+  // 🧾 "חשבונית ספק" (כספים ומנהל מערכת): החלון — הצעות (חשבוניות מהמייל לפי ח.פ., קבלות של אותו ספק); היצירה — טיוטא בפריוריטי
+  router.get('/api/priority/payments/to-invoice', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    try {
+      sendJson(res, 200, await ToInvoice.options(actor, parseUrl(req).searchParams.get('ref')));
+    } catch (err) {
+      if (!(err instanceof ToInvoice.ToInvoiceError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message });
+    }
+  });
+  router.post('/api/priority/payments/to-invoice', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, await ToInvoice.create(actor, b?.ref, { refs: b?.refs, booknum: b?.booknum, mailId: b?.mailId }));
+    } catch (err) {
+      if (!(err instanceof ToInvoice.ToInvoiceError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message, link: err.link ?? null, ivnum: err.ivnum ?? null, need: err.need ?? null, suggest: err.suggest ?? '' });
+    }
+  });
+
+  // 📎 חשבונית מהמייל שהותאמה לשורה — הקובץ, לצפייה (כספים ומנהל מערכת)
+  router.get('/api/priority/payments/mail-invoice/:id/file', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    if (!ToInvoice.allowed(actor)) throw forbidden('רק מחלקת כספים ומנהל המערכת');
+    let f;
+    try { f = await MailInvoices.file(ctx.params.id); } catch (err) { throw new HttpError(502, `לא הצלחתי להוריד את הקובץ מהמייל: ${err.message}`); }
+    if (!f) throw new HttpError(404, 'החשבונית לא נמצאה');
+    res.writeHead(200, { 'content-type': f.mime || 'application/octet-stream', 'content-length': f.buf.length,
+      'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'cache-control': 'private, no-cache' });
+    res.end(f.buf);
   });
 
   // ---------------------------------------------------------------- טור המיילים והגרירה

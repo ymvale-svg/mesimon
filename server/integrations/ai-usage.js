@@ -57,6 +57,7 @@ const FEATURES = Object.freeze({
   'meetings.followup': '🔁 מעקב אחרי פגישה',
   'meetings.summary_edit': '✏️ תיקון סיכום פגישה',
   'meetings.coord': '📅 תיאום פגישות',
+  'meetings.calendar_chat': '🗓️ היומן בשפה חופשית',
   'meetings.timeless': '🎞 הקלטות Timeless',
   'agents.ask': '✨ שאל — סוכנים',
   'agents.knowledge': '📚 ידע ארגוני',
