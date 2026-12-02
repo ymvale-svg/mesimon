@@ -120,7 +120,7 @@
     const docRoute = me.docs.find((d) => d.key === r && !d.report);
     const view = docRoute ? () => workspace(docRoute) : ROUTES[r] ?? home;
     if ((view === settings || view === access || view === approvals) && !me.admin) { main.innerHTML = '<div class="note">רק מנהלי מערכת נכנסים למסך הזה.</div>'; return; }
-    main.classList.remove('wide');
+    main.classList.remove('wide', 'full');
     main.innerHTML = '<p class="muted pad">טוען…</p>';
     try { await view(); } catch (e) { main.innerHTML = `<div class="note">${esc(e.message)}</div>`; }
   }
@@ -834,6 +834,7 @@
 
   let payPoll = null;
   async function payments(refresh = false) {
+    main.classList.add('full');   // לכל רוחב המסך — הטבלה בלי גלילה לרוחב
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(payFilter)) if (v && !(k === 'view' && v === 'pending')) q.set(k, v === true ? '1' : v);
     if (refresh) q.set('refresh', '1');

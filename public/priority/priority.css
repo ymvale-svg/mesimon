@@ -397,9 +397,14 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: flex; flex-directio
 .pay-f .pay-mine span { display: inline-flex; gap: 6px; align-items: center; min-height: 36px; color: var(--soft); font-size: 14px; }
 .pay-body { display: flex; flex-direction: column; gap: 14px; }
 .pay-amt { font-weight: 700; }
-.pay-t td { vertical-align: top; white-space: normal; min-width: 70px; }
-.pay-t td:nth-child(3) { min-width: 140px; }
-.pay-t td.pay-amt, .pay-t td.num { white-space: nowrap; }
+/* לוח התשלומים — לכל רוחב המסך (‎.main.full‎), והטבלה נכנסת בלי גלילה לרוחב (02.12.26): טקסט ארוך יורד שורה, לא מרחיב */
+.main.full { max-width: none; }
+.pay-t th { white-space: normal; }
+.pay-t td { vertical-align: top; white-space: normal; min-width: 0; padding-inline: 6px; }
+.pay-t td.pay-sup { min-width: 120px; }
+.pay-t td.pay-amt, .pay-t td.num, .pay-t td.pay-day { white-space: nowrap; }
+.pay-t td.pay-inv { white-space: nowrap; width: 1%; }
+.pay-t td .ltr-inline { overflow-wrap: anywhere; }
 
 .pay-head .row-actions { flex: none; }
 /* שולם — ירוק; לא שולם — אדום בהיר */
