@@ -212,3 +212,16 @@ test('🎨 סבב עיצוב 02.12.26: אייקונים בכפתורים, פרי
   assert.match(css, /table\.t\.pay-t td \.btn\.small::before \{ content: none; \}/);
   assert.match(css, /table\.t\.pay-t td \.btn\.small \{ display: inline-flex/);
 });
+
+test('🎨 מחירונים (02.12.26): שם הפריט הוא תווית לתיבה, מונה נבחרים בכפתור, אייקונים, והמטבע בכותרת', () => {
+  const pl = js.slice(js.indexOf('async function pricelist()'), js.indexOf('// ---------------------------------------------------------------- 💰'));
+  assert.match(pl, /<label class="pl-item" for="pl-\$\{o\.id\}-\$\{it\.n\}">/, 'לחיצה על השם מסמנת');
+  assert.match(pl, /class="pl-n cnt num"/);
+  assert.match(pl, /const pickN = \(\) =>/);
+  assert.match(pl, /\$\{ui\('x'\)\}<span>לא להוסיף<\/span>/);
+  assert.match(pl, /\$\{ui\('undo'\)\}<span>ביטול<\/span>/);
+  assert.match(pl, /btn\.querySelector\('span'\)\.textContent = 'ללחוץ שוב לביטול'/, 'האייקון נשאר');
+  assert.match(pl, /מחיר נטו \(\$\{esc\(o\.currency\)\}\)/);
+  assert.match(css, /\.pl-offer tr:has\(\.pl-pick:not\(:checked\)\) \.pl-item/, 'פריט שלא נבחר — מעומעם');
+  assert.match(css, /input\[type="checkbox"\] \{ accent-color: var\(--brand\); \}/);
+});

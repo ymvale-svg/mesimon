@@ -769,26 +769,26 @@
   async function pricelist() {
     const b = await api('GET', '/api/priority/pricelist');
     const card = (o) => {
-      const head = `<div class="panel-h"><h2>${esc(o.supplier)} <span class="muted ltr-inline">${esc(o.ordname)}</span></h2>
+      const head = `<div class="panel-h"><h2 class="pl-h"><span class="wt-ic">${icon('order')}</span><span>${esc(o.supplier)} <span class="pl-ord ltr-inline">${esc(o.ordname)}</span></span></h2>
         <p>${esc([o.project, o.companyName, fmtAt(o.createdAt)].filter(Boolean).join(' · '))}${o.busy ? ` · <span class="pill p-warn">בטיפול אצל ${esc(o.handler)}</span>` : ''}</p></div>`;
       const rows = o.items.map((it) => `<tr>
-          <td><input type="checkbox" class="pl-pick" data-n="${it.n}" ${it.pick ? 'checked' : ''} aria-label="להוסיף: ${esc(it.des)}"></td>
-          <td>${esc(it.des)}<div class="muted ltr-inline small">${esc(it.part)}</div></td>
+          <td><input type="checkbox" class="pl-pick" id="pl-${o.id}-${it.n}" data-n="${it.n}" ${it.pick ? 'checked' : ''}></td>
+          <td><label class="pl-item" for="pl-${o.id}-${it.n}"><span class="sr-only">להוסיף: </span>${esc(it.des)}<span class="pl-part ltr">${esc(it.part)}</span></label></td>
           <td class="muted pl-unit">${esc(it.unit || '')}</td>
-          <td class="pl-pr"><input class="cell-in num pl-price" data-n="${it.n}" inputmode="decimal" value="${esc(it.price)}" aria-label="מחיר: ${esc(it.des)}"> <span class="muted">${esc(o.currency)}</span><span class="pl-unit-in muted small">${it.unit ? ` / ${esc(it.unit)}` : ''}</span>${it.prices > 1 ? `<div class="muted small">בהזמנה ב-${it.prices} מחירים</div>` : ''}</td>
+          <td class="pl-pr"><input class="cell-in num pl-price" data-n="${it.n}" inputmode="decimal" value="${esc(it.price)}" aria-label="מחיר: ${esc(it.des)}"><span class="pl-unit-in muted small">${it.unit ? ` / ${esc(it.unit)}` : ''}</span>${it.prices > 1 ? `<div class="pl-multi small">${ui('alert')} בהזמנה ב-${it.prices} מחירים</div>` : ''}</td>
         </tr>`).join('');
       return `<section class="panel pl-offer" data-id="${o.id}">${head}
-        <div class="scroll"><table class="t"><tr><th scope="col"><span class="sr-only">לבחור</span></th><th scope="col">פריט</th><th scope="col" class="pl-unit">יחידה</th><th scope="col">מחיר נטו</th></tr>${rows}</table></div>
+        <div class="scroll"><table class="t"><tr><th scope="col"><span class="sr-only">לבחור</span></th><th scope="col">פריט</th><th scope="col" class="pl-unit">יחידה</th><th scope="col">מחיר נטו (${esc(o.currency)})</th></tr>${rows}</table></div>
         <div class="grid-form"><label>מחירון<select class="pl-list">${o.lists.map((l) => `<option value="${esc(plKey(l))}" ${plKey(l) === plKey(o.list) ? 'selected' : ''}>${esc(listName(l))}</option>`).join('')}</select></label></div>
         <p class="muted small">המחיר — אחרי הנחת השורה. הפריטים שנבחרו ייכנסו למחירון וגם ל"מוצרים לספק".</p>
-        <div class="row-actions"><button class="btn pri pl-write" ${o.busy ? 'disabled' : ''}>${ui('plus')}<span>להוסיף למחירון</span></button><button class="btn pl-decline" ${o.busy ? 'disabled' : ''}>לא להוסיף</button><span class="pl-confirm" role="status"></span></div>
+        <div class="row-actions"><button class="btn pri pl-write" ${o.busy ? 'disabled' : ''}>${ui('plus')}<span>להוסיף למחירון</span><span class="pl-n cnt num">${o.items.filter((it) => it.pick).length}/${o.items.length}</span></button><button class="btn pl-decline" ${o.busy ? 'disabled' : ''}>${ui('x')}<span>לא להוסיף</span></button><span class="pl-confirm" role="status"></span></div>
       </section>`;
     };
     const recent = b.recent.map((o) => {
       const [cls, label] = PL_STATUS[o.status] ?? ['p-mute', o.status];
       return `<tr data-id="${o.id}"><td>${esc(o.supplier)} <span class="muted ltr-inline">${esc(o.ordname)}</span></td><td><span class="pill ${cls}">${label}</span></td>
         <td>${o.status === 'done' ? esc(o.written.map((w) => w.des).join(', ')) : ''}</td><td class="muted">${esc(o.handler)}${o.doneAt ? ` · ${fmtAt(o.doneAt)}` : ''}</td>
-        <td>${o.canUndo ? '<button class="btn small pl-undo">לבטל</button>' : ''}</td></tr>`;
+        <td>${o.canUndo ? `<button class="btn small pl-undo">${ui('undo')}<span>ביטול</span></button>` : ''}</td></tr>`;
     }).join('');
     main.innerHTML = `
       <div class="greet"><h1>פריטים למחירון</h1><p>פריטים מהזמנות רכש סופיות שאינם במחירון של הספק (מחירון הפרויקט של ההזמנה או הכללי). פריט שכבר במחירון — לא מוצע.</p></div>
@@ -807,7 +807,9 @@
       const o = b.open.find((x) => String(x.id) === id);
       let armed = false;
       const conf = sec.querySelector('.pl-confirm');
-      sec.addEventListener('input', () => { armed = false; conf.textContent = ''; });
+      // המונה בכפתור — כמה פריטים נבחרו מתוך כמה
+      const pickN = () => { sec.querySelector('.pl-n').textContent = `${sec.querySelectorAll('.pl-pick:checked').length}/${o.items.length}`; };
+      sec.addEventListener('input', () => { armed = false; conf.textContent = ''; pickN(); });
       sec.querySelector('.pl-write').addEventListener('click', () => {
         const items = o.items.map((it) => ({ n: it.n, pick: sec.querySelector(`.pl-pick[data-n="${it.n}"]`).checked, price: Number(String(sec.querySelector(`.pl-price[data-n="${it.n}"]`).value).replace(/,/g, '')) }));
         const n = items.filter((x) => x.pick).length;
@@ -827,7 +829,7 @@
         const btn = e.target.closest('.pl-undo');
         if (!btn) return;
         const id = btn.closest('tr').dataset.id;
-        if (armedId !== id) { armedId = id; btn.textContent = 'ללחוץ שוב לביטול'; return; }
+        if (armedId !== id) { armedId = id; btn.classList.add('confirm'); btn.querySelector('span').textContent = 'ללחוץ שוב לביטול'; return; }
         send(id, { action: 'undo' }, 'בוטל');
       });
     }

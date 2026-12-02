@@ -609,3 +609,31 @@ table.defs td.ltr { text-align: right; direction: ltr; unicode-bidi: isolate; }
   /* בטלפון: "רענון" ו"ייצוא" — אייקון וכיתוב קצר באותה שורה */
   .pay-head .row-actions .btn { min-height: 40px; }
 }
+
+/* ---------- 🎨 סבב עיצוב — מחירונים (02.12.26) ---------- */
+input[type="checkbox"] { accent-color: var(--brand); }
+.pl-h { display: flex; align-items: center; gap: 10px; }
+.pl-h .wt-ic { width: 32px; height: 32px; border-radius: 9px; background: var(--brand-light); color: var(--brand-ink); display: grid; place-items: center; flex: none; }
+.pl-h .wt-ic svg { width: 18px; height: 18px; }
+.pl-ord { color: var(--soft); font-weight: 600; font-size: 15px; margin-inline-start: 4px; }
+/* הטבלה לא נמתחת לכל הרוחב — המחיר צמוד לפריט */
+.pl-offer table.t { width: auto; min-width: min(100%, 560px); }
+.pl-offer table.t th:first-child, .pl-offer table.t td:first-child { width: 36px; }
+.pl-item { display: flex; flex-direction: column; gap: 1px; cursor: pointer; font-weight: 600; }
+.pl-part { font-family: ui-monospace, Consolas, monospace; font-size: 12px; font-weight: 400; color: var(--mute); }
+/* פריט שלא נבחר — מעומעם, כדי שיהיה ברור מה ייכנס */
+.pl-offer tr:has(.pl-pick:not(:checked)) .pl-item, .pl-offer tr:has(.pl-pick:not(:checked)) .pl-unit { color: var(--mute); }
+.pl-offer tr:has(.pl-pick:not(:checked)) .pl-price { opacity: .6; }
+.pl-multi { color: var(--warn); display: flex; white-space: normal; align-items: center; gap: 4px; margin-top: 2px; }
+.pl-multi .ico { width: 13px; height: 13px; }
+.pl-offer .grid-form { margin-top: 2px; }
+.pl-n { background: color-mix(in srgb, var(--on-brand) 22%, transparent); border-radius: 999px; padding: 0 7px; font-size: 12.5px; margin-inline-start: 2px; }
+.pl-recent .btn.confirm { background: var(--bad); border-color: var(--bad); color: #fff; }
+.pl-recent td { padding-block: 10px; }
+@media (max-width: 560px) {
+  .pl-offer table.t { width: 100%; min-width: 0; }
+  .pl-offer .row-actions .btn { white-space: nowrap; }
+  .pl-offer .row-actions .pl-write { flex: 1 1 auto; }
+  .pl-offer .row-actions .pl-decline { flex: 0 1 auto; }
+  .pl-h { font-size: 16px; }
+}
