@@ -283,3 +283,17 @@ test('returnToInitiator — הודעה לעובדים שהעבירו את הקב
   open('test11:receipt:GR2');
   await assert.rejects(() => T.returnToInitiator(actor(fin), 'test11:receipt:GR2'), (e) => e.status === 404);
 });
+
+test('linkable — תשלום מהדוח היומי (SUPPAYMENT2) בסכום הקבלה — מוצע ומסומן לשיוך; שניים באותו סכום — לא מסומן מראש', async (t) => {
+  reset();
+  item('test11:receipt:GR50');
+  D.run('DELETE FROM supplier_payments');
+  const add = (ref) => D.run(`INSERT INTO supplier_payments (company, ref, supname, kind, gross, net, pay_date, updated_at) VALUES ('test11', ?, '601997', 'BT', 1.18, 1.18, ?, ?)`, ref, new Date().toISOString().slice(0, 10), D.nowIso());
+  add('BT26000900');
+  Fakes.priority(t, {});
+  let o = await T.options(actor(fin), 'test11:receipt:GR50');
+  assert.deepEqual(o.linkable.map((x) => [x.ivnum, x.source, x.checked]), [['BT26000900', 'report', true]]);
+  add('BT26000901');
+  o = await T.options(actor(fin), 'test11:receipt:GR50');
+  assert.deepEqual(o.linkable.map((x) => x.checked), [false, false]);
+});
