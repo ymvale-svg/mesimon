@@ -549,7 +549,10 @@ async function report(actor, f = {}) {
     errors: all ? data.errors : [],
     // 🧾 "לחשבונית ספק" — רק לכספים ולמנהל המערכת; ליד כל שורה שאפשר, והטיוטא שכבר נוצרה (‎to-invoice.js‎)
     toInvoice: ToInvoice.allowed(actor) && view === 'pending'
-      ? { types: TYPES.map((t) => t.key).filter(ToInvoice.supports), drafts: ToInvoice.draftsFor(shown.map((i) => i.ref)) } : null,
+      ? { types: TYPES.map((t) => t.key).filter(ToInvoice.supports), drafts: ToInvoice.draftsFor(shown.map((i) => i.ref)),
+        // חשבון עסקה — קישור למסך שלו; 🔗 הצעות סגירה (חשבונית שהגיעה על משהו ששולם)
+        deals: Object.fromEntries(shown.filter((i) => i.type === 'deal').map((i) => [i.ref, ToInvoice.dealLink(i.company, i.docno)])),
+        closing: ToInvoice.suggestions().filter((s) => allowedCos.includes(s.company)) } : null,
     // 💸 "תשלום" — העברה בנקאית / המחאה לפני החשבונית, לכל סוגי השורות; והתשלום שכבר נפתח (‎to-payment.js‎)
     toPayment: ToPayment.allowed(actor) && view === 'pending' ? { kinds: ToPayment.KINDS, made: ToPayment.paymentsFor(shown.map((i) => i.ref)) } : null,
     // ✅ "שולם" ביד / להחזיר — לכספים ולמנהל המערכת
