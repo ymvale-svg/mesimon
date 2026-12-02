@@ -109,7 +109,7 @@ test('תשלומים בטלפון: הטבלה הופכת לכרטיסים, וכ�
   assert.match(mob, /table\.t\.pay-t td \{[^}]*border: 0/);
 });
 
-test('תשלומים: כל שורה — שולם (ירוק, עם התאריך) או לא שולם (אדום בהיר)', () => {
+test('תשלומים: כל שורה — שולם (ירוק, עם התאריך) או לא שולם (פס אדום בצד, בלי רקע — 02.12.26)', () => {
   const pay = js.slice(js.indexOf('async function payments('), js.indexOf('// ---------------------------------------------------------------- 📊'));
   // תשלום באותו סכום לאותו ספק (עד חצי שקל) — שולם, בירוק, גם לפני שיש חשבונית (הוחלט 02.12.26)
   assert.match(pay, /const isPaid = \(i\) => r\.view === 'paid' \|\| Boolean\(i\.paidAt\)/);
@@ -119,11 +119,12 @@ test('תשלומים: כל שורה — שולם (ירוק, עם התאריך) �
   assert.match(pay, /שולם \$\{dm\(i\.paidAt\)\}/);
   assert.match(pay, /לא שולם/);
   assert.match(css, /\.pay-t tr\.pay-paid td \{[^}]*background: var\(--ok-bg\)/);
-  assert.match(css, /\.pay-t tr\.pay-unpaid td \{[^}]*background: var\(--bad-bg\)/);
+  assert.match(css, /\.pay-t tr\.pay-unpaid td:first-child \{ box-shadow: inset -3px 0 0 var\(--bad\); \}/);
+  assert.doesNotMatch(css, /tr\.pay-unpaid( td)? \{[^}]*background/, 'לא שולם — בלי רקע');
   // בטלפון השורה היא כרטיס — הצבע על הכרטיס כולו
   const mob = css.slice(css.indexOf('/* כרטיסי המועד'));
   assert.match(mob, /\.pay-t tr\.pay-paid \{[^}]*background: var\(--ok-bg\)/);
-  assert.match(mob, /\.pay-t tr\.pay-unpaid \{[^}]*background: var\(--bad-bg\)/);
+  assert.match(mob, /\.pay-t tr\.pay-unpaid \{ box-shadow: inset -3px 0 0 var\(--bad\)/);
 });
 
 test('שם קובץ בעברית ואנגלית נקרא כמו שנכתב: "תעודת משלוח 881.jpg" (לא "jpg.881")', () => {
@@ -180,7 +181,7 @@ test('📤 ששלחתי לאישור (01.12.26): מצב בצבע — ממתין 
   assert.match(w, /const ORDER = \{ wait: 0, bad: 1, ok: 2 \};/);
   assert.match(css, /tr\.st-bad td:first-child \{ box-shadow: inset -4px 0 0 var\(--bad\); \}/);
   // אושר — בלי "פתיחה בפריוריטי"; ממתין ונדחה — עם
-  assert.match(w, /const openBtn = \(w\) => \(w\.role === 'sent' && stateOf\(w\) === 'ok' \? '' :/);
+  assert.match(w, /const openBtn = \(w, compact = false\) => \(w\.role === 'sent' && stateOf\(w\) === 'ok' \? '' :/);
 });
 
 test('לוח התשלומים — לכל רוחב המסך, והטבלה בלי גלילה לרוחב (באג 02.12.26: הכפתור "חשבונית ספק" הוסתר)', () => {
@@ -189,4 +190,25 @@ test('לוח התשלומים — לכל רוחב המסך, והטבלה בלי 
   assert.match(css, /\.main\.full \{ max-width: none; \}/);
   assert.match(css, /\.pay-t td \{[^}]*white-space: normal;[^}]*min-width: 0;/, 'טקסט ארוך יורד שורה ולא מרחיב');
   assert.match(css, /\.pay-t td\.pay-inv \{[^}]*white-space: nowrap;/, 'הכפתור לא נשבר');
+});
+
+test('🎨 סבב עיצוב 02.12.26: אייקונים בכפתורים, פריוריטי רך בטבלה, ובטלפון בלי "·" על הכפתורים', () => {
+  // כפתור אייקון בלבד — תמיד עם שם (aria-label או טקסט לקוראי מסך) ו-title
+  assert.match(js, /class="btn small icon-only" id="appr-refresh" aria-label="רענון" title="רענון">\$\{ui\('refresh'\)\}/);
+  assert.match(js, /title="פתיחה בפריוריטי"' : ''\}>/);
+  assert.match(js, /<span class="sr-only">\$\{compact \? 'פתיחה בפריוריטי' : ''\}/);
+  for (const k of ['invoice', 'transfer', 'cheque', 'undo']) assert.match(js, new RegExp(`\\$\\{ui\\('${k}'\\)\\}<span>`), k);
+  assert.doesNotMatch(js, /שולם ✓/, 'סימן ✓ כתו — SVG');
+  // החלפת הכיתוב בזמן טעינה — רק ב-span, האייקון נשאר
+  assert.match(js, /goLabel\.textContent = 'רגע…'/);
+  // הצבעים של פריוריטי — טוקנים, גם במצב לילה; בלי hex גולמי בלוגו
+  assert.match(css, /--prio: #5bcefb;[^}]*--prio-ink:/);
+  assert.match(css, /prefers-color-scheme: dark\) \{\s*:root \{[^}]*--prio:/);
+  assert.match(css, /\.brand-prio \{[^}]*color: var\(--prio-name\)/);
+  assert.match(css, /\.pay-t \.btn\.prio, \.appr-t \.btn\.prio/);
+  // המונה בצ'יפ הנבחר נקרא
+  assert.match(css, /\.chip\[aria-pressed="true"\] \.cnt \{ color: inherit/);
+  // באג בטלפון: "· העברה" והכפתורים עולים זה על זה
+  assert.match(css, /table\.t\.pay-t td \.btn\.small::before \{ content: none; \}/);
+  assert.match(css, /table\.t\.pay-t td \.btn\.small \{ display: inline-flex/);
 });
