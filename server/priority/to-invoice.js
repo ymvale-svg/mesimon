@@ -103,7 +103,7 @@ async function options(actor, ref) {
   return {
     supplier: { code: row.it.supplier.code, name: row.it.supplier.name ?? '' }, company: row.company,
     receipts: rows.map((r) => ({ ...r, checked: pre.has(r.ref) })),
-    mails: mails.map((m) => ({ ...m, file: `/api/priority/payments/mail-invoice/${m.id}/file` })),
+    mails: mails.map((m) => ({ ...m, file: `/api/priority/payments/mail-invoice/${m.id}/file?ref=${encodeURIComponent(row.ref)}` })),
     mailId: best?.id ?? null,
     booknum: best?.number || '', suggest: row.it.booknum ?? ''
   };
@@ -164,4 +164,15 @@ async function create(actor, ref, { refs, booknum, mailId } = {}) {
   return { ivnum, link, existing: false, attached, warning, docs: docs.map((d) => d.docno) };
 }
 
-module.exports = { allowed, supports, options, create, draftsFor, siblings, ToInvoiceError, MAP };
+/**
+ * הקובץ של חשבונית מהמייל — רק לשורה שנפתחה בלוח: אותו ח.פ. כמו הספק של השורה, ולא חשבונית שכבר שויכה לקבלה אחרת.
+ * כך אי אפשר לפתוח לפי מזהה בלבד קבצים מתיבות הדואר של עובדים אחרים. ‎null‎ — לא מתאימה.
+ */
+async function mailFile(actor, ref, id) {
+  const row = rowOf(ref);
+  check(actor, row);
+  const m = MailInvoices.forRow(id, row.company, row.it.supplier.code, siblings(row).map((r) => r.ref));
+  return m ? MailInvoices.file(m.id) : null;
+}
+
+module.exports = { allowed, supports, options, create, mailFile, draftsFor, siblings, ToInvoiceError, MAP };

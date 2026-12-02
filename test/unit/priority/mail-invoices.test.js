@@ -183,3 +183,31 @@ test('create — הנספח נכשל: החשבונית בכל זאת נוצרת,
   assert.equal(r.attached, false);
   assert.match(r.warning, /לא צורף לנספחים \(Gmail לא זמין\)/);
 });
+
+test('mailFile — קובץ של חשבונית מהמייל רק לשורה שנפתחה: אותו ח.פ.; לפי מזהה בלבד, ספק אחר או בלי שורה — לא', async (t) => {
+  reset();
+  sup('test11', '601997', '510242670');
+  pi('test11:receipt:GR1', { amount: 1 });
+  pi('test11:receipt:GR9', { amount: 1, supplier: { code: 'OTHER' } });
+  const ok = mail({ vat: '510242670', number: '1' });
+  const foreign = mail({ vat: '999999999', number: '2' });
+  t.mock.method(MI, 'file', async (id) => ({ id, buf: Buffer.from('x'), name: 'inv.pdf', mime: 'application/pdf' }));
+  Fakes.priority(t, {});
+  assert.equal((await T.mailFile(actor(admin), 'test11:receipt:GR1', ok)).id, ok);
+  assert.equal(await T.mailFile(actor(admin), 'test11:receipt:GR1', foreign), null, 'ח.פ. אחר — לא מגישים');
+  assert.equal(await T.mailFile(actor(admin), 'test11:receipt:GR9', ok), null, 'שורה של ספק אחר — לא מגישים');
+  await assert.rejects(() => T.mailFile(actor(admin), '', ok), (e) => e.status === 404, 'בלי שורה — לא מגישים');
+  const worker = user({ full_name: 'עובד', role: 'member' });
+  await assert.rejects(() => T.mailFile(actor(worker), 'test11:receipt:GR1', ok), (e) => e.status === 403);
+  assert.equal(MI.file.mock.callCount(), 1);
+});
+
+test('options — הקישור לקובץ מהמייל כולל את השורה (ref)', async (t) => {
+  reset();
+  sup('test11', '601997', '510242670');
+  pi('test11:receipt:GR1', { amount: 1 });
+  const id = mail({ vat: '510242670', number: '1', total: 1 });
+  Fakes.priority(t, {});
+  const o = await T.options(actor(admin), 'test11:receipt:GR1');
+  assert.equal(o.mails[0].file, `/api/priority/payments/mail-invoice/${id}/file?ref=${encodeURIComponent('test11:receipt:GR1')}`);
+});
