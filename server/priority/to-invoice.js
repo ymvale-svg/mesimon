@@ -105,6 +105,8 @@ async function options(actor, ref) {
   const rows = siblings(row);
   const first = rows.find((r) => r.ref === row.ref);
   const sup = row.it.supplier;
+  // הספק באינדקס (מהדוח היומי); חדש שעוד לא שולם השנה — שורה אחת מה-API
+  await SupplierIndex.ensure(row.company, sup.code);
   const mails = MailInvoices.candidates(row.company, sup.code, rows, first);
   const best = mails[0]?.strength === 'strong' ? mails[0] : null;
   const pre = new Set(best ? best.refs : []);
@@ -169,6 +171,7 @@ async function create(actor, ref, { refs, booknum, mailId, date, details, accoun
   if (bad.length) throw new ToInvoiceError(`אפשר לשייך רק קבלות פתוחות של אותו ספק באותה חברה (${bad.map((r) => r.split(':').pop()).join(', ')})`, { status: 400 });
   const docs = want.map((r) => allowedRefs.get(r));
 
+  if (mailId) await SupplierIndex.ensure(row.company, row.it.supplier.code);
   const mail = mailId ? MailInvoices.forRow(mailId, row.company, row.it.supplier.code, want) : null;
   const bn = String(booknum ?? '').trim() || String(mail?.doc_number ?? '').trim();
   if (!bn) throw new ToInvoiceError('מה מספר החשבונית של הספק?', { status: 428, need: 'booknum', suggest: String(row.it.booknum ?? '').trim() });
