@@ -21,6 +21,7 @@
  */
 
 const D = require('../core').Db;
+const Sdk = require('./priority-sdk');
 
 const DEFAULT_HOST = 'p.priority-connect.online';
 const DEFAULT_INI = 'tabb2121.ini';
@@ -1700,6 +1701,26 @@ async function ordersOfDemand(company, prdno, { project = '', since = '' } = {})
 }
 
 /** מסמכים ממסך עם סבב מאשרים (‎s‎ — מ-‎approvalScreens‎), בכל סטטוס, לפי ‎filter‎ — למשל החוזים של העובד */
+// ---------------------------------------------------------------------------
+// הדפסה רשמית — דרך ה-Web SDK (‎priority-sdk.js‎). ה-REST לא יודע להדפיס.
+// ---------------------------------------------------------------------------
+
+/** הדפסה = קריאה: מותרת לכל חברה מוכרת, כמו ‎GET‎ */
+function sdkCreds(company) {
+  if (!isEnabled()) throw new PriorityError('החיבור לפריוריטי אינו מוגדר (מסך ההגדרות של משימון פריוריטי)');
+  companyUrl(company, 'GET');
+  const c = credentials();
+  return { host: c.host || DEFAULT_HOST, ini: c.ini || DEFAULT_INI, user: c.user, password: c.password };
+}
+
+/**
+ * הזמנת רכש כפי שפריוריטי מדפיס אותה ("הדפסת הזמנת רכש", ‎WWWSHOWPORDER‎), כ-PDF — ההזמנה שהספק מקבל.
+ * @returns {Promise<Buffer>}
+ */
+function printOrder(company, ordname) {
+  return Sdk.printPdf(sdkCreds(company), { company, form: 'PORDERS', key: 'ORDNAME', docno: ordname, procedure: 'WWWSHOWPORDER' });
+}
+
 async function screenDocs(company, s, filter, top = 30) {
   return rows(await call(company, 'GET', waitQuery(s, filter, top))).map(strip);
 }
@@ -1719,5 +1740,6 @@ module.exports = {
   paymentBanks, createPayment, paymentDoc, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart,
   parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docHistory, docLink, tenantOf,
+  printOrder,
   _call: call
 };
