@@ -42,17 +42,17 @@ function candidates(company, supname, rows, first, now = D.nowIso()) {
   if (!vat) return [];
   const since = new Date(Date.parse(now) - DAYS * 86400000).toISOString();
   const mine = new Set(rows.map((r) => r.ref));
-  return D.all(`SELECT id, vat, doc_number, total, doc_date, refs, filename, linked_ref, created_at FROM mail_goods_docs
+  return D.all(`SELECT id, vat, doc_number, total, doc_date, refs, filename, linked_ref, allocation, created_at FROM mail_goods_docs
     WHERE kind = 'invoice' AND vat <> '' AND created_at >= ? ORDER BY created_at DESC`, since)
     .filter((m) => SupplierIndex.normVat(m.vat) === vat && (!m.linked_ref || mine.has(m.linked_ref)))
     .map((m) => ({ m, c: coverOf(m, rows, first) }))
     .sort((a, b) => b.c.score - a.c.score || String(b.m.created_at).localeCompare(String(a.m.created_at)))
-    .map(({ m, c }) => ({ id: m.id, number: m.doc_number, total: m.total, date: m.doc_date, filename: m.filename, refs: c.refs, strength: c.score >= 2 ? 'strong' : 'maybe' }));
+    .map(({ m, c }) => ({ id: m.id, number: m.doc_number, allocation: m.allocation || '', total: m.total, date: m.doc_date, filename: m.filename, refs: c.refs, strength: c.score >= 2 ? 'strong' : 'maybe' }));
 }
 
 /** חשבונית מהמייל לשורה: קיימת, חשבונית, ואותו ח.פ. כמו הספק. ‎null‎ — לא מתאימה */
 function forRow(id, company, supname, refs = []) {
-  const m = D.get("SELECT id, vat, doc_number, total, filename, mime, linked_ref FROM mail_goods_docs WHERE id = ? AND kind = 'invoice'", Number(id));
+  const m = D.get("SELECT id, vat, doc_number, total, filename, mime, linked_ref, allocation FROM mail_goods_docs WHERE id = ? AND kind = 'invoice'", Number(id));
   if (!m) return null;
   const vat = SupplierIndex.vatOf(company, supname);
   if (!vat || SupplierIndex.normVat(m.vat) !== vat) return null;

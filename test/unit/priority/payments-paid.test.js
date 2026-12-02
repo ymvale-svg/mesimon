@@ -187,3 +187,22 @@ test('הגדרות: "מי עוד מקבל שולם" — מחלקה קיימת ו
   assert.throws(() => Settings.save({ defaults: { paidCc: { [dept]: [999999] } } }), /משתמש/);
   Settings.save({ defaults: { paidCc: {} } });
 });
+
+test('confirmPaid — "נראה ששולם" ← "שולם" ביד (יוצא מממתין, נשאר גם ברענון, היוזם מקבל הודעה); להחזיר; עובד רגיל — לא (ישיבה 02.12.26)', async () => {
+  D.run('DELETE FROM payment_items');
+  const fin = user({ role: 'admin' });
+  const someone = user({ full_name: 'עובד בלי לוח' });
+  row('a160226:deal:TI90', { owners: [someone.id] });
+  D.run("UPDATE payment_items SET paid_at = '2026-11-20', payment_ref = 'BT77', paid_how = 'guess' WHERE ref = 'a160226:deal:TI90'");
+  D.setSetting(Notify.FROM_KEY, '2026-01-01');
+  await assert.rejects(() => Payments.confirmPaid(actor(someone), 'a160226:deal:TI90'), (e) => e.status === 403);
+  await Payments.confirmPaid(actor(fin), 'a160226:deal:TI90');
+  assert.deepEqual(get('a160226:deal:TI90'), { stage: 'paid', invoices: '[]', paid_at: '2026-11-20', payment_ref: 'BT77', paid_how: 'manual' });
+  assert.ok(JSON.parse(D.get('SELECT notified FROM payment_items WHERE ref = ?', 'a160226:deal:TI90').notified).paid, 'נשלח "שולם"');
+  // פריוריטי עוד מחזירה אותו ברשימה — נשאר "שולם"
+  const data = JSON.parse(D.get('SELECT data FROM payment_items WHERE ref = ?', 'a160226:deal:TI90').data);
+  Payments.persist([data], new Set(['a160226:deal']));
+  assert.equal(get('a160226:deal:TI90').stage, 'paid');
+  await Payments.confirmPaid(actor(fin), 'a160226:deal:TI90', { undo: true });
+  assert.deepEqual(get('a160226:deal:TI90'), { stage: 'open', invoices: '[]', paid_at: '', payment_ref: '', paid_how: '' });
+});

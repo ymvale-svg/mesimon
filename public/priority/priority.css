@@ -531,6 +531,11 @@ table.defs td.ltr { text-align: right; direction: ltr; unicode-bidi: isolate; }
 .pay-pay-btns { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 .pay-inv-f select { font: inherit; padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--text); }
 .pay-inv-f [hidden] { display: none !important; }
+/* 📄 סריקה שנגררת לחלון "חשבונית ספק" */
+.pay-drop { display: block !important; border: 2px dashed var(--border-strong); border-radius: 10px; padding: 14px; text-align: center; font-weight: 400 !important; cursor: pointer; }
+.pay-drop.over, .pay-drop:focus-within { border-color: var(--prio); background: color-mix(in srgb, var(--prio) 12%, transparent); }
+.pay-scan-out .pill { margin-top: 4px; white-space: normal; }
+.pay-confirm, .pay-unconfirm { margin-top: 4px; }
 
 /* כפתורים שפותחים את פריוריטי — בכחול הטורקיז של פריוריטי (הלוגו: ‎#5BCEFB‎), גם בלוח התשלומים וגם ב"ממתין לאישורך" */
 :root { --prio: #5bcefb; --prio-hover: #38bdf8; --on-prio: #072a3f; }

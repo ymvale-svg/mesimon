@@ -147,3 +147,66 @@ test('fromReceipt — "מס\' חשבונית" של הקבלה (IVBOODNUM, קיש
   assert.equal(Payments.fromReceipt({ DOCNO: 'GR1', CURDATE: '2026-10-01T00:00:00Z', IVBOODNUM: ' 5541 ', TRANSORDER_P_SUBFORM: [] }, 'a160226').linkedInvoice, '5541');
   assert.equal(Payments.fromReceipt({ DOCNO: 'GR2', CURDATE: '2026-10-01T00:00:00Z', TRANSORDER_P_SUBFORM: [] }, 'a160226').linkedInvoice, '');
 });
+
+// ---------------------------------------------------------------- ישיבה 02.12.26: סריקה, הקצאה, כפילות, שיוך תשלום
+const Scan = require('../../../server/priority/invoice-scan');
+const PDF = Buffer.from('%PDF-1.4 test').toString('base64');
+
+test('scan — ה-AI קורא מספר והקצאה; כפילות בפריוריטי מוצגת; הקובץ נשמר לאותו ספק בלבד', async (t) => {
+  reset(); Scan._reset();
+  item('test11:receipt:GR40');
+  Fakes.claude(t, () => ({ is_invoice: true, supplier_vat: '', doc_number: 'INV-77', allocation: '123-456-789', total: 1.18, doc_date: '2026-12-01' }));
+  Fakes.priority(t, { supplierInvoicesByBooknum: async (c, sup, bn) => (bn === 'INV-77' ? [{ IVNUM: 'GI26000100', STATDES: 'סופית' }] : []) });
+  const s = await T.scan(actor(fin), 'test11:receipt:GR40', { name: 'a.pdf', mime: 'application/pdf', data: PDF });
+  assert.equal(s.number, 'INV-77');
+  assert.equal(s.allocation, '123456789');
+  assert.equal(s.duplicates[0].ivnum, 'GI26000100');
+  assert.ok(Scan.fileOf(s.token, 'test11', '601997'));
+  assert.equal(Scan.fileOf(s.token, 'test11', 'OTHER'), null);
+  await assert.rejects(() => T.scan(actor(plain), 'test11:receipt:GR40', { name: 'a.pdf', mime: 'application/pdf', data: PDF }), (e) => e.status === 403);
+  await assert.rejects(() => T.scan(actor(fin), 'test11:receipt:GR40', { name: 'a.txt', mime: 'text/plain', data: PDF }), (e) => e.status === 400);
+});
+
+test('create — כפילות: חשבונית ספק עם אותו מספר לאותו ספק — עוצרים (409, קישור), בלי לכתוב; force — נפתחת', async (t) => {
+  reset();
+  item('test11:receipt:GR41');
+  const p = Fakes.priority(t, { supplierInvoicesByBooknum: async () => [{ IVNUM: 'GI26000100', STATDES: 'סופית' }] }, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T41' }) } });
+  await assert.rejects(() => T.create(actor(fin), 'test11:receipt:GR41', { booknum: '77' }), (e) => {
+    assert.equal(e.status, 409);
+    assert.match(e.duplicate.link, /PINVOICES:GI26000100/);
+    return true;
+  });
+  assert.equal(p.writes.length, 0);
+  const r = await T.create(actor(fin), 'test11:receipt:GR41', { booknum: '77', force: true });
+  assert.equal(r.ivnum, 'T41');
+});
+
+test('create — הסריקה לנספחים, מספר ההקצאה, ושיוך התשלום שכבר יצא (BT) ב"תשלומים לחשבונית"', async (t) => {
+  reset(); Scan._reset();
+  item('test11:receipt:GR42');
+  D.setSetting('payments_to_payment', { 'test11:receipt:GR42': { company: 'test11', kind: 'bt', iv: 5, ivnum: 'BT26000500', amount: 1.18, final: true } });
+  Fakes.claude(t, () => ({ is_invoice: true, supplier_vat: '', doc_number: 'INV-9', allocation: '987654321', total: 1.18, doc_date: '' }));
+  const p = Fakes.priority(t, {
+    supplierInvoicesByBooknum: async () => [],
+    invoicePayments: async () => [{ IVNUM: 'BT26000500', FNCTRANS: 21, KLINE: 3 }, { IVNUM: 'GI1', FNCTRANS: 20, KLINE: 1 }]
+  }, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T42' }) } });
+  const o = await T.options(actor(fin), 'test11:receipt:GR42');
+  assert.deepEqual(o.payments.map((x) => [x.ivnum, x.checked]), [['BT26000500', true]]);
+  const s = await T.scan(actor(fin), 'test11:receipt:GR42', { name: 'a.pdf', mime: 'application/pdf', data: PDF });
+  const r = await T.create(actor(fin), 'test11:receipt:GR42', { booknum: s.number, allocation: s.allocation, scanToken: s.token, payments: ['BT26000500', 'BT-NOPE'] });
+  assert.equal(r.attached, true);
+  assert.equal(r.allocated, true);
+  assert.deepEqual(r.linked, ['BT26000500']);
+  assert.match(r.warning, /BT-NOPE/);
+  assert.deepEqual(p.wrote('setInvoiceAllocation')[0].args, ['test11', 'T42', '987654321']);
+  assert.deepEqual(p.wrote('linkInvoicePayment')[0].args, ['test11', 'T42', 21, 3]);
+  assert.match(p.wrote('attachToInvoice')[0].args[2].description, /סריקה/);
+});
+
+test('create — סריקה שפגה: עוצרים לפני כל כתיבה', async (t) => {
+  reset(); Scan._reset();
+  item('test11:receipt:GR43');
+  const p = Fakes.priority(t, { supplierInvoicesByBooknum: async () => [] });
+  await assert.rejects(() => T.create(actor(fin), 'test11:receipt:GR43', { booknum: '1', scanToken: 'nope' }), (e) => e.status === 410);
+  assert.equal(p.writes.length, 0);
+});

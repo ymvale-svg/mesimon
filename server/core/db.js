@@ -2417,6 +2417,8 @@ function migrate() {
   addColumn('mail_goods_docs', 'doc_date', "TEXT NOT NULL DEFAULT ''");
   addColumn('mail_goods_docs', 'refs', "TEXT NOT NULL DEFAULT '[]'");
   addColumn('mail_goods_docs', 'linked_ref', "TEXT NOT NULL DEFAULT ''");
+  // 🧾 מספר ההקצאה מהחשבונית במייל — לחשבונית ספק (‎SDINUMIT‎; ישיבה 02.12.26)
+  addColumn('mail_goods_docs', 'allocation', "TEXT NOT NULL DEFAULT ''");
   // 💬 מק"טים לבנייה — אסימון לדף התשובה של הרכש (‎priority/pd-parts.js‎)
   addColumn('pd_part_requests', 'token', 'TEXT');
   // 🏷️ הוספה למחירון — למי ההצעה כבר יצאה (מזהי משתמשים), כדי לשלוח למנהלת הרכש מה שיצא לאחר (באג 25.11.26)

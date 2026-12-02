@@ -171,10 +171,32 @@ function register(router) {
     const actor = userOnly(ctx);
     const b = await readJson(req);
     try {
-      sendJson(res, 200, await ToInvoice.create(actor, b?.ref, { refs: b?.refs, booknum: b?.booknum, mailId: b?.mailId }));
+      sendJson(res, 200, await ToInvoice.create(actor, b?.ref, { refs: b?.refs, booknum: b?.booknum, mailId: b?.mailId, scanToken: b?.scanToken, allocation: b?.allocation, payments: b?.payments, force: Boolean(b?.force) }));
     } catch (err) {
       if (!(err instanceof ToInvoice.ToInvoiceError)) throw err;
-      sendJson(res, err.status ?? 400, { error: err.message, link: err.link ?? null, ivnum: err.ivnum ?? null, need: err.need ?? null, suggest: err.suggest ?? '' });
+      sendJson(res, err.status ?? 400, { error: err.message, link: err.link ?? null, ivnum: err.ivnum ?? null, need: err.need ?? null, suggest: err.suggest ?? '', duplicate: err.duplicate ?? null });
+    }
+  });
+  // ✅ "שולם" ביד (כספים ומנהל מערכת) — יוצא מ"ממתין לתשלום"; ‎undo‎ — מחזיר
+  router.post('/api/priority/payments/confirm-paid', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, await Payments.confirmPaid(actor, b?.ref, { undo: Boolean(b?.undo) }));
+    } catch (err) {
+      if (!err.status) throw err;
+      sendJson(res, err.status, { error: err.message });
+    }
+  });
+  // 📄 סריקה שנגררה לחלון: ‎{ ref, name, mime, data (base64) }‎ ← מספר, הקצאה, סכום, תאריך, כפילות
+  router.post('/api/priority/payments/to-invoice/scan', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, await ToInvoice.scan(actor, b?.ref, { name: b?.name, mime: b?.mime, data: b?.data }));
+    } catch (err) {
+      if (!(err instanceof ToInvoice.ToInvoiceError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message });
     }
   });
 

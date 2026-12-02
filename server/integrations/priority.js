@@ -1423,6 +1423,23 @@ async function attachToInvoice(company, ivnum, { buf, mime, description }) {
   return r?.EXTFILENUM ?? null;
 }
 
+/** חשבוניות ספק קיימות של הספק עם אותו מספר חשבונית (‎BOOKNUM‎) — לבדיקת כפילות: ‎[{ IVNUM, STATDES, IVDATE }]‎ */
+async function supplierInvoicesByBooknum(company, supname, booknum) {
+  const f = enc(`SUPNAME eq '${q(supname)}' and BOOKNUM eq '${q(String(booknum).slice(0, 20))}'`);
+  return rows(await call(company, 'GET', `PINVOICES?$filter=${f}&$select=IVNUM,STATDES,IVDATE&$top=5`)).map(strip);
+}
+
+/** מספר ההקצאה של רשות המסים (‎SDINUMIT‎; נבדק ב-test11, 02.12.26 — נכתב בטיוטא) */
+const setInvoiceAllocation = (company, ivnum, allocation) => call(company, 'PATCH', pivKey(ivnum), { SDINUMIT: String(allocation).slice(0, 30) });
+
+/** "תשלומים לחשבונית" (‎PFNCITEMS2_SUBFORM‎): התנועות הפתוחות בכרטיס הספק — ‎[{ IVNUM, SUM, PAYFLAG, FNCPATNAME, FNCTRANS, KLINE }]‎ */
+async function invoicePayments(company, ivnum) {
+  return rows(await call(company, 'GET', `${pivKey(ivnum)}/PFNCITEMS2_SUBFORM?$select=IVNUM,SUM,PAYFLAG,FNCPATNAME,FNCTRANS,KLINE`)).map(strip);
+}
+
+/** סימון תשלום (BT / CH) כמשולם לחשבונית — כמו סימון בשורה במסך (נבדק ב-test11, 02.12.26: ‎PAYFLAG = Y‎, והוסר) */
+const linkInvoicePayment = (company, ivnum, fnctrans, kline) => call(company, 'PATCH', `${pivKey(ivnum)}/PFNCITEMS2_SUBFORM(FNCTRANS=${Number(fnctrans)},KLINE=${Number(kline)})`, { PAYFLAG: 'Y' });
+
 /** מצב חשבונית ספק: ‎{ IVNUM, STATDES, TOTPRICE, docs: [DOCNO] }‎ או ‎null‎ (לא קיימת) */
 async function supplierInvoice(company, ivnum) {
   const r = await call(company, 'GET', `${pivKey(ivnum)}?$select=IVNUM,STATDES,TOTPRICE&$expand=PIVDOC_SUBFORM($select=DOCNO)`).catch((e) => { if (e.status === 404) return null; throw e; });
@@ -1654,7 +1671,7 @@ module.exports = {
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
   PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
   createSupplierInvoice, pullToInvoice, supplierInvoice, attachToInvoice, suppliersIndex,
-  paymentBanks, createPayment, paymentDoc, PAY_FORMS,
+  paymentBanks, createPayment, paymentDoc, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart,
   parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docHistory, docLink, tenantOf,
   _call: call
