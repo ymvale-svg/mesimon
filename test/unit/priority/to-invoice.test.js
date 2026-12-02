@@ -25,6 +25,11 @@ function item(ref, o = {}) {
 }
 const reset = () => { D.run('DELETE FROM payment_items'); D.setSetting(T.MAP, {}); };
 
+test('allowed — כל מי שרואה את לוח התשלומים המלא, גם הנהלה בלי מחלקה בשם "כספים" (באג 02.12.26: משתמש הנהלת החשבונות לא ראה את הכפתור)', () => {
+  const exec = user({ full_name: 'הנהלת חשבונות — הנהלה', role: 'executive' });
+  assert.equal(T.allowed(actor(exec)), true);
+});
+
 test('allowed — מחלקת כספים / הנהלת חשבונות ומנהל מערכת; עובד אחר — לא', () => {
   assert.equal(T.allowed(actor(admin)), true);
   assert.equal(T.allowed(actor(fin)), true);
