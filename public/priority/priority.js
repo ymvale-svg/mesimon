@@ -1449,7 +1449,7 @@
     const tg = (on, f, i) => `<button type="button" class="tg" role="switch" aria-checked="${Boolean(on)}" data-f="${f}" data-i="${i}" aria-label="${F[f]} — ${esc(companies[i].name || companies[i].code || 'חברה חדשה')}"></button>`;
     function drawCompanies() {
       const codes = companies.map((c) => c.code);
-      $('#co').innerHTML = '<tr><th>קוד</th><th>שם</th><th>ח.פ.</th><th title="החשבון שההמחאות לספקים נרשמות אליו עד שנפרעות — לסימון 'נפרעה' בלוח התשלומים">חשבון צ'קים לפירעון</th><th>עותק בדיקה</th><th>סביבת בדיקה</th><th>כתיבה</th><th>התראות הזמנות</th><th>התראה לחותם</th><th></th></tr>' +
+      $('#co').innerHTML = '<tr><th>קוד</th><th>שם</th><th>ח.פ.</th><th title="החשבון שההמחאות לספקים נרשמות אליו עד שנפרעות — לסימון ״נפרעה״ בלוח התשלומים">חשבון צ׳קים לפירעון</th><th>עותק בדיקה</th><th>סביבת בדיקה</th><th>כתיבה</th><th>התראות הזמנות</th><th>התראה לחותם</th><th></th></tr>' +
         companies.map((c, i) => `<tr>
           <td><input type="text" class="ltr" data-k="code" data-i="${i}" value="${esc(c.code)}" aria-label="קוד"></td>
           <td><input type="text" data-k="name" data-i="${i}" value="${esc(c.name)}" aria-label="שם" style="min-width:180px"></td>
