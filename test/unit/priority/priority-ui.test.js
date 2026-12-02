@@ -109,7 +109,7 @@ test('תשלומים בטלפון: הטבלה הופכת לכרטיסים, וכ�
   assert.match(mob, /table\.t\.pay-t td \{[^}]*border: 0/);
 });
 
-test('תשלומים: כל שורה — שולם (ירוק, עם התאריך) או לא שולם (אדום בהיר)', () => {
+test('תשלומים: כל שורה — שולם (ירוק, עם התאריך) או לא שולם (פס אדום בצד, בלי רקע — 02.12.26)', () => {
   const pay = js.slice(js.indexOf('async function payments('), js.indexOf('// ---------------------------------------------------------------- 📊'));
   // "נראה ששולם" — עוד לא שולם: לא מסמנים בירוק תשלום שלא אושר
   assert.match(pay, /const isPaid = \(i\) => i\.paidHow !== 'guess' && \(r\.view === 'paid' \|\| Boolean\(i\.paidAt\)\)/);
@@ -117,11 +117,12 @@ test('תשלומים: כל שורה — שולם (ירוק, עם התאריך) �
   assert.match(pay, /שולם \$\{dm\(i\.paidAt\)\}/);
   assert.match(pay, /לא שולם/);
   assert.match(css, /\.pay-t tr\.pay-paid td \{[^}]*background: var\(--ok-bg\)/);
-  assert.match(css, /\.pay-t tr\.pay-unpaid td \{[^}]*background: var\(--bad-bg\)/);
+  assert.match(css, /\.pay-t tr\.pay-unpaid td:first-child \{ box-shadow: inset -3px 0 0 var\(--bad\); \}/);
+  assert.doesNotMatch(css, /tr\.pay-unpaid( td)? \{[^}]*background/, 'לא שולם — בלי רקע');
   // בטלפון השורה היא כרטיס — הצבע על הכרטיס כולו
   const mob = css.slice(css.indexOf('/* כרטיסי המועד'));
   assert.match(mob, /\.pay-t tr\.pay-paid \{[^}]*background: var\(--ok-bg\)/);
-  assert.match(mob, /\.pay-t tr\.pay-unpaid \{[^}]*background: var\(--bad-bg\)/);
+  assert.match(mob, /\.pay-t tr\.pay-unpaid \{ box-shadow: inset -3px 0 0 var\(--bad\)/);
 });
 
 test('שם קובץ בעברית ואנגלית נקרא כמו שנכתב: "תעודת משלוח 881.jpg" (לא "jpg.881")', () => {
