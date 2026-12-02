@@ -2,7 +2,7 @@
 /**
  * 🧾 "חשבונית ספק" — כפתור בלוח התשלומים (הוחלט 01–02.12.26; "אפיון — מעקב אישורים ותשלומים.md" סעיף 9).
  *
- * מי: רק מחלקת כספים / הנהלת חשבונות (‎PriorityAccess.isFinance‎) ומנהל מערכת. בינתיים — קבלות סחורה (חשבון חלקי — אחרי בדיקה).
+ * מי: מי שרואה את לוח התשלומים המלא (כספים / הנהלת חשבונות, הנהלה, מנהל מערכת). בינתיים — קבלות סחורה.
  *
  * **הלחיצה פותחת חלון** (‎options‎) — ורק בו ההצעות:
  *   • **חשבוניות מהמייל של הספק**, לפי הח.פ. (‎mail-invoices.js‎) — הטובה ראשונה; צפייה בקובץ.
@@ -31,8 +31,12 @@ class ToInvoiceError extends Error {
   constructor(message, extra = {}) { super(message); Object.assign(this, extra); }
 }
 
-/** מי רואה את הכפתור: מחלקת כספים / הנהלת חשבונות, ומנהל מערכת */
-const allowed = (actor) => Boolean(actor && actor.type === 'user' && (Access.isAdmin(actor) || Access.isFinance(actor.id)));
+/**
+ * מי רואה את הכפתור: **מי שרואה את לוח התשלומים המלא** — כמו ‎report‎ ב-‎payments.js‎ (‎Access.can(actor, 'payments')‎): מנהל מערכת,
+ * הנהלה (‎executive‎) ומחלקת כספים / הנהלת חשבונות. (באג 02.12.26: היה רק מנהל או מחלקה בשם "כספים" — ומשתמש הנהלת
+ * החשבונות, שרואה את הלוח המלא כהנהלה, לא ראה את הכפתור.) מי שרואה רק את מה שיזם, או את המחלקה שלו — לא.
+ */
+const allowed = (actor) => Boolean(actor && actor.type === 'user' && (Access.isAdmin(actor) || Access.isFinance(actor.id) || Access.can(actor, 'payments')));
 /** אילו שורות: קבלות סחורה (בינתיים) */
 const supports = (type) => TYPES.has(type);
 
