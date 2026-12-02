@@ -46,6 +46,22 @@ function parse(html) {
   return out.filter((p) => !cancelled.has(p.ref));
 }
 
+/** ההמחאות שעוד לא נפרעו: מספרי ‎CH…‎ שבדוח "תנועות לא מותאמות" של החשבון */
+const openChecks = (html) => new Set(String(html ?? '').match(/\bCH\d{6,}\b/g) ?? []);
+
+/**
+ * "המחאה נפרעה" (הוחלט 02.12.26): כשההמחאה יוצאת — לחובת הספק ולזכות "צ'קים לפירעון"; כשנפרעת בבנק — לחובת "צ'קים לפירעון".
+ * המחאה שעוד לא הותאמה בחשבון (בדוח "תנועות לא מותאמות", ‎ACCNOTRECON_CURR‎) — טרם נפרעה; אחרת — נפרעה. החשבון — לכל חברה
+ * בהגדרות (‎checksAccount‎; ב-a160226 ההמחאות נרשמות ישר לבנק 405017 — שם, לא מותאמת = טרם נפרעה). בלי חשבון — לא ידוע.
+ */
+async function syncCleared(company, account, now = D.nowIso()) {
+  if (!account) return null;
+  const { html } = await Reports.run(company, 'ACCNOTRECON_CURR', { fields: { 'עד תאריך': iso(now), 'חשבון': account } });
+  const open = openChecks(html);
+  D.run("UPDATE supplier_payments SET cleared = CASE WHEN ref IN (SELECT value FROM json_each(?)) THEN 0 ELSE 1 END WHERE company = ? AND kind = 'CH'", JSON.stringify([...open]), company);
+  return open.size;
+}
+
 /** חברה אחת: הדוח של חצי השנה האחרונה ← ‎supplier_payments‎ (מחליף את מה שהיה בטווח). ‎{ company, count }‎ */
 async function syncCompany(company, now = D.nowIso()) {
   const from = iso(Date.parse(now) - DAYS * DAY);
@@ -56,8 +72,11 @@ async function syncCompany(company, now = D.nowIso()) {
     D.run(`INSERT OR REPLACE INTO supplier_payments (company, ref, supname, kind, check_no, gross, wtax, net, pay_date, updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?)`, company, p.ref, p.supname, p.kind, p.check_no, p.gross, p.wtax, p.net, p.pay_date, now);
   }
+  const account = Settings.companies().find((c) => c.code === company)?.checksAccount || '';
+  let open = null;
+  try { open = await syncCleared(company, account, now); } catch (err) { console.error(`[משימון] המחאות לפירעון — ${company}:`, err.message); }
   D.setSetting(STATE, { ...(D.getSetting(STATE, {}) ?? {}), [company]: now });
-  return { company, count: list.length };
+  return { company, count: list.length, ...(open == null ? {} : { openChecks: open }) };
 }
 
 /** כל החברות האמיתיות — מה שלא עודכן ביום האחרון. אחת אחרי השנייה (ה-Web SDK — הרצה אחת בכל פעם) */
@@ -78,9 +97,9 @@ async function sync({ force = false, now = D.nowIso() } = {}) {
 function matching(company, supname, amount, { since = '' } = {}) {
   const a = Number(amount) || 0;
   if (!a) return [];
-  return D.all('SELECT ref, kind, check_no, gross, net, wtax, pay_date FROM supplier_payments WHERE company = ? AND supname = ? AND pay_date >= ? ORDER BY pay_date DESC',
+  return D.all('SELECT ref, kind, check_no, gross, net, wtax, pay_date, cleared FROM supplier_payments WHERE company = ? AND supname = ? AND pay_date >= ? ORDER BY pay_date DESC',
     company, String(supname ?? ''), since)
     .filter((p) => Math.abs(p.gross - a) <= TOL || Math.abs(p.net - a) <= TOL);
 }
 
-module.exports = { parse, syncCompany, sync, matching, TOL, STATE };
+module.exports = { parse, openChecks, syncCleared, syncCompany, sync, matching, TOL, STATE };

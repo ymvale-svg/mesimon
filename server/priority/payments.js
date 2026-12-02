@@ -318,9 +318,13 @@ async function stage2Now({ force = false } = {}) {
   try {
     if (force || Date.now() - paidRanAt >= PAID_EVERY_MS) {
       paidRanAt = Date.now();
+      // 💸 קודם התשלומים מהדוח (העברות והמחאות; פעם ביום — כבר עודכן היום ← כלום), כדי ש"שולם" יראה גם המחאות
+      await SupplierPayments.sync().catch((err) => console.error('[משימון] תשלומים לספקים:', err.message));
       const r = await Paid.resolvePaid(realCompanies(), { today: todayIL(), pool });
       if (r.errors.length) console.error('[משימון] תשלומים — "שולם" לא נקרא:', r.errors.map((e) => `${e.company}: ${e.message}`).join('; '));
       if (r.newlyPaid.length) await Notify.paid(r.newlyPaid);
+      // 🔎 כמה תשלומים באותו סכום — התראה להנהלת החשבונות עם השיוך המוצע
+      if (r.ambiguous?.length) await Notify.ambiguous(r.ambiguous);
       // 💸 תשלום שנפתח מהלוח ונסגר בפריוריטי — "שולם" בוודאות, גם בלי חשבונית (‎to-payment.js‎)
       const board = await ToPayment.track();
       if (board.length) await Notify.paid(board);
@@ -453,6 +457,8 @@ async function initiatorNames(items) {
 }
 
 const clean = (v) => String(v ?? '').trim();
+/** "שולם וטרם יצאה חשבונית ספק" (לכספים — 02.12.26): שולם (לפי סכום / מהלוח / ביד), ואין לו חשבונית ספק */
+const paidNoInvoice = (it) => ['guess', 'board', 'manual'].includes(it.paidHow) && !(it.invoices ?? []).length;
 /** הסינון של המסך (גם לייצוא) — כל מה שאינו מועד; המועד — בנפרד, כדי לספור לכל מועד */
 function filterItems(items, f = {}) {
   const sup = clean(f.supplier).toLowerCase();
@@ -460,7 +466,8 @@ function filterItems(items, f = {}) {
     && (!f.company || it.company === f.company)
     && (!f.project || it.project.code === f.project)
     && (!sup || it.supplier.name.toLowerCase().includes(sup) || it.supplier.code.toLowerCase() === sup)
-    && (!f.mine || it.mine));
+    && (!f.mine || it.mine)
+    && (!f.noinv || paidNoInvoice(it)));
 }
 
 /** סכומים: לכל מועד (מספר ושקלים) ולכל ספק (במועד שנבחר). מטבע זר — בנפרד, לא נכנס לסה"כ בשקלים */
@@ -487,13 +494,17 @@ function totals(items) {
 const VIEWS = ['pending', 'invoiced', 'paid'];
 const PAID_DAYS = 120;
 const json = (s, fb) => { try { return JSON.parse(s); } catch { return fb; } };
-const stageInfo = (r) => ({ invoices: json(r.invoices, []), paidAt: r.paid_at || '', paymentRef: r.payment_ref || '', paidHow: r.paid_how || '' });
+const stageInfo = (r) => {
+  const info = json(r.paid_info, {});
+  return { invoices: json(r.invoices, []), paidAt: r.paid_at || '', paymentRef: r.payment_ref || '', paidHow: r.paid_how || '',
+    payKind: info.kind || '', checkNo: info.check || '', checkCleared: info.cleared ?? null, ambiguous: Boolean(info.ambiguous), payOptions: info.options ?? [] };
+};
 
 /**
  * ממתין לתשלום — ועם "נראה ששולם" (תשלום באותו סכום, ‎guess‎) או "שולם" מתשלום שנפתח מהלוח ונסגר (‎board‎ — עוד בלי חשבונית), מהמסד
  */
 function withGuess(items) {
-  const g = new Map(D.all("SELECT ref, paid_at, payment_ref, paid_how, invoices FROM payment_items WHERE org_id = ? AND stage = 'open' AND paid_how IN ('guess', 'board')", ORG).map((r) => [r.ref, r]));
+  const g = new Map(D.all("SELECT ref, paid_at, payment_ref, paid_how, paid_info, invoices FROM payment_items WHERE org_id = ? AND stage = 'open' AND paid_how IN ('guess', 'board')", ORG).map((r) => [r.ref, r]));
   return items.map((it) => (g.has(it.ref) ? { ...it, ...stageInfo(g.get(it.ref)), invoices: it.invoices } : it));
 }
 
@@ -590,7 +601,7 @@ const HEAD = ['מועד התשלום', 'סוג', 'חברה', 'ספק', 'מספר
 const WIDTHS = [13, 13, 22, 28, 14, 12, 11, 12, 13, 7, 26, 16, 34, 30];
 /** עמודת "תשלום": שולם / נראה ששולם / בחשבונית / ממתין */
 function payText(i) {
-  if (i.paidHow === 'guess') return `נראה ששולם ${dmy(i.paidAt)} (${i.paymentRef}) — לפי סכום`;
+  if (i.paidHow === 'guess') return `שולם ${dmy(i.paidAt)} (${i.paymentRef}) — לפי סכום, עוד בלי חשבונית ספק${i.ambiguous ? ' — שיוך לבדיקה' : ''}`;
   if (i.paidAt || i.paymentRef) return `שולם ${dmy(i.paidAt)}${i.paymentRef ? ` (${i.paymentRef})` : ''}${i.paidHow === 'amount' ? ' — לפי סכום' : i.paidHow === 'board' ? ' — עוד בלי חשבונית מס' : i.paidHow === 'manual' ? ' — סומן ביד' : ''}`;
   if (i.invoices?.length && !i.partialInvoiced) return `בחשבונית ${i.invoices.join(', ')}`;
   return 'ממתין';
