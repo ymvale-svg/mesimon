@@ -1406,11 +1406,43 @@ async function suppliersIndex(company, afterSup = 0) {
 // ---------------------------------------------------------------------------
 const pivKey = (ivnum) => `PINVOICES(IVNUM='${q(ivnum)}',DEBIT='D',IVTYPE='P')`;
 
-/** חשבונית ספק בטיוטא. ‎booknum‎ — מספר החשבונית של הספק. ‎{ IVNUM }‎ */
-async function createSupplierInvoice(company, { supname, booknum, date }) {
-  const r = await call(company, 'POST', 'PINVOICES', { SUPNAME: supname, BOOKNUM: String(booknum).slice(0, 20), IVDATE: `${String(date).slice(0, 10)}T00:00:00Z` });
+/**
+ * חשבונית ספק בטיוטא. ‎booknum‎ — מספר החשבונית של הספק; ‎date‎ — תאריך החשבונית (של חשבונית המס, לא היום); ‎details‎ — "פרטים"
+ * ("ח-ן <ספק>"); ‎owner‎ — שם המשתמש בפריוריטי של מי שלחץ (בלי — משתמש ה-API). נבדק ב-test11, 02.12.26. ‎{ IVNUM }‎
+ */
+async function createSupplierInvoice(company, { supname, booknum, date, details = '', owner = '' }) {
+  const body = { SUPNAME: supname, BOOKNUM: String(booknum).slice(0, 20), IVDATE: `${String(date).slice(0, 10)}T00:00:00Z` };
+  if (details) body.DETAILS = String(details).slice(0, 48);
+  const r = await call(company, 'POST', 'PINVOICES', body);
   if (!r?.IVNUM) throw new PriorityError('פריוריטי לא החזירה מספר חשבונית');
+  // הבעלים — מי שלחץ (לא נכשל בגללו: משתמש שלא קיים בחברה — נשאר משתמש ה-API)
+  if (owner) await call(company, 'PATCH', pivKey(r.IVNUM), { OWNERLOGIN: owner }).catch(() => null);
   return { IVNUM: r.IVNUM };
+}
+
+/** חשבון הוצאה לכל שורות החשבונית (נבדק ב-test11). ‎{ lines }‎ — כמה שורות עודכנו */
+async function setInvoiceAccount(company, ivnum, acc) {
+  const lines = rows(await call(company, 'GET', `${pivKey(ivnum)}/PINVOICEITEMS_SUBFORM?$select=KLINE`));
+  for (const l of lines) await call(company, 'PATCH', `${pivKey(ivnum)}/PINVOICEITEMS_SUBFORM(${Number(l.KLINE)})`, { ACCNAME: acc });
+  return { lines: lines.length };
+}
+
+/**
+ * חשבון ההוצאה מהפעם הקודמת של הספק: החשבוניות הסופיות האחרונות שלו ← חשבון בשורה; אין בשורות (חשבונית שנמשכה מתעודה — פריוריטי
+ * שמה את החשבון רק בפקודת היומן) ← שורת ההוצאה בפקודת היומן (לא הספק, לא מע"מ). ‎{ acc, des, from }‎ או ‎null‎. כמה שורות — רק בלחיצה.
+ */
+async function lastExpenseAccount(company, supname) {
+  const ivs = rows(await call(company, 'GET', `PINVOICES?$filter=${enc(`SUPNAME eq '${q(supname)}' and STATDES eq 'סופית'`)}&$orderby=IVDATE desc&$top=3`
+    + '&$select=IVNUM,FNCNUM&$expand=PINVOICEITEMS_SUBFORM($select=ACCNAME,ACCDES)'));
+  for (const iv of ivs) {
+    const l = (iv.PINVOICEITEMS_SUBFORM ?? []).find((x) => x.ACCNAME);
+    if (l) return { acc: l.ACCNAME, des: l.ACCDES ?? '', from: iv.IVNUM };
+  }
+  const iv = ivs.find((x) => x.FNCNUM);
+  if (!iv) return null;
+  const t = rows(await call(company, 'GET', `FNCTRANS?$filter=${enc(`FNCNUM eq '${q(iv.FNCNUM)}'`)}&$select=FNCNUM&$expand=FNCITEMS_SUBFORM($select=ACCNAME,ACCDES,DEBIT1)&$top=1`))[0];
+  const l = (t?.FNCITEMS_SUBFORM ?? []).find((x) => x.ACCNAME && x.ACCNAME !== supname && Number(x.DEBIT1) > 0 && !/מע["'״׳]?מ/.test(x.ACCDES ?? ''));
+  return l ? { acc: l.ACCNAME, des: l.ACCDES ?? '', from: iv.IVNUM } : null;
 }
 
 /** משיכת תעודה (קבלת סחורה / חשבון חלקי) לחשבונית — כמו "משיכת תעודות" במסך */
@@ -1670,7 +1702,7 @@ module.exports = {
   readDialog, createReceipt, addOrderLine, addFreeLine, setLineQty, setLineDes, setHeader, attach, deleteAttachment, setDialog, finalizeReceipt, cancelReceipt, receiptStatus, deleteLines,
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
   PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
-  createSupplierInvoice, pullToInvoice, supplierInvoice, attachToInvoice, suppliersIndex,
+  createSupplierInvoice, pullToInvoice, supplierInvoice, attachToInvoice, setInvoiceAccount, lastExpenseAccount, suppliersIndex,
   paymentBanks, createPayment, paymentDoc, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart,
   parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docHistory, docLink, tenantOf,

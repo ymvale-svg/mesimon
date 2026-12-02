@@ -27,6 +27,7 @@ const FromReports = require('./payments-reports');
 const ToInvoice = require('./to-invoice');
 const ToPayment = require('./to-payment');
 const SupplierIndex = require('./supplier-index');
+const SupplierPayments = require('./supplier-payments');
 const Ports = require('../core').Ports;
 
 const ORG = 1;
@@ -421,6 +422,8 @@ function start() {
     reload();
     // 🗂 אינדקס הספקים (מספר ← ח.פ.) — פעם ביום, רק ספקים חדשים; בפעם הראשונה כולם (‎supplier-index.js‎)
     SupplierIndex.sync().catch((err) => console.error('[משימון] אינדקס הספקים:', err.message));
+    // 💸 תשלומים לספקים (העברות והמחאות) — מהדוח, פעם ביום (‎supplier-payments.js‎)
+    SupplierPayments.sync().catch((err) => console.error('[משימון] תשלומים לספקים:', err.message));
   };
   timer = setInterval(tick, EVERY_MS);
   timer.unref?.();

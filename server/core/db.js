@@ -873,6 +873,25 @@ CREATE TABLE IF NOT EXISTS priority_suppliers (
 );
 CREATE INDEX IF NOT EXISTS idx_priority_suppliers_vat ON priority_suppliers(vat);
 
+/*
+ * 💸 תשלומים לספקים (‎server/priority/supplier-payments.js‎) — מהדוח "תשלומים לספקים — פירוט" (‎SUPPAYMENT2‎, Web SDK — לא נספר
+ * במכסה), פעם ביום: העברות (BT) **וגם המחאות (CH)**. להצעת התשלום שמתאים לחשבונית בחלון "חשבונית ספק".
+ */
+CREATE TABLE IF NOT EXISTS supplier_payments (
+  company    TEXT    NOT NULL,
+  ref        TEXT    NOT NULL,
+  supname    TEXT    NOT NULL,
+  kind       TEXT    NOT NULL DEFAULT '',
+  check_no   TEXT    NOT NULL DEFAULT '',
+  gross      REAL    NOT NULL DEFAULT 0,
+  wtax       REAL    NOT NULL DEFAULT 0,
+  net        REAL    NOT NULL DEFAULT 0,
+  pay_date   TEXT    NOT NULL DEFAULT '',
+  updated_at TEXT    NOT NULL,
+  PRIMARY KEY (company, ref)
+);
+CREATE INDEX IF NOT EXISTS idx_supplier_payments_sup ON supplier_payments(company, supname);
+
 CREATE TABLE IF NOT EXISTS priority_usage (
   day     TEXT    NOT NULL,
   company TEXT    NOT NULL,
@@ -2417,7 +2436,7 @@ function migrate() {
   addColumn('mail_goods_docs', 'doc_date', "TEXT NOT NULL DEFAULT ''");
   addColumn('mail_goods_docs', 'refs', "TEXT NOT NULL DEFAULT '[]'");
   addColumn('mail_goods_docs', 'linked_ref', "TEXT NOT NULL DEFAULT ''");
-  // 🧾 מספר ההקצאה מהחשבונית במייל — לחשבונית ספק (‎SDINUMIT‎; ישיבה 02.12.26)
+  addColumn('mail_goods_docs', 'net', 'REAL');
   addColumn('mail_goods_docs', 'allocation', "TEXT NOT NULL DEFAULT ''");
   // 💬 מק"טים לבנייה — אסימון לדף התשובה של הרכש (‎priority/pd-parts.js‎)
   addColumn('pd_part_requests', 'token', 'TEXT');
