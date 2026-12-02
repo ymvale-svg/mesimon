@@ -341,7 +341,9 @@ const AiInboxView = (() => {
     const approve = el('button.btn.btn-sm.btn-primary', { title: 'אישור — נפתחת משימה' }, ['✓ אישור']);
     approve.addEventListener('click', run(approve, () => API.post(`/api/ai/suggestions/${s.id}/approve`, {}), reload));
     const reject = el('button.btn.btn-sm.btn-ghost', {}, ['✕']);
-    reject.title = 'לא משימה — נדחית מיד, אפשר לבטל';
+    reject.title = d.source === 'whatsapp' && d.chatId && !d.personal
+      ? 'בוצע / לא צריך — יסומן ✅ בקבוצה, אפשר לבטל'
+      : 'לא משימה — נדחית מיד, אפשר לבטל';
     reject.addEventListener('click', run(reject, () => rejectNow(s, reload), reload));
     const toAi = el('button.btn.btn-sm', {}, ['✨ משימת AI']);
     toAi.title = 'לבקש את זה ממישהו — העוזר ינסח פנייה לאישורך ויעקוב';
@@ -591,7 +593,8 @@ const AiInboxView = (() => {
     const label = personal
       ? `${s.senderRejections >= 1 ? '⚠ ' : ''}לא לסרוק את ${s.from.name}`
       : s.from.email ? 'לא להציע ממנו עוד' : null;
-    UI.undoToast(`"${s.data.title}" — לא משימה`, {
+    const group = s.data.source === 'whatsapp' && s.data.chatId && !s.data.personal;
+    UI.undoToast(group ? `"${s.data.title}" — סומן ✅ בקבוצה "${s.data.groupName}"` : `"${s.data.title}" — לא משימה`, {
       ms: 8000,
       onUndo: async () => {
         await API.post(`/api/ai/suggestions/${s.id}/restore`, {});
