@@ -20,6 +20,8 @@
  * בלי חיבור (בדיקות יחידה, סקריפטים) — משתני הסביבה כמו קודם.
  */
 
+const D = require('../core').Db;
+
 const DEFAULT_HOST = 'p.priority-connect.online';
 const DEFAULT_INI = 'tabb2121.ini';
 const TIMEOUT = 120000;
@@ -1186,8 +1188,18 @@ async function attachDemand(company, prdno, { buf, mime, description }) {
  * וטלפון. המשתמשים משותפים לכל החברות, ולכן נקרא מהחברה הראשונה שאפשר. נשמר ל-6 שעות.
  */
 let usersCache = null;
+/**
+ * 💰 רשימת משתמשי פריוריטי — ליום, ונשמרת במסד (‎priority_users_cache‎, 02.12.26): הסבב של "ממתין לאישורך" צריך אותה כל
+ * 10 דקות, והמטמון בזיכרון בלבד נמחק בכל הפעלה מחדש של השרת (כל פריסה) — ‎USERSB‎ ~700 שורות ביום. משתמש חדש מופיע עד למחרת
+ */
+const USERS_KEY = 'priority_users_cache';
+const USERS_TTL = 24 * 3600000;
 async function priorityUsers() {
-  if (usersCache && Date.now() - usersCache.at < 6 * 3600000) return usersCache.list;
+  if (!usersCache) {
+    const saved = D.getSetting(USERS_KEY, null);
+    if (saved?.at && Array.isArray(saved.list) && saved.list.length) usersCache = { at: Date.parse(saved.at), list: saved.list };
+  }
+  if (usersCache && Date.now() - usersCache.at < USERS_TTL) return usersCache.list;
   const from = [...new Set([...allowed(), ...COMPANIES.filter((c) => !c.test).map((c) => c.code)])];
   let list = null, last = null;
   for (const c of from) {
@@ -1198,6 +1210,7 @@ async function priorityUsers() {
   }
   if (!list) throw last ?? new PriorityError('מסך המשתמשים אינו זמין');
   usersCache = { at: Date.now(), list: list.filter((u) => u.USERLOGIN) };
+  D.setSetting(USERS_KEY, { at: new Date(usersCache.at).toISOString(), list: usersCache.list });
   return usersCache.list;
 }
 

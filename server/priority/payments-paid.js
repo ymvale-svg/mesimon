@@ -26,6 +26,9 @@ const LOOKBACK_DAYS = 400;
 const EARLY_DAYS = 60;
 const MAX_SUBSET = 4;
 const SUBSET_POOL = 12;
+// 💰 כרטיס ספק שנבדק ולא השתנה בו כלום — לא נקרא שוב (02.12.26: ‎ACCFNCITEMS‎ ~4,000 שורות ביום, אותם ספקים כל יום)
+const LEDGER_KEY = 'payment_ledger_skip';     // ‎{ 'חברה:ספק': { key, at } }‎
+const LEDGER_RECHECK_DAYS = 7;
 
 const near = (a, b) => Math.abs(a - b) <= TOL;
 const addDays = (iso, n) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
@@ -139,6 +142,24 @@ function matchReports({ open, transfers, invoices, supplierOf = () => '' }) {
   return { paid, left, ask: [...ask] };
 }
 
+/**
+ * אילו כרטיסי ספקים לקרוא מה-API (טהור). ספק נכנס ל-‎ask‎ כשחשבונית שלו יצאה מהחשבוניות הפתוחות בלי העברה בנקאית (המחאה,
+ * קיזוז). אם הכרטיס שלו כבר נקרא, והחשבוניות הלא מוכרעות שלו (‎askIvs‎) הן אותן חשבוניות — ההתאמה בכרטיס כבר לא מצאה להן
+ * תשלום, וקריאה נוספת תחזיר אותה תשובה. נקרא שוב רק כשנוספה חשבונית כזו, או אחרי ‎LEDGER_RECHECK_DAYS‎ (ליתר ביטחון).
+ * ‎skip‎ — רק הרשומות של החברה (‎prefix‎). ‎{ read, next }‎ — ‎next‎: הרשומות החדשות של החברה (מה שנקרא — נרשם; ספק שכבר אינו
+ * ב-‎ask‎ — נשכח).
+ */
+function ledgerPlan({ ask, askIvs, skip, prefix, now }) {
+  const keyOf = (sup) => [...(askIvs.get(sup) ?? [])].sort().join(',');
+  const read = ask.filter((sup) => {
+    const sk = skip[`${prefix}${sup}`];
+    return !(sk && sk.key === keyOf(sup) && now - sk.at < LEDGER_RECHECK_DAYS * 86400000);
+  });
+  const next = {};
+  for (const sup of ask) next[`${prefix}${sup}`] = read.includes(sup) ? { key: keyOf(sup), at: now } : skip[`${prefix}${sup}`];
+  return { read, next };
+}
+
 /** מהדוחות — כשהם זמינים ומופעלים (כמו רשימת התשלומים: ‎paymentsFromReports‎) */
 const reportsOn = () => Settings.defaults().paymentsFromReports !== false && FromReports.available();
 
@@ -154,7 +175,7 @@ function scopeOf(list, { today, floor }) {
   return { suppliers, since: oldest > floor ? (oldest < today ? oldest : today) : floor };
 }
 
-async function resolvePaid(companies, { today, pool }) {
+async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) {
   const rows = D.all(`SELECT * FROM payment_items WHERE org_id = ? AND (stage IN ('open', 'gone', 'invoiced') OR (stage = 'paid' AND paid_at = ''))`, ORG);
   const byCo = new Map();
   for (const r of rows) if (companies.includes(r.company)) { if (!byCo.has(r.company)) byCo.set(r.company, []); byCo.get(r.company).push(r); }
@@ -179,9 +200,23 @@ async function resolvePaid(companies, { today, pool }) {
         const supOf = new Map(invoices.map((g) => [g.IVNUM, g.SUPNAME]));
         for (const r of list) for (const iv of parse(r.invoices, [])) supOf.set(iv, parse(r.data, {}).supplier?.code ?? '');
         const m = matchReports({ open, transfers: trs, invoices: [...supOf.keys()], supplierOf: (iv) => supOf.get(iv) ?? '' });
-        if (m.ask.length) {
-          const viaApi = matchLedger(await Priority.payLedger(company, since, m.ask), { today });
-          for (const [iv, p] of viaApi.paid) if (!m.paid.has(iv) && !open.has(iv)) m.paid.set(iv, p);
+        {
+          const askIvs = new Map();
+          for (const [iv, sup] of supOf) {
+            if (!sup || open.has(iv) || m.paid.has(iv)) continue;
+            if (!askIvs.has(sup)) askIvs.set(sup, []);
+            askIvs.get(sup).push(iv);
+          }
+          const prefix = `${company}:`;
+          const skip = Object.fromEntries(Object.entries(D.getSetting(LEDGER_KEY, {}) ?? {}).filter(([k]) => k.startsWith(prefix)));
+          const plan = ledgerPlan({ ask: m.ask, askIvs, skip, prefix, now: nowMs });
+          if (plan.read.length) {
+            const viaApi = matchLedger(await Priority.payLedger(company, since, plan.read), { today });
+            for (const [iv, p] of viaApi.paid) if (!m.paid.has(iv) && !open.has(iv)) m.paid.set(iv, p);
+          }
+          // הקריאה והכתיבה ברצף אחד (בלי ‎await‎ ביניהן) — חברות רצות במקביל, וכל אחת כותבת רק את שלה
+          const others = Object.entries(D.getSetting(LEDGER_KEY, {}) ?? {}).filter(([k]) => !k.startsWith(prefix));
+          D.setSetting(LEDGER_KEY, { ...Object.fromEntries(others), ...plan.next });
         }
         matched = m;
       } catch (err) {
@@ -237,4 +272,4 @@ async function resolvePaid(companies, { today, pool }) {
   return { newlyPaid, errors };
 }
 
-module.exports = { matchLedger, matchReports, subsetFor, resolvePaid, scopeOf, LOOKBACK_DAYS, EARLY_DAYS };
+module.exports = { LEDGER_KEY, LEDGER_RECHECK_DAYS, ledgerPlan, matchLedger, matchReports, subsetFor, resolvePaid, scopeOf, LOOKBACK_DAYS, EARLY_DAYS };
