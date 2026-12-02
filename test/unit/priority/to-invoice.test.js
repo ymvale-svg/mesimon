@@ -47,7 +47,7 @@ test('create — מספר החשבונית מהחלון: טיוטת חשבוני
   reset();
   item('test11:receipt:GR26000047', { data: { booknum: 'RL117457' } });
   const p = Fakes.priority(t, {}, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T12' }) } });
-  const r = await T.create(actor(fin), 'test11:receipt:GR26000047', { booknum: 'INV-5541' });
+  const r = await T.create(actor(fin), 'test11:receipt:GR26000047', { date: '2026-11-20', booknum: 'INV-5541' });
   assert.equal(r.ivnum, 'T12');
   assert.equal(r.existing, false);
   assert.match(r.link, /priform@PINVOICES:T12:test11:/);
@@ -64,7 +64,7 @@ test('create — קבלה שכבר מקושרת לחשבונית בפריורי�
   reset();
   item('test11:receipt:GR6', { data: { linkedInvoice: 'GI26000005' } });
   const p = Fakes.priority(t, {});
-  const r = await T.create(actor(fin), 'test11:receipt:GR6');
+  const r = await T.create(actor(fin), 'test11:receipt:GR6', { date: '2026-11-20' });
   assert.deepEqual({ ivnum: r.ivnum, existing: r.existing }, { ivnum: 'GI26000005', existing: true });
   assert.match(r.link, /PINVOICES:GI26000005/);
   assert.equal(p.writes.length, 0);
@@ -75,7 +75,7 @@ test('create — לחיצה שנייה: החשבונית עוד קיימת ומ�
   item('test11:receipt:GR1');
   D.setSetting(T.MAP, { 'test11:receipt:GR1': { company: 'test11', ivnum: 'T12', docno: 'GR1' } });
   const p = Fakes.priority(t, { supplierInvoice: async () => ({ IVNUM: 'T12', STATDES: 'טיוטא', docs: ['GR1'] }) });
-  const r = await T.create(actor(admin), 'test11:receipt:GR1');
+  const r = await T.create(actor(admin), 'test11:receipt:GR1', { date: '2026-11-20' });
   assert.deepEqual({ ivnum: r.ivnum, existing: r.existing }, { ivnum: 'T12', existing: true });
   assert.equal(p.writes.length, 0);
 });
@@ -85,7 +85,7 @@ test('create — החשבונית הקודמת נמחקה במסך (או שהת�
   item('test11:receipt:GR2');
   D.setSetting(T.MAP, { 'test11:receipt:GR2': { company: 'test11', ivnum: 'T12', docno: 'GR2' } });
   const p = Fakes.priority(t, { supplierInvoice: async () => ({ IVNUM: 'T12', docs: [] }) }, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T13' }) } });
-  const r = await T.create(actor(admin), 'test11:receipt:GR2', { booknum: '9' });
+  const r = await T.create(actor(admin), 'test11:receipt:GR2', { date: '2026-11-20', booknum: '9' });
   assert.equal(r.ivnum, 'T13');
   assert.equal(p.wrote('pullToInvoice').length, 1);
 });
@@ -94,7 +94,7 @@ test('create — המשיכה נכשלה: הטיוטא נשמרת, והשגיא�
   reset();
   item('test11:receipt:GR3');
   Fakes.priority(t, {}, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T14' }), pullToInvoice: async () => { throw new Error('התעודה אינה מיועדת לחיוב'); } } });
-  await assert.rejects(() => T.create(actor(fin), 'test11:receipt:GR3', { booknum: '1' }), (err) => {
+  await assert.rejects(() => T.create(actor(fin), 'test11:receipt:GR3', { date: '2026-11-20', booknum: '1' }), (err) => {
     assert.ok(err instanceof T.ToInvoiceError);
     assert.match(err.message, /נוצרה טיוטא T14, אבל משיכת GR3 נכשלה: התעודה אינה מיועדת לחיוב/);
     assert.match(err.link, /PINVOICES:T14/);
@@ -110,10 +110,10 @@ test('create — חסימות: עובד רגיל, שורה שלא קיימת, ח
   item('test11:receipt:GR5', { stage: 'invoiced' });
   const p = Fakes.priority(t, {});
   const st = (fn) => fn().then(() => 0, (e) => e.status);
-  assert.equal(await st(() => T.create(actor(plain), 'test11:receipt:GR4')), 403);
-  assert.equal(await st(() => T.create(actor(fin), 'test11:receipt:NOPE')), 404);
-  assert.equal(await st(() => T.create(actor(fin), 'test11:partial:PC1')), 400);
-  assert.equal(await st(() => T.create(actor(fin), 'test11:receipt:GR5')), 409);
+  assert.equal(await st(() => T.create(actor(plain), 'test11:receipt:GR4', { date: '2026-11-20' })), 403);
+  assert.equal(await st(() => T.create(actor(fin), 'test11:receipt:NOPE', { date: '2026-11-20' })), 404);
+  assert.equal(await st(() => T.create(actor(fin), 'test11:partial:PC1', { date: '2026-11-20' })), 400);
+  assert.equal(await st(() => T.create(actor(fin), 'test11:receipt:GR5', { date: '2026-11-20' })), 409);
   assert.equal(p.writes.length, 0, 'שום כתיבה לפריוריטי');
 });
 
@@ -129,14 +129,14 @@ test('create — אין מספר חשבונית במסמך: מבקשים אות�
   reset();
   item('test11:receipt:GR7', { data: { booknum: '88412' } });
   const p = Fakes.priority(t, {}, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T30' }) } });
-  await assert.rejects(() => T.create(actor(fin), 'test11:receipt:GR7'), (err) => {
+  await assert.rejects(() => T.create(actor(fin), 'test11:receipt:GR7', { date: '2026-11-20' }), (err) => {
     assert.equal(err.status, 428);
     assert.equal(err.need, 'booknum');
     assert.equal(err.suggest, '88412');
     return true;
   });
   assert.equal(p.writes.length, 0, 'לא נכתב כלום לפני שיש מספר');
-  const r = await T.create(actor(fin), 'test11:receipt:GR7', { booknum: ' 7781 ' });
+  const r = await T.create(actor(fin), 'test11:receipt:GR7', { date: '2026-11-20', booknum: ' 7781 ' });
   assert.equal(r.ivnum, 'T30');
   assert.equal(p.wrote('createSupplierInvoice')[0].args[1].booknum, '7781');
 });
@@ -146,4 +146,77 @@ test('fromReceipt — "מס\' חשבונית" של הקבלה (IVBOODNUM, קיש
   const Payments = require('../../../server/priority/payments');
   assert.equal(Payments.fromReceipt({ DOCNO: 'GR1', CURDATE: '2026-10-01T00:00:00Z', IVBOODNUM: ' 5541 ', TRANSORDER_P_SUBFORM: [] }, 'a160226').linkedInvoice, '5541');
   assert.equal(Payments.fromReceipt({ DOCNO: 'GR2', CURDATE: '2026-10-01T00:00:00Z', TRANSORDER_P_SUBFORM: [] }, 'a160226').linkedInvoice, '');
+});
+
+// ---------------------------------------------------------------- 02.12.26: תאריך, בעלים, פרטים, חשבון הוצאה, תשלומים, שני כרטיסים, החזרה לקולט
+const Priority = require('../../../server/integrations/priority');
+const Approvals = require('../../../server/priority/priority-approvals');
+function open(ref, data = {}) {
+  const [company, type, docno] = ref.split(':');
+  D.run(`INSERT OR REPLACE INTO payment_items (ref, org_id, company, type, docno, stage, amount, data, first_seen, last_seen, stage_at) VALUES (?,1,?,?,?,'open',?,?,?,?,?)`,
+    ref, company, type, docno, data.amount ?? 1, JSON.stringify({ supplier: { code: '601997', name: 'דאר אלביאן בע"מ' }, ...data }), D.nowIso(), D.nowIso(), D.nowIso());
+}
+
+test('create — בלי תאריך חשבונית: מבקשים אותו (428), ולא כותבים כלום', async (t) => {
+  reset();
+  open('test11:receipt:GR1');
+  const p = Fakes.priority(t, {});
+  await assert.rejects(() => T.create(actor(fin), 'test11:receipt:GR1', { booknum: '5' }), (e) => e.status === 428 && e.need === 'date');
+  assert.equal(p.writes.length, 0);
+});
+
+test('create — הבעלים בפריוריטי: מי שלחץ; "פרטים": ח-ן + הספק (או מה שנכתב בחלון); חשבון ההוצאה — לכל השורות', async (t) => {
+  reset();
+  open('test11:receipt:GR1');
+  t.mock.method(Approvals, 'priorityLoginFor', async () => 'RivkaA');
+  const p = Fakes.priority(t, {}, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T70' }) } });
+  await T.create(actor(fin), 'test11:receipt:GR1', { date: '2026-11-20', booknum: '9', account: '1171501' });
+  const a = p.wrote('createSupplierInvoice')[0].args[1];
+  assert.deepEqual({ owner: a.owner, details: a.details, date: a.date }, { owner: 'RivkaA', details: 'ח-ן דאר אלביאן בע"מ', date: '2026-11-20' });
+  assert.deepEqual(p.wrote('setInvoiceAccount')[0].args, ['test11', 'T70', '1171501']);
+  reset(); open('test11:receipt:GR2');
+  await T.create(actor(fin), 'test11:receipt:GR2', { date: '2026-11-20', booknum: '10', details: 'ח-ן דאר אלביאן — נופית' });
+  assert.equal(p.wrote('createSupplierInvoice')[1].args[1].details, 'ח-ן דאר אלביאן — נופית');
+  assert.equal(p.wrote('setInvoiceAccount').length, 1, 'בלי חשבון — לא נוגעים בשורות');
+});
+
+test('options — חשבון ההוצאה מהפעם הקודמת, התשלומים של הספק (העברות והמחאות), "פרטים" ותאריך', async (t) => {
+  reset();
+  open('test11:receipt:GR1', { amount: 590 });
+  D.run('DELETE FROM supplier_payments');
+  D.run(`INSERT INTO supplier_payments (company, ref, supname, kind, check_no, gross, wtax, net, pay_date, updated_at) VALUES ('test11','CH26000088','601997','CH','31404',590,0,590,?,?)`, new Date().toISOString().slice(0, 10), D.nowIso());
+  Fakes.priority(t, { lastExpenseAccount: async () => ({ acc: '1171501', des: 'יוקנעם-אדריכל', from: 'GI26000328' }) });
+  const o = await T.options(actor(fin), 'test11:receipt:GR1');
+  assert.equal(o.expense.acc, '1171501');
+  assert.deepEqual(o.payments.map((x) => [x.ref, x.kind]), [['CH26000088', 'CH']]);
+  assert.equal(o.details, 'ח-ן דאר אלביאן בע"מ');
+  assert.equal(o.tol, 0.5);
+  assert.equal(o.allocationFrom, 5000);
+});
+
+test('twinsOf — ספק עם כרטיס נוסף (ח.פ. אחר) שיש לו חשבונית במייל: אזהרה', () => {
+  reset();
+  D.run('DELETE FROM priority_suppliers'); D.run('DELETE FROM mail_goods_docs');
+  const add = (sup, des, vat) => D.run('INSERT INTO priority_suppliers (company, supname, des, vat, sup, updated_at) VALUES (?,?,?,?,1,?)', 'test11', sup, des, vat, D.nowIso());
+  add('601997', 'רועי הרם-עורך דין(חברה)', '515000001');
+  add('620001', 'רועי הרם עו"ד', '032000002');
+  add('620002', 'רועי כהן', '032000003');
+  open('test11:receipt:GR1', { supplier: { code: '601997', name: 'רועי הרם-עורך דין(חברה)' } });
+  D.run(`INSERT INTO mail_goods_docs (user_id, gmail_id, kind, filename, status, created_at, vat) VALUES (?, 'g', 'invoice', 'f', 'pending', ?, '32000002')`, admin.id, D.nowIso());
+  const tw = T.twinsOf({ company: 'test11', it: { supplier: { code: '601997', name: 'רועי הרם-עורך דין(חברה)' } } });
+  assert.deepEqual(tw.map((x) => x.supname), ['620001']);
+  assert.equal(tw[0].mails, 1);
+});
+
+test('returnToInitiator — הודעה לעובדים שהעבירו את הקבלה לתשלום', async () => {
+  reset();
+  const emp = user({ full_name: 'קולטת באתר' });
+  open('test11:receipt:GR1', { owners: [emp.id] });
+  const r = await T.returnToInitiator(actor(fin), 'test11:receipt:GR1', 'הקבלה על כרטיס החברה — החשבונית של עו"ד');
+  assert.deepEqual(r.to, ['קולטת באתר']);
+  const n = D.get("SELECT title, body FROM notifications WHERE target_id = ? ORDER BY id DESC LIMIT 1", emp.id);
+  assert.match(n.title, /לתיקון: GR1/);
+  assert.match(n.body, /כרטיס החברה/);
+  open('test11:receipt:GR2');
+  await assert.rejects(() => T.returnToInitiator(actor(fin), 'test11:receipt:GR2'), (e) => e.status === 404);
 });

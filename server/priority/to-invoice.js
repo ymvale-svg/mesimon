@@ -22,6 +22,11 @@ const D = require('../core').Db;
 const Priority = require('../integrations').Priority;
 const Access = require('./priority-access');
 const MailInvoices = require('./mail-invoices');
+const SupplierPayments = require('./supplier-payments');
+const SupplierIndex = require('./supplier-index');
+const Approvals = require('./priority-approvals');
+const D2 = require('../core');
+const Mailer = require('../integrations').Mailer;
 
 const ORG = 1;
 const MAP = 'payments_to_invoice';   // { ref: { company, ivnum, docno, at, by } } — מצב פנימי (בקטלוג)
@@ -47,12 +52,11 @@ function draftsFor(refs) {
   const out = {};
   for (const ref of refs) {
     const d = all[ref];
-    if (d) out[ref] = { ivnum: d.ivnum, link: Priority.docLink(d.company, 'PINVOICES', d.ivnum) };
+    if (d) out[ref] = { ivnum: d.ivnum, link: Priority.docLink(d.company, 'PINVOICES', d.ivnum), by: d.byName ?? '', at: d.at ?? '' };
   }
   return out;
 }
 
-const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date());
 const parse = (t) => { try { return JSON.parse(t) ?? {}; } catch { return {}; } };
 
 /** שורה מהלוח עם הנתונים שלה. ‎null‎ — לא קיימת */
@@ -100,17 +104,51 @@ async function options(actor, ref) {
   if (existing) return { existing };
   const rows = siblings(row);
   const first = rows.find((r) => r.ref === row.ref);
-  const mails = MailInvoices.candidates(row.company, row.it.supplier.code, rows, first);
+  const sup = row.it.supplier;
+  const mails = MailInvoices.candidates(row.company, sup.code, rows, first);
   const best = mails[0]?.strength === 'strong' ? mails[0] : null;
   const pre = new Set(best ? best.refs : []);
   pre.add(row.ref);
+  // חשבון ההוצאה מהפעם הקודמת של הספק — כמה שורות מפריוריטי, רק בלחיצה; לא זמין — בלי הצעה
+  const expense = await Priority.lastExpenseAccount(row.company, sup.code).catch(() => null);
+  // התשלומים של הספק (העברות והמחאות, מהדוח היומי) — לפי הסכום שבוחרים בחלון
+  const since = new Date(Date.now() - 180 * 86400000).toISOString().slice(0, 10);
+  const payments = D.all('SELECT ref, kind, check_no, gross, net, wtax, pay_date FROM supplier_payments WHERE company = ? AND supname = ? AND pay_date >= ? ORDER BY pay_date DESC LIMIT 40',
+    row.company, sup.code, since);
   return {
-    supplier: { code: row.it.supplier.code, name: row.it.supplier.name ?? '' }, company: row.company,
+    supplier: { code: sup.code, name: sup.name ?? '' }, company: row.company,
     receipts: rows.map((r) => ({ ...r, checked: pre.has(r.ref) })),
     mails: mails.map((m) => ({ ...m, file: `/api/priority/payments/mail-invoice/${m.id}/file` })),
     mailId: best?.id ?? null,
-    booknum: best?.number || '', suggest: row.it.booknum ?? ''
+    booknum: best?.number || '', suggest: row.it.booknum ?? '', date: best?.date || '',
+    details: detailsOf(sup.name || sup.code),
+    expense, payments, tol: SupplierPayments.TOL, allocationFrom: ALLOCATION_FROM,
+    twins: twinsOf(row)
   };
+}
+
+/** "פרטים" — אצלכם תמיד "ח-ן" ושם הספק (הוחלט 02.12.26); אפשר להוסיף מילה במסך */
+const detailsOf = (name) => `ח-ן ${String(name ?? '').trim()}`.slice(0, 48);
+
+/** מספר הקצאה ("חשבונית ישראל") — חובה מחשבונית של 5,000 ₪ לפני מע"מ (02.12.26) */
+const ALLOCATION_FROM = 5000;
+
+const STOP = new Set(['בעמ', 'בע', 'מ', 'ושות', 'בעמ.', 'חברה', 'בעמ,']);
+const wordsOf = (n) => String(n ?? '').replace(/["'״׳()\-–,./]/g, ' ').split(/\s+/).filter((w) => w && !STOP.has(w));
+/**
+ * ספק עם עוד כרטיס (המקרה של רועי הרם — חברה ועו"ד): כרטיסים אחרים באותה חברה ששתי המילים הראשונות בשם שלהם זהות, עם ח.פ. אחר,
+ * ויש להם חשבונית במייל. הקבלה אולי על הכרטיס הלא נכון. ‎[{ supname, des, mails }]‎
+ */
+function twinsOf(row) {
+  const mine = wordsOf(row.it.supplier.name).slice(0, 2).join(' ');
+  if (mine.split(' ').length < 2) return [];
+  const vat = D.get('SELECT vat FROM priority_suppliers WHERE company = ? AND supname = ?', row.company, row.it.supplier.code)?.vat ?? '';
+  const since = new Date(Date.now() - 180 * 86400000).toISOString();
+  return D.all('SELECT supname, des, vat FROM priority_suppliers WHERE company = ? AND supname <> ?', row.company, row.it.supplier.code)
+    .filter((x) => wordsOf(x.des).slice(0, 2).join(' ') === mine && x.vat && x.vat !== vat)
+    .map((x) => ({ supname: x.supname, des: x.des,
+      mails: D.all("SELECT vat FROM mail_goods_docs WHERE kind = 'invoice' AND vat <> '' AND created_at >= ?", since).filter((m) => SupplierIndex.normVat(m.vat) === x.vat).length }))
+    .filter((x) => x.mails > 0);
 }
 
 /**
@@ -118,7 +156,7 @@ async function options(actor, ref) {
  * (לנספחים). ‎{ ivnum, link, existing, attached, warning, docs }‎. זורק ‎ToInvoiceError‎ (‎status‎; ‎need: 'booknum'‎ כשחסר מספר;
  * ‎link‎ כשנוצרה טיוטא והמשיכה נכשלה).
  */
-async function create(actor, ref, { refs, booknum, mailId } = {}) {
+async function create(actor, ref, { refs, booknum, mailId, date, details, account } = {}) {
   const row = rowOf(ref);
   check(actor, row);
   const existing = await existingOf(row);
@@ -135,15 +173,22 @@ async function create(actor, ref, { refs, booknum, mailId } = {}) {
   const bn = String(booknum ?? '').trim() || String(mail?.doc_number ?? '').trim();
   if (!bn) throw new ToInvoiceError('מה מספר החשבונית של הספק?', { status: 428, need: 'booknum', suggest: String(row.it.booknum ?? '').trim() });
 
+  // תאריך החשבונית — של חשבונית המס (מהחלון, או מהמייל); לא היום (הוחלט 02.12.26). אין — מבקשים
+  const ivdate = /^\d{4}-\d{2}-\d{2}$/.test(String(date ?? '')) ? date : (mail?.doc_date || '');
+  if (!ivdate) throw new ToInvoiceError('מה תאריך החשבונית?', { status: 428, need: 'date' });
+  // הבעלים בפריוריטי — מי שלחץ, לא משתמש ה-API ("API VPLANS" בלבל — 02.12.26)
+  const owner = await Approvals.priorityLoginFor({ id: actor.id }).catch(() => null);
   let ivnum;
   try {
-    ({ IVNUM: ivnum } = await Priority.createSupplierInvoice(row.company, { supname: row.it.supplier.code, booknum: bn, date: today() }));
+    ({ IVNUM: ivnum } = await Priority.createSupplierInvoice(row.company, {
+      supname: row.it.supplier.code, booknum: bn, date: ivdate, details: String(details ?? '').trim() || detailsOf(row.it.supplier.name || row.it.supplier.code), owner
+    }));
   } catch (err) {
     throw new ToInvoiceError(`פריוריטי לא יצרה את החשבונית: ${err.message}`, { status: 502 });
   }
   const link = Priority.docLink(row.company, 'PINVOICES', ivnum);
   const map = drafts();
-  for (const d of docs) map[d.ref] = { company: row.company, ivnum, docno: d.docno, at: D.nowIso(), by: actor.id };
+  for (const d of docs) map[d.ref] = { company: row.company, ivnum, docno: d.docno, at: D.nowIso(), by: actor.id, byName: actor.name ?? '' };
   D.setSetting(MAP, map);
   for (const d of docs) {
     try {
@@ -152,20 +197,52 @@ async function create(actor, ref, { refs, booknum, mailId } = {}) {
       throw new ToInvoiceError(`נוצרה טיוטא ${ivnum}, אבל משיכת ${d.docno} נכשלה: ${err.message}. אפשר להשלים במסך בפריוריטי.`, { status: 502, link, ivnum });
     }
   }
+  // חשבון ההוצאה (מהפעם הקודמת, או מה שנבחר בחלון) — לכל השורות
+  let warning = '';
+  const acc = String(account ?? '').trim();
+  if (acc) {
+    try { await Priority.setInvoiceAccount(row.company, ivnum, acc); }
+    catch (err) { warning = `חשבון ההוצאה ${acc} לא נרשם (${err.message}) — לבחור במסך. `; }
+  }
   // 📎 קובץ החשבונית מהמייל — לנספחים
   let attached = false;
-  let warning = '';
   if (mail) {
     MailInvoices.link(mail.id, row.ref);
     try {
       const f = await MailInvoices.file(mail.id);
       if (f) { await Priority.attachToInvoice(row.company, ivnum, { buf: f.buf, mime: f.mime, description: `חשבונית ${bn} (מהמייל)` }); attached = true; }
     } catch (err) {
-      warning = `הקובץ מהמייל לא צורף לנספחים (${err.message}) — אפשר לצרף במסך.`;
+      warning += `הקובץ מהמייל לא צורף לנספחים (${err.message}) — אפשר לצרף במסך.`;
     }
   }
   console.log(`[משימון] חשבונית ספק: ${docs.map((d) => d.docno).join(', ')} ← ${ivnum}${mail ? ` (מהמייל ${bn}${attached ? ', בנספחים' : ''})` : ''} (משתמש ${actor.id})`);
   return { ivnum, link, existing: false, attached, warning, docs: docs.map((d) => d.docno) };
 }
 
-module.exports = { allowed, supports, options, create, draftsFor, siblings, ToInvoiceError, MAP };
+/**
+ * "להחזיר לקולט" — הקבלה נקלטה על כרטיס ספק לא נכון (או טעות אחרת): הודעה במשימון ובמייל לעובדים שהעבירו אותה לתשלום (‎owners‎).
+ * ‎{ to: [שמות] }‎
+ */
+async function returnToInitiator(actor, ref, note = '') {
+  const row = rowOf(ref);
+  check(actor, row);
+  const ids = [...new Set((row.it.owners ?? []).map(Number).filter(Boolean))];
+  if (!ids.length) throw new ToInvoiceError('לא ידוע מי קלט את המסמך — להעביר לו ידנית', { status: 404 });
+  const subject = `↩️ לתיקון: ${row.docno} — ${row.it.supplier.name || row.it.supplier.code}`;
+  const text = [`${actor.name ?? 'הנהלת החשבונות'} החזיר/ה לתיקון את ${row.docno} (${row.it.supplier.name || row.it.supplier.code}).`,
+    String(note ?? '').trim() || 'הקבלה נקלטה כנראה על כרטיס ספק לא נכון — החשבונית והתשלום על כרטיס אחר. לתקן בפריוריטי.'].join('\n');
+  const to = [];
+  for (const id of ids) {
+    const u = D.get("SELECT id, full_name, email FROM users WHERE id = ? AND status = 'active'", id);
+    if (!u) continue;
+    D.notify({ targetType: 'user', targetId: u.id, kind: 'ai', title: subject, body: text });
+    if (Mailer.isEnabled() && u.email) {
+      try { await Mailer.send({ to: u.email, toName: u.full_name, subject, text, html: D2.MailTemplates.shell({ title: subject, bodyHtml: text.split('\n').map((l) => `<p>${D2.MailTemplates.escape(l)}</p>`).join('') }) }); }
+      catch (err) { console.error(`[משימון] החזרה לקולט — מייל ל${u.full_name}:`, err.message); }
+    }
+    to.push(u.full_name);
+  }
+  return { to };
+}
+
+module.exports = { allowed, supports, options, create, draftsFor, siblings, returnToInitiator, detailsOf, twinsOf, ToInvoiceError, MAP, ALLOCATION_FROM };
