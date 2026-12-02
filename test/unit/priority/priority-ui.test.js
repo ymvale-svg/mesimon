@@ -178,7 +178,7 @@ test('📤 ששלחתי לאישור (01.12.26): מצב בצבע — ממתין 
   assert.match(w, /const ORDER = \{ wait: 0, bad: 1, ok: 2 \};/);
   assert.match(css, /tr\.st-bad td:first-child \{ box-shadow: inset -4px 0 0 var\(--bad\); \}/);
   // אושר — בלי "פתיחה בפריוריטי"; ממתין ונדחה — עם
-  assert.match(w, /const openBtn = \(w\) => \(w\.role === 'sent' && stateOf\(w\) === 'ok' \? '' :/);
+  assert.match(w, /const openBtn = \(w, compact = false\) => \(w\.role === 'sent' && stateOf\(w\) === 'ok' \? '' :/);
 });
 
 test('לוח התשלומים — לכל רוחב המסך, והטבלה בלי גלילה לרוחב (באג 02.12.26: הכפתור "חשבונית ספק" הוסתר)', () => {
@@ -187,4 +187,25 @@ test('לוח התשלומים — לכל רוחב המסך, והטבלה בלי 
   assert.match(css, /\.main\.full \{ max-width: none; \}/);
   assert.match(css, /\.pay-t td \{[^}]*white-space: normal;[^}]*min-width: 0;/, 'טקסט ארוך יורד שורה ולא מרחיב');
   assert.match(css, /\.pay-t td\.pay-inv \{[^}]*white-space: nowrap;/, 'הכפתור לא נשבר');
+});
+
+test('🎨 סבב עיצוב 02.12.26: אייקונים בכפתורים, פריוריטי רך בטבלה, ובטלפון בלי "·" על הכפתורים', () => {
+  // כפתור אייקון בלבד — תמיד עם שם (aria-label או טקסט לקוראי מסך) ו-title
+  assert.match(js, /class="btn small icon-only" id="appr-refresh" aria-label="רענון" title="רענון">\$\{ui\('refresh'\)\}/);
+  assert.match(js, /title="פתיחה בפריוריטי"' : ''\}>/);
+  assert.match(js, /<span class="sr-only">\$\{compact \? 'פתיחה בפריוריטי' : ''\}/);
+  for (const k of ['invoice', 'transfer', 'cheque', 'undo']) assert.match(js, new RegExp(`\\$\\{ui\\('${k}'\\)\\}<span>`), k);
+  assert.doesNotMatch(js, /שולם ✓/, 'סימן ✓ כתו — SVG');
+  // החלפת הכיתוב בזמן טעינה — רק ב-span, האייקון נשאר
+  assert.match(js, /goLabel\.textContent = 'רגע…'/);
+  // הצבעים של פריוריטי — טוקנים, גם במצב לילה; בלי hex גולמי בלוגו
+  assert.match(css, /--prio: #5bcefb;[^}]*--prio-ink:/);
+  assert.match(css, /prefers-color-scheme: dark\) \{\s*:root \{[^}]*--prio:/);
+  assert.match(css, /\.brand-prio \{[^}]*color: var\(--prio-name\)/);
+  assert.match(css, /\.pay-t \.btn\.prio, \.appr-t \.btn\.prio/);
+  // המונה בצ'יפ הנבחר נקרא
+  assert.match(css, /\.chip\[aria-pressed="true"\] \.cnt \{ color: inherit/);
+  // באג בטלפון: "· העברה" והכפתורים עולים זה על זה
+  assert.match(css, /table\.t\.pay-t td \.btn\.small::before \{ content: none; \}/);
+  assert.match(css, /table\.t\.pay-t td \.btn\.small \{ display: inline-flex/);
 });
