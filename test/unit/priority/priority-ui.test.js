@@ -225,3 +225,16 @@ test('🎨 מחירונים (02.12.26): שם הפריט הוא תווית לתי
   assert.match(css, /\.pl-offer tr:has\(\.pl-pick:not\(:checked\)\) \.pl-item/, 'פריט שלא נבחר — מעומעם');
   assert.match(css, /input\[type="checkbox"\] \{ accent-color: var\(--brand\); \}/);
 });
+
+test('🎨 הגדרות (02.12.26): כותרת למסך, אייקון לכל אזור, אייקונים בכפתורים, הסרה באייקון עם שם, ויומן מתי · מי · מה', () => {
+  const st = js.slice(js.indexOf('  async function settings() {'), js.indexOf('// ---------------------------------------------------------------- הרשאות'));
+  assert.match(st, /<h1>הגדרות פריוריטי<\/h1>/);
+  assert.equal((st.match(/<h2 class="sec-h"><span class="sec-ic">\$\{ui\('/g) ?? []).length, 7, 'אייקון לכל אחד משבעת האזורים');
+  for (const k of ['chart', 'plug', 'building', 'cart', 'users', 'sliders', 'history', 'save']) assert.match(js, new RegExp(`^    ${k}: '`, 'm'), k);
+  assert.match(st, /id="c-test">\$\{ui\('plug'\)\}<span>בדיקת חיבור<\/span>/);
+  assert.match(st, /id="save">\$\{ui\('save'\)\}<span>שמירה<\/span>/);
+  assert.match(st, /class="btn small icon-only" data-cc-del="[^"]*" aria-label="להסיר: /, 'הסרה באייקון — עם שם');
+  assert.doesNotMatch(st, /style="min-width/, 'בלי עיצוב בתוך ה-HTML');
+  assert.match(st, /<li><time class="num">/);
+  assert.match(css, /ul\.log li \{ display: grid;/);
+});

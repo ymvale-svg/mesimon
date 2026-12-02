@@ -142,7 +142,6 @@ table.t input[type="text"] { border: 1px solid var(--border); border-radius: 7px
 .tpls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 13.5px; color: var(--mute); }
 .dirty { color: var(--accent); font-weight: 700; font-size: 13.5px; }
 
-.log li { margin-bottom: 6px; }
 .toast:empty { display: none; }
 .toast { position: fixed; bottom: calc(18px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 9px 18px; border-radius: 10px; font-weight: 600; box-shadow: var(--shadow); z-index: 20; max-width: calc(100% - 32px); }
 .toast.bad { background: var(--bad); color: #fff; }
@@ -636,4 +635,26 @@ input[type="checkbox"] { accent-color: var(--brand); }
   .pl-offer .row-actions .pl-write { flex: 1 1 auto; }
   .pl-offer .row-actions .pl-decline { flex: 0 1 auto; }
   .pl-h { font-size: 16px; }
+}
+
+/* ---------- 🎨 סבב עיצוב — הגדרות (02.12.26) ---------- */
+/* כותרת אזור: אייקון בריבוע בגוון המותג, כמו בכרטיסי הבית */
+.sec-h { display: flex; align-items: center; gap: 10px; }
+.sec-ic { width: 32px; height: 32px; border-radius: 9px; background: var(--brand-light); color: var(--brand-ink); display: grid; place-items: center; flex: none; }
+.sec-ic .ico { width: 18px; height: 18px; }
+.panel-h p { line-height: 1.6; }
+table.t input.co-name { min-width: 180px; }
+/* "מי עוד מקבל שולם" — שורה לכל צירוף, עם הסרה באייקון */
+#cc-list { gap: 6px; }
+.cc-row { display: flex; align-items: center; gap: 8px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 4px 6px 4px 12px; width: fit-content; max-width: 100%; }
+/* יומן שינויים — מתי · מי · מה, בלי תבליטים */
+ul.log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+ul.log li { display: grid; grid-template-columns: 120px 90px minmax(0, 1fr); gap: 4px 12px; padding: 8px 0; border-top: 1px solid var(--border); font-size: 14px; }
+ul.log li:first-child { border-top: 0; }
+ul.log time { color: var(--mute); direction: ltr; text-align: right; }
+table.defs td:last-child { font-weight: 600; }
+@media (max-width: 560px) {
+  ul.log li { grid-template-columns: auto minmax(0, 1fr); }
+  ul.log li span { grid-column: 1 / -1; }
+  .savebar #save { flex: 1; }
 }
