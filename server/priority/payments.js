@@ -26,6 +26,7 @@ const Notify = require('./payments-notify');
 const FromReports = require('./payments-reports');
 const ToInvoice = require('./to-invoice');
 const SupplierIndex = require('./supplier-index');
+const SupplierPayments = require('./supplier-payments');
 const Ports = require('../core').Ports;
 
 const ORG = 1;
@@ -416,6 +417,8 @@ function start() {
     reload();
     // 🗂 אינדקס הספקים (מספר ← ח.פ.) — פעם ביום, רק ספקים חדשים; בפעם הראשונה כולם (‎supplier-index.js‎)
     SupplierIndex.sync().catch((err) => console.error('[משימון] אינדקס הספקים:', err.message));
+    // 💸 תשלומים לספקים (העברות והמחאות) — מהדוח, פעם ביום (‎supplier-payments.js‎)
+    SupplierPayments.sync().catch((err) => console.error('[משימון] תשלומים לספקים:', err.message));
   };
   timer = setInterval(tick, EVERY_MS);
   timer.unref?.();
@@ -497,7 +500,7 @@ function fromStage(view, today) {
 }
 
 /**
- * הדוח. ‎all‎ — הנהלה ומחלקת כספים (כל החברות), או מי שסומן במטריצה (החברות שלו). ‎team‎ — מנהל מחלקה: מה שהוא והעובדים שלו יזמו.
+ * הדוח. ‎all‎ — הנהלה ומחלקת כספים (כל החברות; לא נקבע במטריצה — 01.12.26). ‎team‎ — מנהל מחלקה: מה שהוא והעובדים שלו יזמו.
  * ‎mine‎ — כל עובד אחר: מה שהוא יזם. בכולם אפשר "רק מה שיזמתי".
  * ‎f‎: ‎{ bucket, type, company, project, supplier, mine, refresh }‎.
  */

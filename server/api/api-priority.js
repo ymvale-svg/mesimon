@@ -10,7 +10,7 @@
  *   • ‎GET  /api/priority/log‎       — יומן השינויים בהגדרות ובהרשאות.
  *   • ‎GET|POST /api/priority/parts/:token‎ — 💬 בלי התחברות (האסימון מהמייל): מנהלת הרכש עונה לעובד על מק"טים לבנייה.
  *   • ‎GET /api/priority/pricelist‎, ‎POST /api/priority/pricelist/:id‎ — 🏷️ פריטים למחירון: רק מי שברשימה "רכש — מחירונים" ומנהלי מערכת.
- *   • ‎GET /api/priority/payments‎ — 💰 תשלומים ל-15: מורשה "תשלומים" — הכל בחברות שלו; כל עובד אחר — רק מה שיזם.
+ *   • ‎GET /api/priority/payments‎ — 💰 תשלומים ל-15: הנהלה ומחלקת כספים — הכל; מנהל מחלקה — המחלקה שלו; עובד — מה שיזם.
  *     ‎?format=xlsx‎ — אותו סינון, כקובץ אקסל.
  *   • טור המיילים והגרירה (‎priority-docs.js‎): ‎/api/priority/inbox‎, ‎/api/priority/docs‎ — כל עובד, רק שלו.
  *   • ✍️ "ממתין לאישורך" (‎priority-waiting.js‎): ‎GET /api/priority/waiting‎, ‎POST …/waiting/refresh‎, ‎GET …/waiting/:id/check‎ —
@@ -169,10 +169,22 @@ function register(router) {
     const actor = userOnly(ctx);
     const b = await readJson(req);
     try {
-      sendJson(res, 200, await ToInvoice.create(actor, b?.ref, { refs: b?.refs, booknum: b?.booknum, mailId: b?.mailId }));
+      sendJson(res, 200, await ToInvoice.create(actor, b?.ref, { refs: b?.refs, booknum: b?.booknum, mailId: b?.mailId, date: b?.date, details: b?.details, account: b?.account }));
     } catch (err) {
       if (!(err instanceof ToInvoice.ToInvoiceError)) throw err;
       sendJson(res, err.status ?? 400, { error: err.message, link: err.link ?? null, ivnum: err.ivnum ?? null, need: err.need ?? null, suggest: err.suggest ?? '' });
+    }
+  });
+
+  // ↩️ "להחזיר לקולט" — קבלה על כרטיס ספק לא נכון: הודעה לעובדים שהעבירו אותה לתשלום
+  router.post('/api/priority/payments/to-invoice/return', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, await ToInvoice.returnToInitiator(actor, b?.ref, b?.note));
+    } catch (err) {
+      if (!(err instanceof ToInvoice.ToInvoiceError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message });
     }
   });
 

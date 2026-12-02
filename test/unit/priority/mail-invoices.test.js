@@ -106,7 +106,7 @@ test('to-invoice — עם חשבונית מהמייל: המספר ממנה, בל
     'test11:receipt:GR1', JSON.stringify({ supplier: { code: '601997' }, booknum: '88412' }), NOW, NOW, NOW);
   t.mock.method(MI, 'file', async () => ({ buf: Buffer.from('%PDF'), mime: 'application/pdf', name: 'inv.pdf' }));
   const p = Fakes.priority(t, {}, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T40' }) } });
-  const r = await T.create(actor(admin), 'test11:receipt:GR1', { mailId: id });
+  const r = await T.create(actor(admin), 'test11:receipt:GR1', { date: '2026-11-20', mailId: id });
   assert.equal(r.ivnum, 'T40');
   assert.equal(r.attached, true, 'הקובץ מהמייל בנספחים');
   assert.equal(p.wrote('attachToInvoice')[0].args[1], 'T40');
@@ -121,7 +121,7 @@ test('to-invoice — חשבונית מהמייל של ספק אחר (ח.פ. אח
   D.run(`INSERT INTO payment_items (ref, org_id, company, type, docno, stage, amount, data, first_seen, last_seen, stage_at) VALUES (?,1,'test11','receipt','GR2','open',1,?,?,?,?)`,
     'test11:receipt:GR2', JSON.stringify({ supplier: { code: '601997' } }), NOW, NOW, NOW);
   Fakes.priority(t, {});
-  await assert.rejects(() => T.create(actor(admin), 'test11:receipt:GR2', { mailId: other }), (e) => e.status === 428);
+  await assert.rejects(() => T.create(actor(admin), 'test11:receipt:GR2', { date: '2026-11-20', mailId: other }), (e) => e.status === 428);
 });
 
 function pi(ref, data) {
@@ -152,7 +152,7 @@ test('create — כמה קבלות לחשבונית אחת: כולן נמשכו�
   pi('test11:receipt:GR1', { amount: 590 });
   pi('test11:receipt:GR2', { amount: 300 });
   const p = Fakes.priority(t, {}, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T50' }) } });
-  const r = await T.create(actor(admin), 'test11:receipt:GR1', { refs: ['test11:receipt:GR2'], booknum: '77' });
+  const r = await T.create(actor(admin), 'test11:receipt:GR1', { date: '2026-11-20', refs: ['test11:receipt:GR2'], booknum: '77' });
   assert.deepEqual(r.docs, ['GR1', 'GR2']);
   assert.deepEqual(p.wrote('pullToInvoice').map((w) => w.args[2]), ['GR1', 'GR2']);
   assert.equal(p.wrote('createSupplierInvoice').length, 1);
@@ -167,7 +167,7 @@ test('create — קבלה של ספק אחר או של חברה אחרת: לא �
   pi('test11:receipt:GR4', { amount: 1, supplier: { code: 'OTHER' } });
   pi('elad1:receipt:GR5', { amount: 1 });
   const p = Fakes.priority(t, {});
-  await assert.rejects(() => T.create(actor(admin), 'test11:receipt:GR1', { refs: ['test11:receipt:GR4', 'elad1:receipt:GR5'], booknum: '1' }), (e) => e.status === 400 && /GR4, GR5/.test(e.message));
+  await assert.rejects(() => T.create(actor(admin), 'test11:receipt:GR1', { date: '2026-11-20', refs: ['test11:receipt:GR4', 'elad1:receipt:GR5'], booknum: '1' }), (e) => e.status === 400 && /GR4, GR5/.test(e.message));
   assert.equal(p.writes.length, 0);
 });
 
@@ -178,7 +178,7 @@ test('create — הנספח נכשל: החשבונית בכל זאת נוצרת,
   const id = mail({ vat: '510242670', number: '88', total: 1 });
   t.mock.method(MI, 'file', async () => { throw new Error('Gmail לא זמין'); });
   Fakes.priority(t, {}, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T60' }) } });
-  const r = await T.create(actor(admin), 'test11:receipt:GR1', { mailId: id });
+  const r = await T.create(actor(admin), 'test11:receipt:GR1', { date: '2026-11-20', mailId: id });
   assert.equal(r.ivnum, 'T60');
   assert.equal(r.attached, false);
   assert.match(r.warning, /לא צורף לנספחים \(Gmail לא זמין\)/);
