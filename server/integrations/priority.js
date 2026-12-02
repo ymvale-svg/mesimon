@@ -21,6 +21,7 @@
  */
 
 const D = require('../core').Db;
+const Sdk = require('./priority-sdk');
 
 const DEFAULT_HOST = 'p.priority-connect.online';
 const DEFAULT_INI = 'tabb2121.ini';
@@ -1408,6 +1409,11 @@ async function payDocStatus(company, type, docno) {
  * 🗂 הספקים לאינדקס: מספר, שם, ח.פ. (‎COMPNUM‎ — "מס' חברה"; ‎VATNUM‎ כמעט תמיד ריק) והמספר הפנימי (‎SUP‎, עולה — ממוין ומסונן;
  * נבדק 01.12.26). ‎afterSup‎ — רק ספקים שנפתחו אחרי. הדוח "רשימת ספקים" (‎SUPPLIERS‎, Web SDK) — בלי ח.פ., ולכן מה-API.
  */
+/** הח.פ. של ספק אחד (שורה אחת) — לספק שאינו בדוח של אינדקס הספקים (חדש, עוד לא שולם השנה). ‎{ SUPNAME, SUPDES, COMPNUM, VATNUM }‎ או ‎null‎ */
+async function supplierVat(company, supname) {
+  return rows(await call(company, 'GET', `SUPPLIERS?$filter=${enc(`SUPNAME eq '${q(supname)}'`)}&$select=SUPNAME,SUPDES,COMPNUM,VATNUM&$top=1`)).map(strip)[0] ?? null;
+}
+
 async function suppliersIndex(company, afterSup = 0) {
   const f = Number(afterSup) > 0 ? `&$filter=${enc(`SUP gt ${Number(afterSup)}`)}` : '';
   return rows(await call(company, 'GET', `SUPPLIERS?$select=SUPNAME,SUPDES,COMPNUM,VATNUM,SUP${f}&$orderby=SUP&$top=10000`)).map(strip);
@@ -1700,6 +1706,26 @@ async function ordersOfDemand(company, prdno, { project = '', since = '' } = {})
 }
 
 /** מסמכים ממסך עם סבב מאשרים (‎s‎ — מ-‎approvalScreens‎), בכל סטטוס, לפי ‎filter‎ — למשל החוזים של העובד */
+// ---------------------------------------------------------------------------
+// הדפסה רשמית — דרך ה-Web SDK (‎priority-sdk.js‎). ה-REST לא יודע להדפיס.
+// ---------------------------------------------------------------------------
+
+/** הדפסה = קריאה: מותרת לכל חברה מוכרת, כמו ‎GET‎ */
+function sdkCreds(company) {
+  if (!isEnabled()) throw new PriorityError('החיבור לפריוריטי אינו מוגדר (מסך ההגדרות של משימון פריוריטי)');
+  companyUrl(company, 'GET');
+  const c = credentials();
+  return { host: c.host || DEFAULT_HOST, ini: c.ini || DEFAULT_INI, user: c.user, password: c.password };
+}
+
+/**
+ * הזמנת רכש כפי שפריוריטי מדפיס אותה ("הדפסת הזמנת רכש", ‎WWWSHOWPORDER‎), כ-PDF — ההזמנה שהספק מקבל.
+ * @returns {Promise<Buffer>}
+ */
+function printOrder(company, ordname) {
+  return Sdk.printPdf(sdkCreds(company), { company, form: 'PORDERS', key: 'ORDNAME', docno: ordname, procedure: 'WWWSHOWPORDER' });
+}
+
 async function screenDocs(company, s, filter, top = 30) {
   return rows(await call(company, 'GET', waitQuery(s, filter, top))).map(strip);
 }
@@ -1715,9 +1741,10 @@ module.exports = {
   readDialog, createReceipt, addOrderLine, addFreeLine, setLineQty, setLineDes, setHeader, attach, deleteAttachment, setDialog, finalizeReceipt, cancelReceipt, receiptStatus, deleteLines,
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
   PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
-  createSupplierInvoice, pullToInvoice, supplierInvoice, attachToInvoice, setInvoiceAccount, lastExpenseAccount, suppliersIndex,
+  createSupplierInvoice, pullToInvoice, supplierInvoice, attachToInvoice, setInvoiceAccount, lastExpenseAccount, suppliersIndex, supplierVat,
   paymentBanks, createPayment, paymentDoc, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart,
   parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docHistory, docLink, tenantOf,
+  printOrder,
   _call: call
 };
