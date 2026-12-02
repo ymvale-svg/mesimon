@@ -109,6 +109,21 @@ test('תשלומים בטלפון: הטבלה הופכת לכרטיסים, וכ�
   assert.match(mob, /table\.t\.pay-t td \{[^}]*border: 0/);
 });
 
+test('תשלומים: כל שורה — שולם (ירוק, עם התאריך) או לא שולם (אדום בהיר)', () => {
+  const pay = js.slice(js.indexOf('async function payments('), js.indexOf('// ---------------------------------------------------------------- 📊'));
+  // "נראה ששולם" — עוד לא שולם: לא מסמנים בירוק תשלום שלא אושר
+  assert.match(pay, /const isPaid = \(i\) => i\.paidHow !== 'guess' && \(r\.view === 'paid' \|\| Boolean\(i\.paidAt\)\)/);
+  assert.match(pay, /<tr class="\$\{isPaid\(i\) \? 'pay-paid' : 'pay-unpaid'\}">/);
+  assert.match(pay, /שולם \$\{dm\(i\.paidAt\)\}/);
+  assert.match(pay, /לא שולם/);
+  assert.match(css, /\.pay-t tr\.pay-paid td \{[^}]*background: var\(--ok-bg\)/);
+  assert.match(css, /\.pay-t tr\.pay-unpaid td \{[^}]*background: var\(--bad-bg\)/);
+  // בטלפון השורה היא כרטיס — הצבע על הכרטיס כולו
+  const mob = css.slice(css.indexOf('/* כרטיסי המועד'));
+  assert.match(mob, /\.pay-t tr\.pay-paid \{[^}]*background: var\(--ok-bg\)/);
+  assert.match(mob, /\.pay-t tr\.pay-unpaid \{[^}]*background: var\(--bad-bg\)/);
+});
+
 test('שם קובץ בעברית ואנגלית נקרא כמו שנכתב: "תעודת משלוח 881.jpg" (לא "jpg.881")', () => {
   const src = js.slice(js.indexOf('const LTR_TAIL'), js.indexOf('const fname'));
   const LTR_TAIL = eval(src.replace(/^const LTR_TAIL = /, '').replace(/;\s*$/, ''));
@@ -138,16 +153,20 @@ test('הגדרות: פס שמירה עם רקע, בלי ריק מתחת לטבל
 test('✍️ ממתין לאישורך: "הכל" והמונה — רק מה שהעובד חותם בו; כמחליף — רק בכפתור "כמחליף"', () => {
   const w = js.slice(js.indexOf('const Waiting = (() => {'), js.indexOf('return { mount };'));
   assert.match(w, /const items = data\.items\.filter\(\(w\) => \(w\.role \?\? \(w\.altFor \? 'alt' : 'sign'\)\) === 'sign'\);/);
-  assert.match(w, /const shown = filter === ALT \? alt : filter === SENT \? sentShown : items\.filter/);
-  assert.match(w, /badge num">\$\{items\.length\}/);
+  assert.match(w, /const shown = isSent \? sentShown : filter === ALT \? alt : items\.filter/);
+  // המונה של "ממתין לאישורי" — רק מה שהעובד חותם בו (בלשונית, מאז 01.12.26)
+  assert.match(w, /tabBtn\('mine', 'ממתין לאישורי', items\.length\)/);
   assert.match(w, /data-f="\$\{ALT\}"[^>]*>כמחליף <b/);
 });
 
 test('✍️ ממתין לאישורך: "ששלחתי לאישור" — כפתור סינון נפרד, לא במונה ולא ב"הכל", עם אצל מי', () => {
   const w = js.slice(js.indexOf('const Waiting = (() => {'), js.indexOf('return { mount };'));
   assert.match(w, /const sent = data\.items\.filter\(\(w\) => w\.role === 'sent'\);/);
-  assert.match(w, /filter === SENT \? sentShown/);
-  assert.match(w, /data-f="\$\{SENT\}"[^>]*>ששלחתי לאישור <b/);
+  assert.match(w, /const isSent = tab === 'sent';/);
+  // שתי לשוניות שוות (הוחלט 01.12.26): ממתין לאישורי · שלחתי לאישור, כל אחת עם המונה שלה
+  assert.match(w, /tabBtn\('mine', 'ממתין לאישורי', items\.length\)\}\$\{tabBtn\('sent', 'שלחתי לאישור', sent\.length\)/);
+  assert.match(w, /role="tab" class="seg-t" data-t=/);
+  assert.doesNotMatch(w, /chip-sent/);
   assert.match(w, /ממתין ל<b>\$\{esc\(w\.waitingFor\)\}<\/b>/);
 });
 
@@ -160,4 +179,12 @@ test('📤 ששלחתי לאישור (01.12.26): מצב בצבע — ממתין 
   assert.match(css, /tr\.st-bad td:first-child \{ box-shadow: inset -4px 0 0 var\(--bad\); \}/);
   // אושר — בלי "פתיחה בפריוריטי"; ממתין ונדחה — עם
   assert.match(w, /const openBtn = \(w\) => \(w\.role === 'sent' && stateOf\(w\) === 'ok' \? '' :/);
+});
+
+test('לוח התשלומים — לכל רוחב המסך, והטבלה בלי גלילה לרוחב (באג 02.12.26: הכפתור "חשבונית ספק" הוסתר)', () => {
+  assert.match(js, /async function payments\(refresh = false\) \{\n\s+main\.classList\.add\('full'\)/, 'המסך מקבל את כל הרוחב');
+  assert.match(js, /main\.classList\.remove\('wide', 'full'\)/, 'ובמסך אחר — חוזר לרוחב הרגיל');
+  assert.match(css, /\.main\.full \{ max-width: none; \}/);
+  assert.match(css, /\.pay-t td \{[^}]*white-space: normal;[^}]*min-width: 0;/, 'טקסט ארוך יורד שורה ולא מרחיב');
+  assert.match(css, /\.pay-t td\.pay-inv \{[^}]*white-space: nowrap;/, 'הכפתור לא נשבר');
 });

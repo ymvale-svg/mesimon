@@ -98,7 +98,7 @@ test('חשבון חלקי — מתאריך החשבון ולפי התנאי; ח�
 });
 
 // ---------------------------------------------------------------- מי רואה מה
-test('מורשה "תשלומים" — הכל בחברות שלו; עובד אחר — רק מה שיזם (בפריוריטי או דרך הבוט)', async (t) => {
+test('סימון "תשלומים" במטריצה לא נותן כלום (01.12.26) — רק הנהלה וכספים רואים הכל; עובד אחר — רק מה שיזם (בפריוריטי או דרך הבוט)', async (t) => {
   reset();
   fake(t, {
     a160226: { receipt: [gr('GR10'), gr('GR11', { USERLOGIN: 'API VPLANS', OWNERLOGIN: 'API VPLANS' })], partial: [pc('PC10')], deal: [deal('T10')] },
@@ -122,7 +122,11 @@ test('מורשה "תשלומים" — הכל בחברות שלו; עובד אח�
   assert.equal(all.items.find((i) => i.docno === 'GR20').initiatorName, 'Other', 'לא מוכר — שם המשתמש בפריוריטי');
 
   const a = await Payments.report(actor(acct), { today: TODAY });
-  assert.deepEqual(a.items.map((i) => i.docno).sort(), ['GR20', 'GR21'], 'רק החברות שלו');
+  assert.equal(a.scope, 'mine', 'סומן במטריצה — כמו כל עובד');
+  assert.deepEqual(a.items, []);
+  assert.equal(Access.can(actor(acct), 'payments'), false);
+  assert.deepEqual(Access.paymentCompanies(actor(acct), ['a160226', 'elad1']), []);
+  Access.save([]);
 
   const r = await Payments.report(actor(raviv), { today: TODAY });
   assert.equal(r.scope, 'mine');
@@ -333,6 +337,17 @@ test('מי רואה מה: עובד — שלו; מנהל מחלקה — שלו ו
   assert.deepEqual(await docs(boss, { mine: true }), ['team', ['GR90']], 'רק מה שיזמתי');
   assert.deepEqual(await docs(exec), ['all', ['GR90', 'GR91', 'GR92', 'GR93', 'GR94']], 'הנהלה — הכל');
   assert.equal(Access.of(exec).docs.includes('payments'), true);
+  const fin = user({ role: 'employee', department_id: dept('כספים-בדיקה') });
+  assert.deepEqual(await docs(fin), ['all', ['GR90', 'GR91', 'GR92', 'GR93', 'GR94']], 'מחלקת כספים — הכל');
+
+  // גם הסטטוס ("שולם") — לפי אותה חלוקה
+  D.run("UPDATE payment_items SET stage = 'paid', paid_at = ?, payment_ref = 'BT1' WHERE docno IN ('GR92', 'GR93')", TODAY);
+  assert.deepEqual(await docs(w2, { view: 'paid' }), ['mine', ['GR92']]);
+  assert.deepEqual(await docs(w1, { view: 'paid' }), ['mine', []], 'עובד — לא רואה ששולם לעובד אחר');
+  assert.deepEqual(await docs(boss, { view: 'paid' }), ['team', ['GR92']], 'מנהל — רק המחלקה שלו');
+  assert.deepEqual(await docs(fin, { view: 'paid' }), ['all', ['GR92', 'GR93']]);
+  D.run("UPDATE payment_items SET stage = 'open', paid_at = '', payment_ref = '' WHERE docno IN ('GR92', 'GR93')");
+  Payments._reset();
 
   assert.equal(Payments.hasMine(boss.id), true);
   D.run("UPDATE payment_items SET stage = 'invoiced' WHERE docno = 'GR90'");

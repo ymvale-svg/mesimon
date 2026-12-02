@@ -249,3 +249,10 @@ test('flowReply — קבצים, טקסט וכפתורים ליומן; pass — �
     '[📄 GR.pdf]\n\nזה מה שהתקבל?\n\n[כן ✅ · לא ❌]');
   assert.equal(flowReply({ replies: ['איזה פרויקט?'] }, 'הקליטה בוטלה.'), 'הקליטה בוטלה.\n\nאיזה פרויקט?');
 });
+
+test('hideKeys — מפתח פנימי של פעולה לא מגיע לעובד (02.12.26: "ממתינים לאישור (doc_status)")', () => {
+  const { hideKeys } = require('../../../server/whatsapp/wa-private');
+  assert.equal(hideKeys('לבדוק מה ממתינים לאישור (doc_status), או מיילים ששלחת?'), 'לבדוק מה ממתינים לאישור, או מיילים ששלחת?');
+  assert.equal(hideKeys('אפשר goods_receipt עכשיו'), 'אפשר עכשיו');
+  assert.equal(hideKeys('שלום, מה שלומך?'), 'שלום, מה שלומך?');
+});

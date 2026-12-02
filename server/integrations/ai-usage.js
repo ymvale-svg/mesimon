@@ -57,6 +57,7 @@ const FEATURES = Object.freeze({
   'meetings.followup': '🔁 מעקב אחרי פגישה',
   'meetings.summary_edit': '✏️ תיקון סיכום פגישה',
   'meetings.coord': '📅 תיאום פגישות',
+  'meetings.calendar_chat': '🗓️ היומן בשפה חופשית',
   'meetings.timeless': '🎞 הקלטות Timeless',
   'agents.ask': '✨ שאל — סוכנים',
   'agents.knowledge': '📚 ידע ארגוני',
@@ -65,6 +66,7 @@ const FEATURES = Object.freeze({
   'priority.demand': '🛒 דרישת רכש',
   'priority.rfq': '💬 בקשה להצעת מחיר',
   'priority.po': '🧾 התראות הזמנות רכש',
+  'priority.invoice_scan': '🧾 קריאת חשבונית ספק (לוח התשלומים)',
   other: '❔ לא מסווג'
 });
 

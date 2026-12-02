@@ -27,7 +27,8 @@ const DOCS = Object.freeze([
   { key: 'partial', label: 'חשבון חלקי', ready: false },
   { key: 'invoice', label: 'חשבונית ספק', ready: false },
   { key: 'income', label: 'קבלה מהכנסות', ready: false },
-  // 💰 דוח, לא מסמך לקליטה (‎report‎): כל מה שמחכה לתשלום ב-15 (‎payments.js‎). בלי הרשאה — רק מה שהעובד יזם
+  // 💰 דוח, לא מסמך לקליטה (‎report‎): כל מה שמחכה לתשלום ב-15 (‎payments.js‎). בלי הרשאה — רק מה שהעובד יזם.
+  //    לא נקבע במטריצה (01.12.26): רק הנהלה ומחלקת כספים (‎seesAllPayments‎); מנהל מחלקה — המחלקה שלו; עובד — מה שיזם
   { key: 'payments', label: 'תשלומים', ready: true, report: true }
 ]);
 const DOC_KEYS = DOCS.map((d) => d.key);
@@ -74,7 +75,8 @@ function of(user, org = DEFAULT_ORG) {
     docs: (Array.isArray(row.docs) ? row.docs : []).filter((d) => DOC_KEYS.includes(d)),
     companies: Array.isArray(row.companies) ? [...row.companies] : null
   } : { docs: legacyDocs(u), companies: null };
-  if (seesAllPayments(u)) { out.finance = true; if (!out.docs.includes('payments')) out.docs.push('payments'); }
+  out.docs = out.docs.filter((d) => d !== 'payments');   // 💰 לא מהמטריצה — רק לפי התפקיד והמחלקה
+  if (seesAllPayments(u)) { out.finance = true; out.docs.push('payments'); }
   return out;
 }
 
@@ -100,11 +102,10 @@ function teamOf(userId) {
   return ids;
 }
 
-/** החברות שבהן רואים תשלומים: מנהל מערכת ומחלקת כספים — כולן; מורשה אחר — החברות שלו */
+/** החברות שבהן רואים את כל התשלומים: הנהלה ומחלקת כספים — כולן; כל אחר — אף אחת (רואה רק את שלו / של המחלקה) */
 function paymentCompanies(actor, codes, org = DEFAULT_ORG) {
   if (!actor || actor.type !== 'user') return [];
-  if (seesAllPayments(actor.id)) return [...codes];
-  return can(actor, 'payments', null, org) ? filterCompanies(actor, codes, org) : [];
+  return seesAllPayments(actor.id) ? [...codes] : [];
 }
 
 /**
@@ -167,12 +168,12 @@ function save(rows, { org = DEFAULT_ORG } = {}) {
     if (u.role === 'vendor') throw new Error('ספק אינו יכול לקבל הרשאות פריוריטי');
     if (isAdmin({ type: 'user', role: u.role })) continue;
     const before = of(u, org);
-    const docs = [...new Set((Array.isArray(r.docs) ? r.docs : []).filter((d) => DOC_KEYS.includes(d)))];
+    const docs = [...new Set((Array.isArray(r.docs) ? r.docs : []).filter((d) => DOC_KEYS.includes(d) && d !== 'payments'))];
     const companies = r.companies === null || r.companies === undefined ? null
       : [...new Set((Array.isArray(r.companies) ? r.companies : []).map((c) => String(c).trim()).filter(Boolean))];
     s.users[id] = { docs, companies };
     const added = docs.filter((d) => !before.docs.includes(d));
-    const removed = before.docs.filter((d) => !docs.includes(d));
+    const removed = before.docs.filter((d) => d !== 'payments' && !docs.includes(d));
     const label = (k) => DOCS.find((d) => d.key === k)?.label ?? k;
     if (added.length) changes.push(`${u.full_name}: נוסף ${added.map(label).join(', ')}`);
     if (removed.length) changes.push(`${u.full_name}: הוסר ${removed.map(label).join(', ')}`);

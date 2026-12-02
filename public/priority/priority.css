@@ -397,11 +397,19 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: flex; flex-directio
 .pay-f .pay-mine span { display: inline-flex; gap: 6px; align-items: center; min-height: 36px; color: var(--soft); font-size: 14px; }
 .pay-body { display: flex; flex-direction: column; gap: 14px; }
 .pay-amt { font-weight: 700; }
-.pay-t td { vertical-align: top; white-space: normal; min-width: 70px; }
-.pay-t td:nth-child(3) { min-width: 140px; }
-.pay-t td.pay-amt, .pay-t td.num { white-space: nowrap; }
+/* לוח התשלומים — לכל רוחב המסך (‎.main.full‎), והטבלה נכנסת בלי גלילה לרוחב (02.12.26): טקסט ארוך יורד שורה, לא מרחיב */
+.main.full { max-width: none; }
+.pay-t th { white-space: normal; }
+.pay-t td { vertical-align: top; white-space: normal; min-width: 0; padding-inline: 6px; }
+.pay-t td.pay-sup { min-width: 120px; }
+.pay-t td.pay-amt, .pay-t td.num, .pay-t td.pay-day { white-space: nowrap; }
+.pay-t td.pay-inv { white-space: nowrap; width: 1%; }
+.pay-t td .ltr-inline { overflow-wrap: anywhere; }
 
 .pay-head .row-actions { flex: none; }
+/* שולם — ירוק; לא שולם — אדום בהיר */
+.pay-t tr.pay-paid td { background: var(--ok-bg); }
+.pay-t tr.pay-unpaid td { background: var(--bad-bg); }
 @media (max-width: 760px) {
   /* כרטיסי המועד: פס אחד שגולל לרוחב, במקום שלוש שורות */
   .pay-buckets { flex-wrap: nowrap; overflow-x: auto; scroll-snap-type: x proximity; margin-inline: -16px; padding: 2px 16px 6px; scrollbar-width: none; }
@@ -418,6 +426,10 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: flex; flex-directio
   .pay-t thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .pay-t tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 12px 2px; border-top: 1px solid var(--border); }
   .pay-t tbody tr:first-child { border-top: 0; }
+  .pay-t tr.pay-paid { background: var(--ok-bg); }
+  .pay-t tr.pay-unpaid { background: var(--bad-bg); }
+  .pay-t tr.pay-paid, .pay-t tr.pay-unpaid { padding-inline: 10px; border-radius: 10px; margin-top: 6px; border-top: 0; }
+  table.t.pay-t tr td { background: none; }
   table.t.pay-t td { display: inline; border: 0; padding: 0; white-space: normal; min-width: 0 !important; font-size: 13px; color: var(--soft); order: 3; }
   table.t.pay-t td .small { display: inline; font-size: 12.5px; }
   table.t.pay-t td .small::before { content: " · "; }
@@ -508,6 +520,42 @@ table.defs td.ltr { text-align: right; direction: ltr; unicode-bidi: isolate; }
 .u-more summary { cursor: pointer; font-size: 14px; color: var(--soft); padding: 4px 0; }
 .u-months { gap: 6px; }
 
+/* 🧾 חשבונית ספק — החלון שמבקש את מספר החשבונית, כשאין במסמך */
+.pay-inv-dlg { border: 1px solid var(--border-strong); border-radius: 14px; padding: 20px; width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; background: var(--surface); color: var(--text); }
+.pay-inv-dlg::backdrop { background: rgb(0 0 0 / 35%); }
+.pay-inv-f { display: grid; gap: 10px; }
+.pay-inv-f h2 { margin: 0; font-size: 18px; }
+.pay-inv-f label { display: grid; gap: 4px; font-weight: 700; }
+/* 🧾 חלון "חשבונית ספק" — אפשרויות */
+.pay-inv-f fieldset { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; margin: 0; display: grid; gap: 4px; }
+.pay-inv-f legend { font-weight: 700; padding: 0 4px; }
+.pay-inv-opt { display: flex !important; align-items: flex-start; gap: 8px; font-weight: 400 !important; }
+.pay-inv-opt input { margin-top: 4px; }
+.pay-inv-opt a { margin-inline-start: 6px; }
+/* 💸 תשלום: שני כפתורים בשורה (העברה / המחאה) */
+.pay-pay-btns { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.pay-inv-f select { font: inherit; padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--text); }
+.pay-inv-f [hidden] { display: none !important; }
+/* 📄 סריקה שנגררת לחלון "חשבונית ספק" */
+.pay-drop { display: block !important; border: 2px dashed var(--border-strong); border-radius: 10px; padding: 14px; text-align: center; font-weight: 400 !important; cursor: pointer; }
+.pay-drop.over, .pay-drop:focus-within { border-color: var(--prio); background: color-mix(in srgb, var(--prio) 12%, transparent); }
+.pay-scan-out .pill { margin-top: 4px; white-space: normal; }
+.pay-confirm, .pay-unconfirm { margin-top: 4px; }
+/* 🔗 הצעות סגירה */
+.pay-close-l { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.pay-close-l li { border-top: 1px solid var(--border); padding-top: 8px; }
+.pay-close-l li:first-child { border-top: 0; padding-top: 0; }
+.pay-close-l .btn { margin-top: 4px; }
+.pay-inv-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pay-inv-checks .note { margin: 0; }
+.pay-inv-twin .btn { margin-inline-start: 6px; }
+@media (max-width: 520px) { .pay-inv-row { grid-template-columns: 1fr; } }
+
+/* כפתורים שפותחים את פריוריטי — בכחול הטורקיז של פריוריטי (הלוגו: ‎#5BCEFB‎), גם בלוח התשלומים וגם ב"ממתין לאישורך" */
+:root { --prio: #5bcefb; --prio-hover: #38bdf8; --on-prio: #072a3f; }
+.btn.prio { background: var(--prio); border-color: var(--prio); color: var(--on-prio); }
+.btn.prio:hover:not(:disabled) { background: var(--prio-hover); border-color: var(--prio-hover); color: var(--on-prio); }
+
 /* 📤 ששלחתי לאישור — מצב בצבע (01.12.26): 🟠 ממתין · 🟢 אושר · 🔴 נדחה */
 .sent-sum { display: flex; gap: 8px; flex-wrap: wrap; padding: 12px 18px 0; }
 .sent-sum .sbtn { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 10px; padding: 5px 12px; background: var(--surface); font-weight: 600; }
@@ -521,3 +569,10 @@ table.defs td.ltr { text-align: right; direction: ltr; unicode-bidi: isolate; }
 .appr-card.st-bad { box-shadow: inset -4px 0 0 var(--bad); }
 .appr-card.st-wait { box-shadow: inset -4px 0 0 var(--warn); }
 .appr-t td .sub { display: block; }
+
+/* ✍️ שתי לשוניות שוות — ממתין לאישורי · שלחתי לאישור (01.12.26) */
+.appr .seg { display: flex; padding: 0 18px; border-bottom: 1px solid var(--border); overflow-x: auto; }
+.appr .seg-t { border: 0; background: none; padding: 12px 16px 10px; font-weight: 700; font-size: 16px; color: var(--soft); border-bottom: 3px solid transparent; display: inline-flex; gap: 8px; align-items: center; white-space: nowrap; }
+.appr .seg-t[aria-selected="true"] { color: var(--brand-ink); border-bottom-color: var(--brand); }
+.appr .seg-t .cnt { background: var(--surface-2); color: var(--text); border-radius: 999px; padding: 0 8px; font-size: 13px; }
+.appr .seg-t[aria-selected="true"] .cnt { background: var(--brand); color: var(--on-brand); }

@@ -20,6 +20,7 @@
  * בלי חיבור (בדיקות יחידה, סקריפטים) — משתני הסביבה כמו קודם.
  */
 
+const D = require('../core').Db;
 const Sdk = require('./priority-sdk');
 
 const DEFAULT_HOST = 'p.priority-connect.online';
@@ -1188,8 +1189,18 @@ async function attachDemand(company, prdno, { buf, mime, description }) {
  * וטלפון. המשתמשים משותפים לכל החברות, ולכן נקרא מהחברה הראשונה שאפשר. נשמר ל-6 שעות.
  */
 let usersCache = null;
+/**
+ * 💰 רשימת משתמשי פריוריטי — ליום, ונשמרת במסד (‎priority_users_cache‎, 02.12.26): הסבב של "ממתין לאישורך" צריך אותה כל
+ * 10 דקות, והמטמון בזיכרון בלבד נמחק בכל הפעלה מחדש של השרת (כל פריסה) — ‎USERSB‎ ~700 שורות ביום. משתמש חדש מופיע עד למחרת
+ */
+const USERS_KEY = 'priority_users_cache';
+const USERS_TTL = 24 * 3600000;
 async function priorityUsers() {
-  if (usersCache && Date.now() - usersCache.at < 6 * 3600000) return usersCache.list;
+  if (!usersCache) {
+    const saved = D.getSetting(USERS_KEY, null);
+    if (saved?.at && Array.isArray(saved.list) && saved.list.length) usersCache = { at: Date.parse(saved.at), list: saved.list };
+  }
+  if (usersCache && Date.now() - usersCache.at < USERS_TTL) return usersCache.list;
   const from = [...new Set([...allowed(), ...COMPANIES.filter((c) => !c.test).map((c) => c.code)])];
   let list = null, last = null;
   for (const c of from) {
@@ -1200,6 +1211,7 @@ async function priorityUsers() {
   }
   if (!list) throw last ?? new PriorityError('מסך המשתמשים אינו זמין');
   usersCache = { at: Date.now(), list: list.filter((u) => u.USERLOGIN) };
+  D.setSetting(USERS_KEY, { at: new Date(usersCache.at).toISOString(), list: usersCache.list });
   return usersCache.list;
 }
 
@@ -1326,7 +1338,7 @@ const oneDoc = (field, docno) => (docno ? ` and ${field} eq '${q(docno)}'` : '')
 
 const payReceipts = async (company, docno = null) => rows(await call(company, 'GET',
   `DOCUMENTS_P?$filter=${enc(`STATDES eq '${PAY_STATUS.receipt}' and IVALL ne 'Y'${oneDoc('DOCNO', docno)}`)}`
-  + '&$select=DOCNO,CURDATE,SUPNAME,CDES,BOOKNUM,PROJDOCNO,PROJDES,QPRICE,PERCENT,DISPRICE,VAT,TOTPRICE,CODE,MED_MXPAYCODE,USERLOGIN,OWNERLOGIN'
+  + '&$select=DOCNO,CURDATE,SUPNAME,CDES,BOOKNUM,IVBOODNUM,PROJDOCNO,PROJDES,QPRICE,PERCENT,DISPRICE,VAT,TOTPRICE,CODE,MED_MXPAYCODE,USERLOGIN,OWNERLOGIN'
   + `&$expand=TRANSORDER_P_SUBFORM($select=KLINE,QPRICE,IVNUM)&$top=${PAY_TOP}`)).map(strip);
 
 const payPartials = async (company, docno = null) => rows(await call(company, 'GET',
@@ -1391,6 +1403,136 @@ async function payDocStatus(company, type, docno) {
   if (!path) return null;
   const r = rows(await call(company, 'GET', path))[0];
   return r ? { status: r.STATDES ?? '', invoiced: r.IVALL === 'Y' } : null;
+}
+
+/**
+ * 🗂 הספקים לאינדקס: מספר, שם, ח.פ. (‎COMPNUM‎ — "מס' חברה"; ‎VATNUM‎ כמעט תמיד ריק) והמספר הפנימי (‎SUP‎, עולה — ממוין ומסונן;
+ * נבדק 01.12.26). ‎afterSup‎ — רק ספקים שנפתחו אחרי. הדוח "רשימת ספקים" (‎SUPPLIERS‎, Web SDK) — בלי ח.פ., ולכן מה-API.
+ */
+async function suppliersIndex(company, afterSup = 0) {
+  const f = Number(afterSup) > 0 ? `&$filter=${enc(`SUP gt ${Number(afterSup)}`)}` : '';
+  return rows(await call(company, 'GET', `SUPPLIERS?$select=SUPNAME,SUPDES,COMPNUM,VATNUM,SUP${f}&$orderby=SUP&$top=10000`)).map(strip);
+}
+
+// ---------------------------------------------------------------------------
+// 🧾 "לחשבונית ספק" — מלוח התשלומים (נבדק ב-test11, 01.12.26; "אפיון — מעקב אישורים ותשלומים.md" סעיף 9). כתיבה —
+// רק לחברה שב-‎PRIORITY_COMPANIES‎ (‎companyUrl‎). טיוטא זמנית אי אפשר לבטל או למחוק דרך ה-API ("מחיקת חשבונית זמנית" במסך).
+// ---------------------------------------------------------------------------
+const pivKey = (ivnum) => `PINVOICES(IVNUM='${q(ivnum)}',DEBIT='D',IVTYPE='P')`;
+
+/**
+ * חשבונית ספק בטיוטא. ‎booknum‎ — מספר החשבונית של הספק; ‎date‎ — תאריך החשבונית (של חשבונית המס, לא היום); ‎details‎ — "פרטים"
+ * ("ח-ן <ספק>"); ‎owner‎ — שם המשתמש בפריוריטי של מי שלחץ (בלי — משתמש ה-API). נבדק ב-test11, 02.12.26. ‎{ IVNUM }‎
+ */
+async function createSupplierInvoice(company, { supname, booknum, date, details = '', owner = '' }) {
+  const body = { SUPNAME: supname, BOOKNUM: String(booknum).slice(0, 20), IVDATE: `${String(date).slice(0, 10)}T00:00:00Z` };
+  if (details) body.DETAILS = String(details).slice(0, 48);
+  const r = await call(company, 'POST', 'PINVOICES', body);
+  if (!r?.IVNUM) throw new PriorityError('פריוריטי לא החזירה מספר חשבונית');
+  // הבעלים — מי שלחץ (לא נכשל בגללו: משתמש שלא קיים בחברה — נשאר משתמש ה-API)
+  if (owner) await call(company, 'PATCH', pivKey(r.IVNUM), { OWNERLOGIN: owner }).catch(() => null);
+  return { IVNUM: r.IVNUM };
+}
+
+/** חשבון הוצאה לכל שורות החשבונית (נבדק ב-test11). ‎{ lines }‎ — כמה שורות עודכנו */
+async function setInvoiceAccount(company, ivnum, acc) {
+  const lines = rows(await call(company, 'GET', `${pivKey(ivnum)}/PINVOICEITEMS_SUBFORM?$select=KLINE`));
+  for (const l of lines) await call(company, 'PATCH', `${pivKey(ivnum)}/PINVOICEITEMS_SUBFORM(${Number(l.KLINE)})`, { ACCNAME: acc });
+  return { lines: lines.length };
+}
+
+/**
+ * חשבון ההוצאה מהפעם הקודמת של הספק: החשבוניות הסופיות האחרונות שלו ← חשבון בשורה; אין בשורות (חשבונית שנמשכה מתעודה — פריוריטי
+ * שמה את החשבון רק בפקודת היומן) ← שורת ההוצאה בפקודת היומן (לא הספק, לא מע"מ). ‎{ acc, des, from }‎ או ‎null‎. כמה שורות — רק בלחיצה.
+ */
+async function lastExpenseAccount(company, supname) {
+  const ivs = rows(await call(company, 'GET', `PINVOICES?$filter=${enc(`SUPNAME eq '${q(supname)}' and STATDES eq 'סופית'`)}&$orderby=IVDATE desc&$top=3`
+    + '&$select=IVNUM,FNCNUM&$expand=PINVOICEITEMS_SUBFORM($select=ACCNAME,ACCDES)'));
+  for (const iv of ivs) {
+    const l = (iv.PINVOICEITEMS_SUBFORM ?? []).find((x) => x.ACCNAME);
+    if (l) return { acc: l.ACCNAME, des: l.ACCDES ?? '', from: iv.IVNUM };
+  }
+  const iv = ivs.find((x) => x.FNCNUM);
+  if (!iv) return null;
+  const t = rows(await call(company, 'GET', `FNCTRANS?$filter=${enc(`FNCNUM eq '${q(iv.FNCNUM)}'`)}&$select=FNCNUM&$expand=FNCITEMS_SUBFORM($select=ACCNAME,ACCDES,DEBIT1)&$top=1`))[0];
+  const l = (t?.FNCITEMS_SUBFORM ?? []).find((x) => x.ACCNAME && x.ACCNAME !== supname && Number(x.DEBIT1) > 0 && !/מע["'״׳]?מ/.test(x.ACCDES ?? ''));
+  return l ? { acc: l.ACCNAME, des: l.ACCDES ?? '', from: iv.IVNUM } : null;
+}
+
+/** משיכת תעודה (קבלת סחורה / חשבון חלקי) לחשבונית — כמו "משיכת תעודות" במסך */
+const pullToInvoice = (company, ivnum, docno) => call(company, 'POST', `${pivKey(ivnum)}/PIVDOC_SUBFORM`, { DOCNO: docno });
+
+/** קובץ לנספחים של חשבונית ספק (נבדק ב-test11, 01.12.26 — נוסף, ונמחק) */
+async function attachToInvoice(company, ivnum, { buf, mime, description }) {
+  const uri = `data:${mime || 'application/pdf'};base64,${buf.toString('base64')}`;
+  const r = await call(company, 'POST', `${pivKey(ivnum)}/EXTFILES_SUBFORM`, { EXTFILEDES: String(description ?? '').slice(0, 80), EXTFILENAME: uri });
+  return r?.EXTFILENUM ?? null;
+}
+
+/** חשבוניות ספק קיימות של הספק עם אותו מספר חשבונית (‎BOOKNUM‎) — לבדיקת כפילות: ‎[{ IVNUM, STATDES, IVDATE }]‎ */
+async function supplierInvoicesByBooknum(company, supname, booknum) {
+  const f = enc(`SUPNAME eq '${q(supname)}' and BOOKNUM eq '${q(String(booknum).slice(0, 20))}'`);
+  return rows(await call(company, 'GET', `PINVOICES?$filter=${f}&$select=IVNUM,STATDES,IVDATE&$top=5`)).map(strip);
+}
+
+/** מספר ההקצאה של רשות המסים (‎SDINUMIT‎; נבדק ב-test11, 02.12.26 — נכתב בטיוטא) */
+const setInvoiceAllocation = (company, ivnum, allocation) => call(company, 'PATCH', pivKey(ivnum), { SDINUMIT: String(allocation).slice(0, 30) });
+
+/** "תשלומים לחשבונית" (‎PFNCITEMS2_SUBFORM‎): התנועות הפתוחות בכרטיס הספק — ‎[{ IVNUM, SUM, PAYFLAG, FNCPATNAME, FNCTRANS, KLINE }]‎ */
+async function invoicePayments(company, ivnum) {
+  return rows(await call(company, 'GET', `${pivKey(ivnum)}/PFNCITEMS2_SUBFORM?$select=IVNUM,SUM,PAYFLAG,FNCPATNAME,FNCTRANS,KLINE`)).map(strip);
+}
+
+/** סימון תשלום (BT / CH) כמשולם לחשבונית — כמו סימון בשורה במסך (נבדק ב-test11, 02.12.26: ‎PAYFLAG = Y‎, והוסר) */
+const linkInvoicePayment = (company, ivnum, fnctrans, kline) => call(company, 'PATCH', `${pivKey(ivnum)}/PFNCITEMS2_SUBFORM(FNCTRANS=${Number(fnctrans)},KLINE=${Number(kline)})`, { PAYFLAG: 'Y' });
+
+/** מצב חשבונית ספק: ‎{ IVNUM, STATDES, TOTPRICE, docs: [DOCNO] }‎ או ‎null‎ (לא קיימת) */
+async function supplierInvoice(company, ivnum) {
+  const r = await call(company, 'GET', `${pivKey(ivnum)}?$select=IVNUM,STATDES,TOTPRICE&$expand=PIVDOC_SUBFORM($select=DOCNO)`).catch((e) => { if (e.status === 404) return null; throw e; });
+  return r ? { IVNUM: r.IVNUM, STATDES: r.STATDES ?? '', TOTPRICE: Number(r.TOTPRICE) || 0, docs: (r.PIVDOC_SUBFORM ?? []).map((x) => x.DOCNO) } : null;
+}
+
+// ---------------------------------------------------------------------------
+// 💸 תשלום מלוח התשלומים — העברה בנקאית (‎QINVOICES‎, תבנית ‎העב‎, ‎BT…‎) או המחאה (‎HINVOICES‎, תבנית ‎תשצ‎, ‎CH…‎), בטיוטא.
+// נבדק ב-test11 (02.12.26): ‎SUPNAME‎ + ‎QPRICE‎ + ‎CASHNAME‎ (חובה — "חסר חש. בנק/אשראי") ← טיוטא ‎T…‎ על משתמש ה-API; בלי
+// שיוך חשבוניות (אין עדיין חשבונית — משייכים במסך כשתגיע). מחיקה דרך ה-API — לא ("מחיקת העברה בנקאית זמנית" במסך).
+// מסך החשבונות (‎CASH‎ / ‎CASH_BANKS‎) סגור ל-API — חשבונות הבנק מהתשלומים האחרונים. בסגירה המספר מתחלף (‎T…‎ ← ‎BT…‎);
+// ‎IV‎ — המזהה הפנימי, קבוע.
+// ---------------------------------------------------------------------------
+const PAY_FORMS = Object.freeze({ bt: { form: 'QINVOICES', type: 'Q' }, ch: { form: 'HINVOICES', type: 'H' } });
+const payForm = (kind) => { const f = PAY_FORMS[kind]; if (!f) throw new PriorityError(`סוג תשלום לא מוכר: ${kind}`); return f; };
+
+/** חשבונות הבנק של התשלומים האחרונים בחברה, הנפוץ ראשון: ‎[{ cashname, des, n }]‎ */
+async function paymentBanks(company, kind) {
+  const { form } = payForm(kind);
+  const list = rows(await call(company, 'GET', `${form}?$select=CASHNAME,CASHDES&$orderby=IV desc&$top=80`));
+  const m = new Map();
+  for (const r of list) {
+    if (!r.CASHNAME) continue;
+    const x = m.get(r.CASHNAME) ?? { cashname: r.CASHNAME, des: r.CASHDES ?? '', n: 0 };
+    x.n += 1;
+    m.set(r.CASHNAME, x);
+  }
+  return [...m.values()].sort((a, b) => b.n - a.n);
+}
+
+/** תשלום לספק בטיוטא. ‎checknum‎ — מספר ההמחאה (‎BOOKNUM‎). ‎{ IVNUM, IV }‎ */
+async function createPayment(company, kind, { supname, amount, cashname, date, payDate, details, checknum }) {
+  const { form } = payForm(kind);
+  const body = { SUPNAME: supname, QPRICE: Math.round(Number(amount) * 100) / 100, CASHNAME: cashname, IVDATE: `${String(date).slice(0, 10)}T00:00:00Z` };
+  if (payDate) body.PAYDATE = `${String(payDate).slice(0, 10)}T00:00:00Z`;
+  if (details) body.DETAILS = String(details).slice(0, 48);
+  if (kind === 'ch' && checknum) body.BOOKNUM = String(checknum).slice(0, 20);
+  const r = await call(company, 'POST', form, body);
+  if (!r?.IVNUM) throw new PriorityError('פריוריטי לא החזירה מספר תשלום');
+  return { IVNUM: r.IVNUM, IV: Number(r.IV) || null };
+}
+
+/** מצב תשלום לפי המזהה הפנימי: ‎{ IVNUM, STATDES, final, date, amount }‎ או ‎null‎ (נמחק) */
+async function paymentDoc(company, kind, iv) {
+  const { form } = payForm(kind);
+  const r = rows(await call(company, 'GET', `${form}?$filter=${enc(`IV eq ${Number(iv)}`)}&$select=IVNUM,STATDES,FINAL,IVDATE,PAYDATE,QPRICE&$top=1`))[0];
+  return r ? { IVNUM: r.IVNUM, STATDES: r.STATDES ?? '', final: r.FINAL === 'Y', date: String(r.PAYDATE || r.IVDATE || '').slice(0, 10), amount: Number(r.QPRICE) || 0 } : null;
 }
 
 /** פריט ל"מוצרים לספק". מחזיר ‎{ KLINE }‎ — המפתח למחיקה */
@@ -1594,6 +1736,8 @@ module.exports = {
   readDialog, createReceipt, addOrderLine, addFreeLine, setLineQty, setLineDes, setHeader, attach, deleteAttachment, setDialog, finalizeReceipt, cancelReceipt, receiptStatus, deleteLines,
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
   PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
+  createSupplierInvoice, pullToInvoice, supplierInvoice, attachToInvoice, setInvoiceAccount, lastExpenseAccount, suppliersIndex,
+  paymentBanks, createPayment, paymentDoc, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart,
   parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docHistory, docLink, tenantOf,
   printOrder,
