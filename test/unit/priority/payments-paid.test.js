@@ -93,6 +93,17 @@ test('resolvePaid: יצא לחשבונית ששולמה — "שולם"; GI של�
   assert.equal(get('a160226:receipt:GR3').paid_how, '');
 });
 
+test('resolvePaid: קבלת סחורה בלי חשבונית ועם העברה באותו סכום — "נראה ששולם" (ישיבה 02.12.26); שורה ששולמה מהלוח (board) — לא נוגעים', async (t) => {
+  D.run('DELETE FROM payment_items');
+  row('a160226:receipt:GR20', { data: { amount: 2360, total: 5000 } });                    // היתרה שלא בחשבונית — 2,360
+  row('a160226:receipt:GR21', { data: { amount: 777 } });
+  D.run("UPDATE payment_items SET paid_at = '2026-11-02', payment_ref = 'BT50', paid_how = 'board' WHERE ref = 'a160226:receipt:GR21'");
+  Fakes.priority(t, { payInvoices: async () => [], payLedger: async () => [pay('BT40', 2360, '2026-10-20'), pay('BT41', 777, '2026-10-21')] });
+  await Paid.resolvePaid(['a160226'], { today: TODAY, pool });
+  assert.deepEqual(get('a160226:receipt:GR20'), { stage: 'open', invoices: '[]', paid_at: '2026-10-20', payment_ref: 'BT40', paid_how: 'guess' });
+  assert.deepEqual(get('a160226:receipt:GR21'), { stage: 'open', invoices: '[]', paid_at: '2026-11-02', payment_ref: 'BT50', paid_how: 'board' });
+});
+
 test('התצוגות: ממתין (עם "נראה ששולם") · בחשבונית · שולם — וגם אקסל עם עמודת "תשלום"', async (t) => {
   D.run('DELETE FROM payment_items');
   Payments._reset();

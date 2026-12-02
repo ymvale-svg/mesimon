@@ -527,6 +527,10 @@ table.defs td.ltr { text-align: right; direction: ltr; unicode-bidi: isolate; }
 .pay-inv-opt { display: flex !important; align-items: flex-start; gap: 8px; font-weight: 400 !important; }
 .pay-inv-opt input { margin-top: 4px; }
 .pay-inv-opt a { margin-inline-start: 6px; }
+/* 💸 תשלום: שני כפתורים בשורה (העברה / המחאה) */
+.pay-pay-btns { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.pay-inv-f select { font: inherit; padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--text); }
+.pay-inv-f [hidden] { display: none !important; }
 
 /* כפתורים שפותחים את פריוריטי — בכחול הטורקיז של פריוריטי (הלוגו: ‎#5BCEFB‎), גם בלוח התשלומים וגם ב"ממתין לאישורך" */
 :root { --prio: #5bcefb; --prio-hover: #38bdf8; --on-prio: #072a3f; }

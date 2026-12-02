@@ -1429,6 +1429,49 @@ async function supplierInvoice(company, ivnum) {
   return r ? { IVNUM: r.IVNUM, STATDES: r.STATDES ?? '', TOTPRICE: Number(r.TOTPRICE) || 0, docs: (r.PIVDOC_SUBFORM ?? []).map((x) => x.DOCNO) } : null;
 }
 
+// ---------------------------------------------------------------------------
+// 💸 תשלום מלוח התשלומים — העברה בנקאית (‎QINVOICES‎, תבנית ‎העב‎, ‎BT…‎) או המחאה (‎HINVOICES‎, תבנית ‎תשצ‎, ‎CH…‎), בטיוטא.
+// נבדק ב-test11 (02.12.26): ‎SUPNAME‎ + ‎QPRICE‎ + ‎CASHNAME‎ (חובה — "חסר חש. בנק/אשראי") ← טיוטא ‎T…‎ על משתמש ה-API; בלי
+// שיוך חשבוניות (אין עדיין חשבונית — משייכים במסך כשתגיע). מחיקה דרך ה-API — לא ("מחיקת העברה בנקאית זמנית" במסך).
+// מסך החשבונות (‎CASH‎ / ‎CASH_BANKS‎) סגור ל-API — חשבונות הבנק מהתשלומים האחרונים. בסגירה המספר מתחלף (‎T…‎ ← ‎BT…‎);
+// ‎IV‎ — המזהה הפנימי, קבוע.
+// ---------------------------------------------------------------------------
+const PAY_FORMS = Object.freeze({ bt: { form: 'QINVOICES', type: 'Q' }, ch: { form: 'HINVOICES', type: 'H' } });
+const payForm = (kind) => { const f = PAY_FORMS[kind]; if (!f) throw new PriorityError(`סוג תשלום לא מוכר: ${kind}`); return f; };
+
+/** חשבונות הבנק של התשלומים האחרונים בחברה, הנפוץ ראשון: ‎[{ cashname, des, n }]‎ */
+async function paymentBanks(company, kind) {
+  const { form } = payForm(kind);
+  const list = rows(await call(company, 'GET', `${form}?$select=CASHNAME,CASHDES&$orderby=IV desc&$top=80`));
+  const m = new Map();
+  for (const r of list) {
+    if (!r.CASHNAME) continue;
+    const x = m.get(r.CASHNAME) ?? { cashname: r.CASHNAME, des: r.CASHDES ?? '', n: 0 };
+    x.n += 1;
+    m.set(r.CASHNAME, x);
+  }
+  return [...m.values()].sort((a, b) => b.n - a.n);
+}
+
+/** תשלום לספק בטיוטא. ‎checknum‎ — מספר ההמחאה (‎BOOKNUM‎). ‎{ IVNUM, IV }‎ */
+async function createPayment(company, kind, { supname, amount, cashname, date, payDate, details, checknum }) {
+  const { form } = payForm(kind);
+  const body = { SUPNAME: supname, QPRICE: Math.round(Number(amount) * 100) / 100, CASHNAME: cashname, IVDATE: `${String(date).slice(0, 10)}T00:00:00Z` };
+  if (payDate) body.PAYDATE = `${String(payDate).slice(0, 10)}T00:00:00Z`;
+  if (details) body.DETAILS = String(details).slice(0, 48);
+  if (kind === 'ch' && checknum) body.BOOKNUM = String(checknum).slice(0, 20);
+  const r = await call(company, 'POST', form, body);
+  if (!r?.IVNUM) throw new PriorityError('פריוריטי לא החזירה מספר תשלום');
+  return { IVNUM: r.IVNUM, IV: Number(r.IV) || null };
+}
+
+/** מצב תשלום לפי המזהה הפנימי: ‎{ IVNUM, STATDES, final, date, amount }‎ או ‎null‎ (נמחק) */
+async function paymentDoc(company, kind, iv) {
+  const { form } = payForm(kind);
+  const r = rows(await call(company, 'GET', `${form}?$filter=${enc(`IV eq ${Number(iv)}`)}&$select=IVNUM,STATDES,FINAL,IVDATE,PAYDATE,QPRICE&$top=1`))[0];
+  return r ? { IVNUM: r.IVNUM, STATDES: r.STATDES ?? '', final: r.FINAL === 'Y', date: String(r.PAYDATE || r.IVDATE || '').slice(0, 10), amount: Number(r.QPRICE) || 0 } : null;
+}
+
 /** פריט ל"מוצרים לספק". מחזיר ‎{ KLINE }‎ — המפתח למחיקה */
 async function addSupplierPart(company, supname, part) {
   const r = await call(company, 'POST', `SUPPLIERS('${q(supname)}')/SUPPART_SUBFORM`, { PARTNAME: part });
@@ -1611,6 +1654,7 @@ module.exports = {
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
   PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
   createSupplierInvoice, pullToInvoice, supplierInvoice, attachToInvoice, suppliersIndex,
+  paymentBanks, createPayment, paymentDoc, PAY_FORMS,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart,
   parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docHistory, docLink, tenantOf,
   _call: call

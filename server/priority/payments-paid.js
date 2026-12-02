@@ -222,8 +222,10 @@ async function resolvePaid(companies, { today, pool }) {
       }
       if (r.stage === 'gone' && gis.length) D.run("UPDATE payment_items SET stage = 'invoiced', stage_at = ? WHERE ref = ?", now, r.ref);
       // 3. עוד ברשימה, בלי חשבונית — תשלום באותו סכום: "נראה ששולם" (לא יוצא מהרשימה)
-      if (r.stage === 'open' && !gis.length && (r.type === 'partial' || r.type === 'deal')) {
-        const amount = Number(data.total ?? r.amount) || 0;
+      //    גם קבלת סחורה (ישיבה 02.12.26: "ישווה בין סכומי ההעברות לסכומי הקבלות, גם אם לא נפתחה חשבונית") — לפי היתרה שלא בחשבונית.
+      //    תשלום שנפתח מהלוח (‎board‎) — ודאי, לא נוגעים
+      if (r.stage === 'open' && !gis.length && r.paid_how !== 'board') {
+        const amount = Number(r.type === 'receipt' ? data.amount ?? r.amount : data.total ?? r.amount) || 0;
         const i = spare.findIndex((d) => d.supplier === data.supplier?.code && near(d.debit, amount) && d.date >= addDays(data.date || today, -3));
         if (i >= 0) {
           const d = spare.splice(i, 1)[0];
