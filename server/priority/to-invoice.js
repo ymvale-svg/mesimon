@@ -28,6 +28,7 @@
  */
 const D = require('../core').Db;
 const Priority = require('../integrations').Priority;
+const Reports = require('../integrations').PriorityReports;
 const Access = require('./priority-access');
 const MailInvoices = require('./mail-invoices');
 const Scan = require('./invoice-scan');
@@ -276,8 +277,11 @@ async function create(actor, ref, { refs, booknum, mailId, date, details, accoun
   }
   // 🔢 מספר ההקצאה
   let allocated = false;
+  let verify = null;
   if (alloc) {
     try { await Priority.setInvoiceAllocation(row.company, ivnum, alloc); allocated = true; } catch (err) { warnings.push(`מספר ההקצאה לא נרשם (${err.message}) — להקליד במסך.`); }
+    // ✔️ "קבלת/אימות הקצאה לחשבונית רכש" — הפעולה מהמסך, דרך ה-Web SDK (02.12.26). מה שפריוריטי ענתה — לעובד
+    if (allocated) verify = await verifyAllocation(row.company, ivnum);
   }
   // 💸 תשלומים שכבר יצאו — מסומנים ב"תשלומים לחשבונית"
   const linked = [];
@@ -297,7 +301,24 @@ async function create(actor, ref, { refs, booknum, mailId, date, details, accoun
   }
   const warning = warnings.join(' ');
   console.log(`[משימון] חשבונית ספק: ${docs.map((d) => d.docno).join(', ')} ← ${ivnum}${mail ? ` (מהמייל ${bn})` : scanned ? ` (סריקה ${bn})` : ''}${attached ? ', בנספחים' : ''}${allocated ? ', הקצאה' : ''}${linked.length ? `, תשלומים ${linked.join(', ')}` : ''} (משתמש ${actor.id})`);
-  return { ivnum, link, existing: false, attached, allocated, linked, warning, docs: docs.map((d) => d.docno) };
+  return { ivnum, link, existing: false, attached, allocated, verify, linked, warning, docs: docs.map((d) => d.docno) };
+}
+
+/**
+ * ✔️ אימות מספר ההקצאה מול רשות המסים — הפעולה "קבלת/אימות הקצאה לחשבונית רכש" (‎GETCONFNUMPUR‎) על החשבונית, דרך ה-Web SDK.
+ * ‎{ ok, text }‎: ‎ok‎ — ‎false‎ כשפריוריטי ענתה בשגיאה / אזהרה, ‎null‎ כשלא ידוע (לא ענתה, או ה-SDK לא זמין — לאמת במסך).
+ */
+async function verifyAllocation(company, ivnum) {
+  if (!Reports.available()) return { ok: null, text: 'אימות ההקצאה — במסך (פעולות ← "קבלת/אימות הקצאה לחשבונית רכש").' };
+  try {
+    const { messages } = await Reports.activate(company, 'PINVOICES', 'IVNUM', ivnum, 'GETCONFNUMPUR');
+    const bad = messages.find((m) => /error|warning/i.test(m.type));
+    const text = messages.map((m) => m.text).filter(Boolean).join(' ');
+    return { ok: bad ? false : text ? true : null, text: text || 'הבקשה לאימות ההקצאה נשלחה — התוצאה בחשבונית במסך.' };
+  } catch (err) {
+    console.error('[משימון] אימות הקצאה:', err.message);
+    return { ok: null, text: `אימות ההקצאה לא רץ (${err.message}) — לאמת במסך.` };
+  }
 }
 
 /** 📄 סריקה שנגררה לחלון — קוראים אותה לשורה (‎invoice-scan.js‎) */
@@ -336,4 +357,4 @@ async function returnToInitiator(actor, ref, note = '') {
   return { to };
 }
 
-module.exports = { allowed, supports, options, create, scan, draftsFor, siblings, paymentsOf, linkableOf, returnToInitiator, detailsOf, twinsOf, ToInvoiceError, MAP, ALLOCATION_FROM };
+module.exports = { allowed, supports, options, create, scan, verifyAllocation, draftsFor, siblings, paymentsOf, linkableOf, returnToInitiator, detailsOf, twinsOf, ToInvoiceError, MAP, ALLOCATION_FROM };

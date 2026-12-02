@@ -1078,6 +1078,7 @@
         // כל הקבלות ששויכו — "פתיחה בפריוריטי" בשורה שלהן
         for (const ref of body.refs ?? [cell.dataset.ref]) { const c = main.querySelector(`.pay-inv[data-ref="${CSS.escape(ref)}"]`); if (c) c.innerHTML = invLink(res); }
         toast(res.existing ? `החשבונית ${res.ivnum} כבר קיימת — נפתחת בפריוריטי` : `נוצרה טיוטא ${res.ivnum}${res.docs?.length > 1 ? ` עם ${res.docs.length} קבלות` : ''}${res.attached ? ', החשבונית בנספחים' : ''}${res.allocated ? ', מספר ההקצאה' : ''}${res.linked?.length ? `, ומשויך התשלום ${res.linked.join(', ')}` : ''} — נפתחת בפריוריטי`);
+        if (res.verify?.text) toast(`אימות הקצאה: ${res.verify.text}`, res.verify.ok === false);
         if (res.warning) toast(res.warning, true);
         if (win) win.location.href = res.link; else window.open(res.link, '_blank', 'noopener');
       } catch (err) {

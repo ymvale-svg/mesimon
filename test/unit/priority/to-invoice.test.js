@@ -297,3 +297,20 @@ test('linkable — תשלום מהדוח היומי (SUPPAYMENT2) בסכום ה�
   o = await T.options(actor(fin), 'test11:receipt:GR50');
   assert.deepEqual(o.linkable.map((x) => x.checked), [false, false]);
 });
+
+test('create — עם מספר הקצאה: נרשם, ואחריו "קבלת/אימות הקצאה" (Web SDK); מה שפריוריטי ענתה חוזר לחלון', async (t) => {
+  reset(); Scan._reset();
+  item('test11:receipt:GR60');
+  const Reports = require('../../../server/integrations/priority-reports');
+  t.mock.method(Reports, 'available', () => true);
+  const calls = [];
+  t.mock.method(Reports, 'activate', async (...a) => { calls.push(a); return { messages: [{ type: 'error', text: 'מספר ההקצאה אינו תקין' }] }; });
+  Fakes.priority(t, { supplierInvoicesByBooknum: async () => [] }, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T60' }) } });
+  const r = await T.create(actor(fin), 'test11:receipt:GR60', { booknum: '5', date: '2026-12-01', allocation: '123456789' });
+  assert.deepEqual(calls[0], ['test11', 'PINVOICES', 'IVNUM', 'T60', 'GETCONFNUMPUR']);
+  assert.deepEqual(r.verify, { ok: false, text: 'מספר ההקצאה אינו תקין' });
+  // בלי מספר הקצאה — לא מפעילים
+  item('test11:receipt:GR61');
+  await T.create(actor(fin), 'test11:receipt:GR61', { booknum: '6', date: '2026-12-01' });
+  assert.equal(calls.length, 1);
+});
