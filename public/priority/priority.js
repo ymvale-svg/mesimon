@@ -860,6 +860,8 @@
     const isPaid = (i) => i.paidHow !== 'guess' && (r.view === 'paid' || Boolean(i.paidAt));
     const payCell = (i) => {
       if (i.paidHow === 'guess') return `<span class="pill p-warn" title="תשלום ${esc(i.paymentRef)} באותו סכום לאותו ספק — עוד לא הותאם בפריוריטי">נראה ששולם ${dm(i.paidAt)}</span>`;
+      if (i.paidHow === 'board') return `<span class="pill p-ok" title="התשלום נפתח מהלוח ונסגר בפריוריטי — מחכים לחשבונית המס">שולם ${dm(i.paidAt)}</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div><div class="muted small">עוד בלי חשבונית מס</div>`;
+      if (r.view === 'paid' && i.paidHow === 'manual') return `<span class="pill p-ok">שולם ${dm(i.paidAt)}</span>${i.paymentRef ? `<div class="muted small ltr-inline">${esc(i.paymentRef)}</div>` : ''}<div class="muted small">סומן ביד</div>${r.canConfirm ? `<button type="button" class="btn small pay-unconfirm" data-ref="${esc(i.ref)}">להחזיר לממתין</button>` : ''}`;
       if (r.view === 'paid') return `<span class="pill p-ok">שולם ${dm(i.paidAt)}</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${i.paidHow === 'amount' ? '<div class="muted small">זוהה לפי סכום</div>' : ''}`;
       if (r.view === 'invoiced') return `<span class="pill p-bad">לא שולם</span><div class="muted small ltr-inline">${esc((i.invoices ?? []).join(', '))}</div>`;
       return '';
@@ -867,7 +869,7 @@
     // העמודה הראשונה: ממתין — המועד (ו"נראה ששולם"); בחשבונית — החשבונית; שולם — מתי ובמה
     const firstCol = { pending: 'מועד', invoiced: 'בחשבונית', paid: 'שולם' }[r.view];
     const first = (i) => (r.view === 'pending'
-      ? `${i.payDay ? dm(i.payDay) : '<span class="pill p-warn">חסר</span>'}${i.bucket === 'late' ? ' <span class="pill p-bad">באיחור</span>' : ''}<div class="muted small">לא שולם</div>${i.paidHow === 'guess' ? `<div>${payCell(i)}</div>` : ''}`
+      ? `${i.payDay ? dm(i.payDay) : '<span class="pill p-warn">חסר</span>'}${i.bucket === 'late' ? ' <span class="pill p-bad">באיחור</span>' : ''}${i.paidHow === 'board' ? '' : '<div class="muted small">לא שולם</div>'}${i.paidHow === 'guess' || i.paidHow === 'board' ? `<div>${payCell(i)}</div>` : ''}${r.canConfirm && (i.paidHow === 'guess' || i.paidHow === 'board') ? `<button type="button" class="btn small pay-confirm" data-ref="${esc(i.ref)}" title="שולם בוודאות — להוציא מ'ממתין לתשלום'">שולם ✓</button>` : ''}`
       : payCell(i));
     // 🧾 "חשבונית ספק" (כספים ומנהל מערכת): טיוטא שכבר נוצרה — קישור; אחרת כפתור (בינתיים — קבלות סחורה)
     // טיוטא שכבר נוצרה — מי יצר ומתי ("API VPLANS" בפריוריטי בלבל — 02.12.26)
@@ -876,6 +878,14 @@
       const d = r.toInvoice?.drafts?.[i.ref];
       if (d) return invLink(d);
       return r.toInvoice?.types.includes(i.type) ? '<button type="button" class="btn small prio pay-inv-go">חשבונית ספק</button>' : '';
+    };
+    // 💸 "תשלום" (כספים ומנהל מערכת): העברה בנקאית / המחאה לפני החשבונית — שני כפתורים; תשלום שכבר נפתח — קישור
+    const payLink = (d) => `<a class="btn small prio" href="${esc(d.link)}" target="_blank" rel="noopener" title="${esc(d.label)}">${d.kind === 'ch' ? 'המחאה' : 'העברה'} ${d.final ? 'שולמה' : 'בפריוריטי'} · <span class="ltr-inline">${esc(d.ivnum)}</span></a>`;
+    const payGoCell = (i) => {
+      const d = r.toPayment?.made?.[i.ref];
+      if (d) return payLink(d);
+      if (i.paidHow === 'board') return '';
+      return `<span class="pay-pay-btns"><button type="button" class="btn small prio pay-pay-go" data-kind="bt" title="העברה בנקאית (BT) — לפני שיש חשבונית">העברה</button><button type="button" class="btn small prio pay-pay-go" data-kind="ch" title="המחאה (CH) — לפני שיש חשבונית">המחאה</button></span>`;
     };
     const rows = r.items.map((i) => `<tr class="${isPaid(i) ? 'pay-paid' : 'pay-unpaid'}">
         ${r.view === 'pending' ? `<td class="num pay-day" data-label="מועד">${first(i)}</td>` : `<td class="num pay-day" data-label="${firstCol}">${first(i)}</td>`}
@@ -887,6 +897,7 @@
         <td data-label="פרויקט">${esc(i.project.name)}</td>
         <td data-label="יוזם">${esc(i.initiatorName || '')}${i.mine && r.scope !== 'mine' ? ' <span class="pill p-ok">שלך</span>' : ''}</td>
         ${r.toInvoice ? `<td class="pay-inv" data-label="חשבונית ספק" data-ref="${esc(i.ref)}">${invCell(i)}</td>` : ''}
+        ${r.toPayment ? `<td class="pay-pay" data-label="תשלום" data-ref="${esc(i.ref)}">${payGoCell(i)}</td>` : ''}
       </tr>`).join('');
     const errs = r.errors.length ? `<p class="note warn">${ui('alert')} לא נקרא מפריוריטי: ${esc([...new Set(r.errors.map((e) => company(e.company) || e.message))].join(', '))}. הרשימה חסרה את מה שבהן. ${esc(r.errors[0].message)}</p>` : '';
     const intro = r.scope === 'all'
@@ -909,7 +920,7 @@
       </div>
       <div class="pay-body">
         <section class="panel"><div class="panel-h"><h2>${r.items.length} מסמכים · ${money(r.totals.all)}</h2><p>כולל מע״מ. עודכן ${fmtAt(r.at)}${r.refreshing ? ' · <span class="pill p-brand">מתעדכן מפריוריטי ברקע…</span>' : ''}.</p></div>
-          ${rows ? `<div class="scroll"><table class="t pay-t"><thead><tr><th scope="col">${firstCol}</th><th scope="col">סוג</th><th scope="col">ספק</th><th scope="col">מסמך</th><th scope="col">תאריך · תנאי</th><th scope="col">סכום</th><th scope="col">פרויקט</th><th scope="col">יוזם</th>${r.toInvoice ? '<th scope="col">חשבונית ספק</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="muted">${r.view === 'pending' ? 'אין מסמכים במועד הזה.' : 'אין מסמכים כאן.'}</p>`}
+          ${rows ? `<div class="scroll"><table class="t pay-t"><thead><tr><th scope="col">${firstCol}</th><th scope="col">סוג</th><th scope="col">ספק</th><th scope="col">מסמך</th><th scope="col">תאריך · תנאי</th><th scope="col">סכום</th><th scope="col">פרויקט</th><th scope="col">יוזם</th>${r.toInvoice ? '<th scope="col">חשבונית ספק</th>' : ''}${r.toPayment ? '<th scope="col">תשלום</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="muted">${r.view === 'pending' ? 'אין מסמכים במועד הזה.' : 'אין מסמכים כאן.'}</p>`}
         </section>
       </div></div>`;
 
@@ -964,20 +975,27 @@
           <fieldset><legend>קבלות לשייך לחשבונית</legend>${o.receipts.map((rc, k) => `<label class="pay-inv-opt"><input type="checkbox" name="refs" value="${esc(rc.ref)}" data-amount="${rc.amount}" ${rc.checked ? 'checked' : ''} ${k === 0 ? 'disabled' : ''}>
             <span><span class="ltr-inline">${esc(rc.docno)}</span>${rc.booknum ? ` · אסמכתא <span class="ltr-inline">${esc(rc.booknum)}</span>` : ''} · ${money(rc.amount, rc.currency)}${rc.date ? ` · ${esc(dm(rc.date))}` : ''}</span></label>`).join('')}
             <p class="muted small pay-inv-sum"></p></fieldset>
+          <fieldset class="pay-scan"><legend>חשבונית סרוקה</legend>
+            <label class="pay-drop" tabindex="-1"><input type="file" name="scan" accept="application/pdf,image/png,image/jpeg,image/webp" class="sr-only">
+              <span>לגרור לכאן את הסריקה (PDF / תמונה), או <u>לבחור קובץ</u> — המספר, התאריך ומספר ההקצאה נקראים ממנה</span></label>
+            <div class="pay-scan-out muted small" aria-live="polite"></div></fieldset>
           <div class="pay-inv-row">
             <label>מספר החשבונית של הספק<input name="booknum" required maxlength="20" autocomplete="off" value="${esc(o.booknum || o.suggest || '')}"></label>
             <label>תאריך החשבונית<input name="date" type="date" required value="${esc(o.date || '')}"></label>
           </div>
           ${!o.booknum && o.suggest ? '<p class="muted small pay-inv-hint">המספר הוצע לפי האסמכתא של התעודה — לתקן אם צריך. התאריך — של חשבונית המס.</p>' : ''}
+          <label>מספר הקצאה <span class="muted small">(נרשם בחשבונית)</span><input name="allocation" inputmode="numeric" maxlength="20" autocomplete="off" value="${esc(o.allocation || '')}"></label>
           <label>פרטים<input name="details" maxlength="48" value="${esc(o.details || '')}"></label>
           ${o.expense ? `<label class="pay-inv-opt"><input type="checkbox" name="useacc" checked><span>חשבון הוצאה מהפעם הקודמת: <b class="ltr-inline">${esc(o.expense.acc)}</b> ${esc(o.expense.des || '')} <span class="muted small">(${esc(o.expense.from || '')})</span></span></label>`
             : '<p class="muted small">אין חשבון הוצאה מפעם קודמת לספק הזה — לבחור במסך בפריוריטי.</p>'}
+          ${o.linkable?.length ? `<fieldset><legend>תשלומים שכבר יצאו — לסמן ב"תשלומים לחשבונית"</legend>${o.linkable.map((p) => `<label class="pay-inv-opt"><input type="checkbox" name="pays" value="${esc(p.ivnum)}" ${p.checked ? 'checked' : ''} ${p.final ? '' : 'disabled'}>
+            <span><span class="ltr-inline">${esc(p.ivnum)}</span>${p.amount ? ` · ${money(p.amount)}` : ''}${p.date ? ` · ${esc(dm(p.date))}` : ''} · ${p.source === 'guess' ? 'זוהה לפי סכום' : p.source === 'report' ? 'בסכום הקבלות' : 'נפתח מהלוח'}${p.final ? '' : ' <span class="pill p-warn">עוד טיוטא — לסגור קודם בפריוריטי</span>'}</span></label>`).join('')}</fieldset>` : ''}
           <div class="pay-inv-checks" aria-live="polite"></div>
           <div class="row-actions"><button class="btn prio" type="submit" value="ok">פתיחה בפריוריטי ${ui('ext')}</button><button class="btn" type="submit" value="cancel" formnovalidate>ביטול</button></div>
         </form>`;
       document.body.append(dlg);
       const f = dlg.querySelector('form');
-      // בדיקות לפני פתיחה: סכום החשבונית מול הקבלות, מספר הקצאה מעל הסף, והתשלום שמתאים (לסמן ב"סימון תשלומים לחשבונית")
+      // בדיקות לפני פתיחה: סכום החשבונית מול הקבלות, מספר הקצאה מעל הסף, והתשלום שמתאים (לסמן ברשימת התשלומים למעלה — נרשם בפתיחה)
       const checks = () => {
         const xs = [...f.querySelectorAll('input[name="refs"]:checked')];
         const total = xs.reduce((a, x) => a + Number(x.dataset.amount || 0), 0);
@@ -987,8 +1005,7 @@
         const net = Number(m?.dataset.net || 0) || total / 1.18;
         const out = [];
         if (m?.value && mTotal && Math.abs(mTotal - total) > 1) out.push(`<p class="note warn">${ui('alert')} סכום החשבונית (₪${shekel(mTotal)}) שונה מסכום הקבלות שסומנו (₪${shekel(total)}) — לבדוק את המע"מ ואת הקבלות.</p>`);
-        if (net >= o.allocationFrom) out.push(m?.dataset.alloc ? `<p class="muted small">מספר הקצאה בחשבונית: <b class="ltr-inline">${esc(m.dataset.alloc)}</b> — להזין במסך.</p>`
-          : `<p class="note warn">${ui('alert')} חשבונית מעל ₪${shekel(o.allocationFrom)} לפני מע"מ — צריך מספר הקצאה${m?.value ? ', ולא מצאנו אותו בחשבונית' : ''}.</p>`);
+        if (net >= o.allocationFrom && !f.allocation.value.trim()) out.push(`<p class="note warn">${ui('alert')} חשבונית מעל ₪${shekel(o.allocationFrom)} לפני מע"מ — צריך מספר הקצאה${m?.value ? ', ולא מצאנו אותו בחשבונית' : ''}.</p>`);
         const target = mTotal || total;
         const pays = (o.payments ?? []).filter((p) => Math.abs(p.gross - target) <= o.tol || Math.abs(p.net - target) <= o.tol);
         if (pays.length) out.push(`<p class="muted small">${pays.length > 1 ? `${ui('alert')} יש ${pays.length} תשלומים באותו סכום — לבחור את הנכון` : 'התשלום שמתאים'} (לסמן ב"סימון תשלומים לחשבונית"): ${pays.map((p) => `<b class="ltr-inline">${esc(p.ref)}</b> · ${p.kind === 'CH' ? `המחאה${p.check_no ? ` ${esc(p.check_no)}` : ''}` : 'העברה'} · ${esc(dm(p.pay_date))} · ₪${shekel(p.gross)}${p.wtax ? ` (ניכוי במקור ₪${shekel(p.wtax)})` : ''}`).join('; ')}</p>`);
@@ -996,11 +1013,13 @@
         f.querySelector('.pay-inv-checks').innerHTML = out.join('');
       };
       checks();
+      f.allocation.addEventListener('input', checks);
       f.addEventListener('change', (e) => {
         if (e.target.name === 'mail' && e.target.value) {
           // חשבונית מהמייל — המספר והתאריך שלה, והקבלות שהיא מכסה
           if (e.target.dataset.num) f.booknum.value = e.target.dataset.num;
           if (e.target.dataset.date) f.date.value = e.target.dataset.date;
+          if (e.target.dataset.alloc) f.allocation.value = e.target.dataset.alloc;
           const cover = new Set(JSON.parse(e.target.dataset.refs || '[]'));
           for (const x of f.querySelectorAll('input[name="refs"]:not(:disabled)')) x.checked = cover.has(x.value);
           f.querySelector('.pay-inv-hint')?.remove();
@@ -1012,6 +1031,31 @@
         try { const r = await api('POST', '/api/priority/payments/to-invoice/return', { ref: cell.dataset.ref }); toast(`נשלח לתיקון: ${r.to.join(', ')}`); dlg.close(); }
         catch (err) { toast(err.message, true); e.target.disabled = false; }
       });
+      // 📄 סריקה: גרירה או בחירה ← קריאה (מספר, הקצאה, סכום, כפילות) ← ממלא את השדות; הקובץ ייכנס לנספחים
+      let scanToken = null;
+      const out = f.querySelector('.pay-scan-out');
+      const drop = f.querySelector('.pay-drop');
+      const readScan = async (file) => {
+        if (!file) return;
+        out.textContent = `קורא את ${file.name}…`;
+        const data = await new Promise((ok, bad) => { const rd = new FileReader(); rd.onload = () => ok(String(rd.result).split(',')[1] || ''); rd.onerror = bad; rd.readAsDataURL(file); });
+        try {
+          const s = await api('POST', '/api/priority/payments/to-invoice/scan', { ref: cell.dataset.ref, name: file.name, mime: file.type, data });
+          scanToken = s.token;
+          if (s.number) f.booknum.value = s.number;
+          if (s.allocation) f.allocation.value = s.allocation;
+          if (s.date) f.date.value = s.date;
+          f.querySelector('.pay-inv-hint')?.remove();
+          const noMail = f.querySelector('input[name="mail"][value=""]'); if (noMail) noMail.checked = true;
+          const warn = [!s.isInvoice ? 'לא נראה כמו חשבונית מס' : '', s.vatOk === false ? 'הח.פ. בסריקה לא של הספק הזה' : '',
+            ...s.duplicates.map((d) => `כבר יש חשבונית ${d.ivnum} עם המספר הזה`)].filter(Boolean);
+          out.innerHTML = `<b>${esc(file.name)}</b> · חשבונית ${esc(s.number || '—')}${s.allocation ? ` · הקצאה ${esc(s.allocation)}` : ' · בלי מספר הקצאה'}${s.total ? ` · ${money(s.total)}` : ''}${s.date ? ` · ${esc(dm(s.date))}` : ''} — הקובץ ייכנס לנספחים. לבדוק בעיניים לפני הפתיחה.${warn.length ? `<div class="pill p-bad">${esc(warn.join(' · '))}</div>` : ''}`;
+        } catch (err) { scanToken = null; out.textContent = err.message; }
+      };
+      f.scan.addEventListener('change', () => readScan(f.scan.files[0]));
+      drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+      drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+      drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); readScan(e.dataTransfer.files[0]); });
       dlg.addEventListener('close', () => dlg.remove());
       f.addEventListener('submit', (e) => {
         if (e.submitter?.value !== 'ok') return;
@@ -1019,9 +1063,10 @@
         if (!booknum) { e.preventDefault(); f.booknum.focus(); return; }
         if (!f.date.value) { e.preventDefault(); f.date.focus(); return; }
         const refs = [...f.querySelectorAll('input[name="refs"]:checked')].map((x) => x.value);
-        const mailId = Number(f.querySelector('input[name="mail"]:checked')?.value) || undefined;
+        const mailId = scanToken ? undefined : Number(f.querySelector('input[name="mail"]:checked')?.value) || undefined;
         const account = f.useacc?.checked && o.expense ? o.expense.acc : '';
-        createInvoice(cell, { refs, booknum, mailId, date: f.date.value, details: f.details.value.trim(), account });
+        const payments = [...f.querySelectorAll('input[name="pays"]:checked')].map((x) => x.value);
+        createInvoice(cell, { refs, booknum, mailId, date: f.date.value, details: f.details.value.trim(), account, scanToken: scanToken || undefined, allocation: f.allocation.value.trim() || undefined, payments });
       });
       dlg.showModal();
     };
@@ -1032,18 +1077,102 @@
         const res = await api('POST', '/api/priority/payments/to-invoice', { ref: cell.dataset.ref, ...body });
         // כל הקבלות ששויכו — "פתיחה בפריוריטי" בשורה שלהן
         for (const ref of body.refs ?? [cell.dataset.ref]) { const c = main.querySelector(`.pay-inv[data-ref="${CSS.escape(ref)}"]`); if (c) c.innerHTML = invLink(res); }
-        toast(res.existing ? `החשבונית ${res.ivnum} כבר קיימת — נפתחת בפריוריטי` : `נוצרה טיוטא ${res.ivnum}${res.docs?.length > 1 ? ` עם ${res.docs.length} קבלות` : ''}${res.attached ? ', והקובץ מהמייל בנספחים' : ''} — נפתחת בפריוריטי`);
+        toast(res.existing ? `החשבונית ${res.ivnum} כבר קיימת — נפתחת בפריוריטי` : `נוצרה טיוטא ${res.ivnum}${res.docs?.length > 1 ? ` עם ${res.docs.length} קבלות` : ''}${res.attached ? ', החשבונית בנספחים' : ''}${res.allocated ? ', מספר ההקצאה' : ''}${res.linked?.length ? `, ומשויך התשלום ${res.linked.join(', ')}` : ''} — נפתחת בפריוריטי`);
+        if (res.verify?.text) toast(`אימות הקצאה: ${res.verify.text}`, res.verify.ok === false);
         if (res.warning) toast(res.warning, true);
+        if (win) win.location.href = res.link; else window.open(res.link, '_blank', 'noopener');
+      } catch (err) {
+        if (err.data?.duplicate && !body.force && confirm(`${err.message}.\nלפתוח בכל זאת חשבונית חדשה?`)) { win?.close(); return createInvoice(cell, { ...body, force: true }); }
+        win?.close();
+        toast(err.message, true);
+        if (err.data?.link) cell.innerHTML = invLink(err.data);
+        else if (err.data?.duplicate) window.open(err.data.duplicate.link, '_blank', 'noopener');
+      }
+    };
+    // 💸 תשלום: לחיצה על "העברה" / "המחאה" ← חלון: מה משלמים (המסמכים הפתוחים של אותו ספק), כמה, מאיזה חשבון, מתי (ובהמחאה —
+    // מספר) ← "פתיחה בפריוריטי": טיוטת תשלום, **בלי שיוך לחשבונית** (אין עדיין) ← נפתחת בלשונית חדשה, וסוגרים שם לפקודה
+    const openPaymentDialog = async (cell, kind) => {
+      const btns = [...cell.querySelectorAll('.pay-pay-go')];
+      btns.forEach((b) => { b.disabled = true; });
+      let o;
+      try { o = await api('GET', `/api/priority/payments/to-payment?ref=${encodeURIComponent(cell.dataset.ref)}&kind=${kind}`); }
+      catch (err) { toast(err.message, true); btns.forEach((b) => { b.disabled = false; }); return; }
+      btns.forEach((b) => { b.disabled = false; });
+      if (o.existing) { cell.innerHTML = payLink(o.existing); window.open(o.existing.link, '_blank', 'noopener'); return; }
+      const money = (n, cur) => (cur && cur !== 'ש"ח' ? `${shekel(n)} ${esc(cur)}` : `₪${shekel(n)}`);
+      const dlg = document.createElement('dialog');
+      dlg.className = 'pay-inv-dlg';
+      const bankOpts = (k) => o.banks[k].list.map((b) => `<option value="${esc(b.cashname)}">${esc(b.des || b.cashname)}</option>`).join('');
+      dlg.innerHTML = `<form method="dialog" class="pay-inv-f">
+          <h2>תשלום — ${esc(o.supplier.name || o.supplier.code)}</h2>
+          <fieldset><legend>איך</legend>${o.kinds.map((k) => `<label class="pay-inv-opt"><input type="radio" name="kind" value="${k.key}" ${k.key === o.kind ? 'checked' : ''}><span>${esc(k.label)}</span></label>`).join('')}</fieldset>
+          <fieldset><legend>מה משלמים</legend>${o.docs.map((d, k) => `<label class="pay-inv-opt"><input type="checkbox" name="refs" value="${esc(d.ref)}" data-amount="${d.amount}" ${d.checked ? 'checked' : ''} ${k === 0 ? 'disabled' : ''}>
+            <span>${esc(typeLabel(d.type))} <span class="ltr-inline">${esc(d.docno)}</span>${d.booknum ? ` · אסמכתא <span class="ltr-inline">${esc(d.booknum)}</span>` : ''} · ${money(d.amount, d.currency)}${d.payDay ? ` · ל-${esc(dm(d.payDay))}` : ''}${d.invoice ? ' <span class="pill p-warn" title="יש כבר חשבונית מס — עדיף לפתוח קודם חשבונית ספק ולשייך אליה את התשלום">יש חשבונית</span>' : ''}</span></label>`).join('')}
+            <p class="muted small pay-inv-sum"></p></fieldset>
+          <label>סכום לתשלום (₪)<input name="amount" type="number" step="0.01" min="0.01" required inputmode="decimal"></label>
+          <label>מחשבון<select name="cashname" required></select></label>
+          <label>תאריך <span class="pay-date-l"></span><input name="payDate" type="date" required value="${esc(o.date)}"></label>
+          <label class="pay-ch">מספר ההמחאה <span class="muted small">(לא חובה)</span><input name="checknum" maxlength="20" autocomplete="off"></label>
+          <p class="muted small">נפתח בפריוריטי <b>בטיוטא</b>, בלי שיוך לחשבונית — את החשבונית משייכים במסך כשהיא מגיעה. סוגרים לפקודה במסך.</p>
+          <div class="row-actions"><button class="btn prio" type="submit" value="ok">פתיחה בפריוריטי ${ui('ext')}</button><button class="btn" type="submit" value="cancel" formnovalidate>ביטול</button></div>
+        </form>`;
+      document.body.append(dlg);
+      const f = dlg.querySelector('form');
+      let touched = false;
+      const sum = () => {
+        const xs = [...f.querySelectorAll('input[name="refs"]:checked')];
+        const s = xs.reduce((a, x) => a + Number(x.dataset.amount || 0), 0);
+        f.querySelector('.pay-inv-sum').textContent = `${xs.length} ${xs.length === 1 ? 'מסמך' : 'מסמכים'} · ₪${shekel(s)}`;
+        if (!touched) f.amount.value = s.toFixed(2);
+      };
+      const byKind = () => {
+        const k = f.querySelector('input[name="kind"]:checked').value;
+        f.cashname.innerHTML = bankOpts(k) || '<option value="">אין חשבונות מתשלומים קודמים בחברה — לפתוח במסך</option>';
+        if (o.banks[k].cashname) f.cashname.value = o.banks[k].cashname;
+        f.querySelector('.pay-ch').hidden = k !== 'ch';
+        f.querySelector('.pay-date-l').textContent = k === 'ch' ? 'הפירעון' : 'ההעברה';
+      };
+      sum(); byKind();
+      f.amount.addEventListener('input', () => { touched = true; });
+      f.addEventListener('change', (e) => { if (e.target.name === 'kind') byKind(); if (e.target.name === 'refs') sum(); });
+      dlg.addEventListener('close', () => dlg.remove());
+      f.addEventListener('submit', (e) => {
+        if (e.submitter?.value !== 'ok') return;
+        if (!f.cashname.value) { e.preventDefault(); f.cashname.focus(); return; }
+        createPayment(cell, {
+          kind: f.querySelector('input[name="kind"]:checked').value,
+          refs: [...f.querySelectorAll('input[name="refs"]:checked')].map((x) => x.value),
+          amount: Number(f.amount.value), cashname: f.cashname.value, payDate: f.payDate.value, checknum: f.checknum.value.trim() || undefined
+        });
+      });
+      dlg.showModal();
+    };
+    const createPayment = async (cell, body) => {
+      const win = window.open('', '_blank');
+      try {
+        const res = await api('POST', '/api/priority/payments/to-payment', { ref: cell.dataset.ref, ...body });
+        for (const ref of body.refs ?? [cell.dataset.ref]) { const c = main.querySelector(`.pay-pay[data-ref="${CSS.escape(ref)}"]`); if (c) c.innerHTML = payLink(res); }
+        toast(res.existing ? `${res.label} ${res.ivnum} כבר נפתחה — נפתחת בפריוריטי` : `נפתחה ${res.label} ${res.ivnum} בטיוטא, ₪${shekel(res.amount)}${res.docs?.length > 1 ? ` על ${res.docs.length} מסמכים` : ''} — נפתחת בפריוריטי`);
         if (win) win.location.href = res.link; else window.open(res.link, '_blank', 'noopener');
       } catch (err) {
         win?.close();
         toast(err.message, true);
-        if (err.data?.link) cell.innerHTML = invLink(err.data);
       }
     };
     main.querySelector('.pay-body')?.addEventListener('click', (e) => {
       const go = e.target.closest('.pay-inv-go');
       if (go) openInvoiceDialog(go.closest('.pay-inv'));
+      const pay = e.target.closest('.pay-pay-go');
+      if (pay) openPaymentDialog(pay.closest('.pay-pay'), pay.dataset.kind);
+      // ✅ "שולם" ביד / להחזיר
+      const cf = e.target.closest('.pay-confirm, .pay-unconfirm');
+      if (cf) {
+        const undo = cf.classList.contains('pay-unconfirm');
+        cf.disabled = true;
+        api('POST', '/api/priority/payments/confirm-paid', { ref: cf.dataset.ref, undo })
+          .then(() => { toast(undo ? 'הוחזר לממתין לתשלום' : 'סומן "שולם" — עבר ל"שולם", והיוזם מקבל הודעה'); return payments(); })
+          .catch((err) => { cf.disabled = false; toast(err.message, true); });
+      }
     });
     main.querySelector('.pay-refresh').addEventListener('click', async (e) => {
       const b = e.currentTarget;

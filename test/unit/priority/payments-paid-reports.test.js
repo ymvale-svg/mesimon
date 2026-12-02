@@ -48,6 +48,7 @@ test('העברה אחת לשבע חשבוניות (מעבר ל-4 של ההתאמ
 
 test('resolvePaid מהדוחות: שולם מההעברה, בלי כרטיסי ספקים; ספק בלי העברה — רק הכרטיס שלו מה-API; הדוח נכשל — הכול מה-API', async (t) => {
   D.run('DELETE FROM payment_items');
+  D.setSetting(Paid.LEDGER_KEY, {});
   const row = (ref, supplier, invoices) => {
     const [company, type, docno] = ref.split(':');
     D.run(`INSERT INTO payment_items (ref, org_id, company, type, docno, stage, amount, pay_day, first_pay_day, invoices, data, first_seen, last_seen, stage_at)
@@ -74,4 +75,48 @@ test('resolvePaid מהדוחות: שולם מההעברה, בלי כרטיסי �
   calls.length = 0;
   await Paid.resolvePaid(['a'], { today: TODAY, pool });
   assert.deepEqual(calls.map((c) => c[0]).sort(), ['invoices', 'ledger']);
+});
+
+// ---------------------------------------------------------------- 💰 כרטיס ספק שלא השתנה — לא נקרא שוב (02.12.26)
+
+test('‎ledgerPlan‎: נקרא — נרשם; אותן חשבוניות — לא שוב; נוספה חשבונית או עבר שבוע — שוב; ספק שיצא — נשכח', () => {
+  const day = 86400000;
+  const ivs = (o) => new Map(Object.entries(o));
+  let p = Paid.ledgerPlan({ ask: ['s1', 's2'], askIvs: ivs({ s1: ['GI2', 'GI1'], s2: ['GI9'] }), skip: {}, prefix: 'a:', now: 0 });
+  assert.deepEqual(p.read, ['s1', 's2']);
+  assert.deepEqual(p.next, { 'a:s1': { key: 'GI1,GI2', at: 0 }, 'a:s2': { key: 'GI9', at: 0 } });
+  const skip = p.next;
+  p = Paid.ledgerPlan({ ask: ['s1', 's2'], askIvs: ivs({ s1: ['GI1', 'GI2'], s2: ['GI9', 'GI10'] }), skip, prefix: 'a:', now: day });
+  assert.deepEqual(p.read, ['s2'], 's1 — אותן חשבוניות; ל-s2 נוספה חשבונית');
+  assert.deepEqual(p.next['a:s1'], { key: 'GI1,GI2', at: 0 }, 'מה שלא נקרא — נשאר עם הזמן של הקריאה הקודמת');
+  p = Paid.ledgerPlan({ ask: ['s1'], askIvs: ivs({ s1: ['GI1', 'GI2'] }), skip, prefix: 'a:', now: Paid.LEDGER_RECHECK_DAYS * day });
+  assert.deepEqual(p.read, ['s1'], 'עבר שבוע — שוב, ליתר ביטחון');
+  assert.deepEqual(Object.keys(p.next), ['a:s1'], 's2 כבר לא לבדיקה — נשכח');
+});
+
+test('resolvePaid: אותו ספק בלי העברה — הכרטיס שלו נקרא פעם אחת, לא בכל רענון; חשבונית חדשה שלו — שוב', async (t) => {
+  D.run('DELETE FROM payment_items');
+  D.setSetting(Paid.LEDGER_KEY, {});
+  const row = (ref, supplier, invoices) => {
+    const [company, type, docno] = ref.split(':');
+    D.run(`INSERT INTO payment_items (ref, org_id, company, type, docno, stage, amount, pay_day, first_pay_day, invoices, data, first_seen, last_seen, stage_at)
+      VALUES (?, 1, ?, ?, ?, 'invoiced', 100, '2026-11-15', '2026-11-15', ?, ?, '2026-10-01', '2026-10-01', '2026-10-01')`, ref, company, type, docno, JSON.stringify(invoices),
+    JSON.stringify({ ref, company, type, docno, date: '2026-10-01', supplier: { code: supplier }, amount: 100, total: 100 }));
+  };
+  row('a:receipt:GR2', '600009', ['GI26000005']);       // יצא מהפתוחות, בלי העברה — והכרטיס לא מוצא תשלום
+  const calls = [];
+  Fakes.priority(t, {
+    payInvoices: async () => [],
+    payLedger: async (c, since, sups) => { calls.push(sups); return []; }
+  });
+  t.mock.method(FromReports, 'available', () => true);
+  t.mock.method(Reports, 'run', async (c, name) => ({ html: name === 'SUPNOTRECON' ? OPEN_INVOICES : TRANSFERS, empty: false }));
+  const day = 86400000;
+  const t0 = Date.parse('2026-12-02T06:00:00Z');
+  await Paid.resolvePaid(['a'], { today: TODAY, pool, now: t0 });
+  await Paid.resolvePaid(['a'], { today: TODAY, pool, now: t0 + day });
+  assert.deepEqual(calls, [['600009']], 'למחרת — בלי קריאה');
+  row('a:receipt:GR3', '600009', ['GI26000006']);       // עוד חשבונית של אותו ספק יצאה מהפתוחות
+  await Paid.resolvePaid(['a'], { today: TODAY, pool, now: t0 + 2 * day });
+  assert.deepEqual(calls, [['600009'], ['600009']]);
 });

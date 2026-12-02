@@ -25,6 +25,7 @@ const Paid = require('./payments-paid');
 const Notify = require('./payments-notify');
 const FromReports = require('./payments-reports');
 const ToInvoice = require('./to-invoice');
+const ToPayment = require('./to-payment');
 const SupplierIndex = require('./supplier-index');
 const SupplierPayments = require('./supplier-payments');
 const Ports = require('../core').Ports;
@@ -220,8 +221,9 @@ function persist(items, read, now = D.nowIso()) {
       D.run(`INSERT INTO payment_items (ref, org_id, company, type, docno, stage, amount, pay_day, first_pay_day, invoices, data, first_seen, last_seen, stage_at)
              VALUES (?,?,?,?,?, 'open', ?,?,?,?,?,?,?,?)`, it.ref, ORG, it.company, it.type, it.docno, it.amount, it.payDay, it.payDay, invoices, data, now, now, now);
     } else {
-      D.run(`UPDATE payment_items SET stage = 'open', amount = ?, pay_day = ?, invoices = ?, data = ?, last_seen = ?,
-             stage_at = CASE WHEN stage = 'open' THEN stage_at ELSE ? END WHERE ref = ?`, it.amount, it.payDay, invoices, data, now, now, it.ref);
+      // סומן "שולם" ביד (‎manual‎ — ‎confirmPaid‎) — נשאר "שולם" גם כשפריוריטי עוד מחזירה אותו (אין עדיין חשבונית)
+      D.run(`UPDATE payment_items SET stage = CASE WHEN paid_how = 'manual' THEN stage ELSE 'open' END, amount = ?, pay_day = ?, invoices = ?, data = ?, last_seen = ?,
+             stage_at = CASE WHEN stage = 'open' OR paid_how = 'manual' THEN stage_at ELSE ? END WHERE ref = ?`, it.amount, it.payDay, invoices, data, now, now, it.ref);
     }
   }
   const open = D.all("SELECT ref, company, type FROM payment_items WHERE org_id = ? AND stage = 'open'", ORG);
@@ -319,6 +321,9 @@ async function stage2Now({ force = false } = {}) {
       const r = await Paid.resolvePaid(realCompanies(), { today: todayIL(), pool });
       if (r.errors.length) console.error('[משימון] תשלומים — "שולם" לא נקרא:', r.errors.map((e) => `${e.company}: ${e.message}`).join('; '));
       if (r.newlyPaid.length) await Notify.paid(r.newlyPaid);
+      // 💸 תשלום שנפתח מהלוח ונסגר בפריוריטי — "שולם" בוודאות, גם בלי חשבונית (‎to-payment.js‎)
+      const board = await ToPayment.track();
+      if (board.length) await Notify.paid(board);
     }
     await Notify.unpaid({ today: todayIL() });
   } catch (err) {
@@ -484,9 +489,11 @@ const PAID_DAYS = 120;
 const json = (s, fb) => { try { return JSON.parse(s); } catch { return fb; } };
 const stageInfo = (r) => ({ invoices: json(r.invoices, []), paidAt: r.paid_at || '', paymentRef: r.payment_ref || '', paidHow: r.paid_how || '' });
 
-/** ממתין לתשלום — ועם "נראה ששולם" (תשלום באותו סכום, ‎guess‎), מהמסד */
+/**
+ * ממתין לתשלום — ועם "נראה ששולם" (תשלום באותו סכום, ‎guess‎) או "שולם" מתשלום שנפתח מהלוח ונסגר (‎board‎ — עוד בלי חשבונית), מהמסד
+ */
 function withGuess(items) {
-  const g = new Map(D.all("SELECT ref, paid_at, payment_ref, paid_how, invoices FROM payment_items WHERE org_id = ? AND stage = 'open' AND paid_how = 'guess'", ORG).map((r) => [r.ref, r]));
+  const g = new Map(D.all("SELECT ref, paid_at, payment_ref, paid_how, invoices FROM payment_items WHERE org_id = ? AND stage = 'open' AND paid_how IN ('guess', 'board')", ORG).map((r) => [r.ref, r]));
   return items.map((it) => (g.has(it.ref) ? { ...it, ...stageInfo(g.get(it.ref)), invoices: it.invoices } : it));
 }
 
@@ -542,8 +549,34 @@ async function report(actor, f = {}) {
     errors: all ? data.errors : [],
     // 🧾 "לחשבונית ספק" — רק לכספים ולמנהל המערכת; ליד כל שורה שאפשר, והטיוטא שכבר נוצרה (‎to-invoice.js‎)
     toInvoice: ToInvoice.allowed(actor) && view === 'pending'
-      ? { types: TYPES.map((t) => t.key).filter(ToInvoice.supports), drafts: ToInvoice.draftsFor(shown.map((i) => i.ref)) } : null
+      ? { types: TYPES.map((t) => t.key).filter(ToInvoice.supports), drafts: ToInvoice.draftsFor(shown.map((i) => i.ref)) } : null,
+    // 💸 "תשלום" — העברה בנקאית / המחאה לפני החשבונית, לכל סוגי השורות; והתשלום שכבר נפתח (‎to-payment.js‎)
+    toPayment: ToPayment.allowed(actor) && view === 'pending' ? { kinds: ToPayment.KINDS, made: ToPayment.paymentsFor(shown.map((i) => i.ref)) } : null,
+    // ✅ "שולם" ביד / להחזיר — לכספים ולמנהל המערכת
+    canConfirm: ToInvoice.allowed(actor)
   };
+}
+
+/**
+ * ✅ "שולם" ביד — מהנהלת החשבונות (ישיבה 02.12.26: "נראה ששולם — זה שולם בוודאות, איך אני מעיפה את זה מהדוח?"). שורה פתוחה ←
+ * "שולם" (‎paid_how = manual‎), עם התשלום שזוהה (אם יש) ← יוצאת מ"ממתין לתשלום", והיוזם מקבל "שולם". ‎undo‎ — מחזיר לממתין.
+ * מי: מי שרואה את הלוח המלא (כמו "חשבונית ספק").
+ */
+async function confirmPaid(actor, ref, { undo = false } = {}) {
+  if (!ToInvoice.allowed(actor)) { const e = new Error('רק מחלקת כספים ומנהל המערכת'); e.status = 403; throw e; }
+  const row = D.get('SELECT ref, stage, paid_at, payment_ref, paid_how FROM payment_items WHERE org_id = ? AND ref = ?', ORG, String(ref ?? ''));
+  if (!row) { const e = new Error('השורה לא נמצאה — לרענן את הלוח'); e.status = 404; throw e; }
+  if (undo) {
+    if (row.paid_how !== 'manual') { const e = new Error('רק מה שסומן "שולם" ביד אפשר להחזיר'); e.status = 409; throw e; }
+    D.run("UPDATE payment_items SET stage = 'open', paid_how = '', paid_at = '', payment_ref = '', stage_at = ? WHERE ref = ?", D.nowIso(), row.ref);
+    console.log(`[משימון] תשלומים: ${row.ref} הוחזר לממתין (משתמש ${actor.id})`);
+    return { ref: row.ref, stage: 'open' };
+  }
+  if (row.stage !== 'open') { const e = new Error('השורה כבר לא ממתינה לתשלום — לרענן את הלוח'); e.status = 409; throw e; }
+  D.run("UPDATE payment_items SET stage = 'paid', paid_how = 'manual', paid_at = ?, stage_at = ? WHERE ref = ?", row.paid_at || todayIL(), D.nowIso(), row.ref);
+  console.log(`[משימון] תשלומים: ${row.ref} סומן "שולם" ביד${row.payment_ref ? ` (${row.payment_ref})` : ''} (משתמש ${actor.id})`);
+  try { await Notify.paid([row.ref]); } catch (err) { console.error('[משימון] תשלומים — הודעת "שולם":', err.message); }
+  return { ref: row.ref, stage: 'paid' };
 }
 
 // ---------------------------------------------------------------------------
@@ -558,7 +591,7 @@ const WIDTHS = [13, 13, 22, 28, 14, 12, 11, 12, 13, 7, 26, 16, 34, 30];
 /** עמודת "תשלום": שולם / נראה ששולם / בחשבונית / ממתין */
 function payText(i) {
   if (i.paidHow === 'guess') return `נראה ששולם ${dmy(i.paidAt)} (${i.paymentRef}) — לפי סכום`;
-  if (i.paidAt || i.paymentRef) return `שולם ${dmy(i.paidAt)}${i.paymentRef ? ` (${i.paymentRef})` : ''}${i.paidHow === 'amount' ? ' — לפי סכום' : ''}`;
+  if (i.paidAt || i.paymentRef) return `שולם ${dmy(i.paidAt)}${i.paymentRef ? ` (${i.paymentRef})` : ''}${i.paidHow === 'amount' ? ' — לפי סכום' : i.paidHow === 'board' ? ' — עוד בלי חשבונית מס' : i.paidHow === 'manual' ? ' — סומן ביד' : ''}`;
   if (i.invoices?.length && !i.partialInvoiced) return `בחשבונית ${i.invoices.join(', ')}`;
   return 'ממתין';
 }
@@ -591,6 +624,6 @@ module.exports = {
   TYPES, STAGES, SOURCES, RESOLVERS,
   payDay, addRuns, nextRun, bucketOf, todayIL,
   dueToday, fromReceipt, fromPartial, fromDeal, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx,
-  attachOwners, hasMine, start, reload, stage2, VIEWS,
+  attachOwners, hasMine, start, reload, stage2, VIEWS, confirmPaid,
   _reset
 };
