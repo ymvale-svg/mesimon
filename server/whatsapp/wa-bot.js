@@ -260,6 +260,10 @@ const topicKinds = () => (switchCancels() ? [...PENDING_KINDS, 'task', 'task_bat
 const EDIT_START = /^(?:ו?(?:ת?וסיף|תוסיפי|הוסף|להוסיף|ת?וריד|תורידי|הורד|תשנה|תשני|שנה|לשנות|תקצר|תקצרי|קצר|תאריך|תרחיב|תחליף|החלף|תתקן|תקן|תנסח\s+מחדש|נסח\s+מחדש|תכתוב\s+ש|תכתבי\s+ש|תציין|תזכיר\s+ש|במקום|בלי|ללא|יותר|פחות|באנגלית|בעברית|רשמי|פחות\s+רשמי|הנושא|נושא|הפתיחה|הסיום|בהעתק|העתק|cc)(?:\s|[,:.!]|$))/i;
 
 
+// שדות של טיוטת משימה — "יעד היום", "פרויקט משרד שוטף", "אחראי גולן", "עדיפות גבוהה"; ובקשה חדשה — "תפתח משימה …"
+const TASK_FIELD = /(?:^|\s)(?:ה?יעד|ה?פרויקט|ה?אחראי(?:ת)?|ה?עדיפות|דחוף|דחופה)(?=\s|$|[,:.!])/;
+const NEW_TASK = /^(?:ת?פתח|תפתחי|לפתוח|משימה\s+(?:ל|חדשה))(?:\s|$)/;
+
 function pendingSummary(d) {
   if (d.kind === 'email') return `טיוטת מייל ל${d.contact?.name || d.contact?.email || '?'} · נושא: ${d.draft?.subject ?? ''}\n${String(d.draft?.body ?? '').slice(0, 600)}`;
   if (d.kind === 'mail_reply') return `טיוטת תשובה למייל של ${d.reply?.toName || d.reply?.to || '?'} · נושא: ${d.reply?.subject ?? ''}\n${String(d.reply?.body ?? '').slice(0, 600)}`;
@@ -289,6 +293,8 @@ async function aboutPending(state, text) {
   const d = state.draft;
   const t = text.trim();
   if (EDIT_START.test(t) || DRAFT_ONLY.test(t) || /^[\d\s,.\-ו]+$/.test(t)) return true;
+  // טיוטת משימה: הודעה קצרה עם שדה של הטיוטה ("משרד שוטף יעד היום", "אחראי גולן") — תיקון, לא בקשה חדשה (סקירה 2.12.26)
+  if ((d.kind ?? 'task') === 'task' && TASK_FIELD.test(t) && !NEW_TASK.test(t) && t.split(/\s+/).length <= 8) return true;
   if (d.kind === 'email' && suggestionFeedback(t, d.suggestions ?? [])) return true;
   if (d.kind === 'email_pick' && (/@/.test(t) || t.split(/\s+/).length <= 4)) return true;
   if (!Claude.isEnabled()) return true;
@@ -336,7 +342,11 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
   const keep = { draft: state.draft, awaiting: false, lastList: state.lastList, greetedOn: state.greetedOn ?? '', insights: state.insights ?? [], suggestions: state.suggestions ?? [], queue: state.queue ?? [], walk: state.walk ?? null };
   // ‎notice‎ — שורה לפני התשובה: הטיוטה הקודמת ירדה כי עברנו לנושא אחר
   let notice = '';
-  const out = (reply, next, meta) => ({ reply: notice ? `${notice}\n\n${reply}` : reply, next: { ...keep, ...next }, ...meta });
+  // הטיוטה שירדה — אם התשובה היא שוב אותה טיוטה (אותה כותרת), זה היה תיקון, ובלי "עברתי לבקשה החדשה" (סקירה 2.12.26)
+  let dropped = null;
+  const sameDraft = (next) => Boolean(dropped && (dropped.kind ?? 'task') === 'task' && next?.draft && (next.draft.kind ?? 'task') === 'task'
+    && String(next.draft.title ?? '').trim() && String(next.draft.title).trim() === String(dropped.title ?? '').trim());
+  const out = (reply, next, meta) => ({ reply: notice && !sameDraft(next) ? `${notice}\n\n${reply}` : reply, next: { ...keep, ...next }, ...meta });
 
   const replyText = (r) => [
     `${r.suggested ? '💡 *הצעת תשובה' : '↩️ *תשובה'} ל${r.toName || r.to}*${r.box && r.from ? ` · מהתיבה ${r.from}` : ''}`,
@@ -573,6 +583,7 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
     // ברירת המחדל: גם הבקשות שחיכו בתור יורדות — אין חזרה לנושא הקודם
     const dropQueue = switchCancels() && (state.queue ?? []).length;
     notice = `ℹ️ ${pendingLabel(state.draft)}${dropQueue ? ` (וגם ${dropQueue === 1 ? 'הבקשה שחיכתה' : `${dropQueue} הבקשות שחיכו`} בתור)` : ''} — עברתי לבקשה החדשה.`;
+    dropped = dropQueue ? null : state.draft;
     state = { ...state, draft: null, awaiting: false, ...(dropQueue ? { queue: [] } : {}) };
     keep.draft = null;
     if (dropQueue) keep.queue = [];
