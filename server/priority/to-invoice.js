@@ -40,7 +40,7 @@ const Mailer = require('../integrations').Mailer;
 
 const ORG = 1;
 const MAP = 'payments_to_invoice';   // { ref: { company, ivnum, docno, at, by } } — מצב פנימי (בקטלוג)
-const TYPES = new Set(['receipt']);   // שלב ראשון
+const TYPES = new Set(['receipt', 'partial']);   // קבלות סחורה וחשבונות חלקיים (מאושרים) — משיכה ל-PIVDOC; חשבון עסקה — לא (ראו ‎dealLink‎)
 const PAY_MAP = 'payments_to_payment';   // התשלומים שנפתחו מהלוח (‎to-payment.js‎ — לא מייבאים אותו: הוא נשען על הקובץ הזה)
 
 class ToInvoiceError extends Error {
@@ -53,7 +53,7 @@ class ToInvoiceError extends Error {
  * החשבונות, שרואה את הלוח המלא כהנהלה, לא ראה את הכפתור.) מי שרואה רק את מה שיזם, או את המחלקה שלו — לא.
  */
 const allowed = (actor) => Boolean(actor && actor.type === 'user' && (Access.isAdmin(actor) || Access.isFinance(actor.id) || Access.can(actor, 'payments')));
-/** אילו שורות: קבלות סחורה (בינתיים) */
+/** אילו שורות: קבלות סחורה וחשבונות חלקיים (02.12.26). חשבון עסקה — המשיכה חסומה בהגדרת סוג התנועה; קישור למסך */
 const supports = (type) => TYPES.has(type);
 
 const drafts = () => D.getSetting(MAP, {}) ?? {};
@@ -72,7 +72,7 @@ const parse = (t) => { try { return JSON.parse(t) ?? {}; } catch { return {}; } 
 
 /** שורה מהלוח עם הנתונים שלה. ‎null‎ — לא קיימת */
 function rowOf(ref) {
-  const row = D.get('SELECT ref, company, type, docno, stage, data FROM payment_items WHERE org_id = ? AND ref = ?', ORG, String(ref ?? ''));
+  const row = D.get('SELECT ref, company, type, docno, stage, paid_how, data FROM payment_items WHERE org_id = ? AND ref = ?', ORG, String(ref ?? ''));
   return row ? { ...row, it: parse(row.data) } : null;
 }
 
@@ -80,18 +80,22 @@ function rowOf(ref) {
 function check(actor, row) {
   if (!allowed(actor)) throw new ToInvoiceError('רק מחלקת כספים ומנהל המערכת יכולים ליצור חשבונית ספק מהלוח', { status: 403 });
   if (!row) throw new ToInvoiceError('השורה לא נמצאה בלוח התשלומים — לרענן את הלוח', { status: 404 });
-  if (!supports(row.type)) throw new ToInvoiceError('בינתיים — רק קבלות סחורה. חשבון חלקי וחשבון עסקה — בקרוב', { status: 400 });
-  if (row.stage !== 'open') throw new ToInvoiceError(`${row.docno} כבר לא ממתין לחשבונית (עבר לחשבונית או בוטל) — לרענן את הלוח`, { status: 409 });
+  if (!supports(row.type)) throw new ToInvoiceError('חשבון עסקה — המשיכה לחשבונית ספק עוד לא זמינה מהלוח; לפתוח אותו בפריוריטי', { status: 400 });
+  if (!waiting(row)) throw new ToInvoiceError(`${row.docno} כבר לא ממתין לחשבונית (עבר לחשבונית או בוטל) — לרענן את הלוח`, { status: 409 });
   if (!row.it?.supplier?.code) throw new ToInvoiceError('חסר הספק של המסמך — לרענן את הלוח', { status: 409 });
 }
+
+/** מחכה לחשבונית: פתוח, או סומן "שולם" ביד (‎manual‎ — שולם, והחשבונית עוד לא הגיעה) */
+const waiting = (r) => r.stage === 'open' || (r.stage === 'paid' && r.paid_how === 'manual');
 
 /** הקבלות הפתוחות של אותו ספק באותה חברה (לשיוך כמה קבלות לחשבונית אחת), שעוד אין להן טיוטא. זו שנלחצה — ראשונה */
 function siblings(row) {
   const made = drafts();
-  return D.all("SELECT ref, company, type, docno, stage, data FROM payment_items WHERE org_id = ? AND company = ? AND stage = 'open'", ORG, row.company)
+  return D.all("SELECT ref, company, type, docno, stage, paid_how, data FROM payment_items WHERE org_id = ? AND company = ? AND stage IN ('open', 'paid')", ORG, row.company)
+    .filter(waiting)
     .map((r) => ({ ...r, it: parse(r.data) }))
     .filter((r) => supports(r.type) && r.it?.supplier?.code === row.it.supplier.code && !r.it.linkedInvoice && (!made[r.ref] || r.ref === row.ref))
-    .map((r) => ({ ref: r.ref, docno: r.docno, booknum: r.it.booknum ?? '', amount: Number(r.it.amount) || 0, date: r.it.date ?? '', currency: r.it.currency ?? '' }))
+    .map((r) => ({ ref: r.ref, type: r.type, docno: r.docno, booknum: r.it.booknum ?? '', amount: Number(r.it.amount) || 0, date: r.it.date ?? '', currency: r.it.currency ?? '' }))
     .sort((a, b) => (a.ref === row.ref ? -1 : b.ref === row.ref ? 1 : String(a.date).localeCompare(String(b.date))));
 }
 
@@ -120,8 +124,8 @@ function paymentsOf(rows) {
   for (const r of rows) {
     const b = map[r.ref];
     if (b) add(b.ivnum, r.ref, { amount: Number(b.amount) || 0, source: 'board', kind: b.kind, final: Boolean(b.final) });
-    const g = D.get("SELECT payment_ref, paid_how FROM payment_items WHERE ref = ? AND paid_how = 'guess'", r.ref);
-    if (g?.payment_ref) add(g.payment_ref, r.ref, { amount: r.amount, source: 'guess', final: true });
+    const g = D.get("SELECT payment_ref, paid_how FROM payment_items WHERE ref = ? AND paid_how IN ('guess', 'manual')", r.ref);
+    for (const p of String(g?.payment_ref ?? '').split(',').map((x) => x.trim()).filter(Boolean)) add(p, r.ref, { amount: r.amount, source: g.paid_how, final: true });
   }
   return [...out.values()];
 }
@@ -324,6 +328,43 @@ async function verifyAllocation(company, ivnum) {
   }
 }
 
+/**
+ * 🔗 **הצעות סגירה** (ישיבה 02.12.26 — "מסך שיציע סגירות"; לכספים ולהנהלת החשבונות): המסלול ההפוך — שילמו קודם, ועכשיו הגיעה
+ * חשבונית מס במייל. לכל ספק שיש לו מסמך ששולם (מהלוח, "נראה ששולם", או "שולם" ביד) ועדיין בלי חשבונית ספק, וחשבונית מהמייל
+ * של אותו ח.פ. שמתאימה **בוודאות** (אסמכתא / סכום) — הצעה: החשבונית, המסמכים שהיא מכסה, והתשלום. הלחיצה פותחת את חלון "חשבונית
+ * ספק" כמו תמיד (שם הבדיקה בעיניים, ומה שמסומן נרשם) — אחת-אחת, בלי שום כתיבה מכאן. בלי פנייה לפריוריטי.
+ * ‎[{ ref, company, supplier, invoice: { id, number, total, date, file }, docs: [{ ref, type, docno, amount }], payments: [ivnum] }]‎
+ */
+function suggestions() {
+  const made = drafts();
+  const paid = D.all(`SELECT ref, company, type, docno, stage, paid_how, data FROM payment_items WHERE org_id = ?
+    AND ((stage = 'open' AND paid_how IN ('guess', 'board')) OR (stage = 'paid' AND paid_how = 'manual'))`, ORG)
+    .map((r) => ({ ...r, it: parse(r.data) }))
+    .filter((r) => supports(r.type) && r.it?.supplier?.code && !r.it.linkedInvoice && !made[r.ref]);
+  const seen = new Set();
+  const out = [];
+  for (const row of paid) {
+    const key = `${row.company}:${row.it.supplier.code}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const rows = siblings(row);
+    const mails = MailInvoices.candidates(row.company, row.it.supplier.code, rows, rows[0]).filter((m) => m.strength === 'strong');
+    for (const m of mails) {
+      const cover = new Set(m.refs);
+      const docs = rows.filter((r) => cover.has(r.ref));
+      const pays = paymentsOf(docs).filter((p) => p.final);
+      if (!docs.length || !pays.length) continue;
+      out.push({ ref: docs[0].ref, company: row.company, supplier: { code: row.it.supplier.code, name: row.it.supplier.name ?? '' },
+        invoice: { id: m.id, number: m.number, total: m.total, date: m.date, file: `/api/priority/payments/mail-invoice/${m.id}/file` },
+        docs: docs.map((d) => ({ ref: d.ref, type: d.type, docno: d.docno, amount: d.amount })), payments: pays.map((p) => p.ivnum) });
+    }
+  }
+  return out.sort((a, b) => String(b.invoice.date).localeCompare(String(a.invoice.date)));
+}
+
+/** חשבון עסקה — המסך שלו בפריוריטי (המשיכה לחשבונית ספק — שם, עד שתיפתח מהלוח) */
+const dealLink = (company, docno) => Priority.docLink(company, 'DINVOICES', docno);
+
 /** 📄 סריקה שנגררה לחלון — קוראים אותה לשורה (‎invoice-scan.js‎) */
 async function scan(actor, ref, file) {
   const row = rowOf(ref);
@@ -360,4 +401,4 @@ async function returnToInitiator(actor, ref, note = '') {
   return { to };
 }
 
-module.exports = { allowed, supports, options, create, scan, verifyAllocation, draftsFor, siblings, paymentsOf, linkableOf, returnToInitiator, detailsOf, twinsOf, ToInvoiceError, MAP, ALLOCATION_FROM };
+module.exports = { allowed, supports, options, create, scan, verifyAllocation, suggestions, dealLink, waiting, draftsFor, siblings, paymentsOf, linkableOf, returnToInitiator, detailsOf, twinsOf, ToInvoiceError, MAP, ALLOCATION_FROM };

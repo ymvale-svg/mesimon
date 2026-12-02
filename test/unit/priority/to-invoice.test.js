@@ -37,9 +37,9 @@ test('allowed — מחלקת כספים / הנהלת חשבונות ומנהל �
   assert.equal(T.allowed(null), false);
 });
 
-test('supports — בינתיים רק קבלות סחורה', () => {
+test('supports — קבלות סחורה וחשבונות חלקיים; חשבון עסקה — לא (קישור למסך)', () => {
   assert.equal(T.supports('receipt'), true);
-  assert.equal(T.supports('partial'), false);
+  assert.equal(T.supports('partial'), true);
   assert.equal(T.supports('deal'), false);
 });
 
@@ -103,16 +103,16 @@ test('create — המשיכה נכשלה: הטיוטא נשמרת, והשגיא�
   assert.equal(D.getSetting(T.MAP, {})['test11:receipt:GR3'].ivnum, 'T14', 'נשמרת — לא ליצור עוד אחת');
 });
 
-test('create — חסימות: עובד רגיל, שורה שלא קיימת, חשבון חלקי, מסמך שכבר לא ממתין', async (t) => {
+test('create — חסימות: עובד רגיל, שורה שלא קיימת, חשבון עסקה, מסמך שכבר לא ממתין', async (t) => {
   reset();
   item('test11:receipt:GR4');
-  item('test11:partial:PC1');
+  item('test11:deal:TI1');
   item('test11:receipt:GR5', { stage: 'invoiced' });
   const p = Fakes.priority(t, {});
   const st = (fn) => fn().then(() => 0, (e) => e.status);
   assert.equal(await st(() => T.create(actor(plain), 'test11:receipt:GR4', { date: '2026-11-20' })), 403);
   assert.equal(await st(() => T.create(actor(fin), 'test11:receipt:NOPE', { date: '2026-11-20' })), 404);
-  assert.equal(await st(() => T.create(actor(fin), 'test11:partial:PC1', { date: '2026-11-20' })), 400);
+  assert.equal(await st(() => T.create(actor(fin), 'test11:deal:TI1', { date: '2026-11-20' })), 400);
   assert.equal(await st(() => T.create(actor(fin), 'test11:receipt:GR5', { date: '2026-11-20' })), 409);
   assert.equal(p.writes.length, 0, 'שום כתיבה לפריוריטי');
 });
@@ -313,4 +313,54 @@ test('create — עם מספר הקצאה: נרשם, ואחריו "קבלת/אי
   item('test11:receipt:GR61');
   await T.create(actor(fin), 'test11:receipt:GR61', { booknum: '6', date: '2026-12-01' });
   assert.equal(calls.length, 1);
+});
+
+
+// ---------------------------------------------------------------- 02.12.26: חשבון חלקי, הצעות סגירה, חשבון עסקה
+test('create — חשבון חלקי: נמשך לחשבונית כמו קבלה; קבלה וחשבון חלקי של אותו ספק — באותה חשבונית', async (t) => {
+  reset();
+  item('test11:partial:PC70');
+  item('test11:receipt:GR70');
+  const p = Fakes.priority(t, { supplierInvoicesByBooknum: async () => [] }, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T70' }) } });
+  const o = await T.options(actor(fin), 'test11:partial:PC70');
+  assert.deepEqual(o.receipts.map((r) => [r.docno, r.type]), [['PC70', 'partial'], ['GR70', 'receipt']]);
+  const r = await T.create(actor(fin), 'test11:partial:PC70', { booknum: '7', date: '2026-12-01', refs: ['test11:receipt:GR70'] });
+  assert.deepEqual(p.wrote('pullToInvoice').map((w) => w.args[2]), ['PC70', 'GR70']);
+  assert.deepEqual(r.docs, ['PC70', 'GR70']);
+});
+
+test('create — מסמך שסומן "שולם" ביד (החשבונית עוד לא הגיעה) — אפשר לפתוח לו חשבונית; ששולם בחשבונית — לא', async (t) => {
+  reset();
+  D.run('DELETE FROM supplier_payments');
+  item('test11:receipt:GR71', { stage: 'paid' });
+  D.run("UPDATE payment_items SET paid_how = 'manual', payment_ref = 'BT26000077' WHERE ref = 'test11:receipt:GR71'");
+  item('test11:receipt:GR72', { stage: 'paid' });
+  D.run("UPDATE payment_items SET paid_how = 'recon' WHERE ref = 'test11:receipt:GR72'");
+  Fakes.priority(t, { supplierInvoicesByBooknum: async () => [] }, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T71' }) } });
+  const o = await T.options(actor(fin), 'test11:receipt:GR71');
+  assert.deepEqual(o.linkable.map((x) => [x.ivnum, x.source, x.checked]), [['BT26000077', 'manual', true]]);
+  await assert.rejects(() => T.options(actor(fin), 'test11:receipt:GR72'), (e) => e.status === 409);
+});
+
+test('suggestions — מסמך ששולם + חשבונית מהמייל של אותו ח.פ. באותו סכום ← הצעה (החשבונית, המסמכים, התשלום); בלי תשלום / בלי חשבונית — לא', () => {
+  reset();
+  D.run('DELETE FROM mail_goods_docs'); D.run('DELETE FROM priority_suppliers');
+  D.run("INSERT INTO priority_suppliers (company, supname, des, vat, sup, updated_at) VALUES ('test11', '601997', 'דאר אלביאן', '512345678', 1, ?)", D.nowIso());
+  item('test11:receipt:GR80', { data: { amount: 1180, booknum: 'X1' } });
+  D.run("UPDATE payment_items SET paid_how = 'guess', payment_ref = 'BT26000800', paid_at = '2026-11-20' WHERE ref = 'test11:receipt:GR80'");
+  item('test11:receipt:GR81', { data: { amount: 500 } });                 // לא שולם — לא הצעה
+  const u = user({ full_name: 'תיבה' });
+  D.run(`INSERT INTO mail_goods_docs (user_id, gmail_id, kind, filename, status, created_at, vat, doc_number, total, doc_date, refs)
+    VALUES (?, 'g1', 'invoice', 'inv.pdf', 'pending', ?, '512345678', 'INV-80', 1180, '2026-11-25', '[]')`, u.id, D.nowIso());
+  const s = T.suggestions();
+  assert.equal(s.length, 1);
+  assert.equal(s[0].invoice.number, 'INV-80');
+  assert.deepEqual(s[0].docs.map((d) => d.docno), ['GR80']);
+  assert.deepEqual(s[0].payments, ['BT26000800']);
+  D.run("UPDATE payment_items SET paid_how = '', payment_ref = '' WHERE ref = 'test11:receipt:GR80'");
+  assert.deepEqual(T.suggestions(), [], 'בלי תשלום — זה המסלול הרגיל, לא סגירה');
+});
+
+test('dealLink — חשבון עסקה נפתח במסך שלו בפריוריטי', () => {
+  assert.match(T.dealLink('test11', 'VP26000003'), /priform@DINVOICES:VP26000003:test11:/);
 });

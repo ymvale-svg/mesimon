@@ -879,8 +879,20 @@
     const invCell = (i) => {
       const d = r.toInvoice?.drafts?.[i.ref];
       if (d) return invLink(d);
+      // חשבון עסקה — המשיכה לחשבונית ספק במסך שלו בפריוריטי (מהלוח — עוד לא)
+      const deal = r.toInvoice?.deals?.[i.ref];
+      if (deal) return `<a class="btn small prio" href="${esc(deal)}" target="_blank" rel="noopener" title="המשיכה לחשבונית ספק — במסך בפריוריטי">חשבון עסקה בפריוריטי ${ui('ext')}</a>`;
       return r.toInvoice?.types.includes(i.type) ? '<button type="button" class="btn small prio pay-inv-go">חשבונית ספק</button>' : '';
     };
+    // 🔗 הצעות סגירה: חשבונית שהגיעה במייל על משהו ששולם — הלחיצה פותחת את חלון "חשבונית ספק" (שם הבדיקה, ומה שמסומן נרשם)
+    const closing = r.toInvoice?.closing ?? [];
+    const closingPanel = closing.length ? `<section class="panel pay-close"><div class="panel-h"><h2>הצעות סגירה · ${closing.length}</h2>
+        <p>חשבונית מס שהגיעה במייל על מסמך ששולם — חשבונית ספק שמושכת את המסמך ומשויכת לתשלום. לבדוק בחלון ולפתוח אחת-אחת.</p></div>
+      <ul class="pay-close-l">${closing.map((s, k) => `<li><b>${esc(s.supplier.name || s.supplier.code)}</b>${me.companies.length > 1 ? ` <span class="muted small">${esc(company(s.company))}</span>` : ''}
+        · חשבונית <span class="ltr-inline">${esc(s.invoice.number || '—')}</span>${s.invoice.total ? ` · ₪${shekel(s.invoice.total)}` : ''}${s.invoice.date ? ` · ${dm(s.invoice.date)}` : ''}
+        <a href="${esc(s.invoice.file)}" target="_blank" rel="noopener" class="small">צפייה ${ui('ext')}</a>
+        <div class="muted small">${s.docs.map((d) => `${esc(typeLabel(d.type))} <span class="ltr-inline">${esc(d.docno)}</span>`).join(', ')} ← שולם ב-<span class="ltr-inline">${esc(s.payments.join(', '))}</span></div>
+        <button type="button" class="btn small prio pay-close-go" data-k="${k}">לחשבונית ספק</button></li>`).join('')}</ul></section>` : '';
     // 💸 "תשלום" (כספים ומנהל מערכת): העברה בנקאית / המחאה לפני החשבונית — שני כפתורים; תשלום שכבר נפתח — קישור
     const payLink = (d) => `<a class="btn small prio" href="${esc(d.link)}" target="_blank" rel="noopener" title="${esc(d.label)}">${d.kind === 'ch' ? 'המחאה' : 'העברה'} ${d.final ? 'שולמה' : 'בפריוריטי'} · <span class="ltr-inline">${esc(d.ivnum)}</span></a>`;
     const payGoCell = (i) => {
@@ -922,6 +934,7 @@
         ${r.canConfirm && r.view !== 'invoiced' ? `<label class="pay-mine"><span><input type="checkbox" data-f="noinv" ${payFilter.noinv ? 'checked' : ''}> שולם וטרם יצאה חשבונית ספק</span></label>` : ''}
       </div>
       <div class="pay-body">
+        ${closingPanel}
         <section class="panel"><div class="panel-h"><h2>${r.items.length} מסמכים · ${money(r.totals.all)}</h2><p>כולל מע״מ. עודכן ${fmtAt(r.at)}${r.refreshing ? ' · <span class="pill p-brand">מתעדכן מפריוריטי ברקע…</span>' : ''}.</p></div>
           ${rows ? `<div class="scroll"><table class="t pay-t"><thead><tr><th scope="col">${firstCol}</th><th scope="col">סוג</th><th scope="col">ספק</th><th scope="col">מסמך</th><th scope="col">תאריך · תנאי</th><th scope="col">סכום</th><th scope="col">פרויקט</th><th scope="col">יוזם</th>${r.toInvoice ? '<th scope="col">חשבונית ספק</th>' : ''}${r.toPayment ? '<th scope="col">תשלום</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="muted">${r.view === 'pending' ? 'אין מסמכים במועד הזה.' : 'אין מסמכים כאן.'}</p>`}
         </section>
@@ -975,8 +988,8 @@
           ${o.mails.length ? `<fieldset><legend>חשבוניות מהמייל של הספק (לפי ח.פ.)</legend>${o.mails.map(mailRow).join('')}
             <label class="pay-inv-opt"><input type="radio" name="mail" value="" ${o.mailId ? '' : 'checked'}><span>בלי חשבונית מהמייל</span></label></fieldset>`
             : '<p class="muted small">אין חשבונית מהמייל של הספק הזה.</p>'}
-          <fieldset><legend>קבלות לשייך לחשבונית</legend>${o.receipts.map((rc, k) => `<label class="pay-inv-opt"><input type="checkbox" name="refs" value="${esc(rc.ref)}" data-amount="${rc.amount}" ${rc.checked ? 'checked' : ''} ${k === 0 ? 'disabled' : ''}>
-            <span><span class="ltr-inline">${esc(rc.docno)}</span>${rc.booknum ? ` · אסמכתא <span class="ltr-inline">${esc(rc.booknum)}</span>` : ''} · ${money(rc.amount, rc.currency)}${rc.date ? ` · ${esc(dm(rc.date))}` : ''}</span></label>`).join('')}
+          <fieldset><legend>מסמכים לשייך לחשבונית</legend>${o.receipts.map((rc, k) => `<label class="pay-inv-opt"><input type="checkbox" name="refs" value="${esc(rc.ref)}" data-amount="${rc.amount}" ${rc.checked ? 'checked' : ''} ${k === 0 ? 'disabled' : ''}>
+            <span>${rc.type === 'partial' ? 'חשבון חלקי ' : ''}<span class="ltr-inline">${esc(rc.docno)}</span>${rc.booknum ? ` · אסמכתא <span class="ltr-inline">${esc(rc.booknum)}</span>` : ''} · ${money(rc.amount, rc.currency)}${rc.date ? ` · ${esc(dm(rc.date))}` : ''}</span></label>`).join('')}
             <p class="muted small pay-inv-sum"></p></fieldset>
           <fieldset class="pay-scan"><legend>חשבונית סרוקה</legend>
             <label class="pay-drop" tabindex="-1"><input type="file" name="scan" accept="application/pdf,image/png,image/jpeg,image/webp" class="sr-only">
@@ -1002,7 +1015,7 @@
       const checks = () => {
         const xs = [...f.querySelectorAll('input[name="refs"]:checked')];
         const total = xs.reduce((a, x) => a + Number(x.dataset.amount || 0), 0);
-        f.querySelector('.pay-inv-sum').textContent = `${xs.length} ${xs.length === 1 ? 'קבלה' : 'קבלות'} · ₪${shekel(total)}`;
+        f.querySelector('.pay-inv-sum').textContent = `${xs.length} ${xs.length === 1 ? 'מסמך' : 'מסמכים'} · ₪${shekel(total)}`;
         const m = f.querySelector('input[name="mail"]:checked');
         const mTotal = Number(m?.dataset.total || 0);
         const net = Number(m?.dataset.net || 0) || total / 1.18;
@@ -1165,6 +1178,14 @@
     main.querySelector('.pay-body')?.addEventListener('click', (e) => {
       const go = e.target.closest('.pay-inv-go');
       if (go) openInvoiceDialog(go.closest('.pay-inv'));
+      // 🔗 הצעת סגירה ← חלון "חשבונית ספק" של המסמך הראשון (ההצעות בחלון — אותה התאמה)
+      const cl = e.target.closest('.pay-close-go');
+      if (cl) {
+        const s = closing[Number(cl.dataset.k)];
+        const cell = main.querySelector(`.pay-inv[data-ref="${CSS.escape(s.ref)}"]`) ?? Object.assign(document.createElement('div'), { className: 'pay-inv' });
+        cell.dataset.ref = s.ref;
+        openInvoiceDialog(cell);
+      }
       const pay = e.target.closest('.pay-pay-go');
       if (pay) openPaymentDialog(pay.closest('.pay-pay'), pay.dataset.kind);
       // ✅ "שולם" ביד / להחזיר
