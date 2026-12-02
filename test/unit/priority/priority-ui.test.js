@@ -180,3 +180,11 @@ test('📤 ששלחתי לאישור (01.12.26): מצב בצבע — ממתין 
   // אושר — בלי "פתיחה בפריוריטי"; ממתין ונדחה — עם
   assert.match(w, /const openBtn = \(w\) => \(w\.role === 'sent' && stateOf\(w\) === 'ok' \? '' :/);
 });
+
+test('לוח התשלומים — לכל רוחב המסך, והטבלה בלי גלילה לרוחב (באג 02.12.26: הכפתור "חשבונית ספק" הוסתר)', () => {
+  assert.match(js, /async function payments\(refresh = false\) \{\n\s+main\.classList\.add\('full'\)/, 'המסך מקבל את כל הרוחב');
+  assert.match(js, /main\.classList\.remove\('wide', 'full'\)/, 'ובמסך אחר — חוזר לרוחב הרגיל');
+  assert.match(css, /\.main\.full \{ max-width: none; \}/);
+  assert.match(css, /\.pay-t td \{[^}]*white-space: normal;[^}]*min-width: 0;/, 'טקסט ארוך יורד שורה ולא מרחיב');
+  assert.match(css, /\.pay-t td\.pay-inv \{[^}]*white-space: nowrap;/, 'הכפתור לא נשבר');
+});
