@@ -15,13 +15,23 @@
  *   • **לא פעמיים:** הטיוטא נשמרת לכל קבלה שבה (‎payments_to_invoice‎) ומוצגת בשורה ("פתיחה בפריוריטי · T12"). לחיצה שנייה — אם היא
  *     עוד מושכת את הקבלה, אותה; נמחקה במסך — חדשה.
  *   • **קבלה שכבר מקושרת לחשבונית בפריוריטי** (‎IVBOODNUM‎ — קישור לחשבונית קיימת, לא טקסט חופשי; נבדק 01.12.26) — אותה.
+ *   • **סריקה שנגררת לחלון** (‎invoice-scan.js‎, 02.12.26) — ה-AI קורא מספר, **מספר הקצאה**, סכום ותאריך; הקובץ לנספחים.
+ *   • **מספר ההקצאה** — מהסריקה / מהמייל / הקלדה ← ‎SDINUMIT‎ בחשבונית (נבדק ב-test11). האימות מול רשות המסים ("אימות הקצאה
+ *     לחשבונית רכש") — בפעולות במסך; עוד לא דרך ה-API.
+ *   • **כפילות:** לפני היצירה — חשבונית ספק קיימת לאותו ספק עם אותו מספר (קריאה אחת) ← עוצרים עם קישור אליה (‎status 409‎,
+ *     ‎duplicate‎); "לפתוח בכל זאת" — ‎force‎.
+ *   • **תשלומים לשייך** (ישיבה 02.12.26 — "החשבונית באמצע, משויכת גם ל-GR וגם ל-BT"): תשלום שכבר יצא לקבלות האלה — מהלוח
+ *     (‎to-payment.js‎) או "נראה ששולם" (לפי סכום) — מוצע, ובפתיחה מסומן ב"תשלומים לחשבונית" (‎PFNCITEMS2_SUBFORM.PAYFLAG‎,
+ *     נבדק ב-test11). תשלום שעוד טיוטא — אי אפשר; נאמר לעובד.
  *   • משיכה שנכשלה אחרי שהחשבונית נוצרה — הטיוטא נשארת (אי אפשר למחוק דרך ה-API), וחוזרים עם הקישור אליה ועם הסיבה.
  *     הנספח נכשל — החשבונית בכל זאת נפתחת, עם הודעה.
  */
 const D = require('../core').Db;
 const Priority = require('../integrations').Priority;
+const Reports = require('../integrations').PriorityReports;
 const Access = require('./priority-access');
 const MailInvoices = require('./mail-invoices');
+const Scan = require('./invoice-scan');
 const SupplierPayments = require('./supplier-payments');
 const SupplierIndex = require('./supplier-index');
 const Approvals = require('./priority-approvals');
@@ -31,6 +41,7 @@ const Mailer = require('../integrations').Mailer;
 const ORG = 1;
 const MAP = 'payments_to_invoice';   // { ref: { company, ivnum, docno, at, by } } — מצב פנימי (בקטלוג)
 const TYPES = new Set(['receipt']);   // שלב ראשון
+const PAY_MAP = 'payments_to_payment';   // התשלומים שנפתחו מהלוח (‎to-payment.js‎ — לא מייבאים אותו: הוא נשען על הקובץ הזה)
 
 class ToInvoiceError extends Error {
   constructor(message, extra = {}) { super(message); Object.assign(this, extra); }
@@ -94,6 +105,41 @@ async function existingOf(row) {
 }
 
 /**
+ * התשלומים שכבר יצאו לקבלות של הספק, לשיוך לחשבונית: מהלוח (‎board‎) ו"נראה ששולם" (‎guess‎). ‎[{ ivnum, refs, amount, source,
+ * final }]‎ — ‎final: false‎ — עוד טיוטא בפריוריטי (אי אפשר לשייך).
+ */
+function paymentsOf(rows) {
+  const map = D.getSetting(PAY_MAP, {}) ?? {};
+  const out = new Map();
+  const add = (ivnum, ref, o) => {
+    if (!ivnum) return;
+    const x = out.get(ivnum) ?? { ivnum, refs: [], amount: 0, ...o };
+    if (!x.refs.includes(ref)) x.refs.push(ref);
+    out.set(ivnum, x);
+  };
+  for (const r of rows) {
+    const b = map[r.ref];
+    if (b) add(b.ivnum, r.ref, { amount: Number(b.amount) || 0, source: 'board', kind: b.kind, final: Boolean(b.final) });
+    const g = D.get("SELECT payment_ref, paid_how FROM payment_items WHERE ref = ? AND paid_how = 'guess'", r.ref);
+    if (g?.payment_ref) add(g.payment_ref, r.ref, { amount: r.amount, source: 'guess', final: true });
+  }
+  return [...out.values()];
+}
+
+/**
+ * כל מה שאפשר לסמן ב"תשלומים לחשבונית" בפתיחה: מהלוח ו"נראה ששולם" (‎paymentsOf‎), ועוד תשלום מהדוח היומי (‎supplier_payments‎) בסכום
+ * של הקבלות שסומנו מראש (ברוטו או נטו אחרי ניכוי, עד ‎TOL‎) — מסומן מראש רק כשהוא היחיד בסכום הזה.
+ */
+function linkableOf(rows, pre, reported = []) {
+  const list = paymentsOf(rows).map((p) => ({ ...p, checked: p.final && p.refs.some((r) => pre.has(r)) }));
+  const target = rows.filter((r) => pre.has(r.ref)).reduce((a, r) => a + r.amount, 0);
+  const tol = SupplierPayments.TOL;
+  const hits = reported.filter((p) => !list.some((x) => x.ivnum === p.ref) && (Math.abs(p.gross - target) <= tol || Math.abs(p.net - target) <= tol));
+  for (const p of hits) list.push({ ivnum: p.ref, refs: [], amount: p.gross, source: 'report', kind: p.kind === 'CH' ? 'ch' : 'bt', final: true, date: p.pay_date, checked: hits.length === 1 && !list.some((x) => x.checked) });
+  return list;
+}
+
+/**
  * מה מציגים בחלון אחרי הלחיצה: ‎{ existing }‎ — כבר יש חשבונית; אחרת ‎{ supplier, company, receipts, mails, mailId, booknum, suggest }‎ —
  * הקבלות הפתוחות של הספק (‎checked‎ — מסומנות מראש), החשבוניות מהמייל (הטובה ראשונה), ומספר מוצע.
  */
@@ -120,10 +166,12 @@ async function options(actor, ref) {
     receipts: rows.map((r) => ({ ...r, checked: pre.has(r.ref) })),
     mails: mails.map((m) => ({ ...m, file: `/api/priority/payments/mail-invoice/${m.id}/file?ref=${encodeURIComponent(row.ref)}` })),
     mailId: best?.id ?? null,
-    booknum: best?.number || '', suggest: row.it.booknum ?? '', date: best?.date || '',
+    booknum: best?.number || '', suggest: row.it.booknum ?? '', date: best?.date || '', allocation: best?.allocation || '',
     details: detailsOf(sup.name || sup.code),
     expense, payments, tol: SupplierPayments.TOL, allocationFrom: ALLOCATION_FROM,
-    twins: twinsOf(row)
+    twins: twinsOf(row),
+    // 💸 לסימון ב"תשלומים לחשבונית" בפתיחה: מהלוח / "נראה ששולם", ומהדוח — בסכום של הקבלות שסומנו
+    linkable: linkableOf(rows, pre, payments)
   };
 }
 
@@ -156,7 +204,7 @@ function twinsOf(row) {
  * (לנספחים). ‎{ ivnum, link, existing, attached, warning, docs }‎. זורק ‎ToInvoiceError‎ (‎status‎; ‎need: 'booknum'‎ כשחסר מספר;
  * ‎link‎ כשנוצרה טיוטא והמשיכה נכשלה).
  */
-async function create(actor, ref, { refs, booknum, mailId, date, details, account } = {}) {
+async function create(actor, ref, { refs, booknum, mailId, date, details, account, scanToken, allocation, payments, force } = {}) {
   const row = rowOf(ref);
   check(actor, row);
   const existing = await existingOf(row);
@@ -172,6 +220,18 @@ async function create(actor, ref, { refs, booknum, mailId, date, details, accoun
   const mail = mailId ? MailInvoices.forRow(mailId, row.company, row.it.supplier.code, want) : null;
   const bn = String(booknum ?? '').trim() || String(mail?.doc_number ?? '').trim();
   if (!bn) throw new ToInvoiceError('מה מספר החשבונית של הספק?', { status: 428, need: 'booknum', suggest: String(row.it.booknum ?? '').trim() });
+  const scanned = scanToken ? Scan.fileOf(scanToken, row.company, row.it.supplier.code) : null;
+  if (scanToken && !scanned) throw new ToInvoiceError('הסריקה פגה (עברה שעה) — לגרור אותה שוב', { status: 410 });
+  const alloc = String(allocation ?? '').replace(/\D/g, '') || String(mail?.allocation ?? '').replace(/\D/g, '');
+
+  // 🔁 כפילות — אותו ספק, אותו מספר חשבונית
+  if (!force) {
+    const dup = await Priority.supplierInvoicesByBooknum(row.company, row.it.supplier.code, bn).catch(() => []);
+    if (dup.length) {
+      const d = dup[0];
+      throw new ToInvoiceError(`כבר יש חשבונית ספק ${d.IVNUM} עם המספר ${bn} לספק הזה (${d.STATDES ?? ''})`, { status: 409, duplicate: { ivnum: d.IVNUM, link: Priority.docLink(row.company, 'PINVOICES', d.IVNUM) } });
+    }
+  }
 
   // תאריך החשבונית — של חשבונית המס (מהחלון, או מהמייל); לא היום (הוחלט 02.12.26). אין — מבקשים
   const ivdate = /^\d{4}-\d{2}-\d{2}$/.test(String(date ?? '')) ? date : (mail?.doc_date || '');
@@ -198,25 +258,77 @@ async function create(actor, ref, { refs, booknum, mailId, date, details, accoun
     }
   }
   // חשבון ההוצאה (מהפעם הקודמת, או מה שנבחר בחלון) — לכל השורות
-  let warning = '';
+  const warnings = [];
   const acc = String(account ?? '').trim();
   if (acc) {
     try { await Priority.setInvoiceAccount(row.company, ivnum, acc); }
-    catch (err) { warning = `חשבון ההוצאה ${acc} לא נרשם (${err.message}) — לבחור במסך. `; }
+    catch (err) { warnings.push(`חשבון ההוצאה ${acc} לא נרשם (${err.message}) — לבחור במסך.`); }
   }
-  // 📎 קובץ החשבונית מהמייל — לנספחים
+  // 📎 קובץ החשבונית — מהסריקה שנגררה, או מהמייל — לנספחים
   let attached = false;
-  if (mail) {
-    MailInvoices.link(mail.id, row.ref);
+  if (mail) MailInvoices.link(mail.id, row.ref);
+  if (scanned || mail) {
     try {
-      const f = await MailInvoices.file(mail.id);
-      if (f) { await Priority.attachToInvoice(row.company, ivnum, { buf: f.buf, mime: f.mime, description: `חשבונית ${bn} (מהמייל)` }); attached = true; }
+      const f = scanned ?? await MailInvoices.file(mail.id);
+      if (f) { await Priority.attachToInvoice(row.company, ivnum, { buf: f.buf, mime: f.mime, description: `חשבונית ${bn} (${scanned ? 'סריקה' : 'מהמייל'})` }); attached = true; }
     } catch (err) {
-      warning += `הקובץ מהמייל לא צורף לנספחים (${err.message}) — אפשר לצרף במסך.`;
+      warnings.push(`הקובץ לא צורף לנספחים (${err.message}) — אפשר לצרף במסך.`);
     }
   }
-  console.log(`[משימון] חשבונית ספק: ${docs.map((d) => d.docno).join(', ')} ← ${ivnum}${mail ? ` (מהמייל ${bn}${attached ? ', בנספחים' : ''})` : ''} (משתמש ${actor.id})`);
-  return { ivnum, link, existing: false, attached, warning, docs: docs.map((d) => d.docno) };
+  // 🔢 מספר ההקצאה
+  let allocated = false;
+  let verify = null;
+  if (alloc) {
+    try { await Priority.setInvoiceAllocation(row.company, ivnum, alloc); allocated = true; } catch (err) { warnings.push(`מספר ההקצאה לא נרשם (${err.message}) — להקליד במסך.`); }
+    // ✔️ "קבלת/אימות הקצאה לחשבונית רכש" — הפעולה מהמסך, דרך ה-Web SDK (02.12.26). מה שפריוריטי ענתה — לעובד
+    if (allocated) verify = await verifyAllocation(row.company, ivnum);
+  }
+  // 💸 תשלומים שכבר יצאו — מסומנים ב"תשלומים לחשבונית"
+  const linked = [];
+  const want2 = [...new Set((Array.isArray(payments) ? payments : []).map(String).filter(Boolean))];
+  if (want2.length) {
+    try {
+      const open = await Priority.invoicePayments(row.company, ivnum);
+      for (const p of want2) {
+        const line = open.find((x) => x.IVNUM === p);
+        if (!line) { warnings.push(`${p} לא נמצא בתשלומים הפתוחים של הספק (אולי עוד טיוטא, או כבר משויך) — לשייך במסך.`); continue; }
+        await Priority.linkInvoicePayment(row.company, ivnum, line.FNCTRANS, line.KLINE);
+        linked.push(p);
+      }
+    } catch (err) {
+      warnings.push(`שיוך התשלום נכשל (${err.message}) — לשייך במסך.`);
+    }
+  }
+  const warning = warnings.join(' ');
+  console.log(`[משימון] חשבונית ספק: ${docs.map((d) => d.docno).join(', ')} ← ${ivnum}${mail ? ` (מהמייל ${bn})` : scanned ? ` (סריקה ${bn})` : ''}${attached ? ', בנספחים' : ''}${allocated ? ', הקצאה' : ''}${linked.length ? `, תשלומים ${linked.join(', ')}` : ''} (משתמש ${actor.id})`);
+  return { ivnum, link, existing: false, attached, allocated, verify, linked, warning, docs: docs.map((d) => d.docno) };
+}
+
+/**
+ * ✔️ אימות מספר ההקצאה מול רשות המסים — הפעולה "קבלת/אימות הקצאה לחשבונית רכש" (‎GETCONFNUMPUR‎) על החשבונית, דרך ה-Web SDK.
+ * ‎{ ok, text }‎: ‎ok‎ — ‎false‎ כשפריוריטי ענתה בשגיאה / אזהרה, ‎null‎ כשלא ידוע (לא ענתה, או ה-SDK לא זמין — לאמת במסך).
+ */
+async function verifyAllocation(company, ivnum) {
+  if (!Reports.available()) return { ok: null, text: 'אימות ההקצאה — במסך (פעולות ← "קבלת/אימות הקצאה לחשבונית רכש").' };
+  try {
+    const { messages } = await Reports.activate(company, 'PINVOICES', 'IVNUM', ivnum, 'GETCONFNUMPUR');
+    const bad = messages.find((m) => /error|warning/i.test(m.type));
+    const text = messages.map((m) => m.text).filter(Boolean).join(' ');
+    return { ok: bad ? false : text ? true : null, text: text || 'הבקשה לאימות ההקצאה נשלחה — התוצאה בחשבונית במסך.' };
+  } catch (err) {
+    console.error('[משימון] אימות הקצאה:', err.message);
+    return { ok: null, text: `אימות ההקצאה לא רץ (${err.message}) — לאמת במסך.` };
+  }
+}
+
+/** 📄 סריקה שנגררה לחלון — קוראים אותה לשורה (‎invoice-scan.js‎) */
+async function scan(actor, ref, file) {
+  const row = rowOf(ref);
+  check(actor, row);
+  try { return await Scan.scan(row, file, actor.id); } catch (err) {
+    if (err instanceof Scan.ScanError) throw new ToInvoiceError(err.message, { status: err.status });
+    throw err;
+  }
 }
 
 /**
@@ -256,4 +368,4 @@ async function mailFile(actor, ref, id) {
   return m ? MailInvoices.file(m.id) : null;
 }
 
-module.exports = { allowed, supports, options, create, mailFile, draftsFor, siblings, returnToInitiator, detailsOf, twinsOf, ToInvoiceError, MAP, ALLOCATION_FROM };
+module.exports = { allowed, supports, options, create, mailFile, scan, verifyAllocation, draftsFor, siblings, paymentsOf, linkableOf, returnToInitiator, detailsOf, twinsOf, ToInvoiceError, MAP, ALLOCATION_FROM };

@@ -27,6 +27,7 @@ const PdParts = require('../priority').PdParts;
 const PoPricelist = require('../priority').PoPricelist;
 const Payments = require('../priority').Payments;
 const ToInvoice = require('../priority').ToInvoice;
+const ToPayment = require('../priority').ToPayment;
 const Priority = require('../integrations').Priority;
 const { HttpError, badRequest, forbidden, readJson, sendJson, parseUrl } = require('../core').HttpKit;
 
@@ -169,10 +170,54 @@ function register(router) {
     const actor = userOnly(ctx);
     const b = await readJson(req);
     try {
-      sendJson(res, 200, await ToInvoice.create(actor, b?.ref, { refs: b?.refs, booknum: b?.booknum, mailId: b?.mailId, date: b?.date, details: b?.details, account: b?.account }));
+      sendJson(res, 200, await ToInvoice.create(actor, b?.ref, { refs: b?.refs, booknum: b?.booknum, mailId: b?.mailId, date: b?.date, details: b?.details, account: b?.account, scanToken: b?.scanToken, allocation: b?.allocation, payments: b?.payments, force: Boolean(b?.force) }));
     } catch (err) {
       if (!(err instanceof ToInvoice.ToInvoiceError)) throw err;
-      sendJson(res, err.status ?? 400, { error: err.message, link: err.link ?? null, ivnum: err.ivnum ?? null, need: err.need ?? null, suggest: err.suggest ?? '' });
+      sendJson(res, err.status ?? 400, { error: err.message, link: err.link ?? null, ivnum: err.ivnum ?? null, need: err.need ?? null, suggest: err.suggest ?? '', duplicate: err.duplicate ?? null });
+    }
+  });
+  // ✅ "שולם" ביד (כספים ומנהל מערכת) — יוצא מ"ממתין לתשלום"; ‎undo‎ — מחזיר
+  router.post('/api/priority/payments/confirm-paid', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, await Payments.confirmPaid(actor, b?.ref, { undo: Boolean(b?.undo) }));
+    } catch (err) {
+      if (!err.status) throw err;
+      sendJson(res, err.status, { error: err.message });
+    }
+  });
+  // 📄 סריקה שנגררה לחלון: ‎{ ref, name, mime, data (base64) }‎ ← מספר, הקצאה, סכום, תאריך, כפילות
+  router.post('/api/priority/payments/to-invoice/scan', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, await ToInvoice.scan(actor, b?.ref, { name: b?.name, mime: b?.mime, data: b?.data }));
+    } catch (err) {
+      if (!(err instanceof ToInvoice.ToInvoiceError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message });
+    }
+  });
+
+  // 💸 "תשלום" (כספים ומנהל מערכת): העברה בנקאית / המחאה בטיוטא, לפני שיש חשבונית — החלון והיצירה (‎to-payment.js‎)
+  router.get('/api/priority/payments/to-payment', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const sp = parseUrl(req).searchParams;
+    try {
+      sendJson(res, 200, await ToPayment.options(actor, sp.get('ref'), sp.get('kind') || 'bt'));
+    } catch (err) {
+      if (!(err instanceof ToPayment.ToPaymentError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message });
+    }
+  });
+  router.post('/api/priority/payments/to-payment', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, await ToPayment.create(actor, b?.ref, { kind: b?.kind, refs: b?.refs, amount: b?.amount, cashname: b?.cashname, payDate: b?.payDate, checknum: b?.checknum }));
+    } catch (err) {
+      if (!(err instanceof ToPayment.ToPaymentError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message, need: err.need ?? null });
     }
   });
 

@@ -52,7 +52,7 @@ function message(kind, d, row) {
   const lines = [
     ['חברה', company], ['ספק', sup], ['מסמך', `${doc}${d.booknum ? ` (אסמכתא ${d.booknum})` : ''}`], ['סכום', money(d.amount)],
     ...(kind === 'paid'
-      ? [['שולם', `${dmy(row.paid_at) || '—'}${row.payment_ref ? ` · ${row.payment_ref}` : ''}${row.paid_how === 'amount' ? ' (זוהה לפי סכום)' : ''}`]]
+      ? [['שולם', `${dmy(row.paid_at) || '—'}${row.payment_ref ? ` · ${row.payment_ref}` : ''}${row.paid_how === 'amount' ? ' (זוהה לפי סכום)' : row.paid_how === 'board' ? ' (עוד בלי חשבונית מס)' : row.paid_how === 'manual' ? ' (אושר בהנהלת החשבונות)' : ''}`]]
       : [['מועד התשלום', dmy(d.payDay)]]),
     ['פרויקט', d.project?.name ?? ''], ['יוזם', d.initiatorName || d.initiator || '']
   ].filter(([, v]) => v);
@@ -84,13 +84,13 @@ async function send(userIds, m) {
 
 const mark = (ref, n) => D.run('UPDATE payment_items SET notified = ? WHERE ref = ?', JSON.stringify(n), ref);
 
-/** "שולם" — על מה שעבר עכשיו ל"שולם" (‎refs‎). מחזיר כמה נשלחו */
+/** "שולם" — על מה שעבר עכשיו ל"שולם" (‎refs‎), וגם על תשלום מהלוח שנסגר (‎paid_how = board‎). פעם אחת למסמך. מחזיר כמה נשלחו */
 async function paid(refs) {
   const from = notifyFrom();
   let sent = 0;
   for (const ref of refs) {
     const row = D.get('SELECT * FROM payment_items WHERE ref = ? AND org_id = ?', ref, ORG);
-    if (!row || row.stage !== 'paid') continue;
+    if (!row || (row.stage !== 'paid' && row.paid_how !== 'board')) continue;   // board — תשלום מהלוח שנסגר, עוד בלי חשבונית
     const n = json(row.notified, {});
     if (n.paid) continue;
     const d = json(row.data, {});
@@ -111,7 +111,7 @@ async function unpaid({ today }) {
   const run = `${String(today).slice(0, 8)}15`;
   if (run < notifyFrom()) return 0;
   let sent = 0;
-  const rows = D.all("SELECT * FROM payment_items WHERE org_id = ? AND stage = 'open' AND pay_day = ? AND paid_how <> 'guess'", ORG, run);
+  const rows = D.all("SELECT * FROM payment_items WHERE org_id = ? AND stage = 'open' AND pay_day = ? AND paid_how NOT IN ('guess', 'board')", ORG, run);
   for (const row of rows) {
     const n = json(row.notified, {});
     if (n.unpaid === run) continue;
