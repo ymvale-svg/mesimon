@@ -238,3 +238,21 @@ test('🎨 הגדרות (02.12.26): כותרת למסך, אייקון לכל א�
   assert.match(st, /<li><time class="num">/);
   assert.match(css, /ul\.log li \{ display: grid;/);
 });
+
+test('🎨 הרשאות, סוגי אישורים ומסך העבודה (02.12.26): כותרת למסך, אייקונים, ✓ כ-SVG, והסבר ניטרלי', () => {
+  const ac = js.slice(js.indexOf('  async function access() {'), js.indexOf('  render();\n})();'));
+  assert.match(ac, /<h1>הרשאות<\/h1>/);
+  assert.match(ac, /<span class="sec-ic">\$\{ui\('shield'\)\}<\/span>/);
+  assert.match(ac, /id="save" disabled>\$\{ui\('save'\)\}<span>שמירה<\/span>/);
+  assert.doesNotMatch(ac, />✓<\/button>/, 'תיבת ההרשאה — SVG, לא התו ✓');
+  const aa = js.slice(js.indexOf('  async function approvals() {'), js.indexOf('  async function access() {'));
+  assert.match(aa, /<h1>סוגי אישורים<\/h1>/);
+  assert.equal((aa.match(/<h2 class="sec-h"><span class="sec-ic">/g) ?? []).length, 2);
+  assert.match(aa, /data-map="\$\{i\}">\$\{ui\('check'\)\}<span>שמירה<\/span>/);
+  const ws = js.slice(js.indexOf('  async function workspace(d) {'), js.indexOf('// ---------------------------------------------------------------- 🏷️'));
+  assert.match(ws, /\$\{ui\('play'\)\}<span>להתחיל כאן<\/span>/);
+  assert.match(ws, /\$\{ui\('x'\)\}<span>לא רלוונטי<\/span>/);
+  assert.match(ws, /\$\{ui\('ext'\)\}<span>פתיחה בחלון<\/span>/);
+  assert.match(ws, /class="ctx-note ctx-hint"/, 'ההסבר — לא גלולה ירוקה של "תקין"');
+  assert.match(js, /play: '<path d="M17 4v16L4 12z"\/>'/, 'מימין לשמאל — קדימה פונה שמאלה');
+});

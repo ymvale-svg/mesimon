@@ -658,3 +658,15 @@ table.defs td:last-child { font-weight: 600; }
   ul.log li span { grid-column: 1 / -1; }
   .savebar #save { flex: 1; }
 }
+
+/* ---------- 🎨 סבב עיצוב — הרשאות וסוגי אישורים (02.12.26) ---------- */
+.sec-ic svg:not(.ico) { width: 18px; height: 18px; }
+/* תיבת ההרשאה: אייקון SVG במקום התו ✓ — לבן על ירוק, שקוף כשכבוי */
+.ck { display: inline-grid; place-items: center; }
+.ck .ico { width: 16px; height: 16px; stroke-width: 3; }
+input.aa-name { max-width: 280px; }
+.pill .ico { margin-inline-end: 2px; }
+/* מסך העבודה: ההסבר בראש — רמז ניטרלי (היה גלולה ירוקה, כאילו מצב "תקין") */
+.ctx-hint { color: var(--soft); background: var(--surface-2); border: 1px solid var(--border); font-size: 13px; font-weight: 600; }
+.pv-open { gap: 4px; font-weight: 600; }
+.mbtns .btn .ico, .qa .btn .ico { width: 14px; height: 14px; }
