@@ -541,6 +541,11 @@ table.defs td.ltr { text-align: right; direction: ltr; unicode-bidi: isolate; }
 .pay-drop.over, .pay-drop:focus-within { border-color: var(--prio); background: color-mix(in srgb, var(--prio) 12%, transparent); }
 .pay-scan-out .pill { margin-top: 4px; white-space: normal; }
 .pay-confirm, .pay-unconfirm { margin-top: 4px; }
+/* 🔗 הצעות סגירה */
+.pay-close-l { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.pay-close-l li { border-top: 1px solid var(--border); padding-top: 8px; }
+.pay-close-l li:first-child { border-top: 0; padding-top: 0; }
+.pay-close-l .btn { margin-top: 4px; }
 .pay-inv-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .pay-inv-checks .note { margin: 0; }
 .pay-inv-twin .btn { margin-inline-start: 6px; }
