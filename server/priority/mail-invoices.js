@@ -52,7 +52,7 @@ function candidates(company, supname, rows, first, now = D.nowIso()) {
 
 /** חשבונית מהמייל לשורה: קיימת, חשבונית, ואותו ח.פ. כמו הספק. ‎null‎ — לא מתאימה */
 function forRow(id, company, supname, refs = []) {
-  const m = D.get("SELECT id, vat, doc_number, total, doc_date, filename, mime, linked_ref FROM mail_goods_docs WHERE id = ? AND kind = 'invoice'", Number(id));
+  const m = D.get("SELECT id, vat, doc_number, total, doc_date, filename, mime, linked_ref, allocation FROM mail_goods_docs WHERE id = ? AND kind = 'invoice'", Number(id));
   if (!m) return null;
   const vat = SupplierIndex.vatOf(company, supname);
   if (!vat || SupplierIndex.normVat(m.vat) !== vat) return null;

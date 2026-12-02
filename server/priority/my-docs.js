@@ -263,6 +263,7 @@ function payOf(row, d, run) {
     invoices: json(row.invoices, []), amount: Number(row.amount ?? d.amount ?? 0), currency: d.currency || ILS, terms: d.terms || '' };
   if (row.stage === 'paid') return { ...base, state: 'paid', how: row.paid_how || '' };
   if (row.stage === 'open' && row.paid_how === 'guess') return { ...base, state: 'guess' };
+  if (row.stage === 'open' && row.paid_how === 'board') return { ...base, state: 'paid', how: 'board' };   // תשלום מהלוח שנסגר — עוד בלי חשבונית
   if (row.stage === 'invoiced') return { ...base, state: 'invoiced' };
   if (row.stage === 'cancelled') return { ...base, state: 'cancelled' };
   if (row.stage === 'gone') return { ...base, state: 'gone' };
@@ -567,7 +568,7 @@ function payLine(p) {
   if (!p) return '';
   const amt = p.amount ? ` · ${money(p.amount, p.currency)}` : '';
   switch (p.state) {
-    case 'paid': return `💰 שולם ב-*${dmy(p.paidAt) || '—'}*${p.paymentRef ? ` (${p.paymentRef})` : ''}${amt}${p.how === 'amount' ? ' — זוהה לפי סכום' : ''}`;
+    case 'paid': return `💰 שולם ב-*${dmy(p.paidAt) || '—'}*${p.paymentRef ? ` (${p.paymentRef})` : ''}${amt}${p.how === 'amount' ? ' — זוהה לפי סכום' : p.how === 'board' ? ' — עוד בלי חשבונית מס' : ''}`;
     case 'guess': return `💰 נראה ששולם ב-${dmy(p.paidAt)}${p.paymentRef ? ` (${p.paymentRef})` : ''}${amt} — זוהה לפי סכום, עוד לא ודאי`;
     case 'invoiced': return `🧾 בחשבונית ${p.invoices.join(', ') || 'ספק'}${p.payDay ? ` · ישולם ב-*${dmy(p.payDay)}*` : ''}${amt}`;
     case 'scheduled': return `📅 ישולם ב-*${dmy(p.payDay)}*${amt}${p.terms ? ` (${p.terms})` : ''}`;

@@ -89,3 +89,40 @@ test('בלי הספרייה או בלי חיבור — לא זמין, וההרצ
   assert.equal(Reports.available(), false);
 });
 
+
+// ---------------------------------------------------------------- ⚙️ פעולה ממסך (02.12.26)
+function fakeForm(steps, { found = true } = {}) {
+  const log = { filters: [], active: [], started: [], options: [] };
+  let i = 0;
+  const next = () => Promise.resolve(steps[i] ? { ...steps[i++], proc } : { type: 'end' });
+  const proc = { message: () => next(), continueProc: () => next(), cancel: async () => {}, inputOptions: (ok, id) => { log.options.push(id); return next(); } };
+  const form = {
+    setSearchFilter: async (f) => { log.filters.push(f); }, getRows: async () => (found ? { PINVOICES: { 1: { IVNUM: 'T1' } } } : { PINVOICES: {} }),
+    setActiveRow: async (n) => { log.active.push(n); }, activateStart: async (e, type) => { log.started.push(`${e}.${type}`); return next(); },
+    activateEnd: async () => {}, endCurrentForm: async () => {}
+  };
+  return { log, sdk: { login: async () => {}, formStart: async (name, onMsg) => { form.onMsg = onMsg; return form; } } };
+}
+
+test('activate — רק פעולה מהרשימה ובחברה פתוחה לכתיבה; השורה לפי המפתח, תשובה לשאלה, והודעות פריוריטי חוזרות', async (t) => {
+  t.after(() => { Priority.configure(null); Reports._setSdk(undefined); });
+  Priority.configure({ credentials: () => ({ host: 'prio.test', ini: 'x.ini', user: 'API', password: 'PAT' }), writable: () => ['test11'] });
+  const { sdk, log } = fakeForm([{ type: 'inputOptions' }, { type: 'message', messagetype: 'information', message: 'ההקצאה אומתה' }, { type: 'end' }]);
+  Reports._setSdk(sdk);
+  await assert.rejects(() => Reports.activate('test11', 'PINVOICES', 'IVNUM', 'T1', 'DELCIV'), /אינה ברשימת/);
+  await assert.rejects(() => Reports.activate('a160226', 'PINVOICES', 'IVNUM', 'T1', 'GETCONFNUMPUR'), /אינה פתוחה לכתיבה/);
+  const r = await Reports.activate('test11', 'PINVOICES', 'IVNUM', 'T1', 'GETCONFNUMPUR');
+  assert.deepEqual(r.messages, [{ type: 'information', text: 'ההקצאה אומתה' }]);
+  assert.equal(log.filters[0].QueryValues[0].fromval, 'T1');
+  assert.deepEqual(log.started, ['GETCONFNUMPUR.P']);
+  assert.deepEqual(log.options, [1], '"לקבל פירוט" — לא');
+});
+
+test('activate — השורה לא נמצאה: שגיאה, בלי להפעיל', async (t) => {
+  t.after(() => { Priority.configure(null); Reports._setSdk(undefined); });
+  Priority.configure({ credentials: () => ({ host: 'prio.test', ini: 'x.ini', user: 'API', password: 'PAT' }), writable: () => ['test11'] });
+  const { sdk, log } = fakeForm([], { found: false });
+  Reports._setSdk(sdk);
+  await assert.rejects(() => Reports.activate('test11', 'PINVOICES', 'IVNUM', 'NOPE', 'GETCONFNUMPUR'), /לא נמצא/);
+  assert.deepEqual(log.started, []);
+});
