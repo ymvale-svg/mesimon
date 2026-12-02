@@ -524,3 +524,78 @@ test('isRequest — בקשה לפתוח משימה שמזכירה הזמנה א�
   }
   assert.equal(MyDocs.isRequest('מה קורה עם הזמנת המכונות?'), true);
 });
+
+// ---------------------------------------------------------------- ✍️ ממתין לאישורי · 📤 ששלחתי לאישור (02.12.26 — מהצילום של ישראל)
+
+function waitRow(o) {
+  D.run(`INSERT INTO priority_waiting (org_id, company, screen, docno, status, signer, signer_user_id, alt, alt_user_id, owner_user_id, party, project, amount, owner, since, first_seen, seen_at)
+    VALUES (1, 'a160226', ?, ?, 'מחכה לאישור', ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)`, o.screen ?? 'PURDEMANDS', o.docno, o.signer ?? 'EladH', o.signerId ?? null,
+  o.alt ?? null, o.altId ?? null, o.ownerId ?? null, o.party ?? '', o.project ?? '', o.amount ?? null, o.since ?? new Date(Date.now() - 3 * 86400000).toISOString(), now(), now());
+}
+function sentRow(o) {
+  D.run(`INSERT INTO priority_sent (org_id, company, screen, docno, owner_user_id, status, doc_status, party, project, amount, sent_at, decided_at, decided_by, created_at, updated_at)
+    VALUES (1, 'a160226', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, o.screen ?? 'PURDEMANDS', o.docno, o.ownerId, o.status, o.docStatus ?? '', o.party ?? '', o.project ?? '',
+  o.amount ?? null, '2026-11-20', o.decidedAt ?? now(), o.decidedBy ?? 'EladH', now(), now());
+}
+const resetWaiting = () => { D.run('DELETE FROM priority_waiting'); D.run('DELETE FROM priority_sent'); };
+
+test('"מה שלחתי לאישור אך טרם אושר" — רק מה שעוד מחכה, ואצל מי; בלי "טרם" — גם מה שאושר ומה שנדחה', async (t) => {
+  reset(); resetWaiting(); fake(t);
+  const u = user({ role: 'employee' });
+  assert.equal(MyDocs.isRequest('מה שלחתי לאישור אך טרם אושר'), true);
+  waitRow({ docno: 'PD26000071', ownerId: u.id, party: '', project: 'אלעד סנטר מגרש 50' });
+  sentRow({ docno: 'PD26000060', ownerId: u.id, status: 'ok', project: 'הגפן', decidedBy: 'EladH' });
+  sentRow({ docno: 'PD26000061', ownerId: u.id, status: 'bad', project: 'הגפן', docStatus: 'נדחתה', decidedBy: 'EladH' });
+  sentRow({ docno: 'PD26000099', ownerId: user({ role: 'employee' }).id, status: 'ok' });   // של מישהו אחר
+
+  let r = await ask(u, 'מה שלחתי לאישור אך טרם אושר');
+  assert.match(r.text, /⏳ \*עוד לא אושרו — 1\*/);
+  assert.match(r.text, /דרישת רכש \*PD26000071\* · אלעד סנטר מגרש 50 — מחכה ל\*אלעד ה\* · 3 ימים/);
+  assert.doesNotMatch(r.text, /PD26000060|PD26000061/, '"טרם אושר" — רק מה שמחכה');
+
+  r = await ask(u, 'מה ששלחתי לאישור?');
+  assert.match(r.text, /✅ \*אושרו — 1\*\n• דרישת רכש \*PD26000060\* · הגפן — אישר אלעד ה/);
+  assert.match(r.text, /❌ \*נדחו — 1\*\n• דרישת רכש \*PD26000061\* · הגפן — דחה אלעד ה .*\(נדחתה\)/);
+  assert.doesNotMatch(r.text, /PD26000099/);
+});
+
+test('"מה ממתין לאישורי?" — כחותם הבא וכמחליף, עם כמה ימים; אין — אומר שאין', async (t) => {
+  reset(); resetWaiting(); fake(t);
+  const u = user({ role: 'manager' });
+  for (const q of ['מה ממתין לאישורי', 'מה ממתין לאישור שלי?', 'מה אני צריך לאשר', 'מה מחכה לחתימה שלי']) assert.equal(MyDocs.isRequest(q), true, q);
+  assert.equal(MyDocs.isRequest('המסמך ממתין לאישור של אלעד?'), false, 'של מישהו אחר — לא "שלי"');
+  assert.match((await ask(u, 'מה ממתין לאישורי')).text, /אין כרגע שום דבר שממתין לאישור שלך/);
+
+  waitRow({ docno: 'CO26000040', screen: 'MED_PORDERS', signerId: u.id, party: 'קום אדריכלים', project: 'הגפן', amount: 5000 });
+  waitRow({ docno: 'PD26000080', altId: u.id, alt: 'Me', signer: 'EladH', project: 'יוקנעם' });
+  waitRow({ docno: 'PD26000081', signerId: user({ role: 'employee' }).id, project: 'אחר' });
+  const r = await ask(u, 'מה ממתין לאישורי');
+  assert.match(r.text, /✍️ \*ממתינים לאישור שלך — 2\*/);
+  assert.match(r.text, /חוזה \*CO26000040\* · קום אדריכלים · הגפן · ₪5,000 · 3 ימים/);
+  assert.match(r.text, /דרישת רכש \*PD26000080\* · יוקנעם · 3 ימים \(במקום אלעד ה\)/);
+  assert.doesNotMatch(r.text, /PD26000081/);
+  assert.match(r.text, /האישור עצמו — בפריוריטי/);
+});
+
+test('בבוט: "מה שלחתי לאישור אך טרם אושר" — עונה מיד, בלי AI ובלי "איזה מהשניים?"', async (t) => {
+  reset(); resetWaiting();
+  const Bot = require('../../../server/whatsapp/wa-bot');
+  Bot.save({ apiUrl: 'http://localhost:9', instanceId: '1', apiToken: 'tok', phone: '0509999999' });
+  D.setSetting('wa_actions', { doc_status: { enabled: true, audience: 'all' } });
+  const wa = Fakes.whatsapp(t);
+  const ai = Fakes.claude(t, () => ({ intent: 'other', reply: 'לבדוק בפריוריטי (doc_status) או מיילים?', ready: false }));
+  fake(t);
+  const u = user({ role: 'employee', phone: '972507711002' });
+  Bot._internal.saveChat(u.id, { ...Bot._internal.chatOf(u.id), greetedOn: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' }) });
+  waitRow({ docno: 'PD26000072', ownerId: u.id, project: 'הפסגה הירוקה' });
+  await Bot._internal.handleDirect({ phone: u.phone, chatId: `${u.phone}@c.us`, text: 'מה שלחתי לאישור אך טרם אושר', id: 'md-sent-1' });
+  const sent = wa.texts().join('\n');
+  assert.match(sent, /עוד לא אושרו — 1/);
+  assert.match(sent, /PD26000072/);
+  assert.doesNotMatch(sent, /doc_status|איזה מהשניים/);
+  waitRow({ docno: 'CO26000050', screen: 'MED_PORDERS', signerId: u.id, party: 'אלקטרה' });
+  wa.clear();
+  await Bot._internal.handleDirect({ phone: u.phone, chatId: `${u.phone}@c.us`, text: 'מה ממתין לאישורי?', id: 'md-wait-1' });
+  assert.match(wa.texts().join('\n'), /ממתינים לאישור שלך — 1[\s\S]*CO26000050/);
+  assert.equal(ai.calls.filter((c) => c.kind === 'json').length, 0, 'בלי AI');
+});
