@@ -313,7 +313,7 @@ const DRAFT_SCHEMA = {
     },
     subject: { type: 'string' },
     body: { type: 'string' },
-    notes: { type: 'string', description: 'הערה קצרה למשתמש אם חסר משהו חשוב (למשל אין כתובת מייל), אחרת ריק' },
+    notes: { type: 'string', description: 'הערה קצרה למשתמש אם חסר משהו חשוב (למשל אין כתובת מייל), אחרת ריק. מייל שהעובד שולח לעצמו ("למייל שלי") — זו הבקשה, לא טעות: בלי הערה על כך' },
     suggestions: {
       type: 'array',
       items: { type: 'string' },
