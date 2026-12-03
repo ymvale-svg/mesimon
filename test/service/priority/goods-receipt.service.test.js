@@ -154,6 +154,106 @@ test('קבלת סחורה מלאה בכפתורים: כל שאלה עם עד 3 �
   assert.equal(Prefs.warehouseFor(u.id, 'test11', 'PR2'), 'W2');
 });
 
+test('📍 קבלה בלי הזמנה — "לאיזה אזור בפרויקט?" (תת פרק, מרשימת מרכזי הרווח): השורה על תת הפרק של האזור, המשאב — של הפריט', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const Reports = require('../../../server/integrations/priority-reports');
+  const row = (des, code) => `<tr><td></td><td></td><td>${des}</td><td>${code}</td></tr>`;
+  const html = '<table><tr><th>תאור עץ מרכזי רווח</th><th>קוד עץ מרכזי רווח</th><th>תאור מרכז רווח</th><th>מרכז רווח</th></tr>'
+    + '<tr><td>חתך: 3</td></tr>' + row('שלד', '20') + row('מבנה A', 'S0') + row('מבנה B', 'S11') + row('חניון משותף', 'P1') + row('כללי', '101')
+    + '<tr><td>חתך: 4</td></tr>' + row('בטון', '20-10') + '</table>';
+  t.mock.method(Reports, 'available', () => true);
+  t.mock.method(Reports, 'run', async (c, name) => { if (name === 'PROFITCENTERS') return { html, empty: false }; throw new Error('לא בבדיקה'); });
+  t.mock.method(console, 'error', () => {});
+  // בקבלות של PR2 — אזורים (S0, P1): הפרויקט עובד לפי אזורים
+  const gl = (ch) => ({ PARTNAME: 'X-1', PDES: 'פריט', BUD_SUBCHAPTERNAME: ch, BUD_SUBTOPICNAME: '20-10' });
+  const pr = priority(t, { reads: { projectChapters: async () => null,
+    receiptLines: async () => [{ DOC: 1, DOCNO: 'GR1', PROJDOCNO: 'PR2', lines: [gl('S0'), gl('S0'), gl('P1')] }] } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  let r = await say('נהריה מגרש 12');
+  assert.match(r.text, /לאיזה אזור בפרויקט שייכת הסחורה\?\* \(תת פרק\)/);
+  assert.match(r.text, /• מבנה A \(S0\)\n• חניון משותף \(P1\)\n• כללי \(101\)\n• מבנה B \(S11\)/, 'רק האזורים (של הפרויקט קודם) — בלי "20 שלד"');
+  assert.doesNotMatch(r.text, /• שלד/);
+  H.assertButtons(r.buttons, ['מבנה A', 'חניון משותף', 'כללי'], 'האזורים שבשימוש בפרויקט — ראשונים');
+  assert.equal(pr.writes.length, 0);
+  r = await say('חניון');
+  assert.match(r.text, /📍 אזור בפרויקט: \*חניון משותף\* \(P1\)/);
+  assert.match(r.text, /נספחים/);
+  r = await say(BTN.done);
+  assert.match(r.text, /📍 אזור בפרויקט: חניון משותף \(P1\)/);
+  const [line] = pr.wrote('addFreeLine');
+  assert.deepEqual(line.args[2], { part: 'B-30', qty: 5, price: 200, discount: 0, chapter: 'P1', topic: '20-10' });
+  // האזור נזכר לפרויקט — משותף עם דרישת הרכש
+  assert.equal(Prefs.of(u.id, 'test11').buildings.PR2, 'P1');
+});
+
+test('📍 קבלה בלי הזמנה בפרויקט שלא עובד לפי אזורים ("200 בדק"): בלי שאלה — תת הפרק שלו, בטיוטא; "תת פרק …" משנה', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const Reports = require('../../../server/integrations/priority-reports');
+  const row = (des, code) => `<tr><td></td><td></td><td>${des}</td><td>${code}</td></tr>`;
+  const html = '<table><tr><th>תאור עץ מרכזי רווח</th><th>קוד עץ מרכזי רווח</th><th>תאור מרכז רווח</th><th>מרכז רווח</th></tr>'
+    + '<tr><td>חתך: 3</td></tr>' + row('שלד', '20') + row('כללי', '101') + row('בדק', '200') + row('מבנה A', 'S0')
+    + '<tr><td>חתך: 4</td></tr>' + row('בטון', '20-10') + row('אינסטלציה', '200-07') + '</table>';
+  t.mock.method(Reports, 'available', () => true);
+  t.mock.method(Reports, 'run', async (c, name) => { if (name === 'PROFITCENTERS') return { html, empty: false }; throw new Error('לא בבדיקה'); });
+  t.mock.method(console, 'error', () => {});
+  const gl = (ch, tp) => ({ PARTNAME: 'X-1', PDES: 'פריט', BUD_SUBCHAPTERNAME: ch, BUD_SUBTOPICNAME: tp });
+  const pr = priority(t, { reads: { projectChapters: async () => null,
+    receiptLines: async () => [{ DOC: 1, DOCNO: 'GR1', PROJDOCNO: 'PR2', lines: [gl('200', '200-07'), gl('200', '200-07')] }] } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  let r = await say('נהריה מגרש 12');
+  assert.doesNotMatch(r.text, /לאיזה אזור/);
+  assert.match(r.text, /נספחים/);
+  r = await say('תת פרק כללי');
+  assert.match(r.text, /📍 אזור בפרויקט: \*כללי\* \(101\)/);
+  r = await say('תת פרק בדק');
+  r = await say(BTN.done);
+  assert.match(r.text, /📍 אזור בפרויקט: בדק \(200\)/);
+  assert.equal(pr.wrote('addFreeLine')[0].args[2].chapter, '200');
+});
+
+test('📍 קבלה בלי הזמנה, תת הפרק לפי הפרויקט — מוצג בטיוטא "כמו בקבלות של הפרויקט"', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const Reports = require('../../../server/integrations/priority-reports');
+  const row = (des, code) => `<tr><td></td><td></td><td>${des}</td><td>${code}</td></tr>`;
+  const html = '<table><tr><th>תאור עץ מרכזי רווח</th><th>קוד עץ מרכזי רווח</th><th>תאור מרכז רווח</th><th>מרכז רווח</th></tr>'
+    + '<tr><td>חתך: 3</td></tr>' + row('כללי', '101') + row('מטה', '150') + row('מבנה A', 'S0') + '<tr><td>חתך: 4</td></tr>' + row('הנהלה', '150-10') + '</table>';
+  t.mock.method(Reports, 'available', () => true);
+  t.mock.method(Reports, 'run', async (c, name) => { if (name === 'PROFITCENTERS') return { html, empty: false }; throw new Error('לא בבדיקה'); });
+  t.mock.method(console, 'error', () => {});
+  const pr = priority(t, { reads: { projectChapters: async () => null,
+    receiptLines: async () => [{ DOC: 1, DOCNO: 'GR1', PROJDOCNO: 'PR2', lines: [{ PARTNAME: 'X', PDES: 'x', BUD_SUBCHAPTERNAME: '150', BUD_SUBTOPICNAME: '150-10' }] }] } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  await say('נהריה מגרש 12');
+  const r = await say(BTN.done);
+  assert.match(r.text, /📍 תת פרק: מטה \(150\) — כמו בקבלות של הפרויקט/);
+  assert.equal(pr.wrote('addFreeLine')[0].args[2].chapter, '150');
+});
+
+test('📍 אין אזורים (הדוח ריק) — קבלה בלי הזמנה בלי שאלת אזור, כמו קודם', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const Reports = require('../../../server/integrations/priority-reports');
+  const run = t.mock.method(Reports, 'run', async (c, name) => { if (name === 'PROFITCENTERS') return { html: '', empty: true }; throw new Error('לא בבדיקה'); });
+  t.mock.method(console, 'error', () => {});
+  t.mock.method(Reports, 'available', () => true);
+  priority(t, { reads: { projectChapters: async () => null } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  const r = await say('נהריה מגרש 12');
+  assert.match(r.text, /נספחים/, 'אין אזורים — כמו קודם');
+  assert.ok(run.mock.calls.some((c) => c.arguments[1] === 'PROFITCENTERS'));
+});
+
 test('👍 על הטיוטא = מאשר, ו-👍 על "להפוך לסופית?" = כן: ה-GR הופך לסופי', async (t) => {
   H.companies(t, 'test11');
   const u = H.worker();

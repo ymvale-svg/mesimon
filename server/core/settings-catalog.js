@@ -176,6 +176,8 @@ const INTERNAL = new Set([
   'migr_mail_auto_off', // יצירת משימות מהמייל בלי אישור כובתה לכולם פעם אחת (22.11.26)
   'gr_no_po_report_last', // מתי נשלח הדוח השבועי "תעודות בלי מספר הזמנה" — buyer-notices.js
   'priority_waiting_found', // ✍️ המסכים עם סבב מאשרים שנמצאו בפריוריטי (פעם ביום) — priority-waiting.js
+  'payments_invoice_nag', // 🔗 סגירת חשבוניות — תזכורות לספקים: כמה נשלחו, מתי, לאן, הופסק (לפי חברה:ספק) — invoice-closing.js
+  'payments_pay_day_moved', // 📅 שורות בלוח התשלומים שהכספים העבירו ל-15 אחר (מ→אל) — payments.js
   'payments_notify_from', // 💰 מאיזה יום שולחים "שולם" / "לא שולם ב-15" — payments-notify.js
   'priority_waiting_state', // ✍️ מתי רץ הסבב האחרון של "ממתין לאישורך", ומה נכשל
   'priority_users_cache', // 👥 רשימת משתמשי פריוריטי, ליום — שורדת הפעלה מחדש של השרת (integrations/priority.js, 02.12.26)
@@ -184,7 +186,7 @@ const INTERNAL = new Set([
 ]);
 
 /** מצב פנימי — לפי תחילית (‎digest_sent_morning‎, ‎priority_settings:1‎) */
-const INTERNAL_PREFIXES = Object.freeze(['digest_sent_', 'priority_settings:', 'priority_settings_log:', 'priority_access:', 'priority_desk_doc:', 'gr_rejected_part:', 'gr_supplier_alias:', 'gr_lines:', 'priority_budget_pairs:']);
+const INTERNAL_PREFIXES = Object.freeze(['digest_sent_', 'priority_settings:', 'priority_settings_log:', 'priority_access:', 'priority_desk_doc:', 'gr_rejected_part:', 'gr_supplier_alias:', 'gr_lines:', 'priority_budget_pairs:', 'priority_lists:']);
 
 /**
  * ⚠️ נתונים של עובד אחד שעוד יושבים בטבלת ההגדרות של המערכת, מלפני הכלל. הרשימה רק מצטמצמת:

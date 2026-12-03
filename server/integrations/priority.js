@@ -319,6 +319,16 @@ async function supplierContact(company, supname) {
   return v;
 }
 
+/**
+ * ✉️ מייל לחשבוניות בכרטיס הספק (‎EMAIL‎) — מ"סגירת חשבוניות", כשאין מייל לתזכורת (ישיבה 03.12.26: "תיקון המייל של הספק מתקן את זה
+ * בכרטיס בפריוריטי"). כתיבה — רק לחברה שב-‎PRIORITY_COMPANIES‎. נבדק ב-test11 (03.12.26): ‎PATCH SUPPLIERS('…') { EMAIL }‎ נשמר בכרטיס,
+ * ‎supplierContact‎ קורא אותו מיד; ריק ← ‎null‎ (כמו כרטיס בלי מייל).
+ */
+async function setSupplierEmail(company, supname, email) {
+  await call(company, 'PATCH', `SUPPLIERS('${q(supname)}')`, { EMAIL: String(email ?? '').trim() });
+  contactCache.delete(`${company}|${supname}`);
+}
+
 /** 🏬 כתובת המחסן (כתובת האתר / האספקה) — מכרטיס המחסן, כל שדות הכתובת לפי השם. ריק — אין */
 async function warehouseAddress(company, code) {
   if (!code) return '';
@@ -334,6 +344,9 @@ async function warehouseAddress(company, code) {
  * ‎[{ chapter, chapterDes, topics: [{ topic, topicDes }] }]‎ · ‎[]‎ — לפרויקט אין · ‎null‎ — הטבלה לא נמצאה בפריוריטי.
  */
 const chapterForm = new Map();
+/** שם הטבלה שנמצאה — כדי לשמור אותה במסד (‎priority-lists.js‎) ולא לחפש שוב אחרי הפעלה מחדש (החיפוש — עד 40 טבלאות) */
+const chapterFormOf = (company) => chapterForm.get(company);
+const setChapterForm = (company, form) => { if (form !== undefined) chapterForm.set(company, form); };
 async function projectSubforms(company) {
   const c = credentials();
   const res = await fetch(`${companyUrl(company, 'GET')}$metadata`, {
@@ -524,8 +537,8 @@ async function supplierHistory(company, supname, top = 30) {
 async function receiptLines(company, { afterDoc = null, top = 300 } = {}) {
   const f = `STATDES ne 'מבוטלת'${afterDoc ? ` and DOC gt ${Number(afterDoc) || 0}` : ''}`;
   const grs = rows(await call(company, 'GET',
-    `DOCUMENTS_P?$filter=${enc(f)}&$select=DOC,DOCNO&$orderby=DOC%20desc&$top=${top}&$expand=TRANSORDER_P_SUBFORM($select=${LINE_SEL})`));
-  return grs.map((g) => ({ DOC: Number(g.DOC) || 0, DOCNO: g.DOCNO, lines: (g.TRANSORDER_P_SUBFORM ?? []).map(strip) }));
+    `DOCUMENTS_P?$filter=${enc(f)}&$select=DOC,DOCNO,PROJDOCNO&$orderby=DOC%20desc&$top=${top}&$expand=TRANSORDER_P_SUBFORM($select=${LINE_SEL})`));
+  return grs.map((g) => ({ DOC: Number(g.DOC) || 0, DOCNO: g.DOCNO, PROJDOCNO: g.PROJDOCNO || null, lines: (g.TRANSORDER_P_SUBFORM ?? []).map(strip) }));
 }
 
 async function recentLines(company, top = 300) {
@@ -675,9 +688,9 @@ const isCodingError = (err) => /תת פרק|משאב/.test(String(err?.message ?
  * בלי המבוטלים. נשמר לשעה. אם המסך אינו זמין — מהפרויקטים שבהזמנות ובקבלות.
  */
 const projectCache = new Map();
-async function projects(company) {
+async function projects(company, { force = false } = {}) {
   const hit = projectCache.get(company);
-  if (hit && Date.now() - hit.at < 3600000) return hit.list;
+  if (!force && hit && Date.now() - hit.at < 3600000) return hit.list;
   let list = [];
   try {
     // ‎BUD_WARHSNAME‎ — המחסן של הפרויקט; לשם נקלטת הסחורה
@@ -1343,7 +1356,7 @@ const payReceipts = async (company, docno = null) => rows(await call(company, 'G
 
 const payPartials = async (company, docno = null) => rows(await call(company, 'GET',
   `MED_DOCUMENTS_P?$filter=${enc(`STATDES eq '${PAY_STATUS.partial}'${oneDoc('DOCNO', docno)}`)}`
-  + `&$select=DOCNO,CURDATE,SUPNAME,CDES,ORDNAME,BOOKNUM,PROJDOCNO,PROJDES,TOTPRICE,CODE,MED_PAYCODE,USERLOGIN,OWNERLOGIN&$top=${PAY_TOP}`)).map(strip);
+  + `&$select=DOCNO,CURDATE,SUPNAME,CDES,ORDNAME,BOOKNUM,PROJDOCNO,PROJDES,DISPRICE,TOTPRICE,CODE,MED_PAYCODE,USERLOGIN,OWNERLOGIN&$top=${PAY_TOP}`)).map(strip);
 
 const payDeals = async (company) => rows(await call(company, 'GET',
   `DINVOICES?$filter=${enc(`STATDES eq '${PAY_STATUS.deal}'`)}`
@@ -1582,7 +1595,7 @@ const deleteSupplierPart = (company, supname, kline) => call(company, 'DELETE', 
 // ---------------------------------------------------------------------------
 
 /** שדות לתצוגה — נבחרים רק מה שקיים במסך */
-const WAIT_FIELDS = ['STATDES', 'NEXTSIGNUSERLOGIN', 'USERLOGIN', 'CDES', 'SUPDES', 'CUSTDES', 'PROJDES', 'DISPRICE', 'QPRICE', 'TOTPRICE',
+const WAIT_FIELDS = ['STATDES', 'NEXTSIGNUSERLOGIN', 'USERLOGIN', 'CDES', 'SUPDES', 'CUSTDES', 'PROJDES', 'PROJDOCNO', 'DISPRICE', 'QPRICE', 'TOTPRICE',
   'CURDATE', 'IVDATE', 'OWNERLOGIN', 'CODEDES', 'TYPEDES'];
 const APPROVER_FIELDS = ['USERLOGIN', 'ALTUSERLOGIN', 'UFLAG', 'UDATE'];
 /**
@@ -1763,7 +1776,7 @@ module.exports = {
   connection, onUsage, _rowsIn: rowsIn, _entityOf: entityOf,
   newParts, rankParts,
   myDemands, ordersOfDemand, projectOrders, screenDocs,
-  suppliersByWords, ordersByProject, supplierContact, warehouseAddress, projectChapters,
+  suppliersByWords, ordersByProject, supplierContact, setSupplierEmail, warehouseAddress, projectChapters, chapterFormOf, setChapterForm,
   COMPANIES, DEFAULT_HOST, DEFAULT_INI, configure, syncCompanies, ping, isEnabled, allowed, companyOf, isTest, resolveCompany, companiesByName, PriorityError,
   GENERAL, NO_VAT_CODE, TAX_CODES, PAY_TERMS, DEFAULT_PAY, payTerm, payLabel, payFromText, dueDate, projectWarehouses, warehouses, warehouseExists, defaultWarehouse, supplierHistory, recentLines, partByCode, findPartsByText, searchParts, generalCoding, warehouseOf, findSuppliers, supplierByCode, findReceiptByBooknum, getOrder, openOrders, findPartExact, lastSubchapter, projects, matchProjects, readReceipt,
   receiptLines, finalOrders, ordersSince, ordersByName, orderForNotice, demandInitiator, demandForNotice, projectManager, priorityUser,

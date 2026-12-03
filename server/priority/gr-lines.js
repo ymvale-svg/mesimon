@@ -9,6 +9,8 @@
  *   • נשמר במסד (‎gr_lines:<חברה>‎): ‎{ at, last, docs: [{ DOC, DOCNO, lines }] }‎ — עד ‎KEEP‎ קבלות, החדשות קודם.
  *   • ריענון (לכל היותר כל ‎TTL‎) — **רק קבלות עם ‎DOC‎ אחרי האחרונה שנשמרה**; בפעם הראשונה — ה-‎KEEP‎ האחרונות.
  *   • הקידוד הכללי — מאותן שורות, בלי קריאה נוספת.
+ *   • לכל קבלה גם הפרויקט (‎PROJDOCNO‎, 03.12.26) — מאיזה תת פרק עובד הפרויקט (‎projectChapters‎): אזורים, "200 בדק",
+ *     "150 מטה". אינדקס ישן בלי הפרויקט (‎proj‎ חסר) — נקרא פעם אחת מחדש.
  * תקלה — הקריאה הישנה (‎Priority.recentLines‎ / ‎generalCoding‎), כדי שקבלת הסחורה לא תיפגע.
  */
 const D = require('../core').Db;
@@ -22,12 +24,14 @@ const load = (company) => D.getSetting(key(company), null);
 
 /** האינדקס של החברה — מהמסד, ומרוענן (קבלות חדשות בלבד) אם ישן מ-‎TTL‎. ‎force‎ — לרענן עכשיו */
 async function docsOf(company, { force = false, now = Date.now() } = {}) {
-  const cur = load(company);
+  const saved = load(company);
+  // אינדקס מלפני שנשמר בו הפרויקט — נקרא פעם אחת מחדש
+  const cur = saved?.proj ? saved : null;
   if (cur && !force && now - Date.parse(cur.at) < TTL) return cur.docs;
   const fresh = await Priority.receiptLines(company, cur ? { afterDoc: cur.last } : { top: KEEP });
   const docs = [...fresh, ...(cur?.docs ?? [])].sort((a, b) => b.DOC - a.DOC).slice(0, KEEP);
   const last = Math.max(cur?.last ?? 0, ...fresh.map((d) => d.DOC));
-  D.setSetting(key(company), { at: new Date(now).toISOString(), last, docs });
+  D.setSetting(key(company), { at: new Date(now).toISOString(), last, docs, proj: true });
   return docs;
 }
 
@@ -60,7 +64,29 @@ async function generalCoding(company) {
   return Priority.generalCoding(company);
 }
 
+/**
+ * 📍 תתי הפרקים שבשורות הקבלות של הפרויקט, הנפוץ קודם: ‎[{ chapter, chapterDes, n }]‎. ריק — אין קבלות לפרויקט באינדקס.
+ * תקלה — ריק (ואז הבוט מתנהג כמו בפרויקט חדש).
+ */
+async function projectChapters(company, project) {
+  if (!project) return [];
+  try {
+    const count = new Map();
+    for (const l of (await docsOf(company)).filter((d) => d.PROJDOCNO === project).flatMap((d) => d.lines)) {
+      const ch = String(l.BUD_SUBCHAPTERNAME ?? '').trim();
+      if (!ch) continue;
+      const e = count.get(ch) ?? { chapter: ch, chapterDes: l.BUD_SUBCHAPTERDES ?? '', n: 0 };
+      e.n += 1;
+      count.set(ch, e);
+    }
+    return [...count.values()].sort((a, b) => b.n - a.n);
+  } catch (err) {
+    console.error(`[משימון] תתי הפרקים של הפרויקט (${company} ${project}):`, err.message);
+    return [];
+  }
+}
+
 /** ישן — צריך ריענון (לרענון ברקע, ‎goods-receipt.js‎ ‎warmIndex‎) */
 const stale = (company, now = Date.now()) => { const c = load(company); return !c || now - Date.parse(c.at) >= TTL; };
 
-module.exports = { docsOf, recent, generalCoding, stale, KEEP, TTL };
+module.exports = { docsOf, recent, generalCoding, projectChapters, stale, KEEP, TTL };

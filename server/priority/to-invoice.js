@@ -406,9 +406,11 @@ async function returnToInitiator(actor, ref, note = '') {
  * כך אי אפשר לפתוח לפי מזהה בלבד קבצים מתיבות הדואר של עובדים אחרים. ‎null‎ — לא מתאימה.
  */
 async function mailFile(actor, ref, id) {
+  if (!allowed(actor)) throw new ToInvoiceError('רק מחלקת כספים ומנהל המערכת', { status: 403 });
   const row = rowOf(ref);
-  check(actor, row);
-  const m = MailInvoices.forRow(id, row.company, row.it.supplier.code, siblings(row).map((r) => r.ref));
+  if (!row?.it?.supplier?.code) throw new ToInvoiceError('השורה לא נמצאה בלוח התשלומים — לרענן את הלוח', { status: 404 });
+  // גם שורה ששולמה (סגירת חשבוניות, ‎invoice-closing.js‎) — הבדיקה היא הספק (ח.פ.), לא השלב
+  const m = MailInvoices.forRow(id, row.company, row.it.supplier.code, [row.ref, ...siblings(row).map((r) => r.ref)]);
   return m ? MailInvoices.file(m.id) : null;
 }
 
