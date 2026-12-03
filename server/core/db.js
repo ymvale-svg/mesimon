@@ -2442,6 +2442,9 @@ function migrate() {
   addColumn('mail_goods_docs', 'linked_ref', "TEXT NOT NULL DEFAULT ''");
   addColumn('mail_goods_docs', 'net', 'REAL');
   addColumn('mail_goods_docs', 'allocation', "TEXT NOT NULL DEFAULT ''");
+  // 📎 תיבת חשבוניות של משימון פריוריטי (03.12.26): ‎'invoices'‎ — משימון לא רואה אותה (‎Gmail.boxesOf‎); נסרקת רק לחשבוניות
+  //    (‎priority/invoice-inbox.js‎). ריק — תיבה נוספת רגילה
+  addColumn('mail_accounts', 'purpose', "TEXT NOT NULL DEFAULT ''");
   // 💬 מק"טים לבנייה — אסימון לדף התשובה של הרכש (‎priority/pd-parts.js‎)
   addColumn('pd_part_requests', 'token', 'TEXT');
   // 🏷️ הוספה למחירון — למי ההצעה כבר יצאה (מזהי משתמשים), כדי לשלוח למנהלת הרכש מה שיצא לאחר (באג 25.11.26)

@@ -67,6 +67,7 @@ const FEATURES = Object.freeze({
   'priority.rfq': '💬 בקשה להצעת מחיר',
   'priority.po': '🧾 התראות הזמנות רכש',
   'priority.invoice_scan': '🧾 קריאת חשבונית ספק (לוח התשלומים)',
+  'priority.invoice_inbox': '📎 תיבת החשבוניות (משימון פריוריטי)',
   other: '❔ לא מסווג'
 });
 

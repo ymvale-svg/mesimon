@@ -1386,6 +1386,11 @@
         <div class="row-actions"><button class="btn" id="c-test">${ui('plug')}<span>בדיקת חיבור</span></button><span class="status" id="c-status"></span></div>
       </section>
 
+      <section class="panel" id="invoice-box">
+        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('invoice')}</span>תיבת חשבוניות</h2><p>תיבת מייל שכל תפקידה להביא חשבוניות ספק (למשל invoice.me). החשבוניות ממנה מוצעות בחלון "חשבונית ספק" ובהעברות, לפי הח.פ. משימון לא רואה אותה: אין ממנה הצעות משימה, תשובות או הודעות בבוט. תיבות המייל של העובדים לא משתנות — הן ממשיכות להציע משימות וגם להביא חשבוניות.</p></div>
+        <div id="ib-body"><p class="muted">טוען…</p></div>
+      </section>
+
       <section class="panel">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('building')}</span>חברות</h2><p>כל החברות בפריוריטי. כתיבה — לאן מותר לקלוט מהבוט ומהמסך. התראות — באילו חברות שולחים "הזמנה הועברה לספק" והודעה לחותם הבא על דרישה.</p></div>
         <div class="scroll sticky-wrap" tabindex="0" role="region" aria-label="טבלת החברות"><table class="t" id="co"></table></div>
@@ -1439,6 +1444,7 @@
       </section>`;
 
     usagePanel($('#usage-body'));
+    invoiceBoxPanel($('#ib-body'));
 
     // 💰 "מי עוד מקבל שולם" — ‎{ [מחלקה]: [משתמשים] }‎
     const paidCc = Object.fromEntries(Object.entries(s.defaults.paidCc ?? {}).map(([d, ids]) => [d, [...ids].map(Number)]));
@@ -1509,6 +1515,53 @@
         await api('PUT', '/api/priority/settings', body);
         toast('נשמר'); render();
       } catch (e) { confirmed = false; $('#confirm').textContent = ''; toast(e.message, true); }
+    });
+  }
+
+  // ---------------------------------------------------------------- 📎 תיבת החשבוניות (בתוך ההגדרות)
+  async function invoiceBoxPanel(root) {
+    // החזרה מ-Google: ‎?invoiceBox=<כתובת>‎ / ‎?invoiceBoxError=<הודעה>‎ — הודעה אחת, והכתובת מתנקה
+    const qs = new URLSearchParams(location.search);
+    if (qs.get('invoiceBox')) toast(`תיבת החשבוניות ${qs.get('invoiceBox')} חוברה`);
+    if (qs.get('invoiceBoxError')) toast(qs.get('invoiceBoxError'), true);
+    if (qs.has('invoiceBox') || qs.has('invoiceBoxError')) history.replaceState(null, '', location.pathname + location.hash);
+    const when = (iso) => (iso ? new Date(iso).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'עוד לא');
+    let v;
+    try { v = await api('GET', '/api/priority/invoice-box'); } catch (e) { root.innerHTML = `<p class="note warn">${esc(e.message)}</p>`; return; }
+    function draw() {
+      const rows = v.boxes.map((b) => {
+        const p = b.progress ?? {};
+        const st = b.state !== 'ok' || !b.canRead ? `<span class="pill p-bad">צריך לחבר מחדש</span>${b.error ? ` <span class="muted">${esc(b.error)}</span>` : ''}`
+          : b.scanning ? '<span class="pill">סורק…</span>' : p.failed ? `<span class="pill p-bad">הסריקה נכשלה</span> <span class="muted">${esc(p.failed)}</span>` : `<span class="pill p-ok">${ui('check')} פעילה</span>`;
+        return `<tr><td class="ltr">${esc(b.email)}</td><td>${st}</td><td>${esc(when(b.lastScanAt))}</td><td class="num">${b.invoices}</td><td>${esc(b.by)}</td>
+          <td><button type="button" class="btn small" data-ib-del="${b.id}" aria-label="ניתוק ${esc(b.email)}">${ui('x')}<span>ניתוק</span></button></td></tr>`;
+      }).join('');
+      root.innerHTML = `
+        ${v.boxes.length ? `<div class="scroll"><table class="t"><tr><th>תיבה</th><th>מצב</th><th>נסרקה לאחרונה</th><th>חשבוניות (30 יום)</th><th>חובר על ידי</th><th></th></tr>${rows}</table></div>` : '<p class="muted">לא חוברה תיבת חשבוניות.</p>'}
+        <div class="row-actions">
+          ${v.enabled ? `<a class="btn" href="/api/priority/invoice-box/connect">${ui('plus')}<span>חיבור תיבת חשבוניות מ-Google</span></a>` : '<span class="note warn">חיבור Google אינו מוגדר בשרת.</span>'}
+          ${v.boxes.length ? `<button type="button" class="btn" id="ib-scan">${ui('refresh')}<span>סריקה עכשיו</span></button>` : ''}
+        </div>
+        ${v.others.length ? `<div class="grid-form">
+          <label for="ib-mark">התיבה כבר מחוברת אצל עובד כתיבה נוספת? להפוך אותה לתיבת חשבוניות<select id="ib-mark"><option value="">— בחירה —</option>${v.others.map((o) => `<option value="${o.id}">${esc(o.email)} · ${esc(o.by)}</option>`).join('')}</select></label>
+        </div><div class="row-actions"><button type="button" class="btn small" id="ib-mark-go">${ui('check')}<span>להפוך לתיבת חשבוניות</span></button></div>` : ''}
+        <p class="hint">החיבור מבקש רק הרשאת קריאת דואר. סורקים כל 10 דקות מיילים עם קובץ מצורף (בחיבור הראשון — חודש אחורה), ונשמרות רק חשבוניות ותעודות משלוח.</p>`;
+    }
+    draw();
+    root.addEventListener('click', async (e) => {
+      const del = e.target.closest('[data-ib-del]');
+      try {
+        if (del) {
+          if (!confirm('לנתק את תיבת החשבוניות? החשבוניות שכבר נקלטו נשארות.')) return;
+          v = { ...v, ...(await api('DELETE', `/api/priority/invoice-box/${del.dataset.ibDel}`)) }; draw(); toast('נותקה');
+        } else if (e.target.closest('#ib-scan')) {
+          await api('POST', '/api/priority/invoice-box/scan', {}); toast('הסריקה התחילה — המצב יתעדכן בטעינה הבאה');
+        } else if (e.target.closest('#ib-mark-go')) {
+          const box = Number($('#ib-mark').value);
+          if (!box) return;
+          v = { ...v, ...(await api('POST', '/api/priority/invoice-box/mark', { box })) }; draw(); toast('מעכשיו — תיבת חשבוניות בלבד');
+        }
+      } catch (err) { toast(err.message, true); }
     });
   }
 

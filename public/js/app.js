@@ -2885,14 +2885,10 @@ const App = (() => {
     followup.addEventListener('change', () => {
       setPref('botPrefs', { ...(getPref('botPrefs', {}) ?? {}), meetingFollowup: followup.checked });
     });
-    // ⏰ דדליין ממייל — "זכרת?", ו-📄 חשבונית במייל ← קבלת סחורה. דלוקים כברירת מחדל
+    // ⏰ דדליין ממייל — "זכרת?". דלוק כברירת מחדל
     const deadline = el('input', { type: 'checkbox', checked: getPref('botPrefs', {})?.mailDeadline !== false });
     deadline.addEventListener('change', () => {
       setPref('botPrefs', { ...(getPref('botPrefs', {}) ?? {}), mailDeadline: deadline.checked });
-    });
-    const goods = el('input', { type: 'checkbox', checked: getPref('botPrefs', {})?.goodsOffer !== false });
-    goods.addEventListener('change', () => {
-      setPref('botPrefs', { ...(getPref('botPrefs', {}) ?? {}), goodsOffer: goods.checked });
     });
     // 📝 טופס ריק במייל — להציע למלא. דלוק כברירת מחדל
     const formOffer = el('input', { type: 'checkbox', checked: getPref('botPrefs', {})?.formOffer !== false });
@@ -2961,14 +2957,6 @@ const App = (() => {
                 pace
               ]),
               el('td', {}, [])
-            ]),
-            // 🗂 רק למי שמורשה בפריוריטי — מי שלא, לא רואה את האפשרות בכלל (13.11.26)
-            !state.actor?.priority ? null : el('tr', {}, [
-              el('td', {}, [
-                el('div', { text: '📄 חשבונית במייל — להציע קבלת סחורה' }),
-                el('div.mute-sm', { text: 'כשמגיעה חשבונית או תעודת משלוח: "לבצע קבלת סחורה?" — הבוט מוריד את הקובץ מהמייל ומתחיל. רק למי שמורשה לקבלת סחורה.' })
-              ]),
-              el('td', { style: { textAlign: 'center', width: '110px' } }, [el('label.checkbox', {}, [goods])])
             ]),
             el('tr', {}, [
               el('td', {}, [
