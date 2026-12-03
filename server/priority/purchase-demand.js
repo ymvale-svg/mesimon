@@ -28,6 +28,7 @@ const WhatsApp = require('../integrations').Whatsapp;
 const Auth = require('../core').Auth;
 const P = require('../core').Permissions;
 const Prefs = require('./priority-prefs');
+const Lists = require('./priority-lists');
 const Access = require('./priority-access');
 const Chain = require('./priority-chain');
 const LineCmd = require('./line-commands');
@@ -341,6 +342,7 @@ async function resolveItems(s, items) {
 }
 async function resolveItems0(s, items) {
   if (!items.length) return;
+  for (const it of items) it.topicPicked = null;
   await inBatches(items, 4, async (it) => {
     const exact = await Priority.findPartExact(s.company, it.description).catch(() => null);
     const found = await Priority.searchParts(s.company, it.description).catch(() => []);
@@ -395,30 +397,63 @@ const buildingPairs = (b) => (b.topics ?? []).map((t) => ({ chapter: b.chapter, 
  * המשאב של הפריט בקטלוג (לפי קוד, ואז לפי שם). לא נמצא — לא אמור לקרות: התראה למנהלי המערכת, והעובד לא נתקע
  * (השורה נשארת על הקידוד של הפריט). בניין בלי משאבים בכרטיס — רק תת הפרק.
  */
+// שורה ששויכה לחלק אחר ("שורה 3 — חניון") — החלק שלה; אחרת — החלק של הדרישה
+const zoneOf = (s, it) => (it.zone && (s.buildings ?? []).find((x) => x.chapter === it.zone)) || s.building || null;
 function codeForBuilding(s, it) {
-  // שורה ששויכה לחלק אחר ("שורה 3 — חניון") — החלק שלה; אחרת — החלק של הדרישה
-  const b = (it.zone && (s.buildings ?? []).find((x) => x.chapter === it.zone)) || s.building;
+  const b = zoneOf(s, it);
+  it.askTopic = false;
   if (!b) { it.bcoding = null; return; }
-  const tops = b.topics ?? [];
+  const tops = topicsFor(s, b, it);
   const base = it.part ?? it.general ?? {};
   if (!tops.length) { it.bcoding = { chapter: b.chapter, chapterDes: b.chapterDes, topic: base.topic ?? null, topicDes: base.topicDes ?? '' }; return; }
   const byTopic = (x) => (x ? tops.find((t) => t.topic === x) : null);
   const byDes = (d) => (d ? tops.find((x) => normalize(x.topicDes) === normalize(d)) : null);
+  const coding = (t) => ({ chapter: b.chapter, chapterDes: b.chapterDes, topic: t.topic, topicDes: t.topicDes });
+  // 🧾 המשאב שהעובד כבר בחר למק"ט הזה בפרויקט ובתת הפרק — בלי שאלה
+  const mem = tops.length > 1 && it.status !== 'ask' ? rememberedTopic(s, b, it, tops) : null;
+  if (mem) { it.bcoding = coding(mem); it.topicFrom = 'pref'; return; }
   // מעבר לחלק אחר ("שורה 3 — חניון") — אותו סוג משאב שהיה לשורה ("שלד" ← "שלד" של החניון)
   const prev = it.bcoding?.chapter !== b.chapter ? it.bcoding : null;
+  const same = byDes(prev?.topicDes);
   const t = (it.generalFrom === 'ai' && it.general?.chapter === b.chapter ? byTopic(it.general.topic) : null)
-    ?? byDes(prev?.topicDes)
+    ?? same
     ?? (it.generalFrom === 'ai' ? byDes(it.general?.topicDes) : null)
     ?? byTopic(base.topic)
     ?? byDes(base.topicDes);
-  if (t) { it.bcoding = { chapter: b.chapter, chapterDes: b.chapterDes, topic: t.topic, topicDes: t.topicDes }; return; }
+  // 🧾 כמה משאבים מתחת לתת הפרק (הוחלט 26.11.26) — אותו מק"ט יכול להיות בכמה משאבים, והמשאב בכרטיס הפריט הוא רק
+  // ברירת מחדל (ולרוב לא נכון): העובד בוחר, וההצעה של הבוט — הכפתור הראשון. שורה שהעובד כבר בחר לה משאב ועברה
+  // לחלק אחר — אותו סוג משאב, בלי שאלה
+  if (it.topicPicked && same && t === same) it.topicPicked = b.chapter;
+  const ask = tops.length > 1 && it.topicPicked !== b.chapter && !s.editOf;
+  if (t) { it.bcoding = coding(t); it.topicFrom = 'auto'; it.askTopic = ask; return; }
   it.bcoding = null;
+  if (ask) { it.askTopic = true; return; }
   const k = `${b.chapter}|${it.description}`;
   if ((s.noTopicAlerts ??= []).includes(k)) return;
   s.noTopicAlerts.push(k);
   alertAdmins({ full_name: '' }, s, `אין משאב מתאים מתחת לתת הפרק ${buildingName(b)}`, [`פרויקט: ${s.project?.code ?? ''} ${s.project?.des ?? ''}`, `חלק בפרויקט (תת פרק): ${b.chapter} ${b.chapterDes}`,
     `פריט: ${it.description}${it.part?.code ? ` (${it.part.code}, משאב בקטלוג: ${it.part.topic ?? '—'} ${it.part.topicDes ?? ''})` : ''}`,
     `המשאבים מתחת לתת הפרק: ${tops.map((x) => `${x.topic} ${x.topicDes}`).join(', ')}`, 'השורה נשארה על המשאב של הפריט — לבדוק את המשאבים של תת הפרק בפריוריטי.']);
+}
+
+/**
+ * 🧾 המשאב שהעובד בחר לשורה — נזכר לאותו מק"ט (או תיאור, בלי מק"ט) בפרויקט, לפעם הבאה: באותו תת פרק — אותו משאב;
+ * בתת פרק אחר — המשאב באותו שם ("שלד" של מבנה A ← "שלד" של החניון)
+ */
+const topicKey = (s, it) => `${s.project?.code ?? ''}|${it.part?.code && it.part.code !== '000' ? it.part.code : `~${normalize(it.description)}`}`;
+function rememberedTopic(s, b, it, tops = b.topics ?? []) {
+  const m = Prefs.of(s.uid, s.company)?.topics?.[topicKey(s, it)];
+  if (!m) return null;
+  return (m.chapter === b.chapter && tops.find((x) => x.topic === m.topic)) || (m.des && tops.find((x) => normalize(x.topicDes) === normalize(m.des))) || null;
+}
+function rememberTopic(s, b, it, top) {
+  const all = { ...(Prefs.of(s.uid, s.company)?.topics ?? {}) };
+  const k = topicKey(s, it);
+  delete all[k];
+  all[k] = { chapter: b.chapter, topic: top.topic, des: top.topicDes ?? '' };
+  const keys = Object.keys(all);
+  for (const x of keys.slice(0, Math.max(0, keys.length - 500))) delete all[x];
+  Prefs.set(s.uid, s.company, 'topics', all);
 }
 
 /** צירופי תת פרק ומשאב של רשימת פריטים, הנפוץ קודם: ‎[{ chapter, chapterDes, topic, topicDes, n }]‎ */
@@ -590,12 +625,12 @@ function headerLines(s, { notes = [] } = {}) {
     `📅 תאריך: *${ymdHe(s.date)}*${s.date === today() ? ' (היום)' : ''}`,
     s.project ? `📁 פרויקט: *${s.project.des}* (${s.project.code})${s.projectFrom === 'pref' ? ' — הבחירה האחרונה שלך' : s.projectFrom === 'only' ? ' — הפרויקט היחיד בחברה' : ''}` : null,
     s.warehouse ? `🏬 מחסן: *${s.warehouseName || s.warehouse}* (${s.warehouse})${s.warehouseFrom === 'pref' ? ' — הבחירה האחרונה שלך' : ''}` : null,
-    s.building ? `📍 חלק בפרויקט: *${buildingName(s.building)}* (${s.building.chapter})${s.buildingFrom === 'pref' ? ' — הבחירה האחרונה שלך' : s.buildingFrom === 'only' ? ' — היחיד בפרויקט' : s.buildingFrom === 'hint' ? ' — לפי הבקשה' : ''}` : null,
+    s.building ? `📍 ${partLabel(s)}: *${buildingName(s.building)}* (${s.building.chapter})${s.buildingFrom === 'pref' ? ' — הבחירה האחרונה שלך' : s.buildingFrom === 'only' ? ' — היחיד בפרויקט' : s.buildingFrom === 'hint' ? ' — לפי הבקשה' : s.buildingFrom === 'project' ? ' — כמו בקבלות של הפרויקט' : ''}` : null,
     s.demandCode ? `📋 ${s.demandCode.des}${s.codeFrom === 'pref' ? ' — הבחירה האחרונה שלך' : ''}` : null,
     ...notes
   ].filter(Boolean);
 }
-const CHANGE_HINT = '_לשנות — כתבו "תאריך 12.11", "פרויקט …", "מחסן …", "בדק" / "אתרי" או "סביבה"._';
+const CHANGE_HINT = '_לשנות — כתבו "תאריך 12.11", "פרויקט …", "אזור …", "מחסן …", "בדק" / "אתרי" או "סביבה"._';
 
 function itemLine(it, edit = false) {
   const head = `*${it.n}.* ${it.description} — ${qtyText(it.qty)} ${it.unit || "יח'"}${it.note ? ` _(${it.note})_` : ''}`;
@@ -708,7 +743,7 @@ async function onMakerFile(user, s, file, t) {
 function askDetail(s, pre = []) {
   // 🌐 פריט שעוד מחכה לחיפוש ברשת — לא שואלים עליו עכשיו (אולי ייבחר מוצר מדויק)
   const it = (s.items ?? []).find((x) => x.status === 'general' && x.vague && !x.makerPending);
-  if (!it) return showList(s, pre);
+  if (!it) return askResource(s, pre);
   s.step = 'detail';
   s.detailLine = it.n;
   return reply(s, [...pre,
@@ -717,6 +752,57 @@ function askDetail(s, pre = []) {
     `❓ ${it.vagueQ}`, '',
     'כתבו את התיאור המלא, או *להסיר את הפריט*.'].join('\n'),
   [BTN_DROP, BTN.cancel]);
+}
+
+/** 🧾 לאיזה משאב? — שורה שמתחת לתת הפרק שלה יש כמה משאבים: כפתורים (ההצעה של הבוט ראשונה) ושפה חופשית. אין — הסיכום */
+function askResource(s, pre = [], only = null) {
+  const it = (s.items ?? []).find((x) => x.askTopic && x.status !== 'ask');
+  const b = it && zoneOf(s, it);
+  if (!it || !topicsFor(s, b, it).length) { if (it) it.askTopic = false; return it ? askResource(s, pre) : showList(s, pre); }
+  s.step = 'topic';
+  s.topicLine = it.n;
+  const tops = only ?? topicsFor(s, b, it);
+  const sug = it.bcoding?.topic ? tops.find((x) => x.topic === it.bcoding.topic) : null;
+  const opts = [sug, ...tops.filter((x) => x !== sug)].filter(Boolean).slice(0, 3);
+  // הרבה משאבים (בתת פרק 02 ב-a160226 — 28): הכפתורים, ושם המשאב במילים
+  const shown = tops.length > MANY_CHAPTERS ? opts : tops;
+  const btns = labels(opts.map((x) => x.topicDes || x.topic));
+  s.topicOptions = opts.map((x, i) => ({ topic: x.topic, btn: btns[i] }));
+  const left = s.items.filter((x) => x.askTopic && x.status !== 'ask').length;
+  const code = it.part?.code && it.part.code !== '000' ? ` (${it.part.code})` : '';
+  return reply(s, [...pre,
+    `🧾 *לאיזה משאב?* — *${it.description}*${code} · ${buildingName(b)}${left > 1 ? ` _(עוד ${left - 1} אחרי זה)_` : ''}`,
+    ...shown.map((x) => `• ${x.topicDes || x.topic} (${x.topic})${sug && x.topic === sug.topic ? ' ← ההצעה שלי' : ''}`),
+    tops.length > MANY_CHAPTERS ? `או כתבו את שם המשאב במילים שלכם (${tops.length} משאבים בתת הפרק).` : tops.length > 3 ? 'או כתבו את שם המשאב.' : null,
+    '_אזכור את הבחירה למק"ט הזה בפרויקט._'].filter(Boolean).join('\n'), btns);
+}
+
+/** תשובה ל"לאיזה משאב?" — כפתור, כן / 👍 (ההצעה), קוד או שם המשאב */
+async function onResource(user, s, t) {
+  const it = s.items.find((x) => x.n === s.topicLine && x.askTopic);
+  if (!it) return nextQuestion(s);
+  const b = zoneOf(s, it);
+  const tops = topicsFor(s, b, it);
+  const n = normalize(t);
+  const byBtn = (s.topicOptions ?? []).find((x) => sameLabel(t, x.btn));
+  let top = byBtn ? tops.find((x) => x.topic === byBtn.topic) : null;
+  if (!top && (YES.test(t) || t === '👍') && it.bcoding?.topic) top = tops.find((x) => x.topic === it.bcoding.topic);
+  if (!top) top = tops.find((x) => x.topic === t.trim() || normalize(x.topicDes) === n) ?? null;
+  let hits = [];
+  if (!top && n.length >= 2) { hits = tops.filter((x) => normalize(x.topicDes).includes(n)); if (hits.length === 1) top = hits[0]; }
+  if (!top) {
+    if (t.split(/\s+/).length >= 6) return onText(user, s, t);
+    if (hits.length > 1) return askResource(s, [hits.length > MANY_CHAPTERS ? '🧾 יש כמה משאבים כאלה — כתבו שם מדויק יותר:' : '🧾 לאיזה מהם?', ''], hits);
+    return askResource(s, [`🧾 לא מצאתי משאב כזה מתחת ל${buildingName(b)}.`, '']);
+  }
+  it.bcoding = { chapter: b.chapter, chapterDes: b.chapterDes, topic: top.topic, topicDes: top.topicDes };
+  it.askTopic = false;
+  it.topicPicked = b.chapter;
+  it.topicFrom = 'user';
+  rememberTopic(s, b, it, top);
+  // שורות נוספות עם אותו מק"ט שמחכות לשאלה — אותה בחירה
+  for (const x of s.items.filter((y) => y !== it && y.askTopic && y.status !== 'ask')) codeForBuilding(s, x);
+  return nextQuestion(s, [`🧾 ${it.description} ← *${top.topicDes || top.topic}* (${top.topic})`, '']);
 }
 
 /** תשובה ל"תיאור מדויק" — הסרה, או התיאור החדש (חיפוש מחדש בקטלוג, ובדיקה שוב) */
@@ -930,10 +1016,11 @@ function pickCompany(s, t) {
 /** הכותרת אחרי שנקבעה סביבה: פרויקט (ברירת מחדל או שאלה), מחסן, ואז הפריטים */
 async function afterCompany(s, pre = []) {
   if (!s.project) {
+    // 📁 הסדר (הוחלט 26.11.26): חברה ← פרויקט (מגרש) ← תת פרק ← מק"ט ← משאב. הפרויקט — שאלה בכל דרישה (הבחירה
+    // האחרונה — הכפתור הראשון), חוץ מכשהבקשה כבר אמרה אותו ("דרישת רכש לנהריה") או כשיש פרויקט אחד
     const all = await projectsOf(s.company);
-    const last = !s.noPref && Prefs.of(s.uid, s.company)?.project;
-    const lastP = last && all.find((p) => p.code === last.code);
-    if (lastP) { s.project = lastP; s.projectFrom = 'pref'; }
+    const hinted = s.partHint ? projectFromText(all, s.partHint) : null;
+    if (hinted) { s.project = hinted; s.projectFrom = 'hint'; }
     else if (all.length === 1) { s.project = all[0]; s.projectFrom = 'only'; }
     else return askProject(s, all, pre);
   }
@@ -952,19 +1039,32 @@ async function afterCompany(s, pre = []) {
  * הטבלה לא נמצאה בפריוריטי — בלי שאלה, והתראה למנהלי המערכת (פעם אחת לחברה).
  */
 const noChapterForm = new Set();
+
+/** המקצוע של השורה — התחילית של המשאב שלה ("02-60" ← "02"), ואחרת תת הפרק שלה בקטלוג */
+const tradeOf = (it) => {
+  const base = it.part?.code && it.part.code !== '000' ? it.part : (it.general ?? it.part ?? {});
+  return String(base.topic ?? '').split('-')[0] || base.chapter || null;
+};
+/** המשאבים שהשורה יכולה להיות עליהם: מתחת לחלק בכרטיס הפרויקט; באזור — המשאבים של המקצוע של הפריט */
+function topicsFor(s, b, it) {
+  if ((b?.topics ?? []).length) return b.topics;
+  if (!['coding', 'fixed'].includes(s.chaptersFrom)) return [];
+  const trade = tradeOf(it);
+  return (trade && Lists.cachedCoding(s.company)?.find((c) => c.chapter === trade)?.topics) || [];
+}
 async function chooseBuilding(s, pre = []) {
   if (s.editOf || s.building !== undefined || !s.project?.code) return null;
-  let list = null;
-  try {
-    list = await Priority.projectChapters(s.company, s.project.code);
-  } catch (err) {
-    console.error('[משימון] בניינים בכרטיס הפרויקט:', err.message);
-    s.building = null;
-    return null;
-  }
-  if (list === null && !noChapterForm.has(s.company)) {
+  // 📋 האזורים: מכרטיס הפרויקט כשיש בו טבלה, ואחרת מהדוח "רשימת מרכזי רווח" (בכרטיס אין — test11, a160226).
+  // 📍 לפי הפרויקט (03.12.26): עובד לפי אזורים — שואלים; לא ("200 בדק", "150 מטה") — תת הפרק שלו, בלי שאלה; חדש — כמו קודם
+  const { mode, list, used, fixed, from, none } = await Lists.projectAreas(s.company, s.project.code);
+  s.chaptersFrom = from === 'card' ? 'card' : mode === 'fixed' ? 'fixed' : 'coding';
+  s.usedChapters = used ?? [];
+  if (mode === 'fixed') { s.buildings = list; s.building = fixed; s.buildingFrom = 'project'; return null; }
+  // פרויקט חדש — בלי שאלה; "אזור …" / "תת פרק …" עדיין משייך
+  if (mode === 'none') { s.buildings = list ?? []; s.building = null; return null; }
+  if (none && !noChapterForm.has(s.company)) {
     noChapterForm.add(s.company);
-    alertAdmins({ full_name: '' }, s, 'לא נמצאו תתי הפרקים של הפרויקט', [`בכרטיס הפרויקט ${s.project.code} לא נמצאו תתי הפרקים (התקציב של הפרויקט) — הבוט לא שואל "לאיזה בניין?" בחברה הזו.`]);
+    alertAdmins({ full_name: '' }, s, 'לא נמצאו תתי הפרקים של הפרויקט', [`בכרטיס הפרויקט ${s.project.code} לא נמצאו תתי הפרקים, והדוח "רשימת מרכזי רווח" לא זמין — הבוט לא שואל על תת פרק בחברה הזו.`]);
   }
   s.buildings = list ?? [];
   if (s.buildings.length === 0) { s.building = null; return null; }
@@ -972,9 +1072,7 @@ async function chooseBuilding(s, pre = []) {
   // הבקשה גוברת ("בלוקים לחניון") — על הבחירה האחרונה
   const hinted = s.partHint ? detectPart(s, s.partHint) : null;
   if (hinted) { s.building = hinted; s.buildingFrom = 'hint'; return null; }
-  const last = Prefs.of(s.uid, s.company)?.buildings?.[s.project.code];
-  const hit = last && s.buildings.find((b) => b.chapter === last);
-  if (hit) { s.building = hit; s.buildingFrom = 'pref'; return null; }
+  // תת הפרק — שאלה בכל דרישה (הוחלט 26.11.26); הבחירה האחרונה בפרויקט — הכפתור הראשון
   return askBuilding(s, pre);
 }
 
@@ -994,16 +1092,36 @@ function detectPart(s, text) {
   return hits.length === 1 ? hits[0] : null;
 }
 const buildingName = (b) => b.chapterDes || b.chapter;
-function askBuilding(s, pre = [], head = '📍 *לאיזה חלק בפרויקט?*') {
+/** "תת פרק" — כשהרשימה היא תתי הפרקים של החברה (מרכזי רווח); "חלק בפרויקט" — מכרטיס הפרויקט */
+const partLabel = (s) => (s?.chaptersFrom === 'coding' ? 'אזור בפרויקט' : s?.chaptersFrom === 'fixed' ? 'תת פרק' : 'חלק בפרויקט');
+const MANY_CHAPTERS = 8;
+function askBuilding(s, pre = [], head = null, only = null) {
   s.step = 'building';
-  const list = s.buildings ?? [];
-  // הבחירה האחרונה בפרויקט — ראשונה בכפתורים
+  const all = s.buildings ?? [];
+  const coding = s.chaptersFrom === 'coding';
+  head ??= coding ? '📍 *לאיזה אזור בפרויקט?* (תת פרק)' : '📍 *לאיזה חלק בפרויקט?*';
+  // הבחירה האחרונה בפרויקט — ראשונה בכפתורים; אחריה — תתי הפרקים שהעובד בחר לאחרונה
   const last = Prefs.of(s.uid, s.company)?.buildings?.[s.project?.code];
-  const opts = [...list.filter((b) => b.chapter === last), ...list.filter((b) => b.chapter !== last)].slice(0, 3);
+  const recent = Prefs.of(s.uid, s.company)?.recentChapters ?? [];
+  const list = only ?? all;
+  const used = s.usedChapters ?? [];
+  const rank = (b) => (b.chapter === last ? 0 : recent.includes(b.chapter) ? 1 + recent.indexOf(b.chapter) : used.includes(b.chapter) ? 10 + used.indexOf(b.chapter) : 99);
+  const sorted = only ? list : [...list].sort((a, b) => rank(a) - rank(b));
+  const opts = (coding && !only ? sorted.filter((b) => rank(b) < 99) : sorted).slice(0, 3);
   const btns = labels(opts.map(buildingName));
   s.buildingOptions = opts.map((b, i) => ({ chapter: b.chapter, btn: btns[i] }));
-  return reply(s, [...pre, head, ...list.map((b) => `• ${buildingName(b)} (${b.chapter})`),
-    list.length > 3 ? 'או כתבו את השם ("חניון", "מבנה 3").' : null, '_שורה לחלק אחר — "שורה 3 — חניון". בפעם הבאה אזכור את הבחירה._'].filter(Boolean).join('\n'), btns);
+  const shown = list.length > MANY_CHAPTERS ? opts : list;
+  return reply(s, [...pre, head, ...shown.map((b) => `• ${buildingName(b)} (${b.chapter})${b.chapter === last ? ' ← הבחירה האחרונה שלך' : ''}`),
+    list.length > MANY_CHAPTERS ? `${opts.length ? 'או ' : ''}כתבו את שם האזור במילים שלכם ("מבנה A", "חניון", "מסחרי", "כללי").`
+      : list.length > 3 ? 'או כתבו את השם ("חניון", "מבנה 3").' : null,
+    coding ? '_בפעם הבאה אזכור את הבחירה._' : '_שורה לחלק אחר — "שורה 3 — חניון". בפעם הבאה אזכור את הבחירה._'].filter(Boolean).join('\n'), btns);
+}
+/** תתי הפרקים שמתאימים לטקסט ("חשמל" ← "מתקני חשמל") — לכמה התאמות: כפתורים */
+function matchBuildings(s, t) {
+  const n = normalize(t).replace(/^(בניין|מבנה|תת פרק)\s*/, '');
+  if (n.length < 2) return [];
+  const words = n.split(/\s+/).filter((w) => w.length >= 2);
+  return (s.buildings ?? []).filter((b) => { const d = normalize(buildingName(b)); return d.includes(n) || (words.length > 1 && words.every((w) => d.includes(w))); });
 }
 /** כפתור, קוד, או שם הבניין ("A", "מבנה B") */
 function pickBuilding(s, t) {
@@ -1019,6 +1137,7 @@ function pickBuilding(s, t) {
 function setBuilding(s, b, from = 'user') {
   s.building = b;
   s.buildingFrom = from;
+  Prefs.set(s.uid, s.company, 'recentChapters', [b.chapter, ...(Prefs.of(s.uid, s.company)?.recentChapters ?? []).filter((x) => x !== b.chapter)].slice(0, 5));
   const all = Prefs.of(s.uid, s.company)?.buildings ?? {};
   Prefs.set(s.uid, s.company, 'buildings', { ...all, [s.project.code]: b.chapter });
 }
@@ -1055,7 +1174,27 @@ function pickCode(s, t, codes) {
 }
 
 const GR = require('./goods-receipt');
-const projectsOf = (company) => GR._projectsOf(company);
+const projectsOf = (company, opts) => GR._projectsOf(company, opts);
+
+/**
+ * 📁 הפרויקט מתוך הבקשה ("דרישת רכש לנהריה — 10 שקי מלט"): קוד (PR…), השם המלא, או מילה בשם (לא מספר, 3 אותיות
+ * ומעלה) שיש רק בפרויקט אחד. אין, או כמה — ‎null‎ (שואלים).
+ */
+function projectFromText(all, text) {
+  const tx = ` ${normalize(text).toLowerCase()} `;
+  if (!tx.trim()) return null;
+  const code = text.match(/PR\d+/i)?.[0]?.toUpperCase();
+  const byCode = code && all.find((p) => p.code === code);
+  if (byCode) return byCode;
+  const full = all.filter((p) => p.des && tx.includes(normalize(p.des).toLowerCase()));
+  if (full.length === 1) return full[0];
+  const words = (p) => normalize(p.des ?? '').toLowerCase().split(/\s+/).filter((w) => w.length >= 3 && !/\d/.test(w));
+  const count = new Map();
+  for (const p of all) for (const w of new Set(words(p))) count.set(w, (count.get(w) ?? 0) + 1);
+  const has = (w) => new RegExp(`[\\sלבו־-]${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s,.;:!?]`).test(tx);
+  const hits = all.filter((p) => words(p).some((w) => count.get(w) === 1 && has(w)));
+  return hits.length === 1 ? hits[0] : null;
+}
 
 /**
  * "לאיזה פרויקט?" — בכפתורים: עד 3 פרויקטים בחברה — כולם; יותר — שני הפרויקטים הנפוצים בדרישות האחרונות של החברה,
@@ -1065,16 +1204,20 @@ async function askProject(s, all, pre = [], options = null, head = '📁 *לאי
   s.step = 'project';
   let opts = options ?? (all.length <= 3 ? all : []);
   let many = (options ?? all).length > 3;
+  // הבחירה האחרונה של העובד — הכפתור הראשון
+  const lastCode = Prefs.of(s.uid, s.company)?.project?.code;
+  const lastP = !options && lastCode ? all.find((p) => p.code === lastCode) : null;
   if (!options && all.length > 3) {
     const recent = await Priority.recentDemandProjects(s.company).catch(() => []);
-    opts = recent.map((c) => all.find((p) => p.code === c)).filter(Boolean).slice(0, 2);
+    opts = recent.map((c) => all.find((p) => p.code === c)).filter(Boolean);
     many = true;
   }
+  if (lastP) opts = [lastP, ...opts.filter((p) => p.code !== lastP.code)];
   s.projectOptions = opts.slice(0, many ? 2 : 3);
   const btns = labels(s.projectOptions.map((p) => p.des));
   s.projectOptions = s.projectOptions.map((p, i) => ({ ...p, btn: btns[i] }));
   return reply(s, [...pre, head,
-    ...s.projectOptions.map((p) => `• ${p.des} (${p.code})`),
+    ...s.projectOptions.map((p) => `• ${p.des} (${p.code})${lastP && p.code === lastP.code ? ' ← הבחירה האחרונה שלך' : ''}`),
     many ? `${s.projectOptions.length ? 'או ' : ''}כתבו את שם הפרויקט במילים שלכם ("אלעד 49", "207", "חיפה עין הים").` : null].filter(Boolean).join('\n'),
   [...s.projectOptions.map((p) => p.btn), BTN.cancel].slice(0, 3));
 }
@@ -1095,7 +1238,7 @@ async function chooseWarehouse(s) {
 /** "תאריך …", "פרויקט …", "מחסן …", "סביבה" — בכל שלב */
 const DATE_CMD = /^\s*(?:תאריך|לתאריך|ל-?)\s*[:\-–]?\s*(.+)$/;
 const PROJECT_CMD = /^\s*(?:פרויקט|לשנות פרויקט|שנה פרויקט|פרויקט אחר)(?=[\s:\-–]|$)\s*[:\-–]?\s*([\s\S]*)$/;
-const BUILDING_CMD = /^\s*(?:חלק בפרויקט|חלק|חלק אחר|לשנות חלק|בניין|מבנה|לשנות בניין|בניין אחר|מבנה אחר)(?=[\s:\-–]|$)\s*[:\-–]?\s*([\s\S]*)$/;
+const BUILDING_CMD = /^\s*(?:חלק בפרויקט|חלק|חלק אחר|לשנות חלק|בניין|מבנה|לשנות בניין|בניין אחר|מבנה אחר|תת פרק|תת פרק אחר|לשנות תת פרק|אזור|אזור אחר|לשנות אזור)(?=[\s:\-–]|$)\s*[:\-–]?\s*([\s\S]*)$/;
 const WAREHOUSE_CMD = /^\s*(?:מחסן|לשנות מחסן|שנה מחסן|מחסן אחר)(?=[\s:\-–]|$)\s*[:\-–]?\s*([\s\S]*)$/;
 const COMPANY_CMD = /^\s*(?:סביבה|סביבה אחרת|חברה|חברה אחרת|לשנות סביבה|לשנות חברה)\s*$/;
 
@@ -1134,18 +1277,18 @@ async function headerCommand(s, t) {
     if (!(s.buildings ?? []).length) return back(s, '📍 לפרויקט הזה אין תתי פרקים בפריוריטי.');
     const what = bm[1].replace(/\s+/g, ' ').trim();
     const b = what && !/^אחר$/.test(what) ? pickBuilding(s, what) : null;
-    if (!b) return askBuilding(s);
+    if (!b) { const hits = what ? matchBuildings(s, what) : []; return askBuilding(s, [], hits.length > 1 ? '📍 לאיזה מהם?' : null, hits.length > 1 ? hits.slice(0, MANY_CHAPTERS) : null); }
     setBuilding(s, b);
     for (const it of s.items ?? []) codeForBuilding(s, it);
-    return back(s, `📍 חלק בפרויקט: *${buildingName(b)}* (${b.chapter}).`);
+    return back(s, `📍 ${partLabel(s)}: *${buildingName(b)}* (${b.chapter}).`);
   }
   // שם החלק לבד ("חניון") — שינוי החלק של הדרישה
-  if ((s.buildings ?? []).length && s.step !== 'building' && !s.editOf && t.split(/\s+/).length <= 3 && !/\d/.test(t)) {
+  if ((s.buildings ?? []).length && s.chaptersFrom === 'card' && s.step !== 'building' && s.step !== 'topic' && !s.editOf && t.split(/\s+/).length <= 3 && !/\d/.test(t)) {
     const b = detectPart(s, t);
     if (b && (normalize(t) === normalize(buildingName(b)) || !/\s/.test(t.trim()))) {
       setBuilding(s, b);
       for (const it of s.items ?? []) codeForBuilding(s, it);
-      return back(s, `📍 חלק בפרויקט: *${buildingName(b)}* (${b.chapter}).`);
+      return back(s, `📍 ${partLabel(s)}: *${buildingName(b)}* (${b.chapter}).`);
     }
   }
   const wm = t.match(WAREHOUSE_CMD);
@@ -1163,12 +1306,13 @@ async function headerCommand(s, t) {
 
 /** חזרה לשלב שבו היינו (פריטים / בחירה / סיכום), עם שורת עדכון */
 function back(s, note) {
-  if ((s.items ?? []).some((x) => x.status === 'ask')) return nextQuestion(s, [note, '']);
+  if ((s.items ?? []).some((x) => x.status === 'ask' || x.askTopic)) return nextQuestion(s, [note, '']);
   if ((s.items ?? []).length) return showList(s, [note, '']);
   return askItems(s, [note, '']);
 }
 
 async function projectAnswer(s, t, all) {
+  all = all ?? [];
   const byBtn = (s.projectOptions ?? []).find((p) => sameLabel(t, p.btn ?? label(p.des)));
   const code = t.match(/PR\d+/i)?.[0]?.toUpperCase();
   let p = byBtn ?? (code ? all.find((x) => x.code === code) : null);
@@ -1178,7 +1322,15 @@ async function projectAnswer(s, t, all) {
     if (!p && NO.test(t)) return askProject(s, all, [], null, '📁 לאיזה פרויקט, אם כך?');
   }
   if (!p) {
-    const found = await GR._findProjects(all, t);
+    let found = await GR._findProjects(all, t);
+    // 📋 לא נמצא ברשימה השמורה — אולי פרויקט חדש: הרשימה מפריוריטי עכשיו, ומחפשים שוב
+    if (!found.list.length) {
+      const newer = await projectsOf(s.company, { fresh: true }).catch(() => all);
+      if (newer.length !== all.length || newer.some((x) => !all.some((y) => y.code === x.code && y.des === x.des))) {
+        all = newer;
+        found = await GR._findProjects(all, t);
+      }
+    }
     if (!found.list.length && found.unrelated) return null;
     if (found.list.length === 1 && found.by === 'code') p = found.list[0];
     else if (found.list.length === 1) {
@@ -1224,6 +1376,7 @@ async function addItems(s, list) {
   return added;
 }
 
+const onSavedFile = (user, s, saved) => onFile(user, s, null, { saved });
 async function onFile(user, s, file, read = null) {
   const saved = read?.saved ?? await saveFile(user.id, file);
   (s.files ??= []).push(saved);
@@ -1330,9 +1483,10 @@ async function onPick(user, s, t, { reaction = false } = {}) {
   const it = s.items.find((x) => x.n === s.pickLine && x.status === 'ask');
   if (!it) return nextQuestion(s);
   const opt = it.options.find((p) => sameLabel(t, p.btn ?? label(p.des)) || normalize(t) === normalize(p.des) || t.trim() === p.code);
-  if (opt) { const { btn, ...part } = opt; it.part = part; it.status = 'ok'; it.options = null; return nextQuestion(s, [`✅ ${it.description} ← ${opt.des} (${opt.code})`, '']); }
+  if (opt) { const { btn, ...part } = opt; it.part = part; it.status = 'ok'; it.options = null; if (s.building) codeForBuilding(s, it); return nextQuestion(s, [`✅ ${it.description} ← ${opt.des} (${opt.code})`, '']); }
   if (NONE.test(t) || sameLabel(t, BTN_NONE) || sameLabel(t, BTN_NONE_EDIT) || (reaction && NO.test(t))) {
     setGeneral(it, 'לא בקטלוג — נבחר ע"י העובד');
+    if (s.building) codeForBuilding(s, it);
     await checkDetail(s, [it]);
     return nextQuestion(s, [s.editOf ? `🆕 ${it.description} ← מק"ט כללי 000 (${it.general.chapterDes || it.general.chapter} / ${it.general.topicDes || it.general.topic})` : `🆕 ${it.description} ← לא בקטלוג, יישלח לרכש לבניית מק"ט`, '']);
   }
@@ -1344,6 +1498,7 @@ async function onPick(user, s, t, { reaction = false } = {}) {
     const p = await Priority.partByCode(s.company, code.toUpperCase()).catch(() => null);
     if (!p) return reply(s, `אין מק"ט ${code} בחברה הזו. בחרו מהכפתורים, *אף אחד* ❌, או תיאור אחר.`, s.lastButtons ?? []);
     it.part = partOf(p, 'נבחר ע"י העובד'); it.status = 'ok'; it.options = null;
+    if (s.building) codeForBuilding(s, it);
     return nextQuestion(s, [`✅ ${it.description} ← ${it.part.des} (${it.part.code})`, '']);
   }
   // תשובה ארוכה שאינה תיאור — אולי תיקון לרשימה או בקשה אחרת
@@ -1533,7 +1688,7 @@ async function submitEdit(user, s) {
 async function submit(user, s) {
   if (s.editOf) return submitEdit(user, s);
 
-  const open = s.items.filter((x) => x.status === 'ask');
+  const open = s.items.filter((x) => x.status === 'ask' || x.askTopic);
   if (open.length) return nextQuestion(s, ['קודם צריך לבחור לפריטים שנשארו פתוחים:', '']);
   const c = s.company;
   if (!writable(user.id).includes(c)) return reply(s, 'הסביבה הזו אינה פתוחה לכתיבה מהבוט. כתבו *סביבה* לבחירת סביבה אחרת, או *ביטול*.', [BTN.cancel]);
@@ -1670,6 +1825,18 @@ function chatItems(userId) {
     .map((r) => String(r.text ?? '').replace(/^🎙\s*/, '').replace(/\n\(בתגובה ל:[\s\S]*$/, '').trim()).filter(Boolean).slice(-15);
 }
 
+/** הגענו לשלב הפריטים, והפריטים מההודעה הראשונה ("דרישת רכש: 10 שקי מלט", צילום) מחכים — מכניסים אותם */
+async function withFirstItems(user, s, out) {
+  if (!s || s.step !== 'items' || (!s.firstText && !s.firstFile)) return out;
+  const { firstText, firstFile } = s;
+  delete s.firstText;
+  delete s.firstFile;
+  const r2 = firstFile ? await onSavedFile(user, s, firstFile) : await onText(user, s, firstText);
+  if (!r2?.replies?.length) return out;
+  if (firstText) r2.replies[0] = `📝 מהבקשה שלך: "${firstText}"\n\n${r2.replies[0]}`;
+  return r2;
+}
+
 /** הגענו לשלב הפריטים ויש פריטים מהשיחה שמחכים — מכניסים אותם, ומראים לעובד מה נכנס */
 async function withChatItems(user, s, out, heard) {
   if (!s?.chatPending?.length || s.step !== 'items' || !Claude.isEnabled()) return out;
@@ -1735,6 +1902,13 @@ async function handle({ user, text = '', file = null, reaction = false, voice = 
       if (heard.length && r2 !== out && r2.replies?.length) r2.replies[0] = `${heard.join('\n')}\n${r2.replies[0]}`;
       return finish(user, out.s, r2);
     }
+    // 📝 פריטים בהודעה הראשונה, והבוט שואל קודם על הפרויקט / תת הפרק — נכנסים כשמגיעים לפריטים
+    if (out.s && (file || rest.split(/\s+/).length >= 2)) {
+      if (file) out.s.firstFile = await saveFile(user.id, file);
+      else out.s.firstText = rest;
+      save(user.id, out.s);
+      return finish(user, out.s, out, 'התחלה — הפריטים מחכים לפרויקט');
+    }
     // 📝 מה שנמנה קודם בשיחה הרגילה — נכנס לדרישה כשמגיעים לפריטים (עכשיו, או אחרי שאלת הפרויקט / הסוג)
     if (out.s && !file) {
       const earlier = chatItems(user.id);
@@ -1776,6 +1950,7 @@ async function handle({ user, text = '', file = null, reaction = false, voice = 
   }
   if (out.s) out.s.prev = snap;
   out = await sendMissingNow(user, out);
+  out = await withFirstItems(user, out.s, out);
   out = await withChatItems(user, out.s, out, []);
   if (heard.length && out.replies?.length) out.replies[0] = `${heard.join('\n')}\n${out.replies[0]}`;
   return finish(user, s, out);
@@ -1821,14 +1996,25 @@ async function step(user, s, t, file, { reaction, stale = false }) {
     }
     case 'building': {
       if (file) return reply(s, 'קודם הבניין — ואז הרשימה.', s.lastButtons ?? []);
-      const b = pickBuilding(s, t);
-      if (!b) return t.split(/\s+/).length >= 6 ? null : askBuilding(s, [], '📍 לא מצאתי חלק כזה בפרויקט. לאיזה חלק?');
+      let b = pickBuilding(s, t);
+      // 📋 לא נמצא ברשימה השמורה — אולי תת פרק חדש: הרשימה מפריוריטי עכשיו, ומחפשים שוב
+      if (!b && t.split(/\s+/).length < 6) {
+        const newer = await Lists.freshChapters(s.company, s.project.code).catch(() => null);
+        if (newer?.length) { s.buildings = newer; b = pickBuilding(s, t); }
+      }
+      if (!b && t.split(/\s+/).length < 6) {
+        const hits = matchBuildings(s, t);
+        if (hits.length > 1) {
+          return askBuilding(s, [], hits.length > 3 ? `📍 יש כמה כאלה${hits.length > MANY_CHAPTERS ? ' — כתבו שם מדויק יותר' : ''}:` : '📍 לאיזה מהם?', hits.slice(0, MANY_CHAPTERS));
+        }
+      }
+      if (!b) return t.split(/\s+/).length >= 6 ? null : askBuilding(s, [], s.chaptersFrom === 'coding' ? '📍 לא מצאתי אזור כזה. לאיזה אזור בפרויקט?' : '📍 לא מצאתי חלק כזה בפרויקט. לאיזה חלק?');
       const had = (s.items ?? []).length;
       setBuilding(s, b);
       if (had) for (const it of s.items) codeForBuilding(s, it);
-      const askC = await chooseCode(s, [`📍 חלק בפרויקט: *${buildingName(b)}* (${b.chapter})`, '']);
+      const askC = await chooseCode(s, [`📍 ${partLabel(s)}: *${buildingName(b)}* (${b.chapter})`, '']);
       if (askC) return askC;
-      return back(s, `📍 חלק בפרויקט: *${buildingName(b)}* (${b.chapter}) — אזכור לפעם הבאה בפרויקט.`);
+      return back(s, `📍 ${partLabel(s)}: *${buildingName(b)}* (${b.chapter}) — אזכור לפעם הבאה בפרויקט.`);
     }
     case 'warehouse': {
       const opts = s.warehouseOptions ?? [];
@@ -1862,6 +2048,9 @@ async function step(user, s, t, file, { reaction, stale = false }) {
     case 'pick':
       if (file) return onPickFile(user, s, file, t);
       return onPick(user, s, t, { reaction });
+    case 'topic':
+      if (file) return onFile(user, s, file);
+      return onResource(user, s, t);
     case 'items':
     case 'review': {
       if (file) { s.guess = null; return onFile(user, s, file); }
@@ -1878,7 +2067,7 @@ async function step(user, s, t, file, { reaction, stale = false }) {
         if (it) {
           it.zone = z.chapter === s.building?.chapter ? null : z.chapter;
           codeForBuilding(s, it);
-          return showList(s, [`📍 שורה ${it.n} (${it.description}) ← *${buildingName(z)}*`, '']);
+          return nextQuestion(s, [`📍 שורה ${it.n} (${it.description}) ← *${buildingName(z)}*`, '']);
         }
       }
       const exact = LineCmd.parse(t);
@@ -1894,7 +2083,7 @@ async function step(user, s, t, file, { reaction, stale = false }) {
 /**
  * 🗂 תצוגה למסך של משימון פריוריטי (‎priority-desk.js‎) — הדרישה כפי שהיא עכשיו, כנתונים. קריאה בלבד.
  */
-const VIEW_STEP = { start: 'פתיחה', company: 'חברה', project: 'פרויקט', warehouse: 'מחסן', code: 'סוג דרישה', items: 'רשימת הפריטים', pick: 'בחירת פריט', review: 'לפני שליחה לאישור', parts_mode: 'מק"טים מהרכש', detail: 'תיאור מדויק לרכש', maker: 'מוצר של היצרן', building: 'חלק בפרויקט' };
+const VIEW_STEP = { start: 'פתיחה', company: 'חברה', project: 'פרויקט', warehouse: 'מחסן', code: 'סוג דרישה', items: 'רשימת הפריטים', pick: 'בחירת פריט', review: 'לפני שליחה לאישור', parts_mode: 'מק"טים מהרכש', detail: 'תיאור מדויק לרכש', maker: 'מוצר של היצרן', building: 'חלק בפרויקט', topic: 'בחירת משאב' };
 function view(userId) {
   const s = load(userId);
   if (!s || !fresh(s)) return null;

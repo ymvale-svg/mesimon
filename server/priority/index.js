@@ -14,6 +14,7 @@ module.exports = {
   get PdParts() { return require('./pd-parts'); },
   get BuyerNotices() { return require('./buyer-notices'); },
   get PriorityPrefs() { return require('./priority-prefs'); },
+  get PriorityLists() { return require('./priority-lists'); },
   get PrioritySettings() { return require('./priority-settings'); },
   get PriorityAccess() { return require('./priority-access'); },
   get PriorityDocs() { return require('./priority-docs'); },
