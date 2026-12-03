@@ -102,7 +102,7 @@ function mailHits(list) {
     const it = list.find((x) => x.ref === first.ref);
     // חשבונית ישנה מהתשלום בהרבה — כנראה של משהו אחר (חשבונית מס מגיעה אחרי התשלום, או קצת לפני)
     if (it?.paidAt && m.date && daysBetween(m.date, it.paidAt) > 60) continue;
-    for (const ref of m.refs) out[ref] ??= { id: m.id, number: m.number, total: m.total, date: m.date, file: `/api/priority/payments/mail-invoice/${m.id}/file` };
+    for (const ref of m.refs) out[ref] ??= { id: m.id, number: m.number, total: m.total, date: m.date, file: `/api/priority/payments/mail-invoice/${m.id}/file?ref=${encodeURIComponent(ref)}` };
   }
   return out;
 }

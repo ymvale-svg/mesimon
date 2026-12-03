@@ -283,7 +283,13 @@ function register(router) {
     const actor = userOnly(ctx);
     if (!ToInvoice.allowed(actor)) throw forbidden('רק מחלקת כספים ומנהל המערכת');
     let f;
-    try { f = await MailInvoices.file(ctx.params.id); } catch (err) { throw new HttpError(502, `לא הצלחתי להוריד את הקובץ מהמייל: ${err.message}`); }
+    try {
+      f = await ToInvoice.mailFile(actor, parseUrl(req).searchParams.get('ref'), ctx.params.id);
+    } catch (err) {
+      if (err instanceof ToInvoice.ToInvoiceError) return sendJson(res, err.status ?? 400, { error: err.message });
+      console.warn('[mail-invoice] הורדת הקובץ מהמייל נכשלה:', err.message);
+      throw new HttpError(502, 'לא הצלחתי להוריד את הקובץ מהמייל — נסו שוב בעוד כמה דקות');
+    }
     if (!f) throw new HttpError(404, 'החשבונית לא נמצאה');
     res.writeHead(200, { 'content-type': f.mime || 'application/octet-stream', 'content-length': f.buf.length,
       'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'cache-control': 'private, no-cache' });

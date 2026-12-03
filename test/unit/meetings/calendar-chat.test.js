@@ -225,3 +225,21 @@ test('בבוט: "מה יש לי מחר?" — הפגישות של מחר מהיו
   assert.doesNotMatch(text, /\*היום\*/);
   assert.equal(ai.calls.filter((c) => c.opts.feature === 'meetings.calendar_chat').length, 0, 'בלי AI');
 });
+
+test('קביעה נכשלה ב-Google: לעובד הודעה כללית, בלי השגיאה הגולמית; הפרטים נשמרים ביומן (result)', async (t) => {
+  const u = user({ role: 'employee', email: 'cc-err@example.test' });
+  setup(t, { understand: [{ intent: 'create', from_date: '2026-12-02', time: '10:00', minutes: 30, title: 'בדיקה' }] });
+  const actor = actorOf(u);
+  const r = await CalendarChat.answer(actor, 'תקבע לי פגישה מחר ב-10 על בדיקה');
+  Gmail.googleCall.mock.mockImplementation(async () => { throw new Error('Google החזיר 500: {"error":{"code":500,"message":"backendError"}}'); });
+  const done = await CalendarChat.reply(actor, r.draft, 'כן ✅');
+  assert.equal(done.error, true);
+  assert.match(done.text, /לא הצלחתי לקבוע את הפגישה/);
+  assert.doesNotMatch(done.text, /Google|backendError|500/);
+  assert.match(done.result, /backendError/);
+});
+
+test('cleanTitle — בלי תווי bidi גולמיים בקוד המקור', () => {
+  const src = require('node:fs').readFileSync(require.resolve('../../../server/meetings/calendar-chat'), 'utf8');
+  assert.doesNotMatch(src, /[‪-‮⁦-⁩]/);
+});
