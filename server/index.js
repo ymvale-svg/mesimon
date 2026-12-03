@@ -38,6 +38,7 @@ const MailDocQueue = require('./mail').MailDocQueue;
 const MailDose = require('./mail').MailDose;
 const PoNotify = require('./priority').PoNotify;
 const Payments = require('./priority').Payments;
+const InvoiceInbox = require('./priority').InvoiceInbox;
 const PdParts = require('./priority').PdParts;
 const BuyerNotices = require('./priority').BuyerNotices;
 const PriorityWaiting = require('./priority').PriorityWaiting;
@@ -162,6 +163,8 @@ server.listen(PORT, HOST, () => {
     Payments.start();
     // ✍️ "ממתין לאישורך" — כל מה שמחכה לחתימה בפריוריטי, סבב כל 10 דקות
     PriorityWaiting.start();
+    // 📎 תיבת החשבוניות — רק חשבוניות למשימון פריוריטי, כל 10 דקות (‎invoice-inbox.js‎)
+    InvoiceInbox.start();
   }
   // התראה למנהלים כשתקרת המעבד מאטה את הסוכנים
   LoadMonitor.start();

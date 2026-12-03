@@ -29,6 +29,7 @@ module.exports = {
   get InvoiceScan() { return require('./invoice-scan'); },
   get SupplierIndex() { return require('./supplier-index'); },
   get MailInvoices() { return require('./mail-invoices'); },
+  get InvoiceInbox() { return require('./invoice-inbox'); },
   get SupplierPayments() { return require('./supplier-payments'); },
   get PriorityWaiting() { return require('./priority-waiting'); },
   get PriorityUsage() { return require('./priority-usage'); },

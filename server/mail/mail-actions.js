@@ -491,7 +491,10 @@ function nextGoods(userId) {
   if (goodsAskedToday(userId) >= GOODS_PER_DAY) return null;
   return D.get(
     `SELECT * FROM mail_goods_docs WHERE user_id = ? AND (status = 'pending' OR (status = 'later' AND COALESCE(snooze_until, '') <= ?))
-       AND created_at >= ? ORDER BY created_at, id LIMIT 1`,
+       AND created_at >= ?
+       -- 📎 מתיבת החשבוניות — רק למשימון פריוריטי, לא לבוט (‎priority/invoice-inbox.js‎)
+       AND box NOT IN (SELECT id FROM mail_accounts WHERE purpose = 'invoices')
+     ORDER BY created_at, id LIMIT 1`,
     userId, today, new Date(Date.now() - GOODS_DAYS * DAY).toISOString()
   ) ?? null;
 }
@@ -644,9 +647,14 @@ function answerGoods(draft, text) {
   return null;
 }
 
-/** ניקוי — רשומות חשבוניות בנות יותר מחודש */
+/**
+ * ניקוי — תעודות משלוח בנות יותר מחודש. **חשבוניות — 180 יום** (03.12.26): החלון של "חשבונית ספק" מציע חשבוניות מהמייל
+ * מ-180 הימים האחרונים (‎priority/mail-invoices.js‎, ‎DAYS‎), ועד היום הן נמחקו כבר אחרי חודש.
+ */
+const INVOICE_KEEP_DAYS = 180;
 function prune() {
-  D.run('DELETE FROM mail_goods_docs WHERE created_at < ?', new Date(Date.now() - 30 * DAY).toISOString());
+  D.run("DELETE FROM mail_goods_docs WHERE created_at < ? AND (kind <> 'invoice' OR created_at < ?)",
+    new Date(Date.now() - 30 * DAY).toISOString(), new Date(Date.now() - INVOICE_KEEP_DAYS * DAY).toISOString());
 }
 
 module.exports = {
