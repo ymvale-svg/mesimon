@@ -2560,6 +2560,25 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
         return { ...r, replies: [`🏬 המחסן שונה ל*${w.name || w.code}* (${w.code}).\n\n${r.replies[0]}`] };
       }
       if (!DONE_FILES.test(t) && looksUnrelated(t)) return pass(s, 'לא נספח ולא סיום');
+      /*
+       * 📁 שם פרויקט לבד ("מטה", "משרדים נשר") — אחרי "פרויקט: X — הבחירה האחרונה שלך" העובד משנה כך את הפרויקט
+       * (סקירה 2.12.26: נענה ב"שלחו נספח", והקבלה נפתחה על פרויקט ברירת המחדל). התאמה מדויקת — משתנה מיד;
+       * אחרת — שלב הפרויקט (הצעה לאישור או רשימה). לא פרויקט — כמו קודם.
+       */
+      if (!DONE_FILES.test(t) && t.trim().length >= 2) {
+        const all = await projectsOf(s.company).catch(() => []);
+        const found = all.length ? await findProjects(all, t).catch(() => null) : null;
+        if (found?.list?.length) {
+          s.warehouse = null; s.noPref = true; s.projectPending = null; s.projectOptions = null;
+          if (found.list.length === 1 && found.by === 'code') {
+            const p = found.list[0];
+            s.project = p; s.projectFrom = 'user';
+            return chooseWarehouse(s, `📁 הפרויקט שונה ל*${p.des}* (${p.code}).`);
+          }
+          s.project = null; s.step = 'project';
+          return step(user, s, t, null);
+        }
+      }
       if (!DONE_FILES.test(t)) return reply(s, 'שלחו נספח, או *סיום* 👍 להמשך.');
       return draftAndShow(user, s);
 
@@ -2609,6 +2628,13 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
         }
         if (queueOf(s).length) { const q = await startQueued(user, s, [done]); return stamped ? { ...q, files: [stamped, ...(q.files ?? [])] } : q; }
         return { s: null, replies: [done], files: stamped ? [stamped] : [], status: 'ok', result: `GR סופי ${s.docno}` };
+      }
+      // 📁 "פרויקט …" בטיוטא — הפרויקט לא משתנה בטיוטא שכבר נפתחה בפריוריטי; אומרים את זה, ולא "רשמתי" (סקירה 2.12.26)
+      if (/^\s*(?:(?:לשנות|שנה|תשנה)\s+)?(?:ה)?(?:פרו+י+קט|פרוקט)(?=[\s:\-–]|$)/.test(t)) {
+        const cur = s.project ? `*${s.project.des}* (${s.project.code})` : 'שנבחר';
+        return reply(s, [`📁 הפרויקט בטיוטא: ${cur}.`,
+          'מהבוט אי אפשר לשנות פרויקט בטיוטא שכבר נפתחה — אפשר לשנות אותו בפריוריטי, או *ביטול* ולקלוט מחדש (ואז לכתוב את שם הפרויקט לפני *סיום*).',
+          '', '*מאשר* 👍 — להמשיך עם הפרויקט הזה.'].join('\n'));
       }
       const exact = LineCmd.parse(t);
       const out = (exact && LineCmd.asReceiptReply(exact)) || await ai.reply(s.reviewLines.map((l) => ({ line: l.n, description: l.description, qty: l.qty, options: [] })), t);
