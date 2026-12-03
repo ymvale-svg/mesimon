@@ -43,46 +43,53 @@ test('"כן ✅" על שאלה שכבר לא פתוחה — "השאלה כבר �
   assert.equal(st.awaiting, true);
 });
 
-test('שאלה יזומה שנדחקה (חשבונית מהמייל) — חוזרת, נענית, ומה שהיה פתוח קודם חוזר', async (t) => {
+/** "זכרת?" על מייל — שאלה יזומה שחוזרת כשנדחקה (עד 03.12.26 נבדק על הצעת קבלת סחורה מחשבונית במייל, שהוסרה) */
+function remind(u, title) {
+  const id = Number(D.run(
+    "INSERT INTO ai_suggestions (user_id, kind, status, gmail_id, from_name, from_email, subject, data, created_at) VALUES (?, 'task', 'pending', ?, 'x', 'x@test.local', ?, ?, ?)",
+    u.id, `gr-${title}`, title, JSON.stringify({ title }), D.nowIso()).lastInsertRowid);
+  return { kind: 'mail_remind', suggestionId: id, title, gmailId: `gr-${title}` };
+}
+
+test('שאלה יזומה שנדחקה ("זכרת?") — חוזרת, נענית, ומה שהיה פתוח קודם חוזר', async (t) => {
   const { texts } = fake(t);
   const u = user({ phone: '972509100003', role: 'employee' });
   const current = { kind: 'complete', taskId: 78, title: 'לשלם לספק' };
   Bot._internal.saveChat(u.id, { ...Bot._internal.chatOf(u.id), draft: current, awaiting: true });
-  Q.record(u.id, 'OFFER1', { owner: 'chat', draft: { kind: 'goods_offer', goodsId: 123456, filename: 'invoice.pdf' }, awaiting: true });
-  await press('972509100003', 'אחר כך ⏰', 'OFFER1');
-  assert.match(texts('972509100003')[0], /אשאל שוב מחר/);
+  Q.record(u.id, 'OFFER1', { owner: 'chat', draft: remind(u, 'דוח רבעוני'), awaiting: true });
+  await press('972509100003', 'טיפלתי ✅', 'OFFER1');
+  assert.match(texts('972509100003')[0], /סימנתי שטופל/);
   const st = Bot._internal.chatOf(u.id);
   assert.equal(st.draft.taskId, 78, 'השאלה על המשימה חזרה להיות הפתוחה');
   assert.equal(st.awaiting, true);
   assert.equal(Q.find(u.id, 'OFFER1').answered, true);
-  await press('972509100003', 'אחר כך ⏰', 'OFFER1');
+  await press('972509100003', 'טיפלתי ✅', 'OFFER1');
   assert.equal(texts('972509100003').at(-1), Q.CLOSED_TEXT, 'לחיצה שנייה על אותה שאלה — כבר נענתה');
 });
 
 test('לחיצה על השאלה הפתוחה עכשיו — כרגיל', async (t) => {
-  const { calls } = fake(t);
+  const { texts } = fake(t);
   const u = user({ phone: '972509100004', role: 'employee' });
-  const offer = { kind: 'goods_offer', goodsId: 123457, filename: 'b.pdf' };
+  const offer = remind(u, 'חוזה שכירות');
   Bot._internal.saveChat(u.id, { ...Bot._internal.chatOf(u.id), draft: offer, awaiting: true });
   Q.record(u.id, 'OFFER2', { owner: 'chat', draft: offer, awaiting: true });
-  await press('972509100004', 'לא ❌', 'OFFER2');
-  // "בסדר, לא נקלט" — נענה ב-👌 על ההודעה, בלי טקסט
-  assert.equal(calls.filter((c) => c.method === 'sendReaction').at(-1).body.reaction, '👌');
-  assert.equal(Bot.readLog({}).find((r) => r.userId === u.id).action, 'goods_offer');
+  await press('972509100004', 'טיפלתי ✅', 'OFFER2');
+  assert.match(texts('972509100004').at(-1), /סימנתי שטופל/);
+  assert.equal(Bot.readLog({}).find((r) => r.userId === u.id).action, 'mail_deadline');
   assert.equal(Bot._internal.chatOf(u.id).draft, null);
 });
 
-test('"לא" ואז "קבלת סחורה" על אותה הצעה — שינוי דעה: הקליטה מתחילה', async (t) => {
+test('"התעלם" ואז "טיפלתי" על אותה שאלה — שינוי דעה: התשובה החדשה נקלטת', async (t) => {
   const { texts } = fake(t);
   const u = user({ phone: '972509100005', role: 'employee' });
-  const offer = { kind: 'goods_offer', goodsId: 123458, filename: 'c.pdf' };
+  const offer = remind(u, 'הצעת מחיר');
   Bot._internal.saveChat(u.id, { ...Bot._internal.chatOf(u.id), draft: offer, awaiting: true });
   Q.record(u.id, 'OFFER3', { owner: 'chat', draft: offer, awaiting: true });
-  await press('972509100005', 'לא ❌', 'OFFER3');
-  await press('972509100005', 'קבלת סחורה 📦', 'OFFER3');
+  await press('972509100005', 'התעלם 🙈', 'OFFER3');
+  await press('972509100005', 'טיפלתי ✅', 'OFFER3');
   assert.ok(!texts('972509100005').includes(Q.CLOSED_TEXT), 'לא "השאלה כבר לא פתוחה"');
   const newest = Bot.readLog({}).find((r) => r.userId === u.id); // היומן — החדשה ראשונה
-  assert.match(newest.result, /קבלת סחורה מהמייל: c\.pdf/);
+  assert.match(newest.result, /טופל: הצעת מחיר/);
 });
 
 test('התראה על מייל שנדחקה על ידי התראה חדשה — "לא ❌" עליה עונה לה, והחדשה נשארת פתוחה', async (t) => {

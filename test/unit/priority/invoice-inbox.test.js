@@ -88,16 +88,6 @@ test('מייל בלי קובץ — לא נקרא ל-AI, ונרשם כנסרק', 
   assert.equal(D.get('SELECT COUNT(*) AS n FROM mail_goods_docs WHERE user_id = ?', u.id).n, 0);
 });
 
-test('הבוט לא מציע קבלת סחורה מתיבת החשבוניות — מתיבה רגילה כן', () => {
-  const u = user({ email: `own${++seq}-${RUN}@org.test` });
-  const inv = extra(u, `invoice${seq}-${RUN}@gmail.com`, Gmail.INVOICES);
-  const ins = (box, gm) => D.run("INSERT INTO mail_goods_docs (user_id, gmail_id, box, kind, filename, status, created_at) VALUES (?,?,?,'invoice','a.pdf','pending',?)", u.id, gm, box, now());
-  ins(inv, 'x1');
-  assert.equal(MailActions._internal.nextGoods(u.id), null);
-  ins(0, 'x2');
-  assert.equal(MailActions._internal.nextGoods(u.id)?.gmail_id, 'x2');
-});
-
 test('ניקוי — חשבונית נשמרת 180 יום (החלון מציע מ-180 יום); תעודת משלוח — חודש', () => {
   const u = user({ email: `own${++seq}-${RUN}@org.test` });
   const ago = (days) => new Date(Date.now() - days * 86400000).toISOString();
