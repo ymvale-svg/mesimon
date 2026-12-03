@@ -165,9 +165,9 @@ const HIDDEN = {
 const INTERNAL = new Set([
   'agents_health_last', 'ai_morning_last', 'boot_count', 'dup_scan_last', 'installed_at', 'mail_remind_since',
   'migr_bot_pilot_open', 'migr_memory_always_on', 'migr_memory_conservative', 'org_merge_last', 'org_merge_rounds', 'org_refresh_last',
-  'org_topics_migrated', 'po_notify_baseline', 'po_pricelist_no_handler', 'sent_fu_scanned', 'vapid_private_pem', 'vapid_public', 'wa_mail_alert_since',
+  'org_topics_migrated', 'po_notify_baseline', 'po_notify_watch', 'po_pricelist_no_handler', 'sent_fu_scanned', 'vapid_private_pem', 'vapid_public', 'wa_mail_alert_since',
   'wa_summary_sent', 'whats_new_anchors_seeded', 'whats_new_files', 'whats_new_seeded', 'mail_rescan_multibox_v1', 'timeless_webhook',
-  'pd_parts_watermark', 'priority_usage_alerted', 'pd_approval_notified', 'pd_approval_unmapped', 'pd_approval_nophone', 'pd_approval_failed', 'ai_outage', 'ai_retry',
+  'pd_parts_watermark', 'priority_usage_alerted', 'payment_report_skip', 'payments_to_invoice', 'payments_to_payment', 'priority_suppliers_sync', 'supplier_payments_sync', 'pd_approval_notified', 'pd_approval_unmapped', 'pd_approval_nophone', 'pd_approval_failed', 'ai_outage', 'ai_retry',
   'my_docs_alert_at', // "מה קרה עם המסמך שלי" — מתי מנהלי המערכת קיבלו התראה על קריאה שנכשלה (פעם ב-6 שעות) — my-docs.js
   'pd_openers', // מי פתח כל דרישת רכש מהבוט (לפי חברה ומספר) — להודעת "אושרה"
   'pd_returned', // דרישות שהוחזרו לבדיקה ומחכות לפותח (לפי חברה ומספר) — pd-return.js
@@ -178,11 +178,13 @@ const INTERNAL = new Set([
   'priority_waiting_found', // ✍️ המסכים עם סבב מאשרים שנמצאו בפריוריטי (פעם ביום) — priority-waiting.js
   'payments_notify_from', // 💰 מאיזה יום שולחים "שולם" / "לא שולם ב-15" — payments-notify.js
   'priority_waiting_state', // ✍️ מתי רץ הסבב האחרון של "ממתין לאישורך", ומה נכשל
+  'priority_users_cache', // 👥 רשימת משתמשי פריוריטי, ליום — שורדת הפעלה מחדש של השרת (integrations/priority.js, 02.12.26)
+  'payment_ledger_skip', // 💰 "שולם": ספקים שכרטיסם נבדק ולא השתנה מאז — לא נקרא שוב (payments-paid.js, 02.12.26)
   'pd_return_chats' // שיחות פתוחות של החזרה לבדיקה (המחזיר / המסביר), לפי עובד, 30 דקות — pd-return.js
 ]);
 
 /** מצב פנימי — לפי תחילית (‎digest_sent_morning‎, ‎priority_settings:1‎) */
-const INTERNAL_PREFIXES = Object.freeze(['digest_sent_', 'priority_settings:', 'priority_settings_log:', 'priority_access:', 'priority_desk_doc:', 'gr_rejected_part:', 'gr_supplier_alias:', 'priority_budget_pairs:']);
+const INTERNAL_PREFIXES = Object.freeze(['digest_sent_', 'priority_settings:', 'priority_settings_log:', 'priority_access:', 'priority_desk_doc:', 'gr_rejected_part:', 'gr_supplier_alias:', 'gr_lines:', 'priority_budget_pairs:']);
 
 /**
  * ⚠️ נתונים של עובד אחד שעוד יושבים בטבלת ההגדרות של המערכת, מלפני הכלל. הרשימה רק מצטמצמת:
@@ -219,6 +221,7 @@ const PERSONAL = {
   mailClient: { tab: 'view', label: 'פתיחת מייל מהאלפון — Gmail / Outlook' },
   mailDose: { label: '📉 מינון המייל — מתי השתמש לאחרונה, מדרגה (‎mail-dose.js‎)', ui: false },
   priorityPrefs: { label: 'פריוריטי — הבחירה האחרונה (סביבה, פרויקט, מחסן)', ui: false },
+  paymentPrefs: { label: '💸 תשלום מלוח התשלומים — חשבון הבנק האחרון לכל חברה (‎to-payment.js‎)', ui: false },
   boardFilters: { ui: false }, boardView: { ui: false }, projectScope: { ui: false }, sidebar: { ui: false }, mobileFilter: { ui: false },
   projectOrder: { ui: false }, trackerProject: { ui: false }, trackerScope: { ui: false }, trackerColumns: { ui: false },
   trackerCollapsed: { ui: false }, homeLayout: { ui: false }, homeProject: { ui: false }, calendarUsers: { ui: false }, calendarDock: { ui: false },

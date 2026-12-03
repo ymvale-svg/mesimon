@@ -58,7 +58,7 @@ const WaScan = require('./whatsapp-scan');
 const Zoom = require('../integrations').Zoom;
 const GoodsReceipt = require('../priority').GoodsReceipt;
 const PurchaseDemand = require('../priority').PurchaseDemand;
-const Approvals = require('../priority').PriorityApprovals;
+const SignerNotify = require('../priority').SignerNotify;
 const WaUi = require('./wa-ui');
 const MeetingFollowup = require('../meetings').MeetingFollowup;
 const MeetingAudio = require('../meetings').MeetingAudio;
@@ -80,15 +80,15 @@ const Briefing = require('../meetings').Briefing;
 const Calendar = require('../meetings').Calendar;
 const Meetings = require('../meetings').Meetings;
 const Instinct = require('./instinct');
-const { appRoot, buttonReplyText, candidatesOf, chains, channel, checkState, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, HISTORY_TURNS, hooks, inHours, isConfigured, localDate, log, mailAlertUsers, markDone, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, userByPhone, WALK, workHours } = require('./wa-base');
+const { appRoot, buttonReplyText, candidatesOf, chains, channel, checkState, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, HISTORY_TURNS, hooks, inHours, isConfigured, localDate, log, mailAlertUsers, markDone, unmarkDone, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, userByPhone, WALK, workHours } = require('./wa-base');
 const { analyzeGroup, bindGroup, listGroups, notifyAdmins, processGroup, processGroups, prune, recipientOf, sanitizeGroup } = require('./wa-groups');
 const { batchDraft, batchText, CANCEL, FORWARD_MAX, LIST_SHOWN, PLAIN_FEATURES, PLAIN_GREETING, PLAIN_HELP, PLAIN_INSIGHTS, PLAIN_LIST, PLAIN_TODAY, RANGES, READ_ALOUD, READ_ALOUD_DOWN, YES, actionOf, addForward, chatOf, checkDraft, clearForwards, draftText, emptyChat, featuresText, findContactCards, formatList, forwardsOf, helpText, localDay, readAloudAllowed, readAloudFile, readAloudText, saveChat, shortDate, sourceOf, understand, unknownReplied, withForwards } = require('./wa-private');
 const { deliver, flushOutbox, messageUser, messageUserNow, notifyAssignment, sendFilesToUser } = require('./wa-tasks');
 const { answerLike, busyFor, meetCoordRun, meetCoordTick, pushToUser, questionTtlMin, releaseQuestion, replyWatchTick, rfqPrepare, rfqSend, rfqTick, sendSummaries, staleQuestion, userLastAt } = require('./wa-proactive');
-const { businessCommand, closeAlerted, closureDecision, confirmPending, contactOf, createFromDraft, draftEmail, findRecipients, mailActionAlerts, mailAlertFor, mailAlerts, parseThreadAdd, resolveCc, solveText, startGoodsFromMail, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON } = require('./wa-mail');
+const { businessCommand, closeAlerted, closureDecision, confirmPending, contactOf, createFromDraft, draftEmail, findRecipients, splitNames, mailActionAlerts, mailAlertFor, mailAlerts, parseThreadAdd, resolveCc, solveText, startGoodsFromMail, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON } = require('./wa-mail');
 const { MENU, MENU_FREE_HINT, MENU_MORE, PLAIN_AGENTS, agentsText, cut, dayItems, isMenuButton, menuButtonOf, menuButtons, menuOptions, menuPick, menuText, moreMenuGroups, pairsOf, parseClosureCommand, parseSuggestionCommand, recordingReply, todayMessage, walkAction, walkButtons, walkText } = require('./wa-menu');
 const { flowReply, logoIntent, meetingAudioAllowed, meetingAudioTurn, meetingFollowups, processMeetingAudio, receiveMeetingAudio, timelessAudioTick, TRANSLATE } = require('./wa-meeting');
-const { DRAFT_ONLY, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowNoticeToInstinct, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnGoodsStop, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemindOrGoods, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels } = require('./wa-flows');
+const { DRAFT_ONLY, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowNoticeToInstinct, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnGoodsStop, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemindOrGoods, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels } = require('./wa-flows');
 
 const RECENT_FILE_MS = 15 * 60 * 1000;
 // הכפתור הוא בדיוק הבקשה ש-flowBoqFile מבין
@@ -260,6 +260,10 @@ const topicKinds = () => (switchCancels() ? [...PENDING_KINDS, 'task', 'task_bat
 const EDIT_START = /^(?:ו?(?:ת?וסיף|תוסיפי|הוסף|להוסיף|ת?וריד|תורידי|הורד|תשנה|תשני|שנה|לשנות|תקצר|תקצרי|קצר|תאריך|תרחיב|תחליף|החלף|תתקן|תקן|תנסח\s+מחדש|נסח\s+מחדש|תכתוב\s+ש|תכתבי\s+ש|תציין|תזכיר\s+ש|במקום|בלי|ללא|יותר|פחות|באנגלית|בעברית|רשמי|פחות\s+רשמי|הנושא|נושא|הפתיחה|הסיום|בהעתק|העתק|cc)(?:\s|[,:.!]|$))/i;
 
 
+// שדות של טיוטת משימה — "יעד היום", "פרויקט משרד שוטף", "אחראי גולן", "עדיפות גבוהה"; ובקשה חדשה — "תפתח משימה …"
+const TASK_FIELD = /(?:^|\s)(?:ה?יעד|ה?פרויקט|ה?אחראי(?:ת)?|ה?עדיפות|דחוף|דחופה)(?=\s|$|[,:.!])/;
+const NEW_TASK = /^(?:ת?פתח|תפתחי|לפתוח|משימה\s+(?:ל|חדשה))(?:\s|$)/;
+
 function pendingSummary(d) {
   if (d.kind === 'email') return `טיוטת מייל ל${d.contact?.name || d.contact?.email || '?'} · נושא: ${d.draft?.subject ?? ''}\n${String(d.draft?.body ?? '').slice(0, 600)}`;
   if (d.kind === 'mail_reply') return `טיוטת תשובה למייל של ${d.reply?.toName || d.reply?.to || '?'} · נושא: ${d.reply?.subject ?? ''}\n${String(d.reply?.body ?? '').slice(0, 600)}`;
@@ -289,6 +293,8 @@ async function aboutPending(state, text) {
   const d = state.draft;
   const t = text.trim();
   if (EDIT_START.test(t) || DRAFT_ONLY.test(t) || /^[\d\s,.\-ו]+$/.test(t)) return true;
+  // טיוטת משימה: הודעה קצרה עם שדה של הטיוטה ("משרד שוטף יעד היום", "אחראי גולן") — תיקון, לא בקשה חדשה (סקירה 2.12.26)
+  if ((d.kind ?? 'task') === 'task' && TASK_FIELD.test(t) && !NEW_TASK.test(t) && t.split(/\s+/).length <= 8) return true;
   if (d.kind === 'email' && suggestionFeedback(t, d.suggestions ?? [])) return true;
   if (d.kind === 'email_pick' && (/@/.test(t) || t.split(/\s+/).length <= 4)) return true;
   if (!Claude.isEnabled()) return true;
@@ -336,7 +342,11 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
   const keep = { draft: state.draft, awaiting: false, lastList: state.lastList, greetedOn: state.greetedOn ?? '', insights: state.insights ?? [], suggestions: state.suggestions ?? [], queue: state.queue ?? [], walk: state.walk ?? null };
   // ‎notice‎ — שורה לפני התשובה: הטיוטה הקודמת ירדה כי עברנו לנושא אחר
   let notice = '';
-  const out = (reply, next, meta) => ({ reply: notice ? `${notice}\n\n${reply}` : reply, next: { ...keep, ...next }, ...meta });
+  // הטיוטה שירדה — אם התשובה היא שוב אותה טיוטה (אותה כותרת), זה היה תיקון, ובלי "עברתי לבקשה החדשה" (סקירה 2.12.26)
+  let dropped = null;
+  const sameDraft = (next) => Boolean(dropped && (dropped.kind ?? 'task') === 'task' && next?.draft && (next.draft.kind ?? 'task') === 'task'
+    && String(next.draft.title ?? '').trim() && String(next.draft.title).trim() === String(dropped.title ?? '').trim());
+  const out = (reply, next, meta) => ({ reply: notice && !sameDraft(next) ? `${notice}\n\n${reply}` : reply, next: { ...keep, ...next }, ...meta });
 
   const replyText = (r) => [
     `${r.suggested ? '💡 *הצעת תשובה' : '↩️ *תשובה'} ל${r.toName || r.to}*${r.box && r.from ? ` · מהתיבה ${r.from}` : ''}`,
@@ -431,6 +441,7 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
   { const c = { actor, dry, keep, out, state, t }; const r = await flowOnSentFollowup(c); if (r !== NEXT) return r; state = c.state; }
   { const c = { actor, user, dry, keep, out, state, t }; const r = await flowOnGrFinalOld(c); if (r !== NEXT) return r; state = c.state; }
   { const c = { actor, dry, keep, out, state, t }; const r = await flowOnCalendarMove(c); if (r !== NEXT) return r; state = c.state; }
+  { const c = { actor, dry, keep, out, state, t }; const r = await flowOnCalendarChat(c); if (r !== NEXT) return r; state = c.state; }
   // 🏷️ הוספה למחירון ספק מהזמנה — התשובה, ו"מחירון PO…" / "לבטל את ההוספה למחירון"
   { const c = { actor, dry, keep, out, state, t }; const r = await flowOnPricelist(c); if (r !== NEXT) return r; state = c.state; }
   { const r = await flowPricelistRequest({ actor, dry, out, state, t }); if (r !== NEXT) return r; }
@@ -495,6 +506,8 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
   { const c = { actor, dry, keep, out, state, t }; const r = await flowOnGoodsStop(c); if (r !== NEXT) return r; state = c.state; }
   { const c = { actor, dry, keep, out, state, t, user }; const r = await flowOnMailRemindOrGoods(c); if (r !== NEXT) return r; state = c.state; }
   // 🎙 הקלטת פגישה מוואטסאפ: "לאיזו פגישה?", "לפתוח את המשימות?", ו"הקלטת פגישה" (ההקלטה הבאה)
+  // ✏️ תיקון הסיכום של הקלטת פגישה — לפני ההערה הכללית למשימה ולפני "למי לשלוח?" של סיכום שהודבק
+  { const r = await flowMeetingSummaryEdit({ actor, dry, out, state, t }); if (r !== NEXT) return r; }
   { const r = await flowMeetingAudioRelink({ actor, dry, out, state, t }); if (r !== NEXT) return r; }
   { const c = { actor, converse, dry, keep, out, state, t, user }; const r = await flowMeetingAudioAnswer(c); if (r !== NEXT) return r; state = c.state; }
   { const r = await flowMeetingAudioRequest({ actor, out, t }); if (r !== NEXT) return r; }
@@ -513,6 +526,7 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
   // 📅 "מי משתתף בפגישה?" — מהיומן (גם פגישות שלא נקבעו ממשימון)
   { const r = await flowMeetingReminderRequest({ actor, out, state, t }); if (r !== NEXT) return r; }
   { const r = await flowCalendarMoveRequest({ actor, out, state, t }); if (r !== NEXT) return r; }
+  { const r = await flowCalendarChatRequest({ actor, out, state, t }); if (r !== NEXT) return r; }
 
   // וואטסאפ אישי: "יוסי עסקי", "אל תסרוק את דני", ותשובה לשאלה "עסקי או אישי?"
   { const r = await flowBusinessCommand({ actor, dry, out, t }); if (r !== NEXT) return r; }
@@ -569,6 +583,7 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
     // ברירת המחדל: גם הבקשות שחיכו בתור יורדות — אין חזרה לנושא הקודם
     const dropQueue = switchCancels() && (state.queue ?? []).length;
     notice = `ℹ️ ${pendingLabel(state.draft)}${dropQueue ? ` (וגם ${dropQueue === 1 ? 'הבקשה שחיכתה' : `${dropQueue} הבקשות שחיכו`} בתור)` : ''} — עברתי לבקשה החדשה.`;
+    dropped = dropQueue ? null : state.draft;
     state = { ...state, draft: null, awaiting: false, ...(dropQueue ? { queue: [] } : {}) };
     keep.draft = null;
     if (dropQueue) keep.queue = [];
@@ -731,6 +746,15 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
     if (!candidates.length && !email && name && actor.email && selfKey(name) === selfKey(actor.name)) {
       candidates.push({ name: actor.name, email: actor.email, type: 'external' });
     }
+    // 👥 "כתוב להם…" — כמה שמות כנמען אחד: הראשון נמען, השאר בהעתק — רק כשכל אחד מהם נמצא בדיוק פעם אחת
+    if (!candidates.length && !email && name) {
+      const parts = splitNames(name);
+      const found = parts.length > 1 ? parts.map((p) => findRecipients(actor, p, '', { only }).map(contactOf).filter((c) => c.email)) : [];
+      if (found.length && found.every((f) => f.length === 1)) {
+        const [first, ...rest] = found.map((f) => f[0]);
+        return composeTo(first, request, taskId, rest.map((c) => ({ name: c.name, email: c.email })));
+      }
+    }
     if (!candidates.length) {
       const g = GContacts.status(actor.id);
       const where = only === 'phonebook' ? 'באלפון' : only === 'google' ? 'באנשי הקשר שלך ב-Google' : 'באנשי הקשר שלך ב-Google, במשימון ובאלפון';
@@ -744,7 +768,7 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
     return composeTo(candidates[0], request, taskId);
   };
 
-  const composeTo = async (picked, request, taskId = null) => {
+  const composeTo = async (picked, request, taskId = null, cc = []) => {
     // מייל למשימה קיימת — גם לעובד בארגון זה מייל, לא שיוך במשימון
     const contact = taskId && picked.type === 'user' ? { ...picked, type: 'external', refId: null } : picked;
     if (contact.type !== 'user' && !Gmail.canSend(actor.id)) {
@@ -760,7 +784,7 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
       const sum = await MeetingFollowup.summaryRequest(actor, request, picked).catch(() => null);
       if (sum) return out(sum.text, sum.draft ? { draft: sum.draft, awaiting: true } : { draft: null }, { action: 'meeting_followup', status: 'ok', result: sum.result, buttons: sum.buttons });
     }
-    const pending = { ...await draftEmail(actor, contact, request, { dry }), taskId };
+    const pending = { ...await draftEmail(actor, contact, request, { dry, cc }), taskId };
     return out(emailText(pending), { draft: pending, awaiting: true },
       { action: 'send_email', status: 'ok', result: `טיוטת מייל ל${contact.name || contact.email}: ${pending.draft.subject}${pending.suggestions.length ? ` · ${pending.suggestions.length} הצעות` : ''}` });
   };
@@ -817,7 +841,7 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
   // הודעה ראשונה ביום שהיא שיחה של ממש (שאלה, הקלטה, בקשה שאין לה פעולה) — עונים עליה בלבד; ה-Today לא
   // מתערבב בתשובה (10.11.26, ישראל: "למה התערבב המייל ללייסנטק עם כל היומיום שלי"). רק ברכה קצרה פותחת את ה-Today
   { const r = await flowGreeting({ actor, firstToday, t, todayReply, u, user }); if (r !== NEXT) return r; }
-  { const r = await flowIntentOther({ actor, out, u }); if (r !== NEXT) return r; }
+  { const r = await flowIntentOther({ actor, out, state, u }); if (r !== NEXT) return r; }
   { const r = await flowIntentDenied({ actor, out, u }); if (r !== NEXT) return r; }
 
   switch (u.intent) {
@@ -1932,9 +1956,9 @@ async function tick() {
   if (!busy && WaActions.byKey('goods_receipt')?.enabled) {
     await GoodsReceipt.sweep((userId, text) => messageUser(userId, text, 'goods_receipt')).catch((err) => console.error('[משימון] ניקוי קבלות סחורה:', err.message));
   }
-  // דרישות רכש שמחכות לאישור — הודעה לחותם הבא (פעם ב-10 דקות לכל היותר)
+  // ✍️ כל מה שממתין לאישור (כל הסוגים) — הודעה לחותם הבא, מתוך הטבלה של "ממתין לאישורך" (בלי קריאה לפריוריטי)
   if (!busy && WaActions.byKey('purchase_demand')?.enabled) {
-    await Approvals.sweep((userId, text) => messageUserNow(userId, text, 'purchase_demand')).catch((err) => console.error('[משימון] הודעות לחותמים בפריוריטי:', err.message));
+    await SignerNotify.sweep((userId, text) => messageUserNow(userId, text, 'purchase_demand')).catch((err) => console.error('[משימון] הודעות לחותמים בפריוריטי:', err.message));
   }
   if (busy || !D.getSetting('wa_bot_enabled', true)) return;
   const ch = channel();
@@ -2026,7 +2050,7 @@ function handOver(userId, { text, file, id }) {
 
 module.exports = {
   init, start, tick, publicStatus, save, remove, checkState, qr, isConfigured,
-  listGroups, bindGroup, userByPhone, markDone, readLog, todayStats, simulate, simulateGroup, inHours, workHours,
+  listGroups, bindGroup, userByPhone, markDone, unmarkDone, readLog, todayStats, simulate, simulateGroup, inHours, workHours,
   // לשליחה ממודולים אחרים — התראה לפני פגישה (‎meetings.js‎), עם רישום ביומן הבוט
   sendText, sendButtons, log, notifyAssignment, assistant, deliver, sendFilesToUser, mailAlertUsers, handOver,
   _internal: {

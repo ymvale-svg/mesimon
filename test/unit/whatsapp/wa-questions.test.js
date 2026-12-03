@@ -16,6 +16,15 @@ test('draftKey — בלי askedAt ובלי תלות בסדר המפתחות, ג�
   assert.equal(Q.draftKey(null), '');
 });
 
+test('🌙 "להעביר למחר" על סיכום הערב שנדחק (מייל לאישור באמצע) — חוזר; מחר כבר לא (סקירה 1.12.26)', () => {
+  const evening = { kind: 'day_evening', taskIds: [1, 2], to: '2026-12-02' };
+  const q = { owner: 'chat', awaiting: true, draft: evening, key: Q.draftKey(evening), answered: false };
+  assert.equal(Q.decide(q, null, { text: 'להעביר למחר ✅', today: '2026-12-01' }), 'restore', 'נדחק ועוד לא נענה — מחזירים');
+  assert.equal(Q.decide(q, { kind: 'plain_mail' }, { text: 'להעביר למחר ✅', today: '2026-12-01' }), 'restore');
+  assert.equal(Q.decide({ ...q, answered: true, answer: 'להעביר למחר ✅' }, null, { text: 'להעביר למחר ✅', today: '2026-12-01' }), 'closed', 'כבר הועבר — לא פעמיים');
+  assert.equal(Q.decide(q, null, { text: 'להעביר למחר ✅', today: '2026-12-02' }), 'closed', 'ביום שאליו העבירו — כבר לא בתוקף');
+});
+
 test('record / find / markAnswered — עד 15 אחרונות לעובד, ופג אחרי יומיים', () => {
   const u = ++uid;
   const t0 = Date.now();

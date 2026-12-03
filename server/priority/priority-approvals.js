@@ -2,10 +2,10 @@
 /**
  * אישורים בפריוריטי — "החותם הבא" מקבל הודעה בוואטסאפ.
  *
- * אי אפשר לאשר דרך הבוט (האישור — בפריוריטי). מה שהבוט עושה: לכל דרישת רכש בסטטוס "מחכה לאישור", הוא
- * מוצא את החותם הבא (‎Priority.nextSigner‎ — ‎USERLOGIN‎ בכותרת, או המאשר הראשון שעוד לא אישר), מתרגם את
- * שם המשתמש בפריוריטי ("Eladh", "MatanR") למשתמש משימון, ושולח לו פעם אחת: "ממתינה לך בפריוריטי דרישת
- * רכש … לאישורך". עבר לחותם הבא — גם הוא מקבל.
+ * אי אפשר לאשר דרך הבוט (האישור — בפריוריטי). כאן: המיפוי בין שם משתמש בפריוריטי למשתמש משימון (‎mesimonUserFor‎ /
+ * ‎priorityLoginFor‎), וההודעה **המיידית** לחותם הבא על דרישת רכש שנשלחה מהבוט (‎notifyDemand‎).
+ * ההודעה לחותם הבא **בכל הסוגים** — ‎signer-notify.js‎, מתוך הטבלה של "ממתין לאישורך" (מ-01.12.26; הסבב שקרא כאן את כל
+ * הדרישות מפריוריטי כל 10 דקות — הוסר). בלי קישורים: מפנה למשימון פריוריטי במחשב (הוחלט 26.11.26).
  *
  * התרגום (‎mesimonUserFor‎): מסך משתמשי פריוריטי (‎USERSB‎) נותן לכל שם משתמש מייל ושם בעברית.
  *   1. מיפוי ידני — ההגדרה ‎priority_user_map‎: ‎{ "Eladh": 12 }‎ (קודם לכל השאר);
@@ -13,24 +13,17 @@
  *   3. השם — שם פרטי ומשפחה (בכל סדר) זהים לשם המלא במשימון.
  * לא נמצא, או שאין לו טלפון — מנהלי המערכת מקבלים התראה (פעם אחת לכל משתמש).
  * "קיבל" נרשם רק כשההודעה יצאה בפועל; מחוץ לשעות הפעילות — הסבב שולח כשהחלון נפתח.
- *
- * באילו חברות (הוחלט 08.11.26): כל החברות המוכרות — האמיתיות (קריאה בלבד; אין צורך בהגדרה) ועותק הבדיקה כשהוא פתוח.
- * ההגדרה ‎pd_notify_companies‎ (מערך קודים) — רק אם רוצים לצמצם.
  */
 const D = require('../core').Db;
-const Ports = require('../core').Ports;
-const workHours = () => !Ports.has('waBot') || Ports.get('waBot').workHours();
 const Priority = require('../integrations').Priority;
 const Auth = require('../core').Auth;
 const P = require('../core').Permissions;
-const Settings = require('./priority-settings');
 
 const NOTIFIED = 'pd_approval_notified';
 const UNMAPPED = 'pd_approval_unmapped';
 const NO_PHONE = 'pd_approval_nophone';
 const FAILED = 'pd_approval_failed';
 const MAX_FAILS = 3;
-const EVERY = 10 * 60 * 1000;
 const KEEP = 60 * 24 * 60 * 60 * 1000;
 
 const words = (t) => String(t ?? '').replace(/["'״׳()\-]/g, ' ').split(/\s+/).filter(Boolean).sort().join(' ');
@@ -107,17 +100,16 @@ async function mapping() {
 }
 
 // מסך ההגדרות (‎priority-settings.js‎); עד השמירה הראשונה — ‎pd_notify_companies‎, או כל האמיתיות + הפתוחות לכתיבה
-const companies = () => Settings.pdNotifyCompanies();
 
 function messageFor(company, d, owner) {
   const c = Priority.companyOf(company);
-  const items = (d.PRDITEMS_SUBFORM ?? []).length;
+  const items = d.items ?? (d.PRDITEMS_SUBFORM ?? []).length;
   return [
     `🛒 ממתינה לך בפריוריטי *דרישת רכש ${d.PRDNO}* לאישורך.`,
     `${Priority.isTest(company) ? `🧪 ${company} (סביבת בדיקה)` : `🏢 ${c.name}`}${d.PROJDES ? ` · 📁 ${d.PROJDES}` : ''}`,
     [owner ? `נפתחה ע"י ${owner}` : null, items ? (items === 1 ? "פריט אחד" : `${items} פריטים`) : null, d.CURDATE ? `מ-${String(d.CURDATE).slice(0, 10).split('-').reverse().join('.')}` : null].filter(Boolean).join(' · '),
     '',
-    'האישור — בפריוריטי (מהבוט אי אפשר לאשר).'
+    '💻 נכנסים במחשב למשימון פריוריטי ועוברים על מה שממתין לאישורך.'
   ].filter((x) => x !== null).join('\n');
 }
 
@@ -168,6 +160,8 @@ async function notifyDemand(company, d, send) {
     }
     return { signer, user: m.user, sent: false, why: 'אין טלפון בפרופיל' };
   }
+  // מספר הפריטים — רק עכשיו, כשההודעה יוצאת (הסבב קורא בלי שורות)
+  if (d.items == null && !d.PRDITEMS_SUBFORM) d.items = await Priority.demandItems(company, d.PRDNO).catch(() => 0);
   const res = await send(m.user.id, messageFor(company, d, await ownerName(d.OWNERLOGIN || d.INITUSERLOGIN)));
   if (res === 'later') return { signer, user: m.user, sent: false, later: true, why: 'מחוץ לשעות הפעילות' };
   const fails = D.getSetting(FAILED, {}) ?? {};
@@ -188,22 +182,4 @@ async function notifyDemand(company, d, send) {
   return { signer, user: m.user, sent: false, why: 'הבוט לא שלח' };
 }
 
-let lastRun = 0;
-/** סבב: כל הדרישות שמחכות לאישור בחברות שבהגדרה. פעם ב-10 דקות לכל היותר */
-async function sweep(send, { force = false } = {}) {
-  if (!Priority.isEnabled() || (!force && Date.now() - lastRun < EVERY)) return [];
-  // 💰 רק בשעות העבודה — ההודעה לחותם ממילא יוצאת רק בהן, וכל סבב קורא את כל הדרישות עם המאשרים והשורות
-  if (!force && !workHours()) return [];
-  lastRun = Date.now();
-  const out = [];
-  for (const c of companies()) {
-    let list = [];
-    try { list = await Priority.waitingDemands(c); } catch (err) { console.error(`[משימון] דרישות שמחכות לאישור (${c}):`, err.message); continue; }
-    for (const d of list) {
-      try { out.push({ company: c, prdno: d.PRDNO, ...(await notifyDemand(c, d, send)) }); } catch (err) { console.error(`[משימון] הודעה על ${d.PRDNO}:`, err.message); }
-    }
-  }
-  return out;
-}
-
-module.exports = { sameName, alertAdmins, mesimonUserFor, priorityLoginFor, mapping, notifyDemand, sweep, messageFor, MAX_FAILS, _words: words };
+module.exports = { sameName, alertAdmins, mesimonUserFor, priorityLoginFor, mapping, notifyDemand, messageFor, MAX_FAILS, _words: words };

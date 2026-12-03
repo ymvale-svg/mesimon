@@ -1128,3 +1128,56 @@ test('"כן, לסגור" על GR ישן משאלה בלי חברה (לפני ה�
   assert.doesNotMatch(r.text, /להפוך אותה לסופית/);
   assert.equal(pr.wrote('finalizeReceipt').length, 0);
 });
+
+test('באג (סקירה 2.12): שם פרויקט לבד בשלב הנספחים ("נהריה") — הפרויקט משתנה, ולא "שלחו נספח"', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  Prefs.remember(u.id, { company: 'test11', project: { code: 'PR1', des: 'אלעד 49 צפון' }, warehouse: 'W1' });
+  const pr = priority(t);
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+
+  let r = await toProject(say);
+  assert.match(r.text, /הבחירה האחרונה שלך/);
+  r = await say('נהריה');
+  assert.doesNotMatch(r.text, /שלחו נספח, או/);
+  assert.match(r.text, /נהריה מגרש 12\* \(PR2\)/);
+  assert.match(r.text, /נספחים/, 'נשארים בשלב הנספחים');
+
+  await say(BTN.done);
+  const [head] = pr.wrote('createReceipt');
+  assert.equal(head.args[1].project, 'PR2');
+  assert.equal(head.args[1].warehouse, 'W2', 'המחסן נבחר מחדש לפי הפרויקט');
+});
+
+test('שלב הנספחים: מילה שאינה פרויקט ("תודה") — כמו קודם, "שלחו נספח, או סיום"', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  Prefs.remember(u.id, { company: 'test11', project: { code: 'PR1', des: 'אלעד 49 צפון' }, warehouse: 'W1' });
+  priority(t);
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  const r = await say('תודה');
+  assert.match(r.text, /שלחו נספח, או/);
+});
+
+test('באג (סקירה 2.12): "פרויקט נהריה" בטיוטא — לא "רשמתי": מוסבר שאי אפשר לשנות פרויקט בטיוטא מהבוט', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  Prefs.remember(u.id, { company: 'test11', project: { code: 'PR1', des: 'אלעד 49 צפון' }, warehouse: 'W1' });
+  priority(t);
+  H.claude(t, {
+    extract: () => doc(),
+    project: () => ({ codes: [], question: '', unrelated: false }),
+    reply: () => ({ action: 'none', question: 'רשמתי את הפרויקט. לאשר?' })
+  });
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  let r = await say(BTN.done);
+  assert.match(r.text, /טיוטא/);
+  r = await say('פרויקט נהריה');
+  assert.doesNotMatch(r.text, /רשמתי/);
+  assert.match(r.text, /אלעד 49 צפון/);
+  assert.match(r.text, /ביטול/);
+});

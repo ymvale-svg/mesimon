@@ -858,6 +858,40 @@ CREATE INDEX IF NOT EXISTS idx_priority_docs_user ON priority_docs(org_id, user_
 
 -- 📊 צריכת הטרנזקציות של פריוריטי — לפי הספירה של משימון (‎priority/priority-usage.js‎): קריאה = שורה שחזרה (כולל שורות
 -- מתת-מסכים ב-‎$expand‎), כתיבה = פעולה. יום (שעון ישראל) × חברה × ישות. המכסה של פריוריטי מתאפסת ב-1 בחודש
+/*
+ * 🗂 אינדקס הספקים של פריוריטי (‎server/priority/supplier-index.js‎): מספר ספק ← ח.פ., לכל חברה. נקרא פעם אחת במלואו, ואחר כך
+ * רק ספקים חדשים (‎sup‎ — המספר הפנימי, עולה). לשיוך חשבוניות מהמייל לשורות בלוח התשלומים לפי הח.פ.
+ */
+CREATE TABLE IF NOT EXISTS priority_suppliers (
+  company    TEXT    NOT NULL,
+  supname    TEXT    NOT NULL,
+  des        TEXT    NOT NULL DEFAULT '',
+  vat        TEXT    NOT NULL DEFAULT '',
+  sup        INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT    NOT NULL,
+  PRIMARY KEY (company, supname)
+);
+CREATE INDEX IF NOT EXISTS idx_priority_suppliers_vat ON priority_suppliers(vat);
+
+/*
+ * 💸 תשלומים לספקים (‎server/priority/supplier-payments.js‎) — מהדוח "תשלומים לספקים — פירוט" (‎SUPPAYMENT2‎, Web SDK — לא נספר
+ * במכסה), פעם ביום: העברות (BT) **וגם המחאות (CH)**. להצעת התשלום שמתאים לחשבונית בחלון "חשבונית ספק".
+ */
+CREATE TABLE IF NOT EXISTS supplier_payments (
+  company    TEXT    NOT NULL,
+  ref        TEXT    NOT NULL,
+  supname    TEXT    NOT NULL,
+  kind       TEXT    NOT NULL DEFAULT '',
+  check_no   TEXT    NOT NULL DEFAULT '',
+  gross      REAL    NOT NULL DEFAULT 0,
+  wtax       REAL    NOT NULL DEFAULT 0,
+  net        REAL    NOT NULL DEFAULT 0,
+  pay_date   TEXT    NOT NULL DEFAULT '',
+  updated_at TEXT    NOT NULL,
+  PRIMARY KEY (company, ref)
+);
+CREATE INDEX IF NOT EXISTS idx_supplier_payments_sup ON supplier_payments(company, supname);
+
 CREATE TABLE IF NOT EXISTS priority_usage (
   day     TEXT    NOT NULL,
   company TEXT    NOT NULL,
@@ -1029,6 +1063,33 @@ CREATE TABLE IF NOT EXISTS priority_waiting (
   UNIQUE(org_id, company, screen, docno)
 );
 CREATE INDEX IF NOT EXISTS idx_priority_waiting_signer ON priority_waiting(signer_user_id);
+/*
+ * 📤 "ששלחתי לאישור" — ההיסטוריה (‎priority/priority-waiting.js‎, 01.12.26): מסמך שעובד שלח ויצא מרשימת הממתינים.
+ * ‎status‎: left (יצא, עוד לא נבדק) · ok (אושר) · bad (נדחה) · gone (בוטל / חזר לטיוטא / לא נמצא) · back (חזר להמתנה).
+ * ‎decided_by‎ — שם המשתמש בפריוריטי שאישר / דחה (מיומן הסטטוסים); ‎sent_at‎ — כשנכנס להמתנה.
+ */
+CREATE TABLE IF NOT EXISTS priority_sent (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  org_id         INTEGER NOT NULL DEFAULT 1,
+  company        TEXT    NOT NULL,
+  screen         TEXT    NOT NULL,
+  docno          TEXT    NOT NULL,
+  owner_user_id  INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  status         TEXT    NOT NULL DEFAULT 'left',
+  doc_status     TEXT    NOT NULL DEFAULT '',
+  subtype        TEXT    NOT NULL DEFAULT '',
+  party          TEXT    NOT NULL DEFAULT '',
+  project        TEXT    NOT NULL DEFAULT '',
+  amount         REAL,
+  last_signer    TEXT,
+  sent_at        TEXT,
+  decided_at     TEXT,
+  decided_by     TEXT,
+  created_at     TEXT    NOT NULL,
+  updated_at     TEXT    NOT NULL,
+  UNIQUE(org_id, company, screen, docno)
+);
+CREATE INDEX IF NOT EXISTS idx_priority_sent_owner ON priority_sent(owner_user_id, status);
 CREATE INDEX IF NOT EXISTS idx_priority_waiting_alt ON priority_waiting(alt_user_id);
 /* ספק בפנייה — ‎status‎: pending / no_email / whatsapp (נייד בלי מייל) / wa_link (קיבל העובד קישור) / sent / replied / declined / failed / skipped. ‎offer‎ — מה חולץ מהתשובה */
 CREATE TABLE IF NOT EXISTS rfq_vendors (
@@ -2359,10 +2420,28 @@ function migrate() {
 
   // 💰 תשלומים, שלב 2 (24.11.26): איך זוהה "שולם" (‎amount‎ — לפי סכום), ומה כבר נשלח (‎{ paid: true, unpaid: '2026-12-15' }‎)
   // ✍️ ממתין לאישורך — "ששלחתי לאישור": מי פתח את המסמך (‎priority/priority-waiting.js‎, 26.11.26)
+  // ✏️ סיכום של Timeless שתוקן מהבוט (1.12.26) — גובר על הסיכום של Timeless בכל מקום (בוט, מייל, תדריך); הסנכרון לא נוגע בו
+  addColumn('timeless_meetings', 'summary_edit', 'TEXT');
+  addColumn('timeless_meetings', 'summary_edit_at', 'TEXT');
   addColumn('priority_waiting', 'owner_login', 'TEXT');
   addColumn('priority_waiting', 'owner_user_id', 'INTEGER');
+  // 💰 טביעת האצבע של הכותרת — בסבב נקראות רק הכותרות, ומסמך שהשתנה נקרא לבד (‎priority/priority-waiting.js‎, 01.12.26)
+  addColumn('priority_waiting', 'head', 'TEXT');
   addColumn('payment_items', 'paid_how', "TEXT NOT NULL DEFAULT ''");
   addColumn('payment_items', 'notified', "TEXT NOT NULL DEFAULT '{}'");
+  // "שולם" לפי סכום: ‎{ kind: BT/CH, check, ambiguous, options }‎ — המחאה, ושיוך שאינו חד-משמעי (02.12.26)
+  // המחאה: 1 — נפרעה, 0 — עוד בחשבון "צ'קים לפירעון", ‎NULL‎ — לא ידוע (לא הוגדר חשבון)
+  addColumn('supplier_payments', 'cleared', 'INTEGER');
+  addColumn('payment_items', 'paid_info', "TEXT NOT NULL DEFAULT '{}'");
+  // 📎 חשבונית מהמייל — מה שנקרא ממנה (‎mail-actions.js‎), לשיוך לשורה בלוח התשלומים לפי הח.פ. (‎priority/mail-invoices.js‎)
+  addColumn('mail_goods_docs', 'vat', "TEXT NOT NULL DEFAULT ''");
+  addColumn('mail_goods_docs', 'doc_number', "TEXT NOT NULL DEFAULT ''");
+  addColumn('mail_goods_docs', 'total', 'REAL');
+  addColumn('mail_goods_docs', 'doc_date', "TEXT NOT NULL DEFAULT ''");
+  addColumn('mail_goods_docs', 'refs', "TEXT NOT NULL DEFAULT '[]'");
+  addColumn('mail_goods_docs', 'linked_ref', "TEXT NOT NULL DEFAULT ''");
+  addColumn('mail_goods_docs', 'net', 'REAL');
+  addColumn('mail_goods_docs', 'allocation', "TEXT NOT NULL DEFAULT ''");
   // 💬 מק"טים לבנייה — אסימון לדף התשובה של הרכש (‎priority/pd-parts.js‎)
   addColumn('pd_part_requests', 'token', 'TEXT');
   // 🏷️ הוספה למחירון — למי ההצעה כבר יצאה (מזהי משתמשים), כדי לשלוח למנהלת הרכש מה שיצא לאחר (באג 25.11.26)

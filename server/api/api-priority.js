@@ -10,7 +10,7 @@
  *   • ‎GET  /api/priority/log‎       — יומן השינויים בהגדרות ובהרשאות.
  *   • ‎GET|POST /api/priority/parts/:token‎ — 💬 בלי התחברות (האסימון מהמייל): מנהלת הרכש עונה לעובד על מק"טים לבנייה.
  *   • ‎GET /api/priority/pricelist‎, ‎POST /api/priority/pricelist/:id‎ — 🏷️ פריטים למחירון: רק מי שברשימה "רכש — מחירונים" ומנהלי מערכת.
- *   • ‎GET /api/priority/payments‎ — 💰 תשלומים ל-15: מורשה "תשלומים" — הכל בחברות שלו; כל עובד אחר — רק מה שיזם.
+ *   • ‎GET /api/priority/payments‎ — 💰 תשלומים ל-15: הנהלה ומחלקת כספים — הכל; מנהל מחלקה — המחלקה שלו; עובד — מה שיזם.
  *     ‎?format=xlsx‎ — אותו סינון, כקובץ אקסל.
  *   • טור המיילים והגרירה (‎priority-docs.js‎): ‎/api/priority/inbox‎, ‎/api/priority/docs‎ — כל עובד, רק שלו.
  *   • ✍️ "ממתין לאישורך" (‎priority-waiting.js‎): ‎GET /api/priority/waiting‎, ‎POST …/waiting/refresh‎, ‎GET …/waiting/:id/check‎ —
@@ -26,6 +26,9 @@ const Usage = require('../priority').PriorityUsage;
 const PdParts = require('../priority').PdParts;
 const PoPricelist = require('../priority').PoPricelist;
 const Payments = require('../priority').Payments;
+const ToInvoice = require('../priority').ToInvoice;
+const ToPayment = require('../priority').ToPayment;
+const MailInvoices = require('../priority').MailInvoices;
 const Priority = require('../integrations').Priority;
 const { HttpError, badRequest, forbidden, readJson, sendJson, parseUrl } = require('../core').HttpKit;
 
@@ -140,7 +143,7 @@ function register(router) {
     const sp = parseUrl(req).searchParams;
     const f = {
       bucket: sp.get('bucket') || '', type: sp.get('type') || '', company: sp.get('company') || '', project: sp.get('project') || '',
-      supplier: sp.get('supplier') || '', mine: sp.get('mine') === '1', refresh: sp.get('refresh') === '1', view: sp.get('view') || 'pending'
+      supplier: sp.get('supplier') || '', mine: sp.get('mine') === '1', noinv: sp.get('noinv') === '1', refresh: sp.get('refresh') === '1', view: sp.get('view') || 'pending'
     };
     const r = await Payments.report(actor, f);
     if (sp.get('format') !== 'xlsx') return sendJson(res, 200, r);
@@ -152,6 +155,95 @@ function register(router) {
       'cache-control': 'private, no-cache'
     });
     res.end(buf);
+  });
+
+  // 🧾 "חשבונית ספק" (כספים ומנהל מערכת): החלון — הצעות (חשבוניות מהמייל לפי ח.פ., קבלות של אותו ספק); היצירה — טיוטא בפריוריטי
+  router.get('/api/priority/payments/to-invoice', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    try {
+      sendJson(res, 200, await ToInvoice.options(actor, parseUrl(req).searchParams.get('ref')));
+    } catch (err) {
+      if (!(err instanceof ToInvoice.ToInvoiceError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message });
+    }
+  });
+  router.post('/api/priority/payments/to-invoice', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, await ToInvoice.create(actor, b?.ref, { refs: b?.refs, booknum: b?.booknum, mailId: b?.mailId, date: b?.date, details: b?.details, account: b?.account, scanToken: b?.scanToken, allocation: b?.allocation, payments: b?.payments, force: Boolean(b?.force) }));
+    } catch (err) {
+      if (!(err instanceof ToInvoice.ToInvoiceError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message, link: err.link ?? null, ivnum: err.ivnum ?? null, need: err.need ?? null, suggest: err.suggest ?? '', duplicate: err.duplicate ?? null });
+    }
+  });
+  // ✅ "שולם" ביד (כספים ומנהל מערכת) — יוצא מ"ממתין לתשלום"; ‎undo‎ — מחזיר
+  router.post('/api/priority/payments/confirm-paid', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, await Payments.confirmPaid(actor, b?.ref, { undo: Boolean(b?.undo) }));
+    } catch (err) {
+      if (!err.status) throw err;
+      sendJson(res, err.status, { error: err.message });
+    }
+  });
+  // 📄 סריקה שנגררה לחלון: ‎{ ref, name, mime, data (base64) }‎ ← מספר, הקצאה, סכום, תאריך, כפילות
+  router.post('/api/priority/payments/to-invoice/scan', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, await ToInvoice.scan(actor, b?.ref, { name: b?.name, mime: b?.mime, data: b?.data }));
+    } catch (err) {
+      if (!(err instanceof ToInvoice.ToInvoiceError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message });
+    }
+  });
+
+  // 💸 "תשלום" (כספים ומנהל מערכת): העברה בנקאית / המחאה בטיוטא, לפני שיש חשבונית — החלון והיצירה (‎to-payment.js‎)
+  router.get('/api/priority/payments/to-payment', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const sp = parseUrl(req).searchParams;
+    try {
+      sendJson(res, 200, await ToPayment.options(actor, sp.get('ref'), sp.get('kind') || 'bt'));
+    } catch (err) {
+      if (!(err instanceof ToPayment.ToPaymentError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message });
+    }
+  });
+  router.post('/api/priority/payments/to-payment', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, await ToPayment.create(actor, b?.ref, { kind: b?.kind, refs: b?.refs, amount: b?.amount, cashname: b?.cashname, payDate: b?.payDate, checknum: b?.checknum }));
+    } catch (err) {
+      if (!(err instanceof ToPayment.ToPaymentError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message, need: err.need ?? null });
+    }
+  });
+
+  // ↩️ "להחזיר לקולט" — קבלה על כרטיס ספק לא נכון: הודעה לעובדים שהעבירו אותה לתשלום
+  router.post('/api/priority/payments/to-invoice/return', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, await ToInvoice.returnToInitiator(actor, b?.ref, b?.note));
+    } catch (err) {
+      if (!(err instanceof ToInvoice.ToInvoiceError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message });
+    }
+  });
+
+  // 📎 חשבונית מהמייל שהותאמה לשורה — הקובץ, לצפייה (כספים ומנהל מערכת)
+  router.get('/api/priority/payments/mail-invoice/:id/file', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    if (!ToInvoice.allowed(actor)) throw forbidden('רק מחלקת כספים ומנהל המערכת');
+    let f;
+    try { f = await MailInvoices.file(ctx.params.id); } catch (err) { throw new HttpError(502, `לא הצלחתי להוריד את הקובץ מהמייל: ${err.message}`); }
+    if (!f) throw new HttpError(404, 'החשבונית לא נמצאה');
+    res.writeHead(200, { 'content-type': f.mime || 'application/octet-stream', 'content-length': f.buf.length,
+      'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'cache-control': 'private, no-cache' });
+    res.end(f.buf);
   });
 
   // ---------------------------------------------------------------- טור המיילים והגרירה

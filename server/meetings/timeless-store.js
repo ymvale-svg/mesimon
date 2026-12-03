@@ -121,7 +121,15 @@ function shape(row) {
 
 /** הסיכום של Timeless (מסמכי ה-AI) כ-Markdown — מהשמירה המקומית */
 function summaryMarkdown(row) {
+  // ✏️ תוקן מהבוט — הנוסח המתוקן (‎setSummaryEdit‎)
+  if (String(row?.summary_edit ?? '').trim()) return String(row.summary_edit).trim();
   return parseJson(row?.documents, []).slice(0, 4).map((d) => String(d.markdown ?? '').trim()).filter(Boolean).join('\n\n');
+}
+
+/** ✏️ הסיכום המתוקן של פגישה (מהבוט, ‎meeting-summary-edit.js‎) — מעכשיו הוא הסיכום. ‎''‎ — חזרה לסיכום של Timeless */
+function setSummaryEdit(id, markdown) {
+  const md = String(markdown ?? '').trim();
+  D.run('UPDATE timeless_meetings SET summary_edit = ?, summary_edit_at = ? WHERE id = ?', md || null, md ? D.nowIso() : null, String(id));
 }
 
 /** Markdown ← טקסט פשוט: בלי כותרות, הדגשות וקישורים; רשימות — "• " */
@@ -498,7 +506,7 @@ function start() {
 
 module.exports = {
   start, tick, sweep, syncMeeting, lastSweepAt, sweepEveryMs, list, get, details, transcriptText, endedBetween, pastWith, near, canSee,
-  stored, plainText, excerpt, refreshAudioEmails,
+  stored, plainText, excerpt, refreshAudioEmails, setSummaryEdit,
   registerWebhook, webhookStatus, handleWebhook, verifySignature, runTool,
   _internal: { upsert, shape, needDetails, ensureRange, fetchDetails }
 };

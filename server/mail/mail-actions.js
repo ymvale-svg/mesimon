@@ -85,9 +85,17 @@ const GOODS_SCHEMA = {
   properties: {
     kind: { type: 'string', enum: ['none', 'invoice', 'delivery_note'] },
     filename: { type: 'string', description: 'שם הקובץ המצורף, בדיוק כמו ברשימת הקבצים. אין — ריק' },
-    supplier: { type: 'string', description: 'שם הספק כפי שמופיע במייל או במסמך. לא ידוע — ריק' }
+    supplier: { type: 'string', description: 'שם הספק כפי שמופיע במייל או במסמך. לא ידוע — ריק' },
+    // 📎 לשיוך לשורה בלוח התשלומים לפי הח.פ. (‎priority/mail-invoices.js‎). נקרא באותו ניתוח — בלי קריאה נוספת ל-AI
+    supplier_vat: { type: 'string', description: 'ח.פ. / עוסק מורשה של הספק (שולח המסמך, לא הארגון שלנו) — ספרות בלבד. לא מופיע — ריק' },
+    doc_number: { type: 'string', description: 'מספר החשבונית / התעודה כפי שמודפס במסמך. לא ידוע — ריק' },
+    total: { type: 'number', description: 'הסכום לתשלום כולל מע"מ, בשקלים. לא ידוע — 0' },
+    doc_date: { type: 'string', description: 'תאריך המסמך, YYYY-MM-DD. לא ידוע — ריק' },
+    refs: { type: 'array', items: { type: 'string' }, description: 'מספרי תעודות משלוח / הזמנות רכש שהמסמך מפנה אליהם (עד 10). אין — רשימה ריקה' },
+    net: { type: 'number', description: 'הסכום לפני מע"מ, בשקלים. לא ידוע — 0' },
+    allocation: { type: 'string', description: 'מספר הקצאה ("חשבונית ישראל", מרשות המסים) כפי שמודפס בחשבונית — ספרות בלבד. אין — ריק' }
   },
-  required: ['kind', 'filename', 'supplier'],
+  required: ['kind', 'filename', 'supplier', 'supplier_vat', 'doc_number', 'total', 'doc_date', 'refs', 'net', 'allocation'],
   additionalProperties: false
 };
 
@@ -104,10 +112,16 @@ function goodsDocFrom(user, meta, mail, goods) {
       : null);
   if (!att || !(DOC_MIME.test(att.mime ?? '') || DOC_NAME.test(att.filename ?? ''))) return false;
   D.run(
-    `INSERT OR IGNORE INTO mail_goods_docs (user_id, gmail_id, box, kind, filename, mime, supplier, from_name, from_email, subject, status, created_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?, 'pending', ?)`,
+    `INSERT OR IGNORE INTO mail_goods_docs (user_id, gmail_id, box, kind, filename, mime, supplier, from_name, from_email, subject, status, created_at,
+       vat, doc_number, total, doc_date, refs, net, allocation)
+     VALUES (?,?,?,?,?,?,?,?,?,?, 'pending', ?, ?,?,?,?,?,?,?)`,
     user.id, meta.gmailId, meta.box ?? 0, goods.kind, att.filename, att.mime ?? '', String(goods.supplier ?? '').slice(0, 120),
-    meta.fromName ?? '', meta.fromEmail ?? '', String(meta.subject ?? '').slice(0, 300), D.nowIso()
+    meta.fromName ?? '', meta.fromEmail ?? '', String(meta.subject ?? '').slice(0, 300), D.nowIso(),
+    String(goods.supplier_vat ?? '').replace(/\D/g, '').slice(0, 12), String(goods.doc_number ?? '').trim().slice(0, 30),
+    Number(goods.total) > 0 ? Math.round(Number(goods.total) * 100) / 100 : null,
+    /^\d{4}-\d{2}-\d{2}$/.test(String(goods.doc_date ?? '')) ? goods.doc_date : '',
+    JSON.stringify((Array.isArray(goods.refs) ? goods.refs : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 10)),
+    Number(goods.net) > 0 ? Math.round(Number(goods.net) * 100) / 100 : null, String(goods.allocation ?? '').replace(/\D/g, '').slice(0, 20)
   );
   return true;
 }

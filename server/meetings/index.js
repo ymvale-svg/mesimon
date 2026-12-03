@@ -13,8 +13,10 @@ module.exports = {
   get MeetingSummaryAuto() { return require('./meeting-summary-auto'); },
   get MeetingOnePage() { return require('./meeting-onepage'); },
   get MeetingAudio() { return require('./meeting-audio'); },
+  get MeetingSummaryEdit() { return require('./meeting-summary-edit'); },
   get MeetingSuggestions() { return require('./meeting-suggestions'); },
   get Calendar() { return require('./calendar'); },
+  get CalendarChat() { return require('./calendar-chat'); },
   get TimelessMedia() { return require('./timeless-media'); },
   get TimelessStore() { return require('./timeless-store'); },
   get Briefing() { return require('./briefing'); }
