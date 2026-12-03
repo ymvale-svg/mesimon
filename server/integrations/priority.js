@@ -334,6 +334,9 @@ async function warehouseAddress(company, code) {
  * ‎[{ chapter, chapterDes, topics: [{ topic, topicDes }] }]‎ · ‎[]‎ — לפרויקט אין · ‎null‎ — הטבלה לא נמצאה בפריוריטי.
  */
 const chapterForm = new Map();
+/** שם הטבלה שנמצאה — כדי לשמור אותה במסד (‎priority-lists.js‎) ולא לחפש שוב אחרי הפעלה מחדש (החיפוש — עד 40 טבלאות) */
+const chapterFormOf = (company) => chapterForm.get(company);
+const setChapterForm = (company, form) => { if (form !== undefined) chapterForm.set(company, form); };
 async function projectSubforms(company) {
   const c = credentials();
   const res = await fetch(`${companyUrl(company, 'GET')}$metadata`, {
@@ -524,8 +527,8 @@ async function supplierHistory(company, supname, top = 30) {
 async function receiptLines(company, { afterDoc = null, top = 300 } = {}) {
   const f = `STATDES ne 'מבוטלת'${afterDoc ? ` and DOC gt ${Number(afterDoc) || 0}` : ''}`;
   const grs = rows(await call(company, 'GET',
-    `DOCUMENTS_P?$filter=${enc(f)}&$select=DOC,DOCNO&$orderby=DOC%20desc&$top=${top}&$expand=TRANSORDER_P_SUBFORM($select=${LINE_SEL})`));
-  return grs.map((g) => ({ DOC: Number(g.DOC) || 0, DOCNO: g.DOCNO, lines: (g.TRANSORDER_P_SUBFORM ?? []).map(strip) }));
+    `DOCUMENTS_P?$filter=${enc(f)}&$select=DOC,DOCNO,PROJDOCNO&$orderby=DOC%20desc&$top=${top}&$expand=TRANSORDER_P_SUBFORM($select=${LINE_SEL})`));
+  return grs.map((g) => ({ DOC: Number(g.DOC) || 0, DOCNO: g.DOCNO, PROJDOCNO: g.PROJDOCNO || null, lines: (g.TRANSORDER_P_SUBFORM ?? []).map(strip) }));
 }
 
 async function recentLines(company, top = 300) {
@@ -675,9 +678,9 @@ const isCodingError = (err) => /תת פרק|משאב/.test(String(err?.message ?
  * בלי המבוטלים. נשמר לשעה. אם המסך אינו זמין — מהפרויקטים שבהזמנות ובקבלות.
  */
 const projectCache = new Map();
-async function projects(company) {
+async function projects(company, { force = false } = {}) {
   const hit = projectCache.get(company);
-  if (hit && Date.now() - hit.at < 3600000) return hit.list;
+  if (!force && hit && Date.now() - hit.at < 3600000) return hit.list;
   let list = [];
   try {
     // ‎BUD_WARHSNAME‎ — המחסן של הפרויקט; לשם נקלטת הסחורה
@@ -1763,7 +1766,7 @@ module.exports = {
   connection, onUsage, _rowsIn: rowsIn, _entityOf: entityOf,
   newParts, rankParts,
   myDemands, ordersOfDemand, projectOrders, screenDocs,
-  suppliersByWords, ordersByProject, supplierContact, warehouseAddress, projectChapters,
+  suppliersByWords, ordersByProject, supplierContact, warehouseAddress, projectChapters, chapterFormOf, setChapterForm,
   COMPANIES, DEFAULT_HOST, DEFAULT_INI, configure, syncCompanies, ping, isEnabled, allowed, companyOf, isTest, resolveCompany, companiesByName, PriorityError,
   GENERAL, NO_VAT_CODE, TAX_CODES, PAY_TERMS, DEFAULT_PAY, payTerm, payLabel, payFromText, dueDate, projectWarehouses, warehouses, warehouseExists, defaultWarehouse, supplierHistory, recentLines, partByCode, findPartsByText, searchParts, generalCoding, warehouseOf, findSuppliers, supplierByCode, findReceiptByBooknum, getOrder, openOrders, findPartExact, lastSubchapter, projects, matchProjects, readReceipt,
   receiptLines, finalOrders, ordersSince, ordersByName, orderForNotice, demandInitiator, demandForNotice, projectManager, priorityUser,
