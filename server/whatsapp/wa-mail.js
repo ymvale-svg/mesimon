@@ -54,6 +54,17 @@ function findRecipients(actor, name, org = '', { only = null } = {}) {
 
 
 /**
+ * 👥 כמה שמות בנמען אחד — "אמיר רון, רנה צברי" / "אמיר רון ורנה צברי" (סקירה 2.12.26: "כתוב להם…" אחרי מייל לכמה
+ * אנשים, וה-AI שם את כולם כנמען אחד). ‎[name]‎ — שם אחד. ה-ו' מפצלת רק אחרי רווח ("ולד" לבד — שם אחד).
+ */
+function splitNames(name) {
+  const t = String(name ?? '').trim();
+  if (!t) return [];
+  const parts = t.split(/\s*[,،;]\s*|\s+(?:וגם\s+|ו-?)(?=[א-ת])/).map((x) => x.trim()).filter(Boolean);
+  return parts.length > 1 ? parts : [t];
+}
+
+/**
  * שם שמתאים לעובד אחד בלבד במשימון — הכוונה אליו, גם כשיש באנשי הקשר עוד
  * אנשים באותו שם ("שושנה" = שושנה מהחברה). שני עובדים או יותר באותו שם —
  * נשארת השאלה "למי מהם?". לא חל כשנאמרה חברה, או כשביקשו מגוגל / מהאלפון.
@@ -110,7 +121,7 @@ function solveText(r) {
 const TO_ALL = /(?:^|[\s,])(?:ל|את\s+|עם\s+)?כולם(?:[\s,.!]|$)|השב\s+לכולם|לכל\s+(?:המשתתפים|מי\s+שבשרשור|השרשור)/;
 
 /** טיוטה (או תיקון שלה) — עם ההתכתבות האחרונה עם הנמען, להצעות מה להוסיף */
-async function draftEmail(actor, contact, instruction, { feedback = '', previous = null, dry = false, channel = null, solve = null } = {}) {
+async function draftEmail(actor, contact, instruction, { feedback = '', previous = null, dry = false, channel = null, solve = null, cc: initialCc = [] } = {}) {
   const owner = D.get('SELECT id, full_name, email FROM users WHERE id = ?', actor.id);
   // וואטסאפ — רק מ"💡 פתרון לבעיה", לנייד, למי שחיבר וואטסאפ. עובד בארגון — תמיד מייל או משימון
   const via = contact.type === 'user' ? 'email' : channel ?? previous?.channel ?? 'email';
@@ -124,7 +135,7 @@ async function draftEmail(actor, contact, instruction, { feedback = '', previous
   const d = await AiTasks.draftInitial({
     owner, instruction, contact: via === 'whatsapp' ? { ...contact, phone: contact.mobile || contact.phone } : contact, channel: via, context,
     threads: MailThread.threadsText(threads),
-    cc: previous?.cc ?? [],
+    cc: previous?.cc ?? initialCc,
     feedback, previous: previous ? previous.draft : null
   });
   const picked = threads.length ? (threads[Number(d.reply_thread) - 1] ?? (wantThread ? threads[0] : null)) : null;
@@ -132,7 +143,9 @@ async function draftEmail(actor, contact, instruction, { feedback = '', previous
     ? { box: picked.box, threadId: picked.threadId, subject: picked.subject, inReplyTo: picked.inReplyTo, references: picked.references, lastAt: picked.lastAt }
     : wantNew ? null : previous?.replyThread ?? null;
   if (replyThread) d.subject = `Re: ${replyThread.subject}`;
-  const resolved = resolveCc(actor, d.cc_names, { previous: previous?.cc ?? [], contact });
+  const resolved = resolveCc(actor, d.cc_names, { previous: previous?.cc ?? initialCc, contact });
+  // "כתוב להם" — מי שנאמרו יחד עם הנמען נשארים בהעתק גם כשה-AI לא חזר עליהם
+  if (!previous) for (const c of initialCc) if (c.email && c.email !== contact.email && !resolved.cc.some((x) => x.email === c.email)) resolved.cc.push(c);
   const { ccAsk } = resolved;
   /*
    * תשובה בשרשור — מי שהיה בו נכנס להעתק רק כשביקשו ("לכולם", "השב לכולם"). בלי זה — רק הנמען, והטיוטה מציינת
@@ -986,5 +999,5 @@ async function sendPlainMail(actor, d, { dry = false } = {}) {
 
 module.exports = {
   sendPlainMail,
-  businessCommand, checkUnread, closeAlerted, pauseNoticeFor, closureDecision, confirmPending, contactOf, createFromDraft, draftEmail, findRecipients, mailActionAlerts, mailAlertFor, mailAlerts, parseThreadAdd, replyOffer, MAIL_WALK_BTN, isMailWalkStart, mailWalkIntro, mailWalkAt, mailWalkEnd, resolveCc, solveText, startGoodsFromMail, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON
+  splitNames, businessCommand, checkUnread, closeAlerted, pauseNoticeFor, closureDecision, confirmPending, contactOf, createFromDraft, draftEmail, findRecipients, mailActionAlerts, mailAlertFor, mailAlerts, parseThreadAdd, replyOffer, MAIL_WALK_BTN, isMailWalkStart, mailWalkIntro, mailWalkAt, mailWalkEnd, resolveCc, solveText, startGoodsFromMail, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON
 };

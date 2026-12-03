@@ -85,7 +85,7 @@ const { analyzeGroup, bindGroup, listGroups, notifyAdmins, processGroup, process
 const { batchDraft, batchText, CANCEL, FORWARD_MAX, LIST_SHOWN, PLAIN_FEATURES, PLAIN_GREETING, PLAIN_HELP, PLAIN_INSIGHTS, PLAIN_LIST, PLAIN_TODAY, RANGES, READ_ALOUD, READ_ALOUD_DOWN, YES, actionOf, addForward, chatOf, checkDraft, clearForwards, draftText, emptyChat, featuresText, findContactCards, formatList, forwardsOf, helpText, localDay, readAloudAllowed, readAloudFile, readAloudText, saveChat, shortDate, sourceOf, understand, unknownReplied, withForwards } = require('./wa-private');
 const { deliver, flushOutbox, messageUser, messageUserNow, notifyAssignment, sendFilesToUser } = require('./wa-tasks');
 const { answerLike, busyFor, meetCoordRun, meetCoordTick, pushToUser, questionTtlMin, releaseQuestion, replyWatchTick, rfqPrepare, rfqSend, rfqTick, sendSummaries, staleQuestion, userLastAt } = require('./wa-proactive');
-const { businessCommand, closeAlerted, closureDecision, confirmPending, contactOf, createFromDraft, draftEmail, findRecipients, mailActionAlerts, mailAlertFor, mailAlerts, parseThreadAdd, resolveCc, solveText, startGoodsFromMail, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON } = require('./wa-mail');
+const { businessCommand, closeAlerted, closureDecision, confirmPending, contactOf, createFromDraft, draftEmail, findRecipients, splitNames, mailActionAlerts, mailAlertFor, mailAlerts, parseThreadAdd, resolveCc, solveText, startGoodsFromMail, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON } = require('./wa-mail');
 const { MENU, MENU_FREE_HINT, MENU_MORE, PLAIN_AGENTS, agentsText, cut, dayItems, isMenuButton, menuButtonOf, menuButtons, menuOptions, menuPick, menuText, moreMenuGroups, pairsOf, parseClosureCommand, parseSuggestionCommand, recordingReply, todayMessage, walkAction, walkButtons, walkText } = require('./wa-menu');
 const { flowReply, logoIntent, meetingAudioAllowed, meetingAudioTurn, meetingFollowups, processMeetingAudio, receiveMeetingAudio, timelessAudioTick, TRANSLATE } = require('./wa-meeting');
 const { DRAFT_ONLY, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowNoticeToInstinct, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnGoodsStop, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemindOrGoods, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels } = require('./wa-flows');
@@ -735,6 +735,15 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
     if (!candidates.length && !email && name && actor.email && selfKey(name) === selfKey(actor.name)) {
       candidates.push({ name: actor.name, email: actor.email, type: 'external' });
     }
+    // 👥 "כתוב להם…" — כמה שמות כנמען אחד: הראשון נמען, השאר בהעתק — רק כשכל אחד מהם נמצא בדיוק פעם אחת
+    if (!candidates.length && !email && name) {
+      const parts = splitNames(name);
+      const found = parts.length > 1 ? parts.map((p) => findRecipients(actor, p, '', { only }).map(contactOf).filter((c) => c.email)) : [];
+      if (found.length && found.every((f) => f.length === 1)) {
+        const [first, ...rest] = found.map((f) => f[0]);
+        return composeTo(first, request, taskId, rest.map((c) => ({ name: c.name, email: c.email })));
+      }
+    }
     if (!candidates.length) {
       const g = GContacts.status(actor.id);
       const where = only === 'phonebook' ? 'באלפון' : only === 'google' ? 'באנשי הקשר שלך ב-Google' : 'באנשי הקשר שלך ב-Google, במשימון ובאלפון';
@@ -748,7 +757,7 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
     return composeTo(candidates[0], request, taskId);
   };
 
-  const composeTo = async (picked, request, taskId = null) => {
+  const composeTo = async (picked, request, taskId = null, cc = []) => {
     // מייל למשימה קיימת — גם לעובד בארגון זה מייל, לא שיוך במשימון
     const contact = taskId && picked.type === 'user' ? { ...picked, type: 'external', refId: null } : picked;
     if (contact.type !== 'user' && !Gmail.canSend(actor.id)) {
@@ -764,7 +773,7 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
       const sum = await MeetingFollowup.summaryRequest(actor, request, picked).catch(() => null);
       if (sum) return out(sum.text, sum.draft ? { draft: sum.draft, awaiting: true } : { draft: null }, { action: 'meeting_followup', status: 'ok', result: sum.result, buttons: sum.buttons });
     }
-    const pending = { ...await draftEmail(actor, contact, request, { dry }), taskId };
+    const pending = { ...await draftEmail(actor, contact, request, { dry, cc }), taskId };
     return out(emailText(pending), { draft: pending, awaiting: true },
       { action: 'send_email', status: 'ok', result: `טיוטת מייל ל${contact.name || contact.email}: ${pending.draft.subject}${pending.suggestions.length ? ` · ${pending.suggestions.length} הצעות` : ''}` });
   };
