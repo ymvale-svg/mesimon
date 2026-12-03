@@ -1195,22 +1195,29 @@ let usersCache = null;
  */
 const USERS_KEY = 'priority_users_cache';
 const USERS_TTL = 24 * 3600000;
+// רק השדות שבשימוש — הרשימה נשמרת במסד (צמצום מידע: בלי הטלפון הנייד של העובדים)
+const USER_FIELDS = ['USERLOGIN', 'SNAME', 'FIRSTNAME', 'FAMILYNAME', 'EMAIL', 'STATDES', 'POSITIONDES'];
+const userFields = (u) => Object.fromEntries(USER_FIELDS.filter((k) => u[k] !== undefined).map((k) => [k, u[k]]));
 async function priorityUsers() {
   if (!usersCache) {
     const saved = D.getSetting(USERS_KEY, null);
-    if (saved?.at && Array.isArray(saved.list) && saved.list.length) usersCache = { at: Date.parse(saved.at), list: saved.list };
+    if (saved?.at && Array.isArray(saved.list) && saved.list.length) {
+      usersCache = { at: Date.parse(saved.at), list: saved.list.map(userFields) };
+      // מטמון מלפני 03.12.26 — עם הטלפון הנייד: נשמר מחדש בלעדיו
+      if (saved.list.some((u) => 'CELLPHONE' in u)) D.setSetting(USERS_KEY, { at: saved.at, list: usersCache.list });
+    }
   }
   if (usersCache && Date.now() - usersCache.at < USERS_TTL) return usersCache.list;
   const from = [...new Set([...allowed(), ...COMPANIES.filter((c) => !c.test).map((c) => c.code)])];
   let list = null, last = null;
   for (const c of from) {
     try {
-      list = rows(await call(c, 'GET', 'USERSB?$select=USERLOGIN,SNAME,FIRSTNAME,FAMILYNAME,EMAIL,CELLPHONE,STATDES,POSITIONDES&$top=2000'));
+      list = rows(await call(c, 'GET', 'USERSB?$select=${USER_FIELDS.join(',')}&$top=2000'));
       break;
     } catch (err) { last = err; }
   }
   if (!list) throw last ?? new PriorityError('מסך המשתמשים אינו זמין');
-  usersCache = { at: Date.now(), list: list.filter((u) => u.USERLOGIN) };
+  usersCache = { at: Date.now(), list: list.filter((u) => u.USERLOGIN).map(userFields) };
   D.setSetting(USERS_KEY, { at: new Date(usersCache.at).toISOString(), list: usersCache.list });
   return usersCache.list;
 }
