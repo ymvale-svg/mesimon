@@ -32,6 +32,7 @@ module.exports = {
   get InvoiceInbox() { return require('./invoice-inbox'); },
   get SupplierPayments() { return require('./supplier-payments'); },
   get PriorityWaiting() { return require('./priority-waiting'); },
+  get ProjectDepts() { return require('./project-depts'); },
   get PriorityUsage() { return require('./priority-usage'); },
   get MyDocs() { return require('./my-docs'); },
   get OpensGuard() { return require('./opens-guard'); },
