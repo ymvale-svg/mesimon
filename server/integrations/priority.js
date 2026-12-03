@@ -1522,15 +1522,44 @@ async function paymentBanks(company, kind) {
 }
 
 /** תשלום לספק בטיוטא. ‎checknum‎ — מספר ההמחאה (‎BOOKNUM‎). ‎{ IVNUM, IV }‎ */
-async function createPayment(company, kind, { supname, amount, cashname, date, payDate, details, checknum }) {
-  const { form } = payForm(kind);
+/**
+ * טיוטת תשלום (העברה / המחאה) בלי שיוך לחשבונית. אחרי היצירה (נבדק ב-test11, 03.12.26):
+ *   • ‎TOTPRICE‎ = הסכום ← פריוריטי מחשבת את **הניכוי במקור** לפי כרטיס הספק (‎WTAX‎) ואת **הנטו לתשלום** (‎AFTERWTAX‎) — כמו בתשלום
+ *     שמשויך לחשבונית (בלי זה: ‎TOTPRICE = 0‎, ניכוי 0). שוורץ, 30%: 1,000 ← ניכוי 300, נטו 700.
+ *   • ‎OWNERLOGIN‎ — מי שלחץ (לא "API VPLANS"); משתמש שלא קיים בחברה — נשאר משתמש ה-API, לא נכשל.
+ *   • **יש כבר חשבונית ספק** (‎pick(rows)‎ — מה לסמן מתוך "סימון חשבוניות לתשלום", ‎HFNCITEMS2_SUBFORM‎): מסמנים אותה (‎PAYFLAG = Y‎)
+ *     ← פריוריטי מושכת ממנה את הסכום, מחשבת ניכוי ונטו, ומתאימה בכרטיס (נבדק ב-test11, 03.12.26: GI26000004 ← 2,872, ניכוי 861.60,
+ *     נטו 2,010.40). לא סומן כלום — ‎TOTPRICE‎ כמו למעלה.
+ * ‎{ IVNUM, IV, wtax, net, amount, marked }‎ — ‎wtax / net‎: ‎null‎ כשהחישוב לא עבר; ‎marked‎ — החשבוניות שסומנו.
+ */
+async function createPayment(company, kind, { supname, amount, cashname, date, payDate, details, checknum, owner = '', pick = null }) {
+  const { form, type } = payForm(kind);
   const body = { SUPNAME: supname, QPRICE: Math.round(Number(amount) * 100) / 100, CASHNAME: cashname, IVDATE: `${String(date).slice(0, 10)}T00:00:00Z` };
   if (payDate) body.PAYDATE = `${String(payDate).slice(0, 10)}T00:00:00Z`;
   if (details) body.DETAILS = String(details).slice(0, 48);
   if (kind === 'ch' && checknum) body.BOOKNUM = String(checknum).slice(0, 20);
   const r = await call(company, 'POST', form, body);
   if (!r?.IVNUM) throw new PriorityError('פריוריטי לא החזירה מספר תשלום');
-  return { IVNUM: r.IVNUM, IV: Number(r.IV) || null };
+  const key = `${form}(IVNUM='${q(r.IVNUM)}',DEBIT='D',IVTYPE='${type}')`;
+  const marked = [];
+  if (typeof pick === 'function') {
+    try {
+      const open = rows(await call(company, 'GET', `${key}/HFNCITEMS2_SUBFORM?$select=IVNUM,SUM,IVBALANCE,PAYFLAG,DETAILS,FNCTRANS,KLINE`)).map(strip);
+      for (const x of pick(open) ?? []) {
+        await call(company, 'PATCH', `${key}/HFNCITEMS2_SUBFORM(FNCTRANS=${Number(x.FNCTRANS)},KLINE=${Number(x.KLINE)})`, { PAYFLAG: 'Y' });
+        marked.push(x.IVNUM);
+      }
+    } catch (err) { console.error(`[משימון] תשלום ${r.IVNUM} — סימון החשבונית לתשלום נכשל:`, err.message); }
+  }
+  let w = null;
+  try {
+    w = marked.length
+      ? await call(company, 'GET', `${key}?$select=QPRICE,TOTPRICE,WTAX,AFTERWTAX`)
+      : await call(company, 'PATCH', key, { TOTPRICE: body.QPRICE });
+  } catch (err) { console.error(`[משימון] תשלום ${r.IVNUM} — הניכוי במקור לא חושב:`, err.message); }
+  if (owner) await call(company, 'PATCH', key, { OWNERLOGIN: owner }).catch(() => null);
+  const num = (v) => (v === undefined || v === null || v === '' ? null : Number(v));
+  return { IVNUM: r.IVNUM, IV: Number(r.IV) || null, wtax: num(w?.WTAX), net: num(w?.AFTERWTAX), amount: num(w?.TOTPRICE) ?? body.QPRICE, marked };
 }
 
 /** מצב תשלום לפי המזהה הפנימי: ‎{ IVNUM, STATDES, final, date, amount }‎ או ‎null‎ (נמחק) */
