@@ -33,6 +33,11 @@ const SUBSET_POOL = 12;
 // 💰 כרטיס ספק שנבדק ולא השתנה בו כלום — לא נקרא שוב (02.12.26: ‎ACCFNCITEMS‎ ~4,000 שורות ביום, אותם ספקים כל יום)
 const LEDGER_KEY = 'payment_ledger_skip';     // ‎{ 'חברה:ספק': { key, at } }‎
 const LEDGER_RECHECK_DAYS = 7;
+// 💰 חשבוניות הספק — בכל יום רק מה שהוקלד לאחרונה; כל החשבוניות — פעם בשבוע, ולספק חדש ברשימה (03.12.26: ‎PINVOICES‎ +
+// ‎PIVDOC‎ ~3,400 שורות ביום — אותן חשבוניות של אותם ספקים, מהמסמך הישן ביותר פחות 60 יום, כל יום)
+const INVOICES_KEY = 'payment_invoices_seen'; // ‎{ חברה: { full, last, sups } }‎
+const INVOICES_FULL_DAYS = 7;
+const INVOICES_BACK_DAYS = 14;                // חשבונית שהוקלדה כטיוטה והפכה לסופית מאוחר יותר — עד שבועיים
 
 const near = (a, b) => Math.abs(a - b) <= TOL;
 // "שולם" לפי סכום, למסמך שעוד בלי חשבונית — חצי שקל לכאן או לכאן (הוחלט 02.12.26)
@@ -220,6 +225,20 @@ function ledgerPlan({ ask, askIvs, skip, prefix, now }) {
   return { read, next };
 }
 
+/**
+ * איך לקרוא את חשבוניות הספק של חברה (טהור). ‎seen‎ — מה נקרא קודם (‎{ full, last, sups }‎). ‎{ full: [ספקים], recent: [ספקים],
+ * typedSince, next }‎: ‎full‎ — כל החשבוניות (פעם בשבוע, או ספק שעוד לא נקרא); ‎recent‎ — רק מה שהוקלד מאז ‎typedSince‎.
+ */
+function invoicesPlan({ suppliers, seen, today }) {
+  const fullDue = !seen?.full || addDays(seen.full, INVOICES_FULL_DAYS) <= today;
+  if (fullDue) return { full: suppliers, recent: [], typedSince: null, next: { full: today, last: today, sups: [...suppliers] } };
+  const known = new Set(seen.sups ?? []);
+  const full = suppliers.filter((s) => !known.has(s));
+  const recent = suppliers.filter((s) => known.has(s));
+  const typedSince = addDays(seen.last ?? seen.full, -INVOICES_BACK_DAYS);
+  return { full, recent, typedSince, next: { full: seen.full, last: today, sups: [...suppliers] } };
+}
+
 /** מהדוחות — כשהם זמינים ומופעלים (כמו רשימת התשלומים: ‎paymentsFromReports‎) */
 const reportsOn = () => Settings.defaults().paymentsFromReports !== false && FromReports.available();
 
@@ -257,7 +276,13 @@ async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) 
         const open = await FromReports.openInvoices(company);
         const trs = await FromReports.transfers(company);
         const need = scopeOf(list.filter((r) => !parse(r.invoices, []).length), { today, floor });
-        invoices = need.suppliers.length ? await Priority.payInvoices(company, need.since, need.suppliers) : [];
+        invoices = [];
+        if (need.suppliers.length) {
+          const plan = invoicesPlan({ suppliers: need.suppliers, seen: (D.getSetting(INVOICES_KEY, {}) ?? {})[company], today });
+          if (plan.full.length) invoices.push(...await Priority.payInvoices(company, need.since, plan.full));
+          if (plan.recent.length) invoices.push(...await Priority.payInvoices(company, need.since, plan.recent, { typedSince: plan.typedSince }));
+          D.setSetting(INVOICES_KEY, { ...(D.getSetting(INVOICES_KEY, {}) ?? {}), [company]: plan.next });
+        }
         const supOf = new Map(invoices.map((g) => [g.IVNUM, g.SUPNAME]));
         for (const r of list) for (const iv of parse(r.invoices, [])) supOf.set(iv, parse(r.data, {}).supplier?.code ?? '');
         const m = matchReports({ open, transfers: trs, invoices: [...supOf.keys()], supplierOf: (iv) => supOf.get(iv) ?? '' });
@@ -358,4 +383,4 @@ async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) 
   return { newlyPaid, errors, ambiguous };
 }
 
-module.exports = { LEDGER_KEY, LEDGER_RECHECK_DAYS, ledgerPlan, matchLedger, matchReports, guessPaid, subsetFor, resolvePaid, scopeOf, LOOKBACK_DAYS, EARLY_DAYS, GUESS_TOL };
+module.exports = { INVOICES_KEY, invoicesPlan, LEDGER_KEY, LEDGER_RECHECK_DAYS, ledgerPlan, matchLedger, matchReports, guessPaid, subsetFor, resolvePaid, scopeOf, LOOKBACK_DAYS, EARLY_DAYS, GUESS_TOL };

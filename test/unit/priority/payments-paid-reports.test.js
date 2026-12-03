@@ -120,3 +120,35 @@ test('resolvePaid: אותו ספק בלי העברה — הכרטיס שלו נ�
   await Paid.resolvePaid(['a'], { today: TODAY, pool, now: t0 + 2 * day });
   assert.deepEqual(calls, [['600009'], ['600009']]);
 });
+
+// ---------------------------------------------------------------- 💰 חשבוניות הספק — רק מה שהוקלד לאחרונה (03.12.26)
+
+test('‎invoicesPlan‎: בפעם הראשונה ופעם בשבוע — הכול; בין לבין — רק מה שהוקלד (שבועיים אחורה); ספק חדש — הכול שלו', () => {
+  let p = Paid.invoicesPlan({ suppliers: ['s1', 's2'], seen: undefined, today: '2026-12-03' });
+  assert.deepEqual([p.full, p.recent, p.typedSince], [['s1', 's2'], [], null]);
+  const seen = p.next;
+  p = Paid.invoicesPlan({ suppliers: ['s1', 's3'], seen, today: '2026-12-04' });
+  assert.deepEqual([p.full, p.recent, p.typedSince], [['s3'], ['s1'], '2026-11-19']);
+  assert.deepEqual(p.next, { full: '2026-12-03', last: '2026-12-04', sups: ['s1', 's3'] });
+  p = Paid.invoicesPlan({ suppliers: ['s1'], seen, today: '2026-12-10' });
+  assert.deepEqual([p.full, p.recent], [['s1'], []], 'עבר שבוע — הכול');
+});
+
+test('resolvePaid: למחרת — חשבוניות הספק רק מה שהוקלד לאחרונה, לא מהמסמך הישן ביותר', async (t) => {
+  D.run('DELETE FROM payment_items');
+  D.setSetting(Paid.LEDGER_KEY, {});
+  D.setSetting(Paid.INVOICES_KEY, {});
+  D.run(`INSERT INTO payment_items (ref, org_id, company, type, docno, stage, amount, pay_day, first_pay_day, invoices, data, first_seen, last_seen, stage_at)
+    VALUES ('a:receipt:GR9', 1, 'a', 'receipt', 'GR9', 'open', 100, '2026-12-15', '2026-12-15', '[]', ?, '2026-10-01', '2026-10-01', '2026-10-01')`,
+  JSON.stringify({ ref: 'a:receipt:GR9', company: 'a', type: 'receipt', docno: 'GR9', date: '2026-10-01', supplier: { code: '600001' }, amount: 100 }));
+  const calls = [];
+  Fakes.priority(t, {
+    payInvoices: async (c, since, sups, opts) => { calls.push([since, sups, opts?.typedSince ?? null]); return []; },
+    payLedger: async () => []
+  });
+  t.mock.method(FromReports, 'available', () => true);
+  t.mock.method(Reports, 'run', async (c, name) => ({ html: name === 'SUPNOTRECON' ? OPEN_INVOICES : TRANSFERS, empty: false }));
+  await Paid.resolvePaid(['a'], { today: '2026-12-03', pool });
+  await Paid.resolvePaid(['a'], { today: '2026-12-04', pool });
+  assert.deepEqual(calls, [['2026-08-02', ['600001'], null], ['2026-08-02', ['600001'], '2026-11-19']]);
+});
