@@ -1522,15 +1522,27 @@ async function paymentBanks(company, kind) {
 }
 
 /** תשלום לספק בטיוטא. ‎checknum‎ — מספר ההמחאה (‎BOOKNUM‎). ‎{ IVNUM, IV }‎ */
-async function createPayment(company, kind, { supname, amount, cashname, date, payDate, details, checknum }) {
-  const { form } = payForm(kind);
+/**
+ * טיוטת תשלום (העברה / המחאה) בלי שיוך לחשבונית. אחרי היצירה (נבדק ב-test11, 03.12.26):
+ *   • ‎TOTPRICE‎ = הסכום ← פריוריטי מחשבת את **הניכוי במקור** לפי כרטיס הספק (‎WTAX‎) ואת **הנטו לתשלום** (‎AFTERWTAX‎) — כמו בתשלום
+ *     שמשויך לחשבונית (בלי זה: ‎TOTPRICE = 0‎, ניכוי 0). שוורץ, 30%: 1,000 ← ניכוי 300, נטו 700.
+ *   • ‎OWNERLOGIN‎ — מי שלחץ (לא "API VPLANS"); משתמש שלא קיים בחברה — נשאר משתמש ה-API, לא נכשל.
+ * ‎{ IVNUM, IV, wtax, net }‎ — ‎wtax / net‎: ‎null‎ כשהחישוב לא עבר.
+ */
+async function createPayment(company, kind, { supname, amount, cashname, date, payDate, details, checknum, owner = '' }) {
+  const { form, type } = payForm(kind);
   const body = { SUPNAME: supname, QPRICE: Math.round(Number(amount) * 100) / 100, CASHNAME: cashname, IVDATE: `${String(date).slice(0, 10)}T00:00:00Z` };
   if (payDate) body.PAYDATE = `${String(payDate).slice(0, 10)}T00:00:00Z`;
   if (details) body.DETAILS = String(details).slice(0, 48);
   if (kind === 'ch' && checknum) body.BOOKNUM = String(checknum).slice(0, 20);
   const r = await call(company, 'POST', form, body);
   if (!r?.IVNUM) throw new PriorityError('פריוריטי לא החזירה מספר תשלום');
-  return { IVNUM: r.IVNUM, IV: Number(r.IV) || null };
+  const key = `${form}(IVNUM='${q(r.IVNUM)}',DEBIT='D',IVTYPE='${type}')`;
+  let w = null;
+  try { w = await call(company, 'PATCH', key, { TOTPRICE: body.QPRICE }); } catch (err) { console.error(`[משימון] תשלום ${r.IVNUM} — הניכוי במקור לא חושב:`, err.message); }
+  if (owner) await call(company, 'PATCH', key, { OWNERLOGIN: owner }).catch(() => null);
+  const num = (v) => (v === undefined || v === null || v === '' ? null : Number(v));
+  return { IVNUM: r.IVNUM, IV: Number(r.IV) || null, wtax: num(w?.WTAX), net: num(w?.AFTERWTAX) };
 }
 
 /** מצב תשלום לפי המזהה הפנימי: ‎{ IVNUM, STATDES, final, date, amount }‎ או ‎null‎ (נמחק) */

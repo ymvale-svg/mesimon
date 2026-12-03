@@ -1145,11 +1145,12 @@
           <fieldset><legend>מה משלמים</legend>${o.docs.map((d, k) => `<label class="pay-inv-opt"><input type="checkbox" name="refs" value="${esc(d.ref)}" data-amount="${d.amount}" ${d.checked ? 'checked' : ''} ${k === 0 ? 'disabled' : ''}>
             <span>${esc(typeLabel(d.type))} <span class="ltr-inline">${esc(d.docno)}</span>${d.booknum ? ` · אסמכתא <span class="ltr-inline">${esc(d.booknum)}</span>` : ''} · ${money(d.amount, d.currency)}${d.payDay ? ` · ל-${esc(dm(d.payDay))}` : ''}${d.invoice ? ' <span class="pill p-warn" title="יש כבר חשבונית מס — עדיף לפתוח קודם חשבונית ספק ולשייך אליה את התשלום">יש חשבונית</span>' : ''}</span></label>`).join('')}
             <p class="muted small pay-inv-sum"></p></fieldset>
-          <label>סכום לתשלום (₪)<input name="amount" type="number" step="0.01" min="0.01" required inputmode="decimal"></label>
+          <label>סכום כולל (₪) <span class="muted small">— לפני ניכוי במקור</span><input name="amount" type="number" step="0.01" min="0.01" required inputmode="decimal"></label>
           <label>מחשבון<select name="cashname" required></select></label>
           <label>תאריך <span class="pay-date-l"></span><input name="payDate" type="date" required value="${esc(o.date)}"></label>
           <label class="pay-ch">מספר ההמחאה <span class="muted small">(לא חובה)</span><input name="checknum" maxlength="20" autocomplete="off"></label>
-          <p class="muted small">נפתח בפריוריטי <b>בטיוטא</b>, בלי שיוך לחשבונית — את החשבונית משייכים במסך כשהיא מגיעה. סוגרים לפקודה במסך.</p>
+          <p class="muted small">נפתח בפריוריטי <b>בטיוטא</b>, בלי שיוך לחשבונית — את החשבונית משייכים במסך כשהיא מגיעה. סוגרים לפקודה במסך.
+            <b>ניכוי במקור</b> לפי האחוז בכרטיס הספק מקוזז בפריוריטי — יוצא הנטו לתשלום. בפרטים: "העברה ל…" / "צ'ק ל…", והבעלים — את/ה.</p>
           <div class="row-actions"><button class="btn prio" type="submit" value="ok">פתיחה בפריוריטי ${ui('ext')}</button><button class="btn" type="submit" value="cancel" formnovalidate>ביטול</button></div>
         </form>`;
       document.body.append(dlg);
@@ -1188,7 +1189,9 @@
       try {
         const res = await api('POST', '/api/priority/payments/to-payment', { ref: cell.dataset.ref, ...body });
         for (const ref of body.refs ?? [cell.dataset.ref]) { const c = main.querySelector(`.pay-pay[data-ref="${CSS.escape(ref)}"]`); if (c) c.innerHTML = payLink(res); }
-        toast(res.existing ? `${res.label} ${res.ivnum} כבר נפתחה — נפתחת בפריוריטי` : `נפתחה ${res.label} ${res.ivnum} בטיוטא, ₪${shekel(res.amount)}${res.docs?.length > 1 ? ` על ${res.docs.length} מסמכים` : ''} — נפתחת בפריוריטי`);
+        // ניכוי במקור — פריוריטי חישבה לפי כרטיס הספק: כמה ניכוי וכמה נטו לתשלום
+        const wt = res.wtax > 0 ? ` · ניכוי במקור ₪${shekel(res.wtax)} · נטו לתשלום ₪${shekel(res.net)}` : res.wtax === 0 ? ' · בלי ניכוי במקור' : '';
+        toast(res.existing ? `${res.label} ${res.ivnum} כבר נפתחה — נפתחת בפריוריטי` : `נפתחה ${res.label} ${res.ivnum} בטיוטא, ₪${shekel(res.amount)}${res.docs?.length > 1 ? ` על ${res.docs.length} מסמכים` : ''}${wt} — נפתחת בפריוריטי`);
         if (win) win.location.href = res.link; else window.open(res.link, '_blank', 'noopener');
       } catch (err) {
         win?.close();

@@ -9,6 +9,7 @@ const { boot, user, D } = require('../../helpers/db');
 const Fakes = require('../../fakes');
 const T = require('../../../server/priority/to-payment');
 const Notify = require('../../../server/priority/payments-notify');
+const Approvals = require('../../../server/priority/priority-approvals');
 
 boot();
 const actor = (u) => ({ type: 'user', id: u.id, role: u.role, name: u.full_name });
@@ -44,7 +45,8 @@ test('create — העברה בנקאית בטיוטא: הספק, סך המסמכ
   reset();
   item('test11:receipt:GR1', { amount: 1180 });
   item('test11:partial:PC2', { amount: 5000 });
-  const p = Fakes.priority(t, banks, { writes: { createPayment: async () => ({ IVNUM: 'T10', IV: 36 }) } });
+  const p = Fakes.priority(t, banks, { writes: { createPayment: async () => ({ IVNUM: 'T10', IV: 36, wtax: 1854, net: 4326 }) } });
+  t.mock.method(Approvals, 'priorityLoginFor', async () => 'RivkaA');
   const r = await T.create(actor(admin), 'test11:receipt:GR1', { kind: 'bt', refs: ['test11:partial:PC2'], cashname: '91017553', payDate: '2026-12-15' });
   assert.equal(r.ivnum, 'T10');
   assert.equal(r.amount, 6180);
@@ -55,7 +57,11 @@ test('create — העברה בנקאית בטיוטא: הספק, סך המסמכ
   assert.equal(args.amount, 6180);
   assert.equal(args.cashname, '91017553');
   assert.equal(args.payDate, '2026-12-15');
-  assert.equal(args.details, 'משימון: GR1, PC2');
+  // הנהלת החשבונות, 03.12.26: "העברה ל<ספק>", הבעלים — מי שלחץ, והניכוי במקור — מה שפריוריטי חישבה
+  assert.equal(args.details, 'העברה לשוורץ אדריכלים');
+  assert.equal(args.owner, 'RivkaA');
+  assert.equal(r.wtax, 1854);
+  assert.equal(r.net, 4326);
   assert.equal(p.writes.length, 1, 'רק התשלום — שום שיוך');
   const map = D.getSetting(T.MAP, {});
   assert.equal(map['test11:receipt:GR1'].iv, 36);
@@ -71,11 +77,15 @@ test('create — המחאה: מספר ההמחאה, והקישור למסך הה
   reset();
   item('test11:deal:TI3', { amount: 300 });
   const p = Fakes.priority(t, banks, { writes: { createPayment: async () => ({ IVNUM: 'T4', IV: 7 }) } });
+  t.mock.method(Approvals, 'priorityLoginFor', async () => null);
   const r = await T.create(actor(admin), 'test11:deal:TI3', { kind: 'ch', amount: 250.5, cashname: '624202611', checknum: '31574' });
   assert.match(r.link, /HINVOICES:T4/);
   const args = p.wrote('createPayment')[0].args[2];
   assert.equal(args.amount, 250.5);
   assert.equal(args.checknum, '31574');
+  assert.match(args.details, /^צ'ק ל/);
+  assert.equal(args.owner, '', 'אין משתמש בפריוריטי — נשאר משתמש ה-API');
+  assert.equal(r.wtax, null);
 });
 
 test('create — חסימות: עובד בלי הלוח, מסמך של ספק אחר, בלי חשבון, סכום אפס, מסמך שכבר לא ממתין — בלי לכתוב', async (t) => {
@@ -138,10 +148,8 @@ test('track — תשלום שנמחק במסך יוצא מהמעקב; טיוטא
   assert.deepEqual(Object.keys(D.getSetting(T.MAP, {})), ['test11:receipt:GR2']);
 });
 
-test('detailsOf — עד 48 תווים, והשאר כמספר', () => {
-  assert.equal(T.detailsOf([{ docno: 'GR1' }]), 'משימון: GR1');
-  const many = Array.from({ length: 8 }, (_, i) => ({ docno: `GR2600004${i}` }));
-  const s = T.detailsOf(many);
-  assert.ok(s.length <= 48, s);
-  assert.match(s, /\+\d$/);
+test('detailsOf — "העברה ל<ספק>" / "צ\'ק ל<ספק>", עד 48 תווים', () => {
+  assert.equal(T.detailsOf('bt', 'יאללה דיגיטל'), 'העברה ליאללה דיגיטל');
+  assert.equal(T.detailsOf('ch', 'שוורץ בסנוסוף'), "צ'ק לשוורץ בסנוסוף");
+  assert.ok(T.detailsOf('bt', 'א'.repeat(80)).length <= 48);
 });
