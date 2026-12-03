@@ -321,7 +321,8 @@ async function supplierContact(company, supname) {
 
 /**
  * ✉️ מייל לחשבוניות בכרטיס הספק (‎EMAIL‎) — מ"סגירת חשבוניות", כשאין מייל לתזכורת (ישיבה 03.12.26: "תיקון המייל של הספק מתקן את זה
- * בכרטיס בפריוריטי"). כתיבה — רק לחברה שב-‎PRIORITY_COMPANIES‎. **לבדוק ב-test11 לפני שימוש בחברה אמיתית** (שם השדה).
+ * בכרטיס בפריוריטי"). כתיבה — רק לחברה שב-‎PRIORITY_COMPANIES‎. נבדק ב-test11 (03.12.26): ‎PATCH SUPPLIERS('…') { EMAIL }‎ נשמר בכרטיס,
+ * ‎supplierContact‎ קורא אותו מיד; ריק ← ‎null‎ (כמו כרטיס בלי מייל).
  */
 async function setSupplierEmail(company, supname, email) {
   await call(company, 'PATCH', `SUPPLIERS('${q(supname)}')`, { EMAIL: String(email ?? '').trim() });
