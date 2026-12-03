@@ -120,13 +120,47 @@ function solveText(r) {
 /** "לכולם" / "השב לכולם" / "עם כולם בהעתק" — מי שהיה בשרשור נכנס להעתק */
 const TO_ALL = /(?:^|[\s,])(?:ל|את\s+|עם\s+)?כולם(?:[\s,.!]|$)|השב\s+לכולם|לכל\s+(?:המשתתפים|מי\s+שבשרשור|השרשור)/;
 
+/** הנמען הוא העובד עצמו (‎email‎ / ‎work_email‎) */
+function isSelf(owner, contact) {
+  const to = String(contact?.email ?? '').trim().toLowerCase();
+  if (contact?.type === 'user' && owner?.id && Number(contact.id) === Number(owner.id)) return true;
+  if (!to) return false;
+  const row = owner?.id ? D.get('SELECT email, work_email FROM users WHERE id = ?', owner.id) : null;
+  return [row?.email, row?.work_email].some((e) => String(e ?? '').trim().toLowerCase() === to);
+}
+// הערה של ה-AI ש"הנמען הוא גם השולח" — במייל לעצמי זו בדיוק הבקשה
+const SELF_NOTE = /לעצמ|גם\s+השולח|הנמען[^.]*השולח|השולח[^.]*הנמען/;
+const FORWARD_MARK = /\n\(ההודעות שהעברתי לפני כן — (\d+)\. הן התוכן של הבקשה שלמעלה:\)\n/;
+
+/** ההודעות המועברות מתוך הבקשה (‎withForwards‎ ב-‎wa-private.js‎) — כמו שהן, אחת אחרי השנייה. ‎''‎ — אין */
+function forwardedOf(instruction) {
+  const m = FORWARD_MARK.exec(String(instruction ?? ''));
+  if (!m) return '';
+  const n = Number(m[1]);
+  const rest = String(instruction).slice(m.index + m[0].length);
+  // "1. …\n2. …" — הפיצול לפי המספרים שהוסיף ‎withForwards‎, בסדר
+  const parts = [];
+  let from = 0;
+  for (let i = 1; i <= n; i++) {
+    const head = `${i}. `;
+    const at = i === 1 ? (rest.startsWith(head) ? 0 : -1) : rest.indexOf(`\n${head}`, from);
+    if (at < 0) return rest.trim();
+    if (i > 1) parts[parts.length - 1] = rest.slice(from, at);
+    from = at + (i === 1 ? 0 : 1) + head.length;
+    parts.push(rest.slice(from));
+  }
+  return parts.map((x) => x.trim()).filter(Boolean).join('\n\n');
+}
+
 /** טיוטה (או תיקון שלה) — עם ההתכתבות האחרונה עם הנמען, להצעות מה להוסיף */
 async function draftEmail(actor, contact, instruction, { feedback = '', previous = null, dry = false, channel = null, solve = null, cc: initialCc = [] } = {}) {
   const owner = D.get('SELECT id, full_name, email FROM users WHERE id = ?', actor.id);
   // וואטסאפ — רק מ"💡 פתרון לבעיה", לנייד, למי שחיבר וואטסאפ. עובד בארגון — תמיד מייל או משימון
   const via = contact.type === 'user' ? 'email' : channel ?? previous?.channel ?? 'email';
+  // ✉️ מייל לעצמי ("למייל שלי") — בלי התכתבות עם עצמי להצעות, ובלי "נראה שתישלח לעצמך" (סקירה 3.12.26)
+  const self = isSelf(owner, contact);
   // בבדיקה ממסך הניהול (‎dry‎) לא קוראים את התיבה של העובד
-  const context = previous || dry || via !== 'email' || !contact.email ? '' : await AiTasks.mailContext(actor.id, contact.email);
+  const context = previous || dry || self || via !== 'email' || !contact.email ? '' : await AiTasks.mailContext(actor.id, contact.email);
   // ↩️ בהמשך לשרשור (10.11.26): השרשורים האחרונים עם הנמען — ה-AI בוחר אם זה אותו עניין. "מייל חדש" — בלי שרשור
   const wantNew = /מייל\s+חדש|שרשור\s+חדש|לא\s+בשרשור|בלי\s+(?:ה)?שרשור|לא\s+כתשובה/.test(feedback);
   const wantThread = !wantNew && /בשרשור|בהמשך\s+ל|על\s+(?:ה)?מייל|כתשובה/.test(feedback);
@@ -154,7 +188,12 @@ async function draftEmail(actor, contact, instruction, { feedback = '', previous
   const threadPeople = picked ? MailThread.threadCc(actor.id, picked, contact.email) : replyThread ? previous?.threadPeople ?? [] : [];
   const toAll = TO_ALL.test(`${previous ? '' : instruction} ${feedback}`);
   const cc = toAll ? [...resolved.cc, ...threadPeople.filter((p) => !resolved.cc.some((c) => c.email === p.email))] : resolved.cc;
-  const suggestions = (Array.isArray(d.suggestions) ? d.suggestions : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 4);
+  const suggestions = self ? [] : (Array.isArray(d.suggestions) ? d.suggestions : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 4);
+  let notes = String(d.notes ?? '').trim().slice(0, 300);
+  if (self && SELF_NOTE.test(notes)) notes = '';
+  // הודעות מועברות + "שלח לי למייל" — ההודעות עצמן, כמו שהן (לא נוסח חדש של ה-AI)
+  const forwarded = self && !previous ? forwardedOf(instruction) : '';
+  if (forwarded) d.body = forwarded;
   return {
     kind: 'email',
     channel: via,
@@ -172,8 +211,8 @@ async function draftEmail(actor, contact, instruction, { feedback = '', previous
       body: String(d.body ?? '').trim()
     },
     // בתיקון ההתכתבות אינה נקראת שוב — ההצעות שעוד לא נוספו נשארות
-    suggestions: previous ? (suggestions.length ? suggestions : previous.suggestions.filter((x) => !feedback.includes(x))) : suggestions,
-    notes: String(d.notes ?? '').trim().slice(0, 300),
+    suggestions: self ? [] : previous ? (suggestions.length ? suggestions : previous.suggestions.filter((x) => !feedback.includes(x))) : suggestions,
+    notes,
     cc: via === 'email' ? cc : [],
     ccAsk: via === 'email' ? ccAsk : [],
     replyThread: via === 'email' ? replyThread : null,
