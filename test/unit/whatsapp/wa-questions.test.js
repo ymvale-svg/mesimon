@@ -22,7 +22,24 @@ test('🌙 "להעביר למחר" על סיכום הערב שנדחק (מייל
   assert.equal(Q.decide(q, null, { text: 'להעביר למחר ✅', today: '2026-12-01' }), 'restore', 'נדחק ועוד לא נענה — מחזירים');
   assert.equal(Q.decide(q, { kind: 'plain_mail' }, { text: 'להעביר למחר ✅', today: '2026-12-01' }), 'restore');
   assert.equal(Q.decide({ ...q, answered: true, answer: 'להעביר למחר ✅' }, null, { text: 'להעביר למחר ✅', today: '2026-12-01' }), 'closed', 'כבר הועבר — לא פעמיים');
-  assert.equal(Q.decide(q, null, { text: 'להעביר למחר ✅', today: '2026-12-02' }), 'closed', 'ביום שאליו העבירו — כבר לא בתוקף');
+  assert.equal(Q.decide(q, null, { text: 'להעביר למחר ✅', today: '2026-12-03' }), 'closed', 'אחרי היום שאליו מעבירים — כבר לא בתוקף');
+});
+
+test('🌙 באג (סקירה 3.12.26): "להעביר למחר" על סיכום הערב של אתמול, בבוקר של היום שאליו מעבירים — עובד', () => {
+  const evening = { kind: 'day_evening', taskIds: [1, 2], to: '2026-12-03' };
+  const q = { owner: 'chat', awaiting: true, draft: evening, key: Q.draftKey(evening), answered: false };
+  assert.equal(Q.decide(q, null, { text: 'להעביר למחר ✅', today: '2026-12-03' }), 'restore', 'ביום שאליו מעבירים — עוד אפשר (המשימות עוברות להיום)');
+  assert.equal(Q.decide(q, null, { text: 'להעביר למחר ✅', today: '2026-12-04' }), 'closed');
+});
+
+test('🌙 סיכום ערב שעבר — ההודעה מסבירה של איזה יום הוא היה, ולא רק "לא פתוחה"', () => {
+  const q = { owner: 'chat', awaiting: true, draft: { kind: 'day_evening', taskIds: [1], to: '2026-12-03' }, answered: false };
+  const text = Q.closedText(q, { text: 'להעביר למחר ✅', today: '2026-12-04' });
+  assert.doesNotMatch(text, /כבר לא פתוחה/);
+  assert.match(text, /סיכום הערב/);
+  assert.match(text, /להעביר למחר/);
+  assert.equal(Q.closedText(q, { text: 'לא', today: '2026-12-04' }), Q.CLOSED_NO_TEXT, '"לא" — כמו תמיד');
+  assert.equal(Q.closedText({ owner: 'chat', draft: { kind: 'mail_task' } }, { text: 'כן' }), Q.CLOSED_TEXT, 'שאלה אחרת — כמו תמיד');
 });
 
 test('record / find / markAnswered — עד 15 אחרונות לעובד, ופג אחרי יומיים', () => {
