@@ -1582,7 +1582,7 @@ const deleteSupplierPart = (company, supname, kline) => call(company, 'DELETE', 
 // ---------------------------------------------------------------------------
 
 /** שדות לתצוגה — נבחרים רק מה שקיים במסך */
-const WAIT_FIELDS = ['STATDES', 'NEXTSIGNUSERLOGIN', 'USERLOGIN', 'CDES', 'SUPDES', 'CUSTDES', 'PROJDES', 'DISPRICE', 'QPRICE', 'TOTPRICE',
+const WAIT_FIELDS = ['STATDES', 'NEXTSIGNUSERLOGIN', 'USERLOGIN', 'CDES', 'SUPDES', 'CUSTDES', 'PROJDES', 'PROJDOCNO', 'DISPRICE', 'QPRICE', 'TOTPRICE',
   'CURDATE', 'IVDATE', 'OWNERLOGIN', 'CODEDES', 'TYPEDES'];
 const APPROVER_FIELDS = ['USERLOGIN', 'ALTUSERLOGIN', 'UFLAG', 'UDATE'];
 /**

@@ -367,6 +367,11 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: flex; flex-directio
 .appr .wt-ic { width: 28px; height: 28px; border-radius: 8px; background: var(--brand-light); color: var(--brand-ink); display: grid; place-items: center; flex: none; }
 .appr .wt-ic svg { width: 16px; height: 16px; }
 .appr .alt { color: var(--warn); font-size: 12px; font-weight: 600; }
+/* 🏗️ בפרויקט שלך — מישהו אחר הכין (03.12.26) */
+.appr .alt.via-proj { color: var(--brand-ink); }
+#pj-box td .sub { display: block; color: var(--mute); font-size: 12.5px; }
+#pj-box td select { max-width: 360px; }
+#pj-q { margin-inline-start: auto; min-width: 200px; }
 .appr .wo { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; white-space: nowrap; }
 .appr-done, .appr-done td { background: var(--ok-bg); color: var(--ok); font-weight: 700; }
 .appr-cards { display: none; }

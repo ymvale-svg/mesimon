@@ -16,6 +16,8 @@
  *   • ✍️ "ממתין לאישורך" (‎priority-waiting.js‎): ‎GET /api/priority/waiting‎, ‎POST …/waiting/refresh‎, ‎GET …/waiting/:id/check‎ —
  *     כל עובד, רק מה שהוא החותם הבא בו (פריוריטי קובע — בלי מטריצת ההרשאות, הוחלט 24.11.26).
  *     מנהלי מערכת: ‎GET …/waiting/admin‎, ‎PUT …/waiting/types/:screen‎, ‎POST …/waiting/map‎.
+ *   • 🏗️ פרויקטים ומנהלים (‎project-depts.js‎) — מנהלי מערכת: ‎GET /api/priority/projects‎, ‎PUT /api/priority/projects‎
+ *     (‎{ company, code, name, departmentId }‎) — פרויקט בפריוריטי ← מחלקה; מנהל המחלקה ומי שמעליו רואים את מסמכי הפרויקט.
  *   • 📎 תיבת החשבוניות (‎invoice-inbox.js‎) — מנהלי מערכת: ‎GET /api/priority/invoice-box‎, ‎GET …/invoice-box/connect‎ (ל-Google),
  *     ‎POST …/invoice-box/mark‎ (תיבה נוספת קיימת), ‎POST …/invoice-box/scan‎, ‎DELETE …/invoice-box/:id‎.
  */
@@ -23,6 +25,7 @@ const Settings = require('../priority').PrioritySettings;
 const Access = require('../priority').PriorityAccess;
 const Docs = require('../priority').PriorityDocs;
 const Waiting = require('../priority').PriorityWaiting;
+const Projects = require('../priority').ProjectDepts;
 const Desk = require('../priority').PriorityDesk;
 const Usage = require('../priority').PriorityUsage;
 const PdParts = require('../priority').PdParts;
@@ -139,6 +142,19 @@ function register(router) {
     const changes = asBad(() => Access.save(b?.rows));
     Settings.note(Settings.DEFAULT_ORG, who(actor), changes);
     sendJson(res, 200, { ...Access.matrix(), companies: Settings.companies().filter((c) => !c.test), changes });
+  });
+
+  // ---------------------------------------------------------------- 🏗️ פרויקטים ומנהלים
+  router.get('/api/priority/projects', async (req, res, ctx) => {
+    adminOnly(ctx);
+    sendJson(res, 200, await Projects.adminView());
+  });
+  router.put('/api/priority/projects', async (req, res, ctx) => {
+    const actor = adminOnly(ctx);
+    const b = await readJson(req);
+    const r = await docs(() => Projects.set(actor, b ?? {}));
+    Settings.note(Settings.DEFAULT_ORG, who(actor), [`פרויקט ${r.code} (${r.company}): ${r.departmentId ? `מחלקה — ${r.managers.join(', ') || 'בלי מנהל'}` : 'הוסר השיוך'}`]);
+    sendJson(res, 200, r);
   });
 
   // ---------------------------------------------------------------- 💰 תשלומים ל-15

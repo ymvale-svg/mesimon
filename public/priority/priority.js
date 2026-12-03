@@ -100,7 +100,7 @@
   const workDocs = () => me.docs.filter((d) => d.allowed && !d.report);
 
   // ---------------------------------------------------------------- ניווט
-  const ROUTES = { '': home, settings, access, pricelist, payments, approvals };
+  const ROUTES = { '': home, settings, access, pricelist, payments, approvals, projects };
   const routeOf = () => location.pathname.replace(/^\/priority\/?/, '').split('/')[0];
   function go(path) { history.pushState(null, '', path); render(); }
   document.addEventListener('click', (e) => {
@@ -117,7 +117,7 @@
       ? [['/priority', 'בית', '', ui('home')], ['/priority/payments', 'תשלומים', 'payments', icon('payments')]]
       : [['/priority', 'בית', '', ui('home')], ['/priority/payments', 'התשלומים שלי', 'payments', icon('payments')]];
     if (me.pricelist !== null && me.pricelist !== undefined) tabs.push(['/priority/pricelist', 'מחירונים', 'pricelist', icon('pricelist')]);
-    if (me.admin) tabs.push(['/priority/settings', 'הגדרות', 'settings', ui('settings')], ['/priority/access', 'הרשאות', 'access', ui('shield')], ['/priority/approvals', 'סוגי אישורים', 'approvals', icon('doc')]);
+    if (me.admin) tabs.push(['/priority/settings', 'הגדרות', 'settings', ui('settings')], ['/priority/access', 'הרשאות', 'access', ui('shield')], ['/priority/approvals', 'סוגי אישורים', 'approvals', icon('doc')], ['/priority/projects', 'פרויקטים', 'projects', ui('building')]);
     $('#tabs').innerHTML = tabs.map(([href, label, key, ic]) => `<a href="${href}" data-nav ${r === key ? 'aria-current="page"' : ''}>${ic}<span>${label}</span></a>`).join('');
     $('#tabs').querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     $('#who').innerHTML = `${me.connected ? '' : '<span class="pill p-warn">החיבור לפריוריטי לא הוגדר</span>'} ${esc(me.name)} · <a href="/" class="back-link">משימון</a>`;
@@ -134,7 +134,7 @@
     const r = routeOf();
     const docRoute = me.docs.find((d) => d.key === r && !d.report);
     const view = docRoute ? () => workspace(docRoute) : ROUTES[r] ?? home;
-    if ((view === settings || view === access || view === approvals) && !me.admin) { main.innerHTML = '<div class="note">רק מנהלי מערכת נכנסים למסך הזה.</div>'; return; }
+    if ((view === settings || view === access || view === approvals || view === projects) && !me.admin) { main.innerHTML = '<div class="note">רק מנהלי מערכת נכנסים למסך הזה.</div>'; return; }
     main.classList.remove('wide', 'full');
     main.innerHTML = '<p class="muted pad">טוען…</p>';
     try { await view(); } catch (e) { main.innerHTML = `<div class="note">${esc(e.message)}</div>`; }
@@ -197,7 +197,8 @@
       return m < 1 ? 'עודכן עכשיו' : m < 60 ? `עודכן לפני ${m} דק׳` : `עודכן ב-${new Date(iso).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })}`;
     };
     const age = (w) => `<span class="pill ${w.level === 'late' ? 'p-bad' : w.level === 'warn' ? 'p-warn' : 'p-mute'}">${w.days === 0 ? 'היום' : w.days === 1 ? 'יום אחד' : `${w.days} ימים`}</span>`;
-    const typeCell = (w) => `<span class="wt"><span class="wt-ic">${icon(w.icon)}</span><span>${esc(w.type)}${w.isNew ? ' <span class="pill p-brand">חדש</span>' : ''}${w.altFor ? `<span class="alt">כמחליף של ${esc(w.altFor)}</span>` : ''}</span></span>`;
+    // 🏗️ בפרויקט שהוא מנהל — מישהו אחר הכין (03.12.26)
+    const typeCell = (w) => `<span class="wt"><span class="wt-ic">${icon(w.icon)}</span><span>${esc(w.type)}${w.isNew ? ' <span class="pill p-brand">חדש</span>' : ''}${w.altFor ? `<span class="alt">כמחליף של ${esc(w.altFor)}</span>` : ''}${w.viaProject ? `<span class="alt via-proj">${ui('building')} בפרויקט שלך${w.owner ? ` · הכין: ${esc(w.owner)}` : ''}</span>` : ''}</span></span>`;
     // מסמך שכבר הוכרע (‎id‎ שלילי — מההיסטוריה) — אין מה לבדוק כשחוזרים מפריוריטי
     // 📤 ששלחתי שאושר — בלי כפתור (הוחלט 01.12.26): אין מה לעשות בו. נדחה — עם כפתור, לתקן ולשלוח שוב
     // בטבלה (‎compact‎) — אייקון בלבד, עם שם מלא לקוראי מסך ובריחוף; בכרטיס בטלפון — עם הכיתוב (סבב עיצוב 02.12.26)
@@ -229,7 +230,7 @@
         <div class="seg" role="tablist" aria-label="אישורים">${tabBtn('mine', 'ממתין לאישורי', items.length)}${tabBtn('sent', 'שלחתי לאישור', sent.length)}</div>
         ${!isSent && (types.length > 1 || alt.length) ? `<div class="chips" role="group" aria-label="סינון לפי סוג"><button class="chip" data-f="all" aria-pressed="${filter === 'all'}">הכל <b class="num">${items.length}</b></button>${types.length > 1 ? types.map((t) => `<button class="chip" data-f="${esc(t)}" aria-pressed="${filter === t}">${esc(t)} <b class="num">${items.filter((w) => w.type === t).length}</b></button>`).join('') : ''}${alt.length ? `<button class="chip chip-alt" data-f="${ALT}" aria-pressed="${filter === ALT}">כמחליף <b class="num">${alt.length}</b></button>` : ''}</div>` : ''}
         ${isSent ? `<div class="sent-sum" role="group" aria-label="סינון לפי מצב">${sbtn('all', 'הכל')}${sbtn('wait', 'ממתין', 'p-warn')}${sbtn('ok', 'אושר', 'p-ok')}${sbtn('bad', 'נדחה', 'p-bad')}</div>
-          <p class="muted appr-none">מה ששלחת לאישור: מה שממתין עכשיו, מה שנדחה החודש, ומה שאושר — חשבון חלקי וחשבון עסקה עד שמשולמים, השאר עד סוף החודש.</p>` : ''}
+          <p class="muted appr-none">מה ששלחת לאישור (וכל מה שבפרויקטים שאתה מנהל): מה שממתין עכשיו, מה שנדחה החודש, ומה שאושר — חשבון חלקי וחשבון עסקה עד שמשולמים, השאר עד סוף החודש.</p>` : ''}
         ${shown.length ? '' : `<p class="muted appr-none">${isSent ? (sent.length ? 'אין מסמכים במצב הזה.' : 'אין מסמכים ששלחת לאישור.') : 'אין מסמכים שממתינים לחתימה שלך.'}</p>`}
         <div class="scroll appr-wide"${shown.length ? '' : ' hidden'}><table class="t appr-t">
           ${isSent ? '<thead><tr><th>מצב</th><th>סוג</th><th>מספר</th><th>חברה ופרויקט</th><th>ספק / קבלן</th><th>סכום</th><th>פרטים</th><th><span class="sr-only">פתיחה</span></th></tr></thead>'
@@ -944,7 +945,7 @@
         <td class="num" data-label="תאריך · תנאי">${dm(i.date)}${i.terms ? `<div class="muted small">${esc(i.terms)}</div>` : ''}</td>
         <td class="num pay-amt" data-label="סכום">${i.currency === 'ש"ח' ? `₪${shekel(i.amount)}` : `${shekel(i.amount)} ${esc(i.currency)}`}${i.partialInvoiced ? `<div class="muted small" title="${esc(i.invoices.join(', '))}">היתרה שלא בחשבונית, מתוך ₪${shekel(i.total)}</div>` : ''}</td>
         <td data-label="פרויקט">${esc(i.project.name)}</td>
-        <td data-label="יוזם">${esc(i.initiatorName || '')}${i.mine && r.scope !== 'mine' ? ' <span class="pill p-ok">שלך</span>' : ''}</td>
+        <td data-label="יוזם">${esc(i.initiatorName || '')}${i.mine && r.scope !== 'mine' ? ' <span class="pill p-ok">שלך</span>' : !i.mine && i.inProject && r.scope !== 'all' ? ` <span class="pill p-brand">${ui('building')}בפרויקט שלך</span>` : ''}</td>
         ${r.toInvoice ? `<td class="pay-inv" data-label="חשבונית ספק" data-ref="${esc(i.ref)}">${invCell(i)}</td>` : ''}
         ${r.toPayment ? `<td class="pay-pay" data-label="תשלום" data-ref="${esc(i.ref)}">${payGoCell(i)}</td>` : ''}
       </tr>`).join('');
@@ -1657,6 +1658,73 @@
         try { await api('POST', '/api/priority/waiting/map', { login: u.login, userId }); toast('נשמר — הוא רואה את הממתינים לו מעכשיו'); v = await api('GET', '/api/priority/waiting/admin'); draw(); }
         catch (err) { toast(err.message, true); }
       }
+    });
+  }
+
+  // ---------------------------------------------------------------- 🏗️ פרויקטים ומנהלים (מנהלי מערכת, 03.12.26)
+  // פרויקט בפריוריטי ← מחלקה בעץ המחלקות. מנהל המחלקה, וכל מנהל מעליו, רואה את מסמכי הפרויקט ב"שלחתי לאישור" ובתשלומים
+  async function projects() {
+    let v = await api('GET', '/api/priority/projects');
+    let f = 'all', q = '';
+    main.innerHTML = `<div class="greet"><h1>פרויקטים ומנהלים</h1><p>לכל פרויקט בפריוריטי — המחלקה שלו במשימון. מנהל המחלקה, וכל מנהל מעליו בעץ, רואה את מסמכי הפרויקט
+      ב"שלחתי לאישור" ובמסך התשלומים — גם כשמישהו אחר הכין אותם. "ממתין לאישורי" לא משתנה. את המחלקות ואת המנהלים מגדירים במסך המחלקות של משימון.</p></div>
+      <section class="panel" id="pj-box"><div id="pj-f"></div><div id="pj"></div></section>`;
+    const box = $('#pj-box');
+    const deptName = (id) => v.departments.find((d) => d.id === id)?.path ?? '';
+    const opts = (sel) => `<option value="">— לא משויך —</option>${v.departments.map((d) => `<option value="${d.id}"${d.id === sel ? ' selected' : ''}>${esc(d.path)}${d.manager ? ` (${esc(d.manager)})` : ''}</option>`).join('')}`;
+    const norm = (s) => String(s ?? '').toLowerCase();
+    function shown() {
+      return v.projects.filter((p) => (f === 'all' || (f === 'none' ? !p.departmentId : p.company === f))
+        && (!q || norm(`${p.name} ${p.code} ${deptName(p.departmentId)}`).includes(norm(q))));
+    }
+    function drawFilters() {
+      const none = v.projects.filter((p) => !p.departmentId).length;
+      const chip = (k, label, n) => `<button class="chip" data-pf="${esc(k)}" aria-pressed="${f === k}">${label} <b class="num">${n}</b></button>`;
+      $('#pj-f').innerHTML = `<div class="chips" role="group" aria-label="סינון">${chip('all', 'הכל', v.projects.length)}${chip('none', `${ui('alert')} לא משויכים`, none)}${v.companies.length > 1 ? v.companies.map((c) => chip(c.code, esc(c.name), v.projects.filter((p) => p.company === c.code).length)).join('') : ''}
+        <input type="search" id="pj-q" value="${esc(q)}" placeholder="חיפוש: 207, מבואות, חיפה…" aria-label="חיפוש פרויקט"></div>
+        ${v.errors.length ? `<p class="note warn">${ui('alert')} רשימת הפרויקטים לא נקראה מפריוריטי: ${esc(v.errors.map((e) => e.company).join(', '))}</p>` : ''}`;
+    }
+    function draw() {
+      const list = shown();
+      $('#pj').innerHTML = list.length ? `<div class="scroll" tabindex="0" role="region" aria-label="פרויקטים"><table class="t">
+        <thead><tr><th>פרויקט בפריוריטי</th><th>חברה</th><th>מחלקה במשימון</th><th>רואים את המסמכים</th><th>ממתינים עכשיו</th></tr></thead>
+        <tbody>${list.map((p) => {
+          const i = v.projects.indexOf(p);
+          const who = p.managers.length ? `${esc(p.managers[0])}${p.managers.length > 1 ? `<span class="sub">ומעליו: ${esc(p.managers.slice(1).join(', '))}</span>` : ''}`
+            : p.departmentId ? '<span class="muted">למחלקה אין מנהל</span>' : '<span class="muted">רק מי שהכין / חותם</span>';
+          const sug = !p.departmentId && p.suggested ? ` <span class="pill p-brand">הצעה: ${esc(deptName(p.suggested).split(' › ').pop())}</span>
+            <button class="btn small pri" data-sug="${i}">${ui('check')}<span>אישור</span></button>` : '';
+          return `<tr><td><b>${esc(p.name || p.code)}</b><span class="sub ltr">${esc(p.code)}</span>${p.gone ? ' <span class="pill p-warn">לא נמצא בפריוריטי</span>' : ''}</td>
+            <td>${esc(p.companyName)}</td>
+            <td><select data-pj="${i}" aria-label="מחלקה לפרויקט ${esc(p.name || p.code)}">${opts(p.departmentId)}</select>${sug}</td>
+            <td>${who}</td><td class="num">${p.waiting || ''}</td></tr>`;
+        }).join('')}</tbody></table></div>
+        <p class="hint">פרויקט ששויך למחלקה — מנהל המחלקה רואה אותו, וגם כל מנהל של מחלקה מעליה.</p>`
+        : `<p class="muted">${v.projects.length ? 'אין פרויקטים שמתאימים לסינון.' : 'לא נמצאו פרויקטים בפריוריטי.'}</p>`;
+    }
+    drawFilters(); draw();
+    async function save(i, departmentId) {
+      const p = v.projects[i];
+      try {
+        const r = await api('PUT', '/api/priority/projects', { company: p.company, code: p.code, name: p.name, departmentId });
+        Object.assign(p, { departmentId: r.departmentId, managers: r.managers, suggested: r.departmentId ? null : p.suggested });
+        toast(r.departmentId ? `נשמר — ${r.managers.join(', ') || 'למחלקה אין מנהל'}` : 'השיוך הוסר');
+      } catch (err) { toast(err.message, true); }
+      drawFilters(); draw();
+    }
+    box.addEventListener('change', (e) => {
+      const sel = e.target.closest('[data-pj]');
+      if (sel) save(Number(sel.dataset.pj), sel.value ? Number(sel.value) : null);
+    });
+    box.addEventListener('click', (e) => {
+      const c = e.target.closest('[data-pf]');
+      if (c) { f = c.dataset.pf; drawFilters(); draw(); return; }
+      const s2 = e.target.closest('[data-sug]');
+      if (s2) save(Number(s2.dataset.sug), v.projects[Number(s2.dataset.sug)].suggested);
+    });
+    box.addEventListener('input', (e) => {
+      if (e.target.id !== 'pj-q') return;
+      q = e.target.value; draw();
     });
   }
 

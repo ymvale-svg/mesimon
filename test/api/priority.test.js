@@ -219,3 +219,13 @@ test('✍️ ממתין לאישורך: עובד מקבל רק את שלו (רי
   assert.equal((await as(admin)('POST', '/api/priority/waiting/map', { login: '', userId: 0 })).status, 400);
   assert.equal((await srv.api('GET', '/api/priority/waiting')).status, 401);
 });
+
+test('🏗️ פרויקטים ומנהלים — רק למנהלי מערכת; שיוך למחלקה שלא קיימת — 400', async () => {
+  assert.equal((await as(emp)('GET', '/api/priority/projects')).status, 403);
+  assert.equal((await as(emp)('PUT', '/api/priority/projects', { company: 'x', code: 'P1', departmentId: null })).status, 403);
+  const a = await as(admin)('GET', '/api/priority/projects');
+  assert.equal(a.status, 200, a.text);
+  assert.ok(Array.isArray(a.json.projects) && Array.isArray(a.json.departments));
+  assert.equal((await as(admin)('PUT', '/api/priority/projects', { company: '', code: '' })).status, 400);
+  assert.equal((await srv.api('GET', '/api/priority/projects')).status, 401);
+});

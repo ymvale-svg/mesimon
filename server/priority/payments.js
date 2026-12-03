@@ -21,6 +21,7 @@ const Priority = require('../integrations').Priority;
 const Settings = require('./priority-settings');
 const Access = require('./priority-access');
 const Approvals = require('./priority-approvals');
+const Projects = require('./project-depts');
 const Paid = require('./payments-paid');
 const Notify = require('./payments-notify');
 const FromReports = require('./payments-reports');
@@ -403,7 +404,11 @@ function hasMine(userId) {
   if (!id) return false;
   // מנהל מחלקה — גם מה שהעובדים שלו העבירו
   const ids = [id, ...Access.teamOf(id)];
-  if (cache) return cache.items.some((i) => i.owners?.some((o) => ids.includes(o)));
+  // 🏗️ מנהל פרויקט — גם מה שבפרויקטים שלו (03.12.26)
+  const proj = Projects.of(id);
+  if (cache) return cache.items.some((i) => i.owners?.some((o) => ids.includes(o)) || proj.has(i.company, i.project?.code, i.project?.name));
+  if (proj.size && D.all("SELECT company, data FROM payment_items WHERE org_id = ? AND stage = 'open'", ORG)
+    .some((r) => { const p = JSON.parse(r.data || '{}').project ?? {}; return proj.has(r.company, p.code, p.name); })) return true;
   return Boolean(D.get(`SELECT 1 FROM payment_items p, json_each(p.data, '$.owners') o
     WHERE p.org_id = ? AND p.stage = 'open' AND o.value IN (${ids.map(() => '?').join(',')}) LIMIT 1`, ORG, ...ids));
 }
@@ -528,13 +533,16 @@ async function report(actor, f = {}) {
   const team = all ? new Set() : Access.teamOf(actor.id);   // מנהל מחלקה — מה שהעובדים שלו יזמו
   const data = await load({ force: Boolean(f.refresh) });
   const mine = mineOf(actor);
+  // 🏗️ מנהל פרויקט — כל השורות של הפרויקטים שלו, גם כשמישהו אחר יזם (03.12.26)
+  const proj = Projects.of(actor.id);
   const run = nextRun(f.today);
   const allowedCos = Access.paymentCompanies(actor, realCompanies());   // מחלקת כספים — כל החברות
   const view = VIEWS.includes(f.view) ? f.view : 'pending';
   const base = (v) => (v === 'pending' ? withGuess(data.items) : fromStage(v, f.today ?? todayIL()));
   const visible = (list) => {
-    const xs = list.map((it) => ({ ...it, bucket: bucketOf(it.payDay, run), mine: mine.is(it), initiatorName: it.initiatorName || it.initiator }));
-    return all ? xs.filter((it) => allowedCos.includes(it.company)) : xs.filter((it) => it.mine || it.owners?.some((o) => team.has(o)));
+    const xs = list.map((it) => ({ ...it, bucket: bucketOf(it.payDay, run), mine: mine.is(it), inProject: proj.has(it.company, it.project?.code, it.project?.name),
+      initiatorName: it.initiatorName || it.initiator }));
+    return all ? xs.filter((it) => allowedCos.includes(it.company)) : xs.filter((it) => it.mine || it.inProject || it.owners?.some((o) => team.has(o)));
   };
   // כמה בכל תצוגה — לכפתורים "ממתין לתשלום / בחשבונית / שולם"
   const byView = Object.fromEntries(VIEWS.map((v) => [v, visible(base(v))]));
@@ -556,7 +564,7 @@ async function report(actor, f = {}) {
   if (view === 'paid') shown.sort((a, b) => (b.paidAt || '').localeCompare(a.paidAt || '') || a.docno.localeCompare(b.docno));
   else shown.sort((a, b) => (a.payDay || '9999').localeCompare(b.payDay || '9999') || a.supplier.name.localeCompare(b.supplier.name, 'he') || a.docno.localeCompare(b.docno));
   return {
-    scope: all ? 'all' : team.size ? 'team' : 'mine', view, viewCounts, today: f.today ?? todayIL(), run, runs, bucket,
+    scope: all ? 'all' : team.size || proj.size ? 'team' : 'mine', view, viewCounts, today: f.today ?? todayIL(), run, runs, bucket,
     at: new Date(data.at).toISOString(), refreshing: refreshing(), types: TYPES, facets, byBucket, totals: totals(shown), items: shown,
     errors: all ? data.errors : [],
     // 🧾 "לחשבונית ספק" — רק לכספים ולמנהל המערכת; ליד כל שורה שאפשר, והטיוטא שכבר נוצרה (‎to-invoice.js‎)

@@ -28,10 +28,13 @@ const workHours = () => !Ports.has('waBot') || Ports.get('waBot').workHours();
 const Priority = require('../integrations').Priority;
 const Settings = require('./priority-settings');
 const Approvals = require('./priority-approvals');
+const Projects = require('./project-depts');
 
 const ORG = 1;
 const TYPES_KEY = 'priority_waiting_types';
 const FOUND_KEY = 'priority_waiting_found';
+// גרסת השדות שנקראים מכל מסך. עלתה — גילוי מחדש מיד, לא מחר (3 — קוד הפרויקט, ‎PROJDOCNO‎, 03.12.26)
+const FIELDS_V = 3;
 const STATE_KEY = 'priority_waiting_state';
 const EVERY = 10 * 60 * 1000;
 const DISCOVER_EVERY = 24 * 60 * 60 * 1000;
@@ -104,7 +107,7 @@ async function discover({ force = false } = {}) {
   const age = prev?.at ? Date.now() - Date.parse(prev.at) : Infinity;
   const hasErrors = (prev?.screens ?? []).some((s) => s.status === 'error');
   const hasBlocked = (prev?.screens ?? []).some((s) => s.status === 'blocked');
-  if (!force && age < DISCOVER_EVERY && !(hasErrors && age >= ERROR_RETRY) && !(hasBlocked && age >= BLOCKED_RETRY)) return prev;
+  if (!force && prev?.v === FIELDS_V && age < DISCOVER_EVERY && !(hasErrors && age >= ERROR_RETRY) && !(hasBlocked && age >= BLOCKED_RETRY)) return prev;
   const cos = companies();
   if (!cos.length || !Priority.isEnabled()) return prev;
   let list;
@@ -134,7 +137,7 @@ async function discover({ force = false } = {}) {
     const firstSeen = before.get(s.screen)?.firstSeen ?? (prev ? now : null);
     screens.push({ ...s, status, error, firstSeen });
   }
-  const next = { at: now, screens };
+  const next = { at: now, v: FIELDS_V, screens };
   D.setSetting(FOUND_KEY, next);
   if (prev) {
     const fresh = screens.filter((s) => s.status === 'ok' && !before.has(s.screen) && !KNOWN[s.screen]);
@@ -174,12 +177,12 @@ async function pool(items, n, fn) {
 }
 
 const UPSERT = `INSERT INTO priority_waiting (org_id, company, screen, docno, status, signer, signer_user_id, alt, alt_user_id, subtype, party, project, amount, owner,
-  owner_login, owner_user_id, since, first_seen, seen_at, head)
-  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+  owner_login, owner_user_id, since, first_seen, seen_at, head, project_code)
+  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
   ON CONFLICT(org_id, company, screen, docno) DO UPDATE SET status = excluded.status, signer = excluded.signer, signer_user_id = excluded.signer_user_id,
     alt = excluded.alt, alt_user_id = excluded.alt_user_id, subtype = excluded.subtype, party = excluded.party, project = excluded.project,
     amount = excluded.amount, owner = excluded.owner, owner_login = excluded.owner_login, owner_user_id = excluded.owner_user_id,
-    since = excluded.since, seen_at = excluded.seen_at, head = excluded.head`;
+    since = excluded.since, seen_at = excluded.seen_at, head = excluded.head, project_code = excluded.project_code`;
 
 /** "טביעת האצבע" של הכותרת — כל השדות שנקראו בלי רשימת המאשרים. השתנתה — מישהו אישר, או שהמסמך תוקן */
 function headOf(d, s) {
@@ -276,14 +279,17 @@ async function runSweep() {
       D.run(UPSERT, ORG, c.code, s.screen, docno, String(d.STATDES ?? ''), g.signer, await userId(g.signer), g.alt, await userId(g.alt),
         String(d.CODEDES || d.TYPEDES || '').slice(0, 80), String(d.CDES || d.SUPDES || d.CUSTDES || '').slice(0, 120), String(d.PROJDES ?? '').slice(0, 120),
         amountOf(d),
-        b?.full_name ?? nameOf(ownerLogin), ownerLogin, ownerId, g.since, now, now, headOf(d, s));
+        b?.full_name ?? nameOf(ownerLogin), ownerLogin, ownerId, g.since, now, now, headOf(d, s), String(d.PROJDOCNO ?? '').trim().slice(0, 40));
       keep.push(docno);
     }
     const marks = keep.map(() => '?').join(',');
-    // 📤 מה שעובד שלח ויצא עכשיו מההמתנה — להיסטוריה, ונבדק בסוף הסבב (אושר / נדחה / בוטל)
-    for (const left of D.all(`SELECT * FROM priority_waiting WHERE org_id = ? AND company = ? AND screen = ? AND owner_user_id IS NOT NULL${keep.length ? ` AND docno NOT IN (${marks})` : ''}`,
+    // 📤 מה שעובד שלח ויצא עכשיו מההמתנה — להיסטוריה, ונבדק בסוף הסבב (אושר / נדחה / בוטל). גם מסמך בפרויקט שמשויך
+    // למחלקה — מנהל הפרויקט רואה אותו (03.12.26), גם כשמי שהכין אותו אינו משתמש משימון
+    for (const left of D.all(`SELECT * FROM priority_waiting WHERE org_id = ? AND company = ? AND screen = ?${keep.length ? ` AND docno NOT IN (${marks})` : ''}`,
       ORG, c.code, s.screen, ...keep)) {
-      D.run(SENT_LEFT, ORG, left.company, left.screen, left.docno, left.owner_user_id, left.subtype, left.party, left.project, left.amount, left.signer, left.first_seen, now, now);
+      if (!left.owner_user_id && !Projects.isLinked(left.company, left.project_code, left.project)) continue;
+      D.run(SENT_LEFT, ORG, left.company, left.screen, left.docno, left.owner_user_id, left.subtype, left.party, left.project, left.amount, left.signer, left.first_seen, now, now,
+        left.project_code ?? '', left.owner ?? '');
     }
     D.run(`DELETE FROM priority_waiting WHERE org_id = ? AND company = ? AND screen = ?${keep.length ? ` AND docno NOT IN (${marks})` : ''}`, ORG, c.code, s.screen, ...keep);
   });
@@ -301,9 +307,11 @@ async function runSweep() {
 
 // ---------------------------------------------------------------- 📤 ששלחתי — ההיסטוריה
 
-const SENT_LEFT = `INSERT INTO priority_sent (org_id, company, screen, docno, owner_user_id, status, subtype, party, project, amount, last_signer, sent_at, created_at, updated_at)
-  VALUES (?,?,?,?,?, 'left', ?,?,?,?,?,?,?,?)
+const SENT_LEFT = `INSERT INTO priority_sent (org_id, company, screen, docno, owner_user_id, status, subtype, party, project, amount, last_signer, sent_at, created_at, updated_at,
+  project_code, owner)
+  VALUES (?,?,?,?,?, 'left', ?,?,?,?,?,?,?,?,?,?)
   ON CONFLICT(org_id, company, screen, docno) DO UPDATE SET owner_user_id = excluded.owner_user_id, status = 'left', subtype = excluded.subtype,
+    project_code = excluded.project_code, owner = excluded.owner,
     party = excluded.party, project = excluded.project, amount = excluded.amount, last_signer = excluded.last_signer,
     sent_at = COALESCE(priority_sent.sent_at, excluded.sent_at), decided_at = NULL, decided_by = NULL, updated_at = excluded.updated_at`;
 
@@ -354,10 +362,13 @@ const monthIL = (iso) => (iso ? new Intl.DateTimeFormat('en-CA', { timeZone: 'As
  * מה שהעובד שלח ושכבר הוכרע — לתצוגה (הוחלט 01.12.26): נדחה — עד סוף החודש; אושר — חשבון חלקי וחשבון עסקה עד שמשולמים,
  * השאר עד סוף החודש שבו אושרו. מסמך שחזר להמתנה — רק מהטבלה של הממתינים.
  */
-function sentHistory(userId, names, waitingKeys) {
+function sentHistory(userId, names, waitingKeys, proj = Projects.of(userId)) {
   const thisMonth = monthIL(new Date().toISOString());
   const out = [];
-  for (const h of D.all("SELECT * FROM priority_sent WHERE org_id = ? AND owner_user_id = ? AND status IN ('ok','bad')", ORG, userId)) {
+  const list = proj.size ? D.all("SELECT * FROM priority_sent WHERE org_id = ? AND status IN ('ok','bad')", ORG)
+    .filter((h) => Number(h.owner_user_id) === Number(userId) || proj.has(h.company, h.project_code, h.project))
+    : D.all("SELECT * FROM priority_sent WHERE org_id = ? AND owner_user_id = ? AND status IN ('ok','bad')", ORG, userId);
+  for (const h of list) {
     if (waitingKeys.has(`${h.company}:${h.screen}:${h.docno}`)) continue;
     const decidedMonth = monthIL(h.decided_at ?? h.updated_at);
     let pay = null;
@@ -370,7 +381,8 @@ function sentHistory(userId, names, waitingKeys) {
     out.push({
       id: -h.id, screen: h.screen, type: t.name || h.subtype || FALLBACK_NAME, icon: t.icon, isNew: false,
       docno: h.docno, company: h.company, companyName: names.get(h.company) ?? h.company, project: h.project, party: h.party, amount: h.amount,
-      owner: '', since: h.sent_at, days: daysSince(h.decided_at), level: '', role: 'sent', state: h.status,
+      owner: h.owner ?? '', since: h.sent_at, days: daysSince(h.decided_at), level: '', role: 'sent', state: h.status,
+      viaProject: Number(h.owner_user_id) !== Number(userId),
       decidedAt: h.decided_at, decidedBy: h.decided_by ?? '', docStatus: h.doc_status, pay, altFor: null, waitingFor: null,
       link: Priority.docLink(h.company, h.screen, h.docno)
     });
@@ -425,18 +437,27 @@ function card(r, userId, names) {
     // 📤 ששלחתי: מה שבטבלה של הממתינים — תמיד "ממתין"
     state: role === 'sent' ? 'wait' : null,
     altFor: role === 'alt' ? (r.signer ?? '') : null,
+    // 🏗️ בפרויקט שהוא מנהל — מישהו אחר הכין (‎owner‎ — מי)
+    viaProject: role === 'sent' && Number(r.owner_user_id) !== me,
     // "ששלחתי לאישור" — אצל מי זה עכשיו
     waitingFor: role === 'sent' ? (r.signer ?? '') : null,
     link: Priority.docLink(r.company, r.screen, r.docno)
   };
 }
 
-/** מה שממתין לעובד — כחותם הבא, כמחליף, ומה ששלח לאישור (‎role‎: sign / alt / sent). הוותיק קודם. ‎{ items, at }‎ */
+/** האם העובד רואה את המסמך: החותם, המחליף, מי ששלח — או מנהל הפרויקט שלו (‎project-depts.js‎) */
+function mayView(r, userId, proj = Projects.of(userId)) {
+  const me = Number(userId);
+  return Number(r.signer_user_id) === me || Number(r.alt_user_id) === me || Number(r.owner_user_id) === me || proj.has(r.company, r.project_code, r.project);
+}
+
+/** מה שממתין לעובד — כחותם הבא, כמחליף, ומה ששלח לאישור (וכל מה שממתין בפרויקטים שהוא מנהל) (‎role‎: sign / alt / sent). הוותיק קודם. ‎{ items, at }‎ */
 async function forUser(userId) {
-  const rows = D.all('SELECT * FROM priority_waiting WHERE org_id = ? AND (signer_user_id = ? OR alt_user_id = ? OR owner_user_id = ?)', ORG, userId, userId, userId);
+  const proj = Projects.of(userId);
+  const rows = D.all('SELECT * FROM priority_waiting WHERE org_id = ?', ORG).filter((r) => mayView(r, userId, proj));
   const names = new Map(Settings.companies().map((c) => [c.code, c.name]));
   const cards = rows.map((r) => card(r, userId, names));
-  const history = sentHistory(userId, names, new Set(rows.map((r) => `${r.company}:${r.screen}:${r.docno}`)));
+  const history = sentHistory(userId, names, new Set(rows.map((r) => `${r.company}:${r.screen}:${r.docno}`)), proj);
   const prUsers = cards.some((c) => c.role !== 'sign') || history.length ? await Priority.priorityUsers().catch(() => []) : [];
   const nameOf = (login) => prUsers.find((u) => u.USERLOGIN === login)?.SNAME || login;
   const items = [...cards.map((c) => (c.role === 'alt' ? { ...c, altFor: nameOf(c.altFor) }
@@ -462,7 +483,8 @@ async function refresh(userId) {
  * ‎{ gone, docno, status, next }‎ — ‎next‎: השם של החותם הבא, אם עוד ממתין (אצל מישהו אחר).
  */
 async function check(userId, id) {
-  const r = D.get('SELECT * FROM priority_waiting WHERE id = ? AND org_id = ? AND (signer_user_id = ? OR alt_user_id = ? OR owner_user_id = ?)', Number(id), ORG, userId, userId, userId);
+  const found1 = D.get('SELECT * FROM priority_waiting WHERE id = ? AND org_id = ?', Number(id), ORG);
+  const r = found1 && mayView(found1, userId) ? found1 : null;
   if (!r) return { gone: true, docno: '', status: '', next: '' };
   const sentOnly = Number(r.signer_user_id) !== Number(userId) && Number(r.alt_user_id) !== Number(userId);
   const s = (found()?.screens ?? []).find((x) => x.screen === r.screen);
