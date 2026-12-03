@@ -270,3 +270,8 @@ test('🎨 הרשאות, סוגי אישורים ומסך העבודה (02.12.26
   assert.match(ws, /class="ctx-note ctx-hint"/, 'ההסבר — לא גלולה ירוקה של "תקין"');
   assert.match(js, /play: '<path d="M17 4v16L4 12z"\/>'/, 'מימין לשמאל — קדימה פונה שמאלה');
 });
+
+test('"בדוק עכשיו" בלשונית סוגי אישורים (03.12.26) — גילוי מחדש וסבב, למנהלים', () => {
+  assert.match(js, /id="wt-recheck">\$\{ui\('refresh'\)\}<span>בדוק עכשיו<\/span>/);
+  assert.match(js, /api\('POST', '\/api\/priority\/waiting\/recheck'\)/);
+});
