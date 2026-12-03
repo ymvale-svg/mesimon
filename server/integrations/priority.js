@@ -319,6 +319,16 @@ async function supplierContact(company, supname) {
   return v;
 }
 
+/**
+ * ✉️ מייל לחשבוניות בכרטיס הספק (‎EMAIL‎) — מ"סגירת חשבוניות", כשאין מייל לתזכורת (ישיבה 03.12.26: "תיקון המייל של הספק מתקן את זה
+ * בכרטיס בפריוריטי"). כתיבה — רק לחברה שב-‎PRIORITY_COMPANIES‎. נבדק ב-test11 (03.12.26): ‎PATCH SUPPLIERS('…') { EMAIL }‎ נשמר בכרטיס,
+ * ‎supplierContact‎ קורא אותו מיד; ריק ← ‎null‎ (כמו כרטיס בלי מייל).
+ */
+async function setSupplierEmail(company, supname, email) {
+  await call(company, 'PATCH', `SUPPLIERS('${q(supname)}')`, { EMAIL: String(email ?? '').trim() });
+  contactCache.delete(`${company}|${supname}`);
+}
+
 /** 🏬 כתובת המחסן (כתובת האתר / האספקה) — מכרטיס המחסן, כל שדות הכתובת לפי השם. ריק — אין */
 async function warehouseAddress(company, code) {
   if (!code) return '';
@@ -1766,7 +1776,7 @@ module.exports = {
   connection, onUsage, _rowsIn: rowsIn, _entityOf: entityOf,
   newParts, rankParts,
   myDemands, ordersOfDemand, projectOrders, screenDocs,
-  suppliersByWords, ordersByProject, supplierContact, warehouseAddress, projectChapters, chapterFormOf, setChapterForm,
+  suppliersByWords, ordersByProject, supplierContact, setSupplierEmail, warehouseAddress, projectChapters, chapterFormOf, setChapterForm,
   COMPANIES, DEFAULT_HOST, DEFAULT_INI, configure, syncCompanies, ping, isEnabled, allowed, companyOf, isTest, resolveCompany, companiesByName, PriorityError,
   GENERAL, NO_VAT_CODE, TAX_CODES, PAY_TERMS, DEFAULT_PAY, payTerm, payLabel, payFromText, dueDate, projectWarehouses, warehouses, warehouseExists, defaultWarehouse, supplierHistory, recentLines, partByCode, findPartsByText, searchParts, generalCoding, warehouseOf, findSuppliers, supplierByCode, findReceiptByBooknum, getOrder, openOrders, findPartExact, lastSubchapter, projects, matchProjects, readReceipt,
   receiptLines, finalOrders, ordersSince, ordersByName, orderForNotice, demandInitiator, demandForNotice, projectManager, priorityUser,

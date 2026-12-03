@@ -6,6 +6,7 @@
  *   • **לא שולם ב-15** — רק למי שהעביר לתשלום. **פעם בחודש, ב-18** (ואם אינו יום עבודה — יום העבודה הבא; הוחלט 01.12.26),
  *     פעם אחת לכל מסמך ולכל מועד. לא על חשבונות הסבה. תשלום עד ה-17 (3 ימים אחרי המועד) — סגור, בלי הודעה.
  *   • **שיוך לא חד-משמעי** (‎ambiguous‎) — להנהלת החשבונות: כמה תשלומים באותו סכום לאותו ספק, והשיוך שמוצע לפי התאריך.
+ *     **לא נשלח יותר במייל (ישיבה 03.12.26 — "ההתראה הזאת מיותרת"):** מוצג ב"סגירת חשבוניות" (‎invoice-closing.js‎) ובסיכום הבוקר.
  * רק על מה שקרה מהיום שבו ההודעות הופעלו (‎payments_notify_from‎) — לא מציפים על תשלומים ישנים.
  * "שולם" לפי סכום (עוד בלי חשבונית, ‎guess‎) — נשלח כמו "שולם" (הוחלט 02.12.26: מוצג לעובד כשולם); לא חד-משמעי — לא.
  */
@@ -173,4 +174,4 @@ async function ambiguous(list = []) {
   return sent;
 }
 
-module.exports = { paid, unpaid, ambiguous, checkDay, paidRecipients, isConversion, message, financeUsers, FROM_KEY };
+module.exports = { paid, unpaid, ambiguous, send, checkDay, paidRecipients, isConversion, message, financeUsers, FROM_KEY };

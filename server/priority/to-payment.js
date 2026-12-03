@@ -36,7 +36,7 @@ const MailInvoices = require('./mail-invoices');
 const Approvals = require('./priority-approvals');
 
 const ORG = 1;
-const MAP = 'payments_to_payment';   // { ref: { company, kind, iv, ivnum, amount, at, by, final, paidAt } } — מצב פנימי (בקטלוג)
+const MAP = 'payments_to_payment';   // { ref: { company, kind, iv, ivnum, amount, cashname, at, by, final, paidAt } } — מצב פנימי (בקטלוג)
 const PREF = 'paymentPrefs';        // user_prefs: { [company]: { bt: cashname, ch: cashname } }
 const KINDS = Object.freeze({ bt: { label: 'העברה בנקאית', form: 'QINVOICES' }, ch: { label: 'המחאה', form: 'HINVOICES' } });
 
@@ -214,7 +214,7 @@ async function create(actor, ref, { kind = 'bt', refs, amount, cashname, payDate
   const marked = doc.marked ?? [];
   // סומנה חשבונית — הסכום של פריוריטי (מהחשבונית), לא מה שהוקלד
   const paidAmount = marked.length && doc.amount ? round2(doc.amount) : total;
-  const rec = { company: row.company, kind, iv: doc.IV, ivnum: doc.IVNUM, amount: paidAmount, wtax, net, marked, at: D.nowIso(), by: actor.id, final: false };
+  const rec = { company: row.company, kind, iv: doc.IV, ivnum: doc.IVNUM, amount: paidAmount, wtax, net, marked, cashname: cash, at: D.nowIso(), by: actor.id, final: false };
   const map = payments();
   for (const d of docs) map[d.ref] = rec;
   D.setSetting(MAP, map);

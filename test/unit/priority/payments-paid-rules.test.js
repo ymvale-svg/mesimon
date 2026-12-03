@@ -145,15 +145,10 @@ test('"שולם" לפי סכום (חד-משמעי) — הודעת "שולם" ל�
   D.setSetting(Notify.FROM_KEY, null);
 });
 
-test('הסינון "שולם וטרם יצאה חשבונית ספק" (לכספים): לפי סכום, מהלוח, ביד — בלי חשבונית', () => {
+test('הסינון "שולם וטרם יצאה חשבונית ספק" — בוטל (03.12.26): זה הלשונית "סגירת חשבוניות"', () => {
   const base = { type: 'receipt', company: 'a', project: { code: '' }, supplier: { name: 'x', code: 'x' } };
-  const items = [
-    { ...base, ref: '1', paidHow: 'guess', invoices: [] }, { ...base, ref: '2', paidHow: 'board', invoices: [] },
-    { ...base, ref: '3', paidHow: 'manual', invoices: [] }, { ...base, ref: '4', paidHow: 'manual', invoices: ['GI1'] },
-    { ...base, ref: '5', paidHow: 'recon', invoices: ['GI2'] }, { ...base, ref: '6', paidHow: '', invoices: [] }
-  ];
-  assert.deepEqual(Payments.filterItems(items, { noinv: true }).map((i) => i.ref), ['1', '2', '3']);
-  assert.equal(Payments.filterItems(items, {}).length, 6);
+  const items = [{ ...base, ref: '1', paidHow: 'guess', invoices: [] }, { ...base, ref: '6', paidHow: '', invoices: [] }];
+  assert.equal(Payments.filterItems(items, { noinv: true }).length, 2);
 });
 
 test('"המחאה נפרעה": ‎ACCNOTRECON_CURR‎ על החשבון שבהגדרות — המחאה שעוד בו טרם נפרעה; בלי חשבון — לא ידוע', async (t) => {
