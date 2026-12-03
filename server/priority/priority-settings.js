@@ -50,6 +50,12 @@ const DEFAULTS = Object.freeze({
   // פריוריטי; ברירת המחדל לפי נובמבר 2026 (נחסם אחרי ~2.2M קריאות). ‎alertPct‎ — מאיזה אחוז מתריעים למנהלי המערכת
   // 💰 רשימת התשלומים מהדוחות של פריוריטי (Web SDK, לא נספר במכסה) — ומה-API רק מסמך שחדש או השתנה (‎payments-reports.js‎)
   paymentsFromReports: true,
+  // 🔗 סגירת חשבוניות (‎invoice-closing.js‎, ישיבה 03.12.26): תזכורת לספק ששולם ולא שלח חשבונית מס — **כבוי עד שמפעילים** (מייל החוצה).
+  // ‎mailbox‎ — כתובת האינבויס (אליה הספק שולח; ממנה שולחים אם מחוברת במשימון); ‎senderUserId‎ — ממי שולחים כשהאינבויס לא מחוברת;
+  // ‎day‎ — מאיזה יום בחודש; ‎everyDays‎ — כל כמה ימים; ‎maxTimes‎ — אחרי כמה תזכורות מפסיקים ומעבירים לטיפול ביד
+  invoiceNag: Object.freeze({ enabled: false, mailbox: '', senderUserId: null, day: 25, everyDays: 2, maxTimes: 10 }),
+  // ☀️ "בוקר טוב — סגירת חשבוניות" לכספים / הנהלת החשבונות (ימי עבודה, כשיש הצעות סגירה, ומה-16 כשיש מה לסגור)
+  closingDigest: true,
   readQuota: 2000000,
   writeQuota: 50000,
   alertPct: 85
@@ -217,6 +223,28 @@ function save(input, { org = DEFAULT_ORG, by = null } = {}) {
       }
       defs.paidCc = out;
     }
+    if ('invoiceNag' in b.defaults) {
+      const v = b.defaults.invoiceNag && typeof b.defaults.invoiceNag === 'object' ? b.defaults.invoiceNag : {};
+      const n = { ...DEFAULTS.invoiceNag, ...(cur.defaults.invoiceNag ?? {}) };
+      if ('enabled' in v) n.enabled = Boolean(v.enabled);
+      if ('mailbox' in v) {
+        const e = str(v.mailbox, 120).toLowerCase();
+        if (e && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new Error(`כתובת האינבויס לא תקינה: "${e}"`);
+        n.mailbox = e;
+      }
+      if ('senderUserId' in v) {
+        const id = Number(v.senderUserId) || null;
+        if (id && !D.get("SELECT 1 FROM users WHERE id = ? AND status = 'active' AND role <> 'vendor'", id)) throw new Error('השולח של התזכורות — המשתמש אינו פעיל במשימון');
+        n.senderUserId = id;
+      }
+      const int = (x, lo, hi, d) => Math.min(hi, Math.max(lo, Math.round(Number(x)) || d));
+      if ('day' in v) n.day = int(v.day, 1, 28, DEFAULTS.invoiceNag.day);
+      if ('everyDays' in v) n.everyDays = int(v.everyDays, 1, 14, DEFAULTS.invoiceNag.everyDays);
+      if ('maxTimes' in v) n.maxTimes = int(v.maxTimes, 1, 30, DEFAULTS.invoiceNag.maxTimes);
+      if (n.enabled && !n.mailbox) throw new Error('תזכורות לספקים — צריך את כתובת האינבויס (לאן הספק שולח את החשבונית)');
+      defs.invoiceNag = n;
+    }
+    if ('closingDigest' in b.defaults) defs.closingDigest = Boolean(b.defaults.closingDigest);
     if ('draftTtlHours' in b.defaults) defs.draftTtlHours = Math.min(168, Math.max(1, Number(b.defaults.draftTtlHours) || DEFAULTS.draftTtlHours));
     // 📊 מכסות ואחוז ההתראה — מספר שלם חיובי; אחוז בין 50 ל-99
     for (const k of ['readQuota', 'writeQuota']) {

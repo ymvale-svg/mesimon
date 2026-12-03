@@ -11,7 +11,8 @@
  *   • ‎GET|POST /api/priority/parts/:token‎ — 💬 בלי התחברות (האסימון מהמייל): מנהלת הרכש עונה לעובד על מק"טים לבנייה.
  *   • ‎GET /api/priority/pricelist‎, ‎POST /api/priority/pricelist/:id‎ — 🏷️ פריטים למחירון: רק מי שברשימה "רכש — מחירונים" ומנהלי מערכת.
  *   • ‎GET /api/priority/payments‎ — 💰 תשלומים ל-15: הנהלה ומחלקת כספים — הכל; מנהל מחלקה — המחלקה שלו; עובד — מה שיזם.
- *     ‎?format=xlsx‎ — אותו סינון, כקובץ אקסל.
+ *     ‎?format=xlsx‎ — אותו סינון, כקובץ אקסל. ‎?view=closing‎ — 🔗 סגירת חשבוניות (כספים): שולם ועוד בלי חשבונית ספק.
+ *   • ‎POST /api/priority/payments/move‎ — 📅 להעביר שורה ל-15 אחר (כספים). ‎POST …/payments/closing/nag‎ — תזכורת לספק: לשלוח / להפסיק / מייל.
  *   • טור המיילים והגרירה (‎priority-docs.js‎): ‎/api/priority/inbox‎, ‎/api/priority/docs‎ — כל עובד, רק שלו.
  *   • ✍️ "ממתין לאישורך" (‎priority-waiting.js‎): ‎GET /api/priority/waiting‎, ‎POST …/waiting/refresh‎, ‎GET …/waiting/:id/check‎ —
  *     כל עובד, רק מה שהוא החותם הבא בו (פריוריטי קובע — בלי מטריצת ההרשאות, הוחלט 24.11.26).
@@ -29,6 +30,7 @@ const Payments = require('../priority').Payments;
 const ToInvoice = require('../priority').ToInvoice;
 const ToPayment = require('../priority').ToPayment;
 const MailInvoices = require('../priority').MailInvoices;
+const Closing = require('../priority').InvoiceClosing;
 const Priority = require('../integrations').Priority;
 const { HttpError, badRequest, forbidden, readJson, sendJson, parseUrl } = require('../core').HttpKit;
 
@@ -186,6 +188,28 @@ function register(router) {
     } catch (err) {
       if (!err.status) throw err;
       sendJson(res, err.status, { error: err.message });
+    }
+  });
+  // 📅 להעביר שורה ל-15 אחר (כספים ומנהל מערכת): ‎{ ref, to }‎ — ‎to‎ ריק: חזרה למועד המחושב
+  router.post('/api/priority/payments/move', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, await Payments.movePayDay(actor, b?.ref, b?.to));
+    } catch (err) {
+      if (!err.status) throw err;
+      sendJson(res, err.status, { error: err.message });
+    }
+  });
+  // 🔗 סגירת חשבוניות — תזכורת לספק: ‎{ key: "חברה:ספק", action: send | stop | resume | email, email }‎
+  router.post('/api/priority/payments/closing/nag', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, await Closing.nagAction(actor, b?.key, { action: b?.action, email: b?.email }));
+    } catch (err) {
+      if (!(err instanceof Closing.ClosingError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message });
     }
   });
   // 📄 סריקה שנגררה לחלון: ‎{ ref, name, mime, data (base64) }‎ ← מספר, הקצאה, סכום, תאריך, כפילות

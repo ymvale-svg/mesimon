@@ -22,6 +22,7 @@ module.exports = {
   get Payments() { return require('./payments'); },
   get PaymentsPaid() { return require('./payments-paid'); },
   get PaymentsNotify() { return require('./payments-notify'); },
+  get InvoiceClosing() { return require('./invoice-closing'); },
   get PriorityApprovals() { return require('./priority-approvals'); },
   get SignerNotify() { return require('./signer-notify'); },
   get ToInvoice() { return require('./to-invoice'); },

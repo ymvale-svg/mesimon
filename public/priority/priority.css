@@ -670,3 +670,8 @@ input.aa-name { max-width: 280px; }
 .ctx-hint { color: var(--soft); background: var(--surface-2); border: 1px solid var(--border); font-size: 13px; font-weight: 600; }
 .pv-open { gap: 4px; font-weight: 600; }
 .mbtns .btn .ico, .qa .btn .ico { width: 14px; height: 14px; }
+
+/* 🔗 סגירת חשבוניות — התזכורת לספק בשורה; 📅 להעביר ל-15 אחר */
+.pay-nag-btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.pay-nag-c { min-width: 190px; }
+.pay-move { display: block; margin-top: 6px; max-width: 130px; font-size: 12px; padding: 2px 4px; }
