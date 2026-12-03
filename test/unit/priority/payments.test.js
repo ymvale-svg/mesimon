@@ -358,6 +358,36 @@ test('מי רואה מה: עובד — שלו; מנהל מחלקה — שלו ו
   D.setSetting('priority_user_map', {});
 });
 
+test('מנהל מחלקה לפי תיק העובד (רמת גישה "מנהל מחלקה" + המחלקה שלו) — רואה את המחלקה ותתי-המחלקות, גם כשבמחלקה רשום מנהל אחר (גולן, 03.12.26)', async (t) => {
+  reset();
+  const now = new Date().toISOString();
+  const dept = (name, parent = null) => {
+    D.run('INSERT OR IGNORE INTO departments (name, created_at) VALUES (?, ?)', name, now);
+    const id = D.get('SELECT id FROM departments WHERE name = ?', name).id;
+    if (parent) D.run('UPDATE departments SET parent_id = ? WHERE id = ?', parent, id);
+    return id;
+  };
+  const exec = dept('ביצוע-גולן');
+  const site = dept('פרויקט-גולן', exec);
+  const other = dept('שיווק-גולן');
+  const someone = user({ role: 'employee', department_id: other });
+  D.run('UPDATE departments SET manager_user_id = ? WHERE id = ?', someone.id, exec);   // במחלקה רשום מנהל אחר
+  const golan = user({ role: 'manager', department_id: exec });
+  const pm = user({ role: 'employee', department_id: site });
+  const out = user({ role: 'employee', department_id: other });
+  const plainEmp = user({ role: 'employee', department_id: exec });
+  D.setSetting('priority_user_map', { TengizG: pm.id, Out: out.id });
+  const g = (no, who) => gr(no, { USERLOGIN: who, OWNERLOGIN: who });
+  fake(t, { a160226: { receipt: [g('GR70', 'TengizG'), g('GR71', 'Out')] } });
+  const r = await Payments.report(actor(golan), { today: TODAY });
+  assert.equal(r.scope, 'team');
+  assert.deepEqual(r.items.map((i) => i.docno), ['GR70'], 'מנהל הפרויקט שמתחתיו — כן; מחלקה אחרת — לא');
+  assert.equal(Payments.hasMine(golan.id), true, 'קישור "תשלומים" בתפריט');
+  const e = await Payments.report(actor(plainEmp), { today: TODAY });
+  assert.deepEqual([e.scope, e.items], ['mine', []], 'עובד רגיל באותה מחלקה — רק שלו');
+  D.setSetting('priority_user_map', {});
+});
+
 test('לא קוראים מפריוריטי בכל כניסה: אחרי הפעלה מחדש — מהמסד מיד; ישן מ-10 דקות — מוצג ומתרענן ברקע; "רענון" — מחכה', async (t) => {
   reset();
   let calls = 0;

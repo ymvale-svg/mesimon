@@ -559,7 +559,12 @@ table.defs td.ltr { text-align: right; direction: ltr; unicode-bidi: isolate; }
 .sent-sum .sbtn { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 10px; padding: 5px 12px; background: var(--surface); font-weight: 600; }
 .sent-sum .sbtn b { font-size: 16px; }
 .sent-sum .sbtn[aria-pressed="true"] { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
-.appr .sdot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; display: inline-block; }
+.appr .sdot, .pay-st .sdot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; display: inline-block; }
+/* 🚦 תשלומים — לוח הסטטוסים (03.12.26): כמו "שלחתי לאישור", ועוד המחאה / העברה עם אייקון */
+.pay-st { display: flex; gap: 8px; flex-wrap: wrap; padding: 0; }
+.pay-st .sbtn span { display: inline-flex; align-items: center; gap: 5px; }
+.pay-st .sbtn .ico, .pay-how .ico { width: 15px; height: 15px; }
+.pay-how { display: inline-flex; align-items: center; gap: 4px; }
 .appr-t tr.st-ok td:first-child { box-shadow: inset -4px 0 0 var(--ok); }
 .appr-t tr.st-bad td:first-child { box-shadow: inset -4px 0 0 var(--bad); }
 .appr-t tr.st-wait td:first-child { box-shadow: inset -4px 0 0 var(--warn); }
