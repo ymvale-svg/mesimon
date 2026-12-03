@@ -489,3 +489,27 @@ test('ששלחתי: מגבלת קריאות בזמן הבדיקה — נשאר "
   D.setSetting('priority_user_map', {});
   void pr;
 });
+
+
+test('הזמנת מסגרת (03.12.26): מסך סגור ל-API נבדק שוב אחרי 6 שעות — כשנפתח, נכנס בשם "הזמנת מסגרת"', async (t) => {
+  reset();
+  const meta = META.replace('<EntityContainer Name="C">', `<EntityType Name="PDEAL"><Key><PropertyRef Name="DEALNAME"/></Key><Property Name="DEALNAME" Type="Edm.String"/>
+    <Property Name="STATDES" Type="Edm.String"/><Property Name="SUPDES" Type="Edm.String"/><NavigationProperty Name="PDEALUSER_SUBFORM" Type="Collection(Priority.OData.PORDERUSER)"/></EntityType><EntityContainer Name="C">`)
+    .replace('</EntityContainer>', '<EntitySet Name="PDEAL" EntityType="Priority.OData.PDEAL"/></EntityContainer>');
+  world(t, { meta, blocked: ['NOAPI', 'PDEAL'], docs: {} });
+  await W.discover({ force: true });
+  assert.equal((await W.adminView()).types.find((x) => x.screen === 'PDEAL').status, 'blocked');
+  // 5 שעות — עוד לא נבדק שוב
+  const f = D.getSetting('priority_waiting_found', null);
+  D.setSetting('priority_waiting_found', { ...f, at: new Date(Date.now() - 5 * 3600000).toISOString() });
+  t.mock.restoreAll();
+  world(t, { meta, blocked: ['NOAPI'], docs: { PDEAL: [{ DEALNAME: 'PL26000004', STATDES: 'מחכה לאישור', SUPDES: 'רדימיקס', PDEALUSER_SUBFORM: [{ USERLOGIN: 'GolanB' }] }] } });
+  await W.sweep({ force: true });
+  assert.equal((await W.forUser(golan.id)).items.length, 0);
+  // מנהל פריוריטי פתח את המסך; עברו 6 שעות — נבדק שוב ונכנס
+  D.setSetting('priority_waiting_found', { ...D.getSetting('priority_waiting_found', null), at: new Date(Date.now() - 6.1 * 3600000).toISOString() });
+  await W.sweep({ force: true });
+  const it = (await W.forUser(golan.id)).items.find((x) => x.docno === 'PL26000004');
+  assert.equal(it.type, 'הזמנת מסגרת');
+  assert.equal(it.isNew, false, 'סוג מוכר — לא "חדש"');
+});

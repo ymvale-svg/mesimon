@@ -37,6 +37,8 @@ const EVERY = 10 * 60 * 1000;
 const DISCOVER_EVERY = 24 * 60 * 60 * 1000;
 // מסך שסומן "תקלה" — נבדק שוב אחרי שעה, לא אחרי יום (באג 01.12.26: אחרי שבנק הטרנזקציות נגמר, הרשימה נשארה ריקה יום שלם)
 const ERROR_RETRY = 60 * 60 * 1000;
+// מסך שסגור ל-API — נבדק שוב כל 6 שעות: כשמנהל פריוריטי פותח אותו, הוא נכנס באותו יום (03.12.26 — הזמנות מסגרת, PDEAL)
+const BLOCKED_RETRY = 6 * 60 * 60 * 1000;
 const REFRESH_GAP = 60 * 1000;
 const NEW_DAYS = 7;
 const WARN_DAYS = 3;
@@ -60,6 +62,8 @@ const KNOWN = Object.freeze({
   MED_PORDERS: { name: 'חוזה', icon: 'contract' },
   MED_DOCUMENTS_P: { name: 'חשבון חלקי', icon: 'partial' },
   DINVOICES: { name: 'חשבון עסקה', icon: 'deal' },
+  // הזמנת מסגרת לרכש (תוקף, יתרה, חשבוניות מולה, רשימת מאשרים) — סגור ל-API עד שמנהל פריוריטי פותח (03.12.26)
+  PDEAL: { name: 'הזמנת מסגרת', icon: 'order' },
   YINVOICES: { name: 'חשבונית ספק', icon: 'invoice' },
   PINVOICES: { name: 'חשבונית ספק מרכזת', icon: 'invoice' }
 });
@@ -99,7 +103,8 @@ async function discover({ force = false } = {}) {
   const prev = found();
   const age = prev?.at ? Date.now() - Date.parse(prev.at) : Infinity;
   const hasErrors = (prev?.screens ?? []).some((s) => s.status === 'error');
-  if (!force && age < DISCOVER_EVERY && !(hasErrors && age >= ERROR_RETRY)) return prev;
+  const hasBlocked = (prev?.screens ?? []).some((s) => s.status === 'blocked');
+  if (!force && age < DISCOVER_EVERY && !(hasErrors && age >= ERROR_RETRY) && !(hasBlocked && age >= BLOCKED_RETRY)) return prev;
   const cos = companies();
   if (!cos.length || !Priority.isEnabled()) return prev;
   let list;
