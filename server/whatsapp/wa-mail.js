@@ -54,6 +54,17 @@ function findRecipients(actor, name, org = '', { only = null } = {}) {
 
 
 /**
+ * 👥 כמה שמות בנמען אחד — "אמיר רון, רנה צברי" / "אמיר רון ורנה צברי" (סקירה 2.12.26: "כתוב להם…" אחרי מייל לכמה
+ * אנשים, וה-AI שם את כולם כנמען אחד). ‎[name]‎ — שם אחד. ה-ו' מפצלת רק אחרי רווח ("ולד" לבד — שם אחד).
+ */
+function splitNames(name) {
+  const t = String(name ?? '').trim();
+  if (!t) return [];
+  const parts = t.split(/\s*[,،;]\s*|\s+(?:וגם\s+|ו-?)(?=[א-ת])/).map((x) => x.trim()).filter(Boolean);
+  return parts.length > 1 ? parts : [t];
+}
+
+/**
  * שם שמתאים לעובד אחד בלבד במשימון — הכוונה אליו, גם כשיש באנשי הקשר עוד
  * אנשים באותו שם ("שושנה" = שושנה מהחברה). שני עובדים או יותר באותו שם —
  * נשארת השאלה "למי מהם?". לא חל כשנאמרה חברה, או כשביקשו מגוגל / מהאלפון.
@@ -110,7 +121,7 @@ function solveText(r) {
 const TO_ALL = /(?:^|[\s,])(?:ל|את\s+|עם\s+)?כולם(?:[\s,.!]|$)|השב\s+לכולם|לכל\s+(?:המשתתפים|מי\s+שבשרשור|השרשור)/;
 
 /** טיוטה (או תיקון שלה) — עם ההתכתבות האחרונה עם הנמען, להצעות מה להוסיף */
-async function draftEmail(actor, contact, instruction, { feedback = '', previous = null, dry = false, channel = null, solve = null } = {}) {
+async function draftEmail(actor, contact, instruction, { feedback = '', previous = null, dry = false, channel = null, solve = null, cc: initialCc = [] } = {}) {
   const owner = D.get('SELECT id, full_name, email FROM users WHERE id = ?', actor.id);
   // וואטסאפ — רק מ"💡 פתרון לבעיה", לנייד, למי שחיבר וואטסאפ. עובד בארגון — תמיד מייל או משימון
   const via = contact.type === 'user' ? 'email' : channel ?? previous?.channel ?? 'email';
@@ -124,7 +135,7 @@ async function draftEmail(actor, contact, instruction, { feedback = '', previous
   const d = await AiTasks.draftInitial({
     owner, instruction, contact: via === 'whatsapp' ? { ...contact, phone: contact.mobile || contact.phone } : contact, channel: via, context,
     threads: MailThread.threadsText(threads),
-    cc: previous?.cc ?? [],
+    cc: previous?.cc ?? initialCc,
     feedback, previous: previous ? previous.draft : null
   });
   const picked = threads.length ? (threads[Number(d.reply_thread) - 1] ?? (wantThread ? threads[0] : null)) : null;
@@ -132,7 +143,9 @@ async function draftEmail(actor, contact, instruction, { feedback = '', previous
     ? { box: picked.box, threadId: picked.threadId, subject: picked.subject, inReplyTo: picked.inReplyTo, references: picked.references, lastAt: picked.lastAt }
     : wantNew ? null : previous?.replyThread ?? null;
   if (replyThread) d.subject = `Re: ${replyThread.subject}`;
-  const resolved = resolveCc(actor, d.cc_names, { previous: previous?.cc ?? [], contact });
+  const resolved = resolveCc(actor, d.cc_names, { previous: previous?.cc ?? initialCc, contact });
+  // "כתוב להם" — מי שנאמרו יחד עם הנמען נשארים בהעתק גם כשה-AI לא חזר עליהם
+  if (!previous) for (const c of initialCc) if (c.email && c.email !== contact.email && !resolved.cc.some((x) => x.email === c.email)) resolved.cc.push(c);
   const { ccAsk } = resolved;
   /*
    * תשובה בשרשור — מי שהיה בו נכנס להעתק רק כשביקשו ("לכולם", "השב לכולם"). בלי זה — רק הנמען, והטיוטה מציינת
@@ -868,7 +881,7 @@ async function pauseNoticeFor(userId) {
 
 
 // ---------------------------------------------------------------------------
-// 📬 פעולות לפי המיילים: "זכרת?" על דדליין, וחשבונית ← קבלת סחורה (‎mail-actions.js‎)
+// 📬 פעולות לפי המיילים: "זכרת?" על דדליין, שאלה שלא נענתה וטופס ריק (‎mail-actions.js‎). חשבונית — לא (03.12.26)
 // ---------------------------------------------------------------------------
 
 let mailActionsAt = 0;
@@ -876,23 +889,21 @@ let mailActionsAt = 0;
 async function mailActionAlerts() {
   if (Date.now() - mailActionsAt < 2 * 60 * 1000) return;
   mailActionsAt = Date.now();
-  const on = { deadline: WaActions.byKey('mail_deadline')?.enabled, followup: WaActions.byKey('sent_followup')?.enabled, goods: WaActions.byKey('goods_offer')?.enabled, form: WaActions.byKey('form_fill')?.enabled };
-  if (!on.deadline && !on.followup && !on.goods && !on.form) return;
+  const on = { deadline: WaActions.byKey('mail_deadline')?.enabled, followup: WaActions.byKey('sent_followup')?.enabled, form: WaActions.byKey('form_fill')?.enabled };
+  if (!on.deadline && !on.followup && !on.form) return;
   for (const u of orgUsers()) {
     if (!u.phone || !workHours(u.id)) continue;
     const prefs = D.userPrefs(u.id)?.botPrefs ?? {};
     const actor = Auth.loadActor('user', u.id);
     if (!actor) continue;
-    // 📉 מושהה (‎mail-dose.js‎) — בלי תזכורות על מיילים ובלי מעקב אחרי מיילים שנשלחו; חשבונית וטופס — כרגיל
+    // 📉 מושהה (‎mail-dose.js‎) — בלי תזכורות על מיילים ובלי מעקב אחרי מיילים שנשלחו; טופס — כרגיל
     const mailOn = !MailDose.paused(u.id);
     const allow = {
       deadline: Boolean(mailOn && on.deadline && prefs.mailDeadline !== false && WaActions.allowed(actor, 'mail_deadline')),
-      // 📦 רק מי שפתח אי פעם קבלת סחורה בפריוריטי (11.11.26)
-      goods: Boolean(on.goods && prefs.goodsOffer !== false && WaActions.allowed(actor, 'goods_offer') && WaActions.allowed(actor, 'goods_receipt') && GoodsReceipt.everOpened(u.id)),
       form: Boolean(on.form && prefs.formOffer !== false && WaActions.allowed(actor, 'form_fill') && Gmail.canSend(u.id)),
       followup: Boolean(mailOn && on.followup && prefs.sentFollowup !== false && WaActions.allowed(actor, 'sent_followup') && Gmail.canSend(u.id))
     };
-    if (!allow.deadline && !allow.goods && !allow.form && !allow.followup) continue;
+    if (!allow.deadline && !allow.form && !allow.followup) continue;
     // 📤 פעם ביום — המיילים ששלחת ולא נענו
     if (allow.followup) await SentFollowup.scan(u.id).catch((err) => console.error('[משימון] סריקת שאלות שלא נענו נכשלה:', err.message));
     // באמצע שיחה מול הבוט — לא קוטעים; השאלה מחכה לסבב הבא
@@ -937,31 +948,6 @@ async function mailActionAlerts() {
 }
 
 
-/** "קבלת סחורה" על חשבונית מהמייל — הקובץ יורד מ-Gmail ונכנס לקבלת הסחורה כאילו נשלח לבוט */
-function startGoodsFromMail(user, goodsId) {
-  const ref = currentMsg.get(user.id);
-  setImmediate(async () => {
-    const row = D.get('SELECT * FROM mail_goods_docs WHERE id = ? AND user_id = ?', goodsId, user.id);
-    const u = D.get('SELECT id, full_name, phone FROM users WHERE id = ?', user.id);
-    if (!row || !u?.phone) return;
-    const chatId = `${u.phone}@c.us`;
-    try {
-      const file = await MailActions.goodsFile(row);
-      // אחרי התשובה הנוכחית (אותו תור לכל עובד) — בדיוק כמו קובץ שנשלח עם "קבלת סחורה"
-      // לא דרך ‎dispatch‎: מחוץ לשעות הוא דוחה לתור שנשמר במסד, והקובץ (‎buf‎) לא נשמר שם
-      // 🧐 על "קבלת סחורה" עד שקבלת הסחורה עונה; אחר כך יורד
-      enqueueAs(u.id, { text: 'קבלת סחורה', kind: 'documentMessage', file, id: `mail-goods-${row.id}` })?.then(() => react(ref, ''));
-    } catch (err) {
-      void react(ref, '⚠️');
-      console.error('[משימון] הורדת חשבונית מהמייל נכשלה:', err.message);
-      log({ channel: 'summary', chatId, userId: u.id, who: u.full_name, action: 'goods_offer', status: 'error', result: `הורדה מ-Gmail: ${err.message}`.slice(0, 300) });
-      // 🚨 לא חוזרת לתור — אחרת נשאלת שוב ושוב (11.11.26)
-      D.run("UPDATE mail_goods_docs SET status = 'error', decided_at = ? WHERE id = ?", D.nowIso(), row.id);
-      await sendText(chatId, `לא הצלחתי להוריד את ${row.filename} מהמייל 😕 אפשר להעביר לי את הקובץ ישירות, ואתחיל קבלת סחורה.`).catch(() => {});
-    }
-  });
-}
-
 /**
  * ✉️ מייל מוכן לאישור (‎plain_mail‎, מהסקירה הלילית — "לענות לה במייל דרך משימון"): "כן" שולח אותו מתיבת
  * ה-Gmail של העובד, בהמשך לשרשור כשיש, בחתימה שלו — בלי משימת מעקב (זו תשובה, לא פנייה שמחכה לתשובה).
@@ -986,5 +972,5 @@ async function sendPlainMail(actor, d, { dry = false } = {}) {
 
 module.exports = {
   sendPlainMail,
-  businessCommand, checkUnread, closeAlerted, pauseNoticeFor, closureDecision, confirmPending, contactOf, createFromDraft, draftEmail, findRecipients, mailActionAlerts, mailAlertFor, mailAlerts, parseThreadAdd, replyOffer, MAIL_WALK_BTN, isMailWalkStart, mailWalkIntro, mailWalkAt, mailWalkEnd, resolveCc, solveText, startGoodsFromMail, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON
+  splitNames, businessCommand, checkUnread, closeAlerted, pauseNoticeFor, closureDecision, confirmPending, contactOf, createFromDraft, draftEmail, findRecipients, mailActionAlerts, mailAlertFor, mailAlerts, parseThreadAdd, replyOffer, MAIL_WALK_BTN, isMailWalkStart, mailWalkIntro, mailWalkAt, mailWalkEnd, resolveCc, solveText, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON
 };

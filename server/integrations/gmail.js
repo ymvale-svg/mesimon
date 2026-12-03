@@ -111,10 +111,13 @@ const pending = new Map();
  * מאשר שהעובד שולט בו (ב-‎connect‎): כתובת שלא אומתה לא נשמרת ב-‎work_email‎,
  * כי לפיה אפשר להיכנס למערכת.
  */
-function authorizeUrl(req, user, { add = false, expect = '' } = {}) {
+function authorizeUrl(req, user, { add = false, expect = '', purpose = '' } = {}) {
   const state = `gm_${crypto.randomBytes(24).toString('hex')}`;
+  // 📎 תיבת חשבוניות (‎purpose: 'invoices'‎) — תמיד חשבון נוסף, ורק הרשאת קריאת דואר
+  const invoices = purpose === INVOICES;
+  if (invoices) add = true;
   expect = add ? '' : String(expect ?? '').trim().toLowerCase();
-  pending.set(state, { userId: user.id, add, expect, expires: Date.now() + STATE_TTL_MS });
+  pending.set(state, { userId: user.id, add, expect, purpose: invoices ? INVOICES : '', expires: Date.now() + STATE_TTL_MS });
   /*
    * התיבה הראשית — ההסכמה ניתנת מהמייל הארגוני, לא מה-Gmail הפרטי שאיתו
    * נכנס: ‎login_hint‎ מכוון אליו, ‎hd‎ מצמצם את בחירת החשבון לדומיין של
@@ -127,7 +130,7 @@ function authorizeUrl(req, user, { add = false, expect = '' } = {}) {
     client_id: Google.CLIENT_ID,
     redirect_uri: Google.redirectUri(req),
     response_type: 'code',
-    scope: `openid email ${Object.values(SCOPES).join(' ')}`,
+    scope: invoices ? `openid email ${SCOPE}` : `openid email ${Object.values(SCOPES).join(' ')}`,
     state,
     // ‎offline‎ + ‎consent‎ — כדי לקבל אסימון רענון גם ממי שכבר אישר בעבר
     access_type: 'offline',
@@ -156,7 +159,7 @@ function consumeStateFull(state) {
   const entry = pending.get(state);
   if (!entry) return null;
   pending.delete(state);
-  return Date.now() <= entry.expires ? { userId: entry.userId, add: Boolean(entry.add), expect: entry.expect || '' } : null;
+  return Date.now() <= entry.expires ? { userId: entry.userId, add: Boolean(entry.add), expect: entry.expect || '', purpose: entry.purpose || '' } : null;
 }
 
 setInterval(() => {
@@ -191,7 +194,9 @@ async function tokenRequest(params) {
  *
  * @returns {Promise<{box: number, email: string, added: boolean}>}
  */
-async function connect(userId, code, req, { add = false, expect = '' } = {}) {
+async function connect(userId, code, req, { add = false, expect = '', purpose = '' } = {}) {
+  const invoices = purpose === INVOICES;
+  if (invoices) add = true;
   const data = await tokenRequest({ code, redirect_uri: Google.redirectUri(req), grant_type: 'authorization_code' });
   /*
    * מה שאושר נשמר כמו שהוא, וכל פיצ'ר בודק את ההרשאה שלו (‎has‎). מי שלא סימן
@@ -234,16 +239,21 @@ async function connect(userId, code, req, { add = false, expect = '' } = {}) {
     }
   }
   const extra = email ? D.get('SELECT id FROM mail_accounts WHERE user_id = ? AND lower(email) = ?', userId, email) : null;
+  // 📎 תיבת חשבוניות לא יכולה להיות התיבה הראשית של העובד — משימון כולו עובד מהראשית
+  if (invoices && primary && primary.email === email) {
+    await refuse(`${email} היא התיבה הראשית שלך במשימון. לתיבת החשבוניות יש לבחור במסך של Google את חשבון החשבוניות.`);
+  }
   const refresh = Secrets.encrypt(data.refresh_token);
   let box = 0;
   let added = false;
   if (extra) {
     box = extra.id;
     D.run("UPDATE mail_accounts SET refresh_token = ?, scope = ?, state = 'ok', error = '' WHERE id = ?", refresh, String(data.scope), box);
-  } else if (add && primary && primary.email !== email) {
+    if (invoices) D.run('UPDATE mail_accounts SET purpose = ? WHERE id = ?', INVOICES, box);
+  } else if (add && (invoices || (primary && primary.email !== email))) {
     box = Number(D.run(
-      "INSERT INTO mail_accounts (user_id, email, refresh_token, scope, state, error, created_at) VALUES (?,?,?,?,'ok','',?)",
-      userId, email, refresh, String(data.scope), D.nowIso()
+      "INSERT INTO mail_accounts (user_id, email, refresh_token, scope, state, error, created_at, purpose) VALUES (?,?,?,?,'ok','',?,?)",
+      userId, email, refresh, String(data.scope), D.nowIso(), invoices ? INVOICES : ''
     ).lastInsertRowid);
     added = true;
   } else {
@@ -309,19 +319,43 @@ function claimScan(who) {
   return r.changes > 0;
 }
 
-/** הכתובות של כל התיבות של המשתמש — "ממני" בסריקה */
-const emailsOf = (userId) => [
-  D.get('SELECT email FROM mail_connections WHERE user_id = ?', userId)?.email,
-  ...D.all('SELECT email FROM mail_accounts WHERE user_id = ?', userId).map((r) => r.email)
-].filter(Boolean).map((e) => e.toLowerCase());
+// ---------------------------------------------------------------------------
+// 📎 תיבת חשבוניות של משימון פריוריטי (03.12.26)
+// ---------------------------------------------------------------------------
+
+/*
+ * תיבה שכל תפקידה להביא חשבוניות ספק למשימון פריוריטי (למשל invoice.me@gmail.com). משימון לא רואה אותה: היא לא
+ * ב-‎boxesOf‎ / ‎allBoxes‎ — ולכן לא בהצעות המשימה, התובנות, אנשי הקשר, היומן, הזיכרון, השליחה והבוט. נסרקת רק ב-
+ * ‎priority/invoice-inbox.js‎. **הכתובת מוסתרת אצל כולם:** אם אותה תיבה מחוברת גם כתיבה רגילה אצל עובד — גם שם היא לא נסרקת.
+ */
+const INVOICES = 'invoices';
+const invoiceEmails = () => new Set(D.all("SELECT lower(email) AS e FROM mail_accounts WHERE purpose = ? AND email <> ''", INVOICES).map((r) => r.e));
+const isInvoiceBox = (who) => {
+  const c = connectionOf(who);
+  return Boolean(c && (c.purpose === INVOICES || invoiceEmails().has(String(c.email ?? '').toLowerCase())));
+};
+/** כל תיבות החשבוניות שמחוברות לקריאת דואר — ‎[who]‎ */
+const invoiceBoxes = () => D.all('SELECT id, user_id FROM mail_accounts WHERE purpose = ? ORDER BY id', INVOICES)
+  .map((r) => handle(r.user_id, r.id)).filter((who) => has(who, 'mail'));
+
+/** הכתובות של כל התיבות של המשתמש — "ממני" בסריקה (בלי תיבת חשבוניות — היא לא של העובד) */
+const emailsOf = (userId) => {
+  const hidden = invoiceEmails();
+  return [
+    D.get('SELECT email FROM mail_connections WHERE user_id = ?', userId)?.email,
+    ...D.all('SELECT email FROM mail_accounts WHERE user_id = ?', userId).map((r) => r.email)
+  ].filter(Boolean).map((e) => e.toLowerCase()).filter((e) => !hidden.has(e));
+};
 
 /**
  * כל התיבות של המשתמש שאושרה בהן ההרשאה — הראשית קודם. ‎feature‎ ריק — כל
- * התיבות המחוברות, בלי קשר להרשאה.
+ * התיבות המחוברות, בלי קשר להרשאה. **בלי תיבות חשבוניות** — הן לא של משימון.
  */
 function boxesOf(userId, feature = 'mail') {
   const ids = [0, ...D.all('SELECT id FROM mail_accounts WHERE user_id = ? ORDER BY id', userId).map((r) => r.id)];
-  return ids.map((b) => handle(userId, b)).filter((who) => (feature ? has(who, feature) : connectionOf(who)));
+  return ids.map((b) => handle(userId, b))
+    .filter((who) => (feature ? has(who, feature) : connectionOf(who)))
+    .filter((who) => !isInvoiceBox(who));
 }
 
 /** כל התיבות של כל העובדים הפעילים — לסריקת הבוקר ולקליטת תשובות */
@@ -541,7 +575,8 @@ async function disconnect(who) {
     return;
   }
   D.run('DELETE FROM mail_connections WHERE user_id = ?', userId);
-  const next = D.get('SELECT * FROM mail_accounts WHERE user_id = ? ORDER BY id LIMIT 1', userId);
+  // 📎 תיבת חשבוניות לא עולה לראשית
+  const next = D.get("SELECT * FROM mail_accounts WHERE user_id = ? AND purpose = '' ORDER BY id LIMIT 1", userId);
   if (!next) {
     D.run('DELETE FROM google_contact_sync WHERE user_id = ?', userId);
     return;
@@ -615,7 +650,8 @@ function statusOf(c) {
 function publicStatus(userId) {
   const c = connectionOf(userId);
   if (!c) return null;
-  const accounts = D.all('SELECT id FROM mail_accounts WHERE user_id = ? ORDER BY id', userId)
+  const accounts = D.all("SELECT id FROM mail_accounts WHERE user_id = ? AND purpose = '' ORDER BY id", userId)
+    .filter((r) => !isInvoiceBox(handle(userId, r.id)))
     .map((r) => statusOf(connectionOf(handle(userId, r.id))));
   const main = statusOf(c);
   return { ...main, accounts, scanningAny: main.scanning || accounts.some((a) => a.scanning) };
@@ -726,7 +762,7 @@ async function signed(userId, { text, html }) {
 const webLink = (email, gmailId) => `https://mail.google.com/mail/u/?authuser=${encodeURIComponent(email)}#all/${encodeURIComponent(gmailId)}`;
 
 module.exports = {
-  parse, handle, userOf, boxOf, boxesOf, allBoxes, setConn, sendBoxes, consumeStateFull, claimScan, emailsOf,
+  parse, handle, userOf, boxOf, boxesOf, allBoxes, INVOICES, invoiceBoxes, isInvoiceBox, setConn, sendBoxes, consumeStateFull, claimScan, emailsOf,
   isEnabled, authorizeUrl, isGmailState, consumeState, connect, disconnect, workMailbox, isPersonalEmail, validEmail,
   search, raw, messageFull, attachment, threadOf, send, listThreads, threadMeta, messageMeta, labels, connectedUsers, isConnected, canSend, connectionOf, publicStatus, webLink, SCOPE, SEND_SCOPE,
   SCOPES, has, googleCall, signature, signatureInfo, fallbackSignature, signed, SIGNATURE_HELP

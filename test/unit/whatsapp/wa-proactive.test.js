@@ -41,43 +41,19 @@ test('workHours — השעות ניתנות לשינוי בהגדרה', (t) => {
   assert.equal(Bot.workHours(null, { date: il('2026-11-11', '15:59') }), true);
 });
 
-test('הצעה לקבלת סחורה שלא נענתה — נסגרת ולא נשאלת שוב', () => {
+test('📄 חשבונית שהגיעה במייל — הבוט לא מציע קבלת סחורה (הוסר 03.12.26); היא נשארת למשימון פריוריטי', async () => {
   const u = user();
-  const info = D.run(
+  D.run(
     `INSERT INTO mail_goods_docs (user_id, gmail_id, box, kind, filename, mime, supplier, from_name, from_email, subject, status, created_at)
-     VALUES (?, 'g1', 0, 'invoice', 'inv.pdf', 'application/pdf', 'ספק', 'ספק', 's@x.co', 'חשבונית', 'asked', ?)`,
+     VALUES (?, 'never-offer', 0, 'invoice', 'inv.pdf', 'application/pdf', 'ספק', 'ספק', 's@x.co', 'חשבונית', 'pending', ?)`,
     u.id, D.nowIso()
   );
-  const goodsId = Number(info.lastInsertRowid);
-  const askedAt = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
-  X.saveChat(u.id, { ...X.chatOf(u.id), draft: { kind: 'goods_offer', goodsId, filename: 'inv.pdf', askedAt }, awaiting: true });
-  assert.equal(X.busyFor(u.id), false, 'שאלה בת 3 שעות בלי תשובה כבר לא חוסמת');
-  assert.equal(D.get('SELECT status FROM mail_goods_docs WHERE id = ?', goodsId).status, 'ignored');
-  assert.equal(MailActions._internal.nextGoods(u.id), null, 'לא נשאלת שוב');
+  assert.equal(await MailActions.nextQuestion(u.id, { goods: true, deadline: false, followup: false, form: false }), null);
+  assert.equal(D.get("SELECT status FROM mail_goods_docs WHERE user_id = ? AND gmail_id = 'never-offer'", u.id).status, 'pending');
+  assert.equal(require('../../../server/whatsapp/wa-actions').byKey('goods_offer'), null, 'אין פעולה כזו בהגדרות הבוט');
 });
 
-
-test('🚨 חשבוניות במייל — לא יותר מ-2 הצעות ביום לעובד, ורק מהיממה האחרונה', () => {
-  const u = user();
-  const add = (g, hoursAgo = 1) => D.run(
-    `INSERT INTO mail_goods_docs (user_id, gmail_id, box, kind, filename, mime, supplier, from_name, from_email, subject, status, created_at)
-     VALUES (?, ?, 0, 'invoice', 'inv.pdf', 'application/pdf', 'ספק', 'ספק', 's@x.co', 'חשבונית', 'pending', ?)`,
-    u.id, g, new Date(Date.now() - hoursAgo * 3600 * 1000).toISOString()
-  );
-  add('old', 30);
-  for (const g of ['a', 'b', 'c', 'd']) add(g);
-  const asked = [];
-  for (let i = 0; i < 10; i++) {
-    const row = MailActions._internal.nextGoods(u.id);
-    if (!row) break;
-    asked.push(row.gmail_id);
-    D.run("UPDATE mail_goods_docs SET status = 'asked', asked_at = ? WHERE id = ?", D.nowIso(), row.id);
-  }
-  assert.equal(asked.length, MailActions._internal.GOODS_PER_DAY);
-  assert.ok(!asked.includes('old'), 'חשבונית בת יותר מיממה — לא מציעים');
-});
-
-test('📦 הצעה על חשבונית — רק למי שפתח אי פעם קבלת סחורה בפריוריטי', () => {
+test('📦 מי פתח אי פעם קבלת סחורה בפריוריטי', () => {
   const GR = require('../../../server/priority').GoodsReceipt;
   const never = user();
   const old = user();
@@ -92,47 +68,6 @@ test('📦 הצעה על חשבונית — רק למי שפתח אי פעם ק�
   assert.equal(GR.everOpened(fresh.id), true);
 });
 
-test('🔕 אחרי 5 הצעות לקבלת סחורה בלי תשובה — שאלה אחת: להפסיק?', async () => {
-  const u = user();
-  const at = (h) => new Date(Date.now() - h * 3600 * 1000).toISOString();
-  const add = (g, status, askedH) => D.run(
-    `INSERT INTO mail_goods_docs (user_id, gmail_id, box, kind, filename, mime, supplier, from_name, from_email, subject, status, asked_at, created_at)
-     VALUES (?, ?, 0, 'invoice', 'inv.pdf', 'application/pdf', 'ספק', 'ספק', 's@x.co', 'חשבונית', ?, ?, ?)`,
-    u.id, g, status, askedH == null ? null : at(askedH), at(askedH ?? 1)
-  );
-  add('answered', 'started', 200);
-  for (let i = 0; i < 4; i++) add(`i${i}`, 'ignored', 100 - i);
-  assert.equal(MailActions._internal.goodsIgnoredStreak(u.id), 4);
-  add('new', 'pending', null);
-  let q = await MailActions.nextQuestion(u.id, { goods: true });
-  assert.equal(q.draft.kind, 'goods_offer', '4 התעלמויות — עוד מציעים');
-  D.run("UPDATE mail_goods_docs SET status = 'ignored' WHERE user_id = ? AND gmail_id = 'new'", u.id);
-  add('next', 'pending', null);
-  q = await MailActions.nextQuestion(u.id, { goods: true });
-  assert.equal(q.draft.kind, 'goods_stop', 'החמישית — במקום ההצעה הבאה');
-  assert.deepEqual(q.buttons, [MailActions.GOODS_STOP_BTN.stop, MailActions.GOODS_STOP_BTN.keep]);
-  // לא נשאלים שוב מיד — הספירה מתחילה מחדש
-  assert.equal(MailActions._internal.goodsIgnoredStreak(u.id), 0);
-
-  const r = MailActions.answerGoodsStop(u.id, MailActions.GOODS_STOP_BTN.stop);
-  assert.match(r.text, /לא אציע יותר/);
-  assert.equal(D.userPrefs(u.id).botPrefs.goodsOffer, false);
-  assert.equal(MailActions.answerGoodsStop(u.id, 'מה עם הפגישה מחר?'), null, 'נושא אחר — לא תשובה');
-});
-
-test('🔕 תשובה של ממש להצעה מאפסת את הספירה', () => {
-  const u = user();
-  const at = (h) => new Date(Date.now() - h * 3600 * 1000).toISOString();
-  const add = (g, status, h) => D.run(
-    `INSERT INTO mail_goods_docs (user_id, gmail_id, box, kind, filename, status, asked_at, created_at) VALUES (?, ?, 0, 'invoice', 'f.pdf', ?, ?, ?)`,
-    u.id, g, status, at(h), at(h));
-  for (let i = 0; i < 4; i++) add(`a${i}`, 'ignored', 50 - i);
-  add('yes', 'declined', 10);
-  add('b', 'ignored', 5);
-  assert.equal(MailActions._internal.goodsIgnoredStreak(u.id), 1);
-});
-
-// באג 22.11.26: "גנרטור 200 אמפר" אחרי 33 דקות ל"איזה פריט?" — שאלת פרטים בפנייה לספקים לא פגה אחרי 15 דקות
 test('staleQuestion — שאלת פרטים בפנייה לספקים: לא פגה אחרי חצי שעה; שאלת אישור — כן', () => {
   const { staleQuestion } = require('../../../server/whatsapp/wa-proactive');
   const askedAt = new Date(Date.now() - 33 * 60 * 1000).toISOString();

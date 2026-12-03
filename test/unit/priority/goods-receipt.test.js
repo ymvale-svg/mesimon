@@ -420,3 +420,24 @@ test('שאלת הספק: "מס\' ספק 603143" / "מספר ספק: 603143" / "�
   assert.equal(GRx._supplierAnswer('בטון הצפון'), 'בטון הצפון');
   assert.equal(GRx._supplierAnswer('ספק בטון הצפון'), 'בטון הצפון');
 });
+
+// סקירה לילית 2.12.26: "קבל סחורה" ו"עכשיו לקלוט סחורה חדשה" נענו "כתוב 'קבלת סחורה'"; "מבוטל" לא ביטל
+test('isTrigger / opens — "קבל סחורה", "עכשיו לקלוט סחורה חדשה" פותחים; משפטים אחרים — לא', () => {
+  for (const t of ['קבל סחורה', 'עכשיו לקלוט סחורה חדשה', 'תקלוט את החשבונית', 'לקלוט תעודה', 'קלוט סחורה']) {
+    assert.ok(GR.isTrigger(t), t);
+    assert.ok(GR.opens(t), t);
+  }
+  for (const t of ['צריך לקבל סחורה מחר', 'קיבלנו סחורה מהספק', 'קיבלתי את הסחורה אתמול']) assert.ok(!GR.isTrigger(t), t);
+});
+
+test('"מבוטל" / "מבטל" / "תבטל" באמצע קבלת סחורה — ביטול, כמו "ביטול"', async (t) => {
+  const Claude = require('../../../server/integrations/claude');
+  t.mock.method(Claude, 'isEnabled', () => true);
+  require('../../fakes').priority(t);
+  for (const word of ['מבוטל', 'מבטל', 'תבטל']) {
+    const u = uid();
+    put(u, { step: 'company', startedAt: Date.now(), at: Date.now(), uid: u });
+    const r = await GR.handle({ user: { id: u, full_name: 'עובד' }, text: word, allow: { gr: true, pd: false } });
+    assert.match(r.replies.join('\n'), /בוטלה/, word);
+  }
+});

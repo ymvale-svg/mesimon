@@ -2,6 +2,8 @@
 /**
  * 🧾 הזמנת רכש הועברה לספק — כשהזמנת רכש בפריוריטי הופכת לסופית, מנהל הפרויקט ויוזם הדרישה מקבלים אותה:
  * הספק, הפריטים, הכמויות והמחירים, ו-PDF של ההזמנה. בוואטסאפ מהבוט ובמייל.
+ * • **ה-PDF** — ההדפסה הרשמית של פריוריטי (‎WWWSHOWPORDER‎ דרך ה-Web SDK, מ-01.12.26), כמו שהספק קיבל;
+ *   נכשלה — ה-PDF שמשימון מפיק מהשדות (‎po-pdf.js‎), וההתראה יוצאת בכל מקרה.
  *
  * • **מתי:** סריקה כל 10 דקות (פריוריטי לא מודיע בעצמו). הזמנה בסטטוס סופי (‎PO_FINAL_STATUSES‎, ברירת המחדל
  *   "אושרה", "נשלחה לספק") שעוד לא נשלחה עליה התראה. מעבר בין שני הסטטוסים — התראה אחת. גרסה חדשה של הזמנה
@@ -327,8 +329,16 @@ async function prepare(company, ordname, { updated = false } = {}) {
   const site = who.recipients.filter((r) => r.roles.includes('initiator')).map((r) => [r.name, r.phone, r.email].filter(Boolean).join(' · '));
   ctx.supplierPhone = supplier?.phone ?? '';
   ctx.address = address;
+  // 📄 ההזמנה כפי שפריוריטי מדפיס אותה — מה שהספק קיבל (Web SDK, 01.12.26). נכשלה — ה-PDF שמשימון מפיק מהשדות
+  let buf = null;
+  try {
+    buf = await Priority.printOrder(company, po.ORDNAME);
+  } catch (err) {
+    console.error(`[משימון] הדפסה רשמית של ${po.ORDNAME} (${company}):`, err.message);
+  }
+  ctx.official = Boolean(buf);
   const file = {
-    buf: orderPdf(po, { companyLabel: ctx.companyLabel, test, manager: ctx.managerName, initiators: who.initiators.map(label), updated, supplier, address, site }),
+    buf: buf ?? orderPdf(po, { companyLabel: ctx.companyLabel, test, manager: ctx.managerName, initiators: who.initiators.map(label), updated, supplier, address, site }),
     fileName: `${po.ORDNAME}.pdf`, mime: 'application/pdf'
   };
   return { po, ctx, recipients, file };

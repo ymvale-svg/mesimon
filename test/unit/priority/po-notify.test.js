@@ -320,3 +320,31 @@ test('prepare — כרטיס הספק או המחסן לא נקראים: ההז�
   assert.equal(p.ctx.address, '');
   assert.ok(p.file.buf.length > 0);
 });
+
+test('prepare — ה-PDF הוא ההדפסה הרשמית של פריוריטי (WWWSHOWPORDER), כמו שהספק קיבל (01.12.26)', async (t) => {
+  const OFFICIAL = Buffer.from('%PDF-1.4 official purchase order');
+  t.mock.method(Priority, 'orderForNotice', async () => order({ OWNERLOGIN: '' }));
+  t.mock.method(Priority, 'projectManager', async () => null);
+  t.mock.method(Priority, 'demandForNotice', async () => null);
+  t.mock.method(Priority, 'supplierContact', async () => null);
+  t.mock.method(Priority, 'warehouseAddress', async () => '');
+  const print = t.mock.method(Priority, 'printOrder', async () => OFFICIAL);
+  const p = await PO.prepare('mordot', 'PO26000045');
+  assert.deepEqual(print.mock.calls[0].arguments, ['mordot', 'PO26000045']);
+  assert.ok(p.file.buf.equals(OFFICIAL));
+  assert.equal(p.file.fileName, 'PO26000045.pdf');
+  assert.equal(p.ctx.official, true);
+});
+
+test('prepare — ההדפסה הרשמית נכשלה: ה-PDF של משימון במקומה, וההתראה לא נעצרת', async (t) => {
+  t.mock.method(Priority, 'orderForNotice', async () => order({ OWNERLOGIN: '' }));
+  t.mock.method(Priority, 'projectManager', async () => null);
+  t.mock.method(Priority, 'demandForNotice', async () => null);
+  t.mock.method(Priority, 'supplierContact', async () => null);
+  t.mock.method(Priority, 'warehouseAddress', async () => '');
+  t.mock.method(Priority, 'printOrder', async () => { throw new Error('אין חיבור ל-Web SDK של פריוריטי'); });
+  const p = await PO.prepare('mordot', 'PO26000045');
+  assert.equal(p.ctx.official, false);
+  assert.equal(p.file.buf.subarray(0, 5).toString(), '%PDF-');
+  assert.equal(p.file.fileName, 'PO26000045.pdf');
+});

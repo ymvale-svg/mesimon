@@ -53,7 +53,6 @@ const PACE = {
   off: { gapMin: 0, max: 0 }
 };
 const paceOf = (userId) => PACE[D.userPrefs(userId)?.botPrefs?.remindPace] ?? PACE.normal;
-const GOODS_DAYS = 1;          // חשבונית שלא נשאלה תוך יממה — כבר לא מציעים (11.11.26; היה 3)
 const DOC_MIME = /^(application\/pdf|image\/)/i;
 const DOC_NAME = /\.(pdf|jpe?g|png|heic|tiff?)$/i;
 
@@ -66,8 +65,8 @@ const BTN = Object.freeze({
   done: 'טיפלתי ✅',
   open: 'לפתוח משימה ✅',
   ignore: 'התעלם 🙈',
-  receive: 'קבלת סחורה 📦',
-  later: 'אחר כך ⏰'
+  // "📷 מה לעשות עם התמונה?" (‎wa-bot.js‎)
+  receive: 'קבלת סחורה 📦'
 });
 
 const parseJson = (t, f) => { try { return JSON.parse(t); } catch { return f; } };
@@ -85,15 +84,24 @@ const GOODS_SCHEMA = {
   properties: {
     kind: { type: 'string', enum: ['none', 'invoice', 'delivery_note'] },
     filename: { type: 'string', description: 'שם הקובץ המצורף, בדיוק כמו ברשימת הקבצים. אין — ריק' },
-    supplier: { type: 'string', description: 'שם הספק כפי שמופיע במייל או במסמך. לא ידוע — ריק' }
+    supplier: { type: 'string', description: 'שם הספק כפי שמופיע במייל או במסמך. לא ידוע — ריק' },
+    // 📎 לשיוך לשורה בלוח התשלומים לפי הח.פ. (‎priority/mail-invoices.js‎). נקרא באותו ניתוח — בלי קריאה נוספת ל-AI
+    supplier_vat: { type: 'string', description: 'ח.פ. / עוסק מורשה של הספק (שולח המסמך, לא הארגון שלנו) — ספרות בלבד. לא מופיע — ריק' },
+    doc_number: { type: 'string', description: 'מספר החשבונית / התעודה כפי שמודפס במסמך. לא ידוע — ריק' },
+    total: { type: 'number', description: 'הסכום לתשלום כולל מע"מ, בשקלים. לא ידוע — 0' },
+    doc_date: { type: 'string', description: 'תאריך המסמך, YYYY-MM-DD. לא ידוע — ריק' },
+    refs: { type: 'array', items: { type: 'string' }, description: 'מספרי תעודות משלוח / הזמנות רכש שהמסמך מפנה אליהם (עד 10). אין — רשימה ריקה' },
+    net: { type: 'number', description: 'הסכום לפני מע"מ, בשקלים. לא ידוע — 0' },
+    allocation: { type: 'string', description: 'מספר הקצאה ("חשבונית ישראל", מרשות המסים) כפי שמודפס בחשבונית — ספרות בלבד. אין — ריק' }
   },
-  required: ['kind', 'filename', 'supplier'],
+  required: ['kind', 'filename', 'supplier', 'supplier_vat', 'doc_number', 'total', 'doc_date', 'refs', 'net', 'allocation'],
   additionalProperties: false
 };
 
 /**
- * אחרי הניתוח של מייל — חשבונית או תעודת משלוח שמצורפת אליו נרשמת להצעה בבוט.
- * רק כשהקובץ באמת מצורף (שם זהה) והוא PDF או תמונה.
+ * אחרי הניתוח של מייל — חשבונית או תעודת משלוח שמצורפת אליו נרשמת **למשימון פריוריטי** (החלון "חשבונית ספק" וטור המיילים).
+ * רק כשהקובץ באמת מצורף (שם זהה) והוא PDF או תמונה. **הבוט לא מציע ממנה קבלת סחורה** (הוסר 03.12.26 — "הבוט אף פעם לא
+ * מציע קבלת סחורה מחשבונית שהגיעה למייל").
  */
 function goodsDocFrom(user, meta, mail, goods) {
   if (!goods || !['invoice', 'delivery_note'].includes(goods.kind)) return false;
@@ -104,10 +112,16 @@ function goodsDocFrom(user, meta, mail, goods) {
       : null);
   if (!att || !(DOC_MIME.test(att.mime ?? '') || DOC_NAME.test(att.filename ?? ''))) return false;
   D.run(
-    `INSERT OR IGNORE INTO mail_goods_docs (user_id, gmail_id, box, kind, filename, mime, supplier, from_name, from_email, subject, status, created_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?, 'pending', ?)`,
+    `INSERT OR IGNORE INTO mail_goods_docs (user_id, gmail_id, box, kind, filename, mime, supplier, from_name, from_email, subject, status, created_at,
+       vat, doc_number, total, doc_date, refs, net, allocation)
+     VALUES (?,?,?,?,?,?,?,?,?,?, 'pending', ?, ?,?,?,?,?,?,?)`,
     user.id, meta.gmailId, meta.box ?? 0, goods.kind, att.filename, att.mime ?? '', String(goods.supplier ?? '').slice(0, 120),
-    meta.fromName ?? '', meta.fromEmail ?? '', String(meta.subject ?? '').slice(0, 300), D.nowIso()
+    meta.fromName ?? '', meta.fromEmail ?? '', String(meta.subject ?? '').slice(0, 300), D.nowIso(),
+    String(goods.supplier_vat ?? '').replace(/\D/g, '').slice(0, 12), String(goods.doc_number ?? '').trim().slice(0, 30),
+    Number(goods.total) > 0 ? Math.round(Number(goods.total) * 100) / 100 : null,
+    /^\d{4}-\d{2}-\d{2}$/.test(String(goods.doc_date ?? '')) ? goods.doc_date : '',
+    JSON.stringify((Array.isArray(goods.refs) ? goods.refs : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 10)),
+    Number(goods.net) > 0 ? Math.round(Number(goods.net) * 100) / 100 : null, String(goods.allocation ?? '').replace(/\D/g, '').slice(0, 20)
   );
   return true;
 }
@@ -412,76 +426,6 @@ async function nextReminder(userId) {
   return (await dueReminders(userId, { limit: 1 }))[0] ?? null;
 }
 
-/*
- * 🚨 11.11.26 — תקלה: עובדים קיבלו עשרות הודעות על חשבוניות. הסיבה: הצעה שלא נענתה חזרה לתור ("pending") ונשאלה
- * שוב בכל סבב, לכל חשבונית. מעכשיו: כל חשבונית — שאלה אחת (לא נענתה — "ignored", ‎wa-bot.releaseQuestion‎),
- * רק חשבוניות מהיממה האחרונה, ולכל היותר ‎GOODS_PER_DAY‎ הצעות ביום לעובד. השאר — ב"היום" / בשליחה ידנית לבוט.
- */
-const GOODS_PER_DAY = 2;
-const goodsAskedToday = (userId) => D.get(
-  'SELECT COUNT(*) AS n FROM mail_goods_docs WHERE user_id = ? AND asked_at >= ?',
-  userId, W.ilWallToUtc(W.todayIL(), 0, 0).toISOString()
-)?.n ?? 0;
-
-/*
- * 🔕 5 התעלמויות — הצעה להפסיק (הוחלט 11.11.26, ישראל: "אחרי 5 פעמים שאדם מתעלם מקבלות סחורה — הצע לו להפסיק
- * לקבל התרעות על קבלת סחורה"). התעלמות = הצעה שלא נענתה (‎ignored‎). נספרות ברצף: תשובה של ממש (קבלת סחורה,
- * אחר כך, לא) מאפסת, וגם השאלה עצמה — "לא" עליה, או שלא נענתה — מתחילה ספירה חדשה. במקום ההצעה הבאה, לא בנוסף.
- */
-const GOODS_IGNORE_LIMIT = 5;
-const GOODS_STOP_BTN = Object.freeze({ stop: 'להפסיק 🔕', keep: 'להמשיך 👍' });
-
-/** כמה הצעות ברצף לא נענו — מאז התשובה האחרונה ומאז שנשאל אם להפסיק */
-function goodsIgnoredStreak(userId) {
-  const askedStop = D.userPrefs(userId)?.botPrefs?.goodsStopAskedAt ?? '';
-  const lastAnswer = D.get(
-    "SELECT MAX(asked_at) AS at FROM mail_goods_docs WHERE user_id = ? AND status IN ('started', 'declined', 'later') AND asked_at IS NOT NULL", userId
-  )?.at ?? '';
-  const since = [askedStop, lastAnswer].sort().pop() || '';
-  return D.get("SELECT COUNT(*) AS n FROM mail_goods_docs WHERE user_id = ? AND status = 'ignored' AND COALESCE(asked_at, '') > ?", userId, since)?.n ?? 0;
-}
-
-function goodsStopQuestion(userId) {
-  const p = D.userPrefs(userId)?.botPrefs ?? {};
-  D.setUserPref(userId, 'botPrefs', { ...p, goodsStopAskedAt: D.nowIso() });
-  return {
-    text: [
-      `📄 נראה שההצעות לקבלת סחורה מחשבוניות במייל לא מתאימות לך — ${GOODS_IGNORE_LIMIT} האחרונות נשארו בלי תשובה.`,
-      '',
-      '*להפסיק לשלוח לך אותן?* קבלת סחורה עצמה נשארת — שולחים לי צילום או קובץ וכותבים "קבלת סחורה".'
-    ].join('\n'),
-    buttons: [GOODS_STOP_BTN.stop, GOODS_STOP_BTN.keep],
-    draft: { kind: 'goods_stop' },
-    action: 'goods_offer',
-    log: `🔕 ${GOODS_IGNORE_LIMIT} הצעות לקבלת סחורה בלי תשובה — להפסיק?`
-  };
-}
-
-/** תשובה ל"להפסיק?". ‎null‎ — נושא חדש */
-function answerGoodsStop(userId, text) {
-  const t = String(text ?? '').trim();
-  const n = WaUi.normalize(t);
-  const p = D.userPrefs(userId)?.botPrefs ?? {};
-  if (WaUi.sameLabel(t, GOODS_STOP_BTN.stop) || WaUi.sameLabel(t, WaUi.BTN.yes) || /^(להפסיק|תפסיק|הפסק|כן|די|👍)([\s,.!]|$)/.test(n)) {
-    D.setUserPref(userId, 'botPrefs', { ...p, goodsOffer: false });
-    return { text: '🔕 בסדר — לא אציע יותר קבלת סחורה על חשבוניות מהמייל.\nלהחזיר: בהגדרות ההתראות, "חשבונית במייל ← קבלת סחורה".', result: 'הצעות קבלת סחורה — כבוי' };
-  }
-  if (WaUi.sameLabel(t, GOODS_STOP_BTN.keep) || WaUi.sameLabel(t, WaUi.BTN.no) || /^(להמשיך|תמשיך|לא|להשאיר|👎)([\s,.!]|$)/.test(n)) {
-    return { text: '👍 בסדר, ממשיכים להציע.', result: 'הצעות קבלת סחורה — ממשיכים' };
-  }
-  return null;
-}
-
-function nextGoods(userId) {
-  const today = W.todayIL();
-  if (goodsAskedToday(userId) >= GOODS_PER_DAY) return null;
-  return D.get(
-    `SELECT * FROM mail_goods_docs WHERE user_id = ? AND (status = 'pending' OR (status = 'later' AND COALESCE(snooze_until, '') <= ?))
-       AND created_at >= ? ORDER BY created_at, id LIMIT 1`,
-    userId, today, new Date(Date.now() - GOODS_DAYS * DAY).toISOString()
-  ) ?? null;
-}
-
 function setRemind(id, patch) {
   const row = D.get('SELECT data FROM ai_suggestions WHERE id = ?', id);
   if (!row) return;
@@ -516,35 +460,15 @@ function reminderQuestion(row, userName = '') {
   };
 }
 
-function goodsQuestion(row, { after = false } = {}) {
-  const what = row.kind === 'delivery_note' ? 'תעודת משלוח' : 'חשבונית';
-  const from = row.supplier || row.from_name || row.from_email;
-  return {
-    text: [
-      after ? `📄 במייל הזה יש גם ${what}.` : `📄 הגיעה ${what} מ*${from}*`,
-      `📎 ${row.filename}${row.subject && !after ? ` · ${oneLine(row.subject, 80)}` : ''}`,
-      '',
-      '*לבצע עכשיו קבלת סחורה בפריוריטי?* אוריד את הקובץ מהמייל ונתחיל.'
-    ].join('\n'),
-    buttons: [BTN.receive, BTN.later, WaUi.BTN.no],
-    draft: { kind: 'goods_offer', goodsId: row.id, filename: row.filename }
-  };
-}
-
 /**
- * השאלה הבאה לעובד — תזכורת ממייל קודם, אחר כך טופס, ואז חשבונית.
- * @param {{deadline: boolean, followup: boolean, goods: boolean, form: boolean}} allow
+ * השאלה הבאה לעובד — קודם טופס, אחר כך תזכורת ממייל קודם.
+ * @param {{deadline: boolean, followup: boolean, form: boolean}} allow
  */
 async function nextQuestion(userId, allow) {
-  // קודם שאלות על פעולה (טופס, חשבונית) — התזכורות בעדיפות האחרונה, "לא על חשבון שום דבר אחר"
+  // קודם שאלה על פעולה (טופס) — התזכורות בעדיפות האחרונה, "לא על חשבון שום דבר אחר"
   if (allow.form) {
     const row = FormFill.nextForm(userId);
     if (row) return FormFill.question(row);
-  }
-  if (allow.goods) {
-    const row = nextGoods(userId);
-    if (row && goodsIgnoredStreak(userId) >= GOODS_IGNORE_LIMIT) return goodsStopQuestion(userId);
-    if (row) { D.run("UPDATE mail_goods_docs SET status = 'asked', asked_at = ? WHERE id = ?", D.nowIso(), row.id); return { ...goodsQuestion(row), action: 'goods_offer', log: `📄 ${row.supplier || row.from_name}: ${row.filename}` }; }
   }
   // תזכורות (מייל שלא טופל, שאלה ששלחת ולא נענתה) — בקצב אחד משותף, בלי הצפה
   const paced = (allow.deadline || allow.followup) && await mayRemindNow(userId);
@@ -579,8 +503,6 @@ const REPLY = /^(הצעת\s+תשובה|תציע(\s+לי)?\s+תשובה|לענו�
 const NO_REMEMBER = /^(לא|לא\s+זכרתי|שכחתי|אופס)([\s,.!?]|$)/;
 const DONE = /^(טיפלתי|עניתי|כבר\s+(עניתי|טיפלתי)|סגור|בוצע|✅)([\s,.!?]|$)/;
 const IGNORE = /^(התעלם|תתעלם|לא\s+צריך|עזוב|👎|🙈)([\s,.!]|$)/;
-const TOMORROW = /^(תזכיר(\s+לי)?\s+מחר|מחר|אחר\s+כך|אח"כ|לא\s+עכשיו|תזכיר)([\s,.!]|$)/;
-const RECEIVE = /^(קבלת\s+סחורה|כן|לבצע|יאללה|קדימה|👍)([\s,.!]|$)/;
 
 /**
  * תשובה ל"זכרת?". ‎reply: true‎ — להציע תשובה (‎replyOffer‎ בבוט); ‎openTask: true‎ — רק כשביקש משימה במילים;
@@ -609,33 +531,16 @@ function answerReminder(userId, draft, text, { closeAlerted } = {}) {
 }
 
 /**
- * תשובה להצעת קבלת סחורה. ‎start: true‎ — להוריד את הקובץ ולהתחיל.
- * @returns {{text?: string, start?: boolean, result: string}|null}
+ * ניקוי — תעודות משלוח בנות יותר מחודש. **חשבוניות — 180 יום** (03.12.26): החלון של "חשבונית ספק" מציע חשבוניות מהמייל
+ * מ-180 הימים האחרונים (‎priority/mail-invoices.js‎, ‎DAYS‎), ועד היום הן נמחקו כבר אחרי חודש.
  */
-function answerGoods(draft, text) {
-  const t = String(text ?? '').trim();
-  if (is(t, BTN.receive, RECEIVE) || WaUi.YES.test(WaUi.normalize(t))) {
-    D.run("UPDATE mail_goods_docs SET status = 'started', decided_at = ? WHERE id = ?", D.nowIso(), draft.goodsId);
-    return { start: true, text: '', react: '🧐', result: `קבלת סחורה מהמייל: ${draft.filename}` };
-  }
-  if (is(t, BTN.later, TOMORROW)) {
-    const next = W.addDays(W.todayIL(), 1);
-    D.run("UPDATE mail_goods_docs SET status = 'later', snooze_until = ? WHERE id = ?", next, draft.goodsId);
-    return { text: `⏰ בסדר, אשאל שוב מחר (${ddmm(next)}). אפשר גם לשלוח לי את הקובץ מתי שנוח.`, result: `אחר כך: ${draft.filename}` };
-  }
-  if (WaUi.NO.test(WaUi.normalize(t)) || WaUi.CANCEL.test(WaUi.normalize(t))) {
-    D.run("UPDATE mail_goods_docs SET status = 'declined', decided_at = ? WHERE id = ?", D.nowIso(), draft.goodsId);
-    return { text: 'בסדר, לא נקלט 👍', result: `לא: ${draft.filename}` };
-  }
-  return null;
-}
-
-/** ניקוי — רשומות חשבוניות בנות יותר מחודש */
+const INVOICE_KEEP_DAYS = 180;
 function prune() {
-  D.run('DELETE FROM mail_goods_docs WHERE created_at < ?', new Date(Date.now() - 30 * DAY).toISOString());
+  D.run("DELETE FROM mail_goods_docs WHERE created_at < ? AND (kind <> 'invoice' OR created_at < ?)",
+    new Date(Date.now() - 30 * DAY).toISOString(), new Date(Date.now() - INVOICE_KEEP_DAYS * DAY).toISOString());
 }
 
 module.exports = {
-  GOODS_SCHEMA, BTN, PACE_BTN, GOODS_STOP_BTN, GOODS_IGNORE_LIMIT, answerGoodsStop, answerPaceOffer, goodsDocFrom, goodsFile, nextQuestion, answerReminder, answerGoods, prune, dueReminders, mayRemindNow, mayAlertNow, quietOk, paceTick, PACE, paceCommand, noteProactive, noteUser,
-  _internal: { engagement, paceOffer, nextReminder, nextGoods, GOODS_PER_DAY, goodsIgnoredStreak, reminderQuestion, goodsQuestion, setRemind, remindAt, scoreOf, handledInGmail, paceState }
+  GOODS_SCHEMA, BTN, PACE_BTN, answerPaceOffer, goodsDocFrom, goodsFile, nextQuestion, answerReminder, prune, dueReminders, mayRemindNow, mayAlertNow, quietOk, paceTick, PACE, paceCommand, noteProactive, noteUser,
+  _internal: { engagement, paceOffer, nextReminder, reminderQuestion, setRemind, remindAt, scoreOf, handledInGmail, paceState }
 };
