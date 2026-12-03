@@ -34,6 +34,15 @@ test('‎guessPaid‎: עד חצי שקל — כן, יותר — לא; מול ה
   assert.deepEqual(ambiguous, []);
 });
 
+test('‎guessPaid‎: חשבון חלקי ששולם בלי מע"מ — המחאה בסכום שלפני המע"מ היא "שולם" (דוחובני, PC260000238 ← CH26000155, 03.12.26)', () => {
+  const pc = { ref: 'PC1', supplier: '604120', amount: 242107.72, beforeVat: 205176.03, date: '2026-09-30' };
+  const { paid } = Paid.guessPaid({ items: [pc], payments: [p('CH26000155', 205176, '2026-11-15', { supplier: '604120', check_no: '31550' })] });
+  assert.equal(paid.get('PC1')?.ref, 'CH26000155');
+  assert.equal(paid.get('PC1')?.exVat, true, 'מסומן — שולם בלי מע"מ');
+  const none = Paid.guessPaid({ items: [{ ...pc, beforeVat: 0 }], payments: [p('CH1', 205176, '2026-11-15', { supplier: '604120' })] });
+  assert.equal(none.paid.has('PC1'), false, 'בלי סכום לפני מע"מ — רק מול הסכום הכולל');
+});
+
 test('‎guessPaid‎: ריטיינר — 4 מסמכים ו-4 תשלומים באותו סכום, אחד מול אחד לפי התאריך, ודאי', () => {
   const items = ['2026-08-01', '2026-09-01', '2026-10-01', '2026-11-01'].map((d, i) => it(`R${i + 1}`, 5000, d));
   const payments = ['2026-11-12', '2026-08-15', '2026-10-14', '2026-09-13'].map((d, i) => p(`BT${i + 1}`, 5000, d));
@@ -83,6 +92,18 @@ test('resolvePaid: המחאה מהדוח "תשלומים לספקים" — שו�
   assert.equal(D.get("SELECT paid_how FROM payment_items WHERE ref = 'a160226:receipt:GR2'").paid_how, '');
   assert.deepEqual(r.newlyPaid, ['a160226:receipt:GR1']);
   assert.deepEqual(r.ambiguous, []);
+});
+
+test('resolvePaid: חשבון חלקי ששולם בהמחאה בלי מע"מ — "שולם", ומסומן; שורה ישנה בלי הסכום שלפני מע"מ — לפי 18%', async (t) => {
+  D.run('DELETE FROM payment_items');
+  D.run('DELETE FROM supplier_payments');
+  row('a160226:partial:PC260000238', { data: { amount: 242107.72, total: 242107.72, date: '2026-09-30', supplier: { code: '604120', name: 'דוחובני' } } });
+  sp('CH26000155', 205176, '2026-11-15', { sup: '604120', check: '31550', cleared: 1 });
+  Fakes.priority(t, { payInvoices: async () => [], payLedger: async () => [] });
+  await Paid.resolvePaid(['a160226'], { today: TODAY, pool });
+  const g = D.get("SELECT paid_how, payment_ref, paid_at FROM payment_items WHERE ref = 'a160226:partial:PC260000238'");
+  assert.deepEqual({ ...g }, { paid_how: 'guess', payment_ref: 'CH26000155', paid_at: '2026-11-15' });
+  assert.deepEqual(info('a160226:partial:PC260000238'), { kind: 'CH', check: '31550', cleared: true, ambiguous: false, options: [], exVat: true });
 });
 
 test('לא חד-משמעי: התראה להנהלת החשבונות עם ההצעה, פעם אחת; לעובד — בלי "שולם" עד שיוכרע', async (t) => {

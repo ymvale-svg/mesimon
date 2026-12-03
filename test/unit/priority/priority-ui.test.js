@@ -127,6 +127,20 @@ test('תשלומים: כל שורה — שולם (ירוק, עם התאריך) �
   assert.match(mob, /\.pay-t tr\.pay-unpaid \{ box-shadow: inset -3px 0 0 var\(--bad\)/);
 });
 
+test('תשלומים — לוח סטטוסים כמו ב"שלחתי לאישור": הכל · שולם · לא שולם · המחאה · העברה, ואייקון לאמצעי התשלום (03.12.26)', () => {
+  const pay = js.slice(js.indexOf('async function payments('), js.indexOf('// ---------------------------------------------------------------- 📊'));
+  assert.match(pay, /<div class="sent-sum pay-st" role="group" aria-label="סינון לפי מצב התשלום">/);
+  for (const [k, l] of [['all', 'הכל'], ['paid', 'שולם'], ['unpaid', 'לא שולם'], ['CH', 'המחאה'], ['BT', 'העברה']]) assert.match(pay, new RegExp(`stBtn\\('${k}', '${l}'`));
+  // אמצעי התשלום — מהדוח, ובלעדיו לפי הקידומת של מספר התשלום
+  assert.match(pay, /const kindOf = \(i\) => i\.payKind \|\| \(\/\^CH\/i\.test\(i\.paymentRef\) \? 'CH' : \/\^BT\/i\.test\(i\.paymentRef\) \? 'BT' : ''\)/);
+  assert.match(pay, /\$\{ui\('cheque'\)\}המחאה/);
+  assert.match(pay, /\$\{ui\('transfer'\)\}העברה/);
+  assert.match(pay, /ללא מע״מ/, 'שולם בלי מע"מ — מסומן');
+  assert.match(pay, /const shown = r\.items\.filter\(/);
+  assert.match(pay, /shown\.map\(\(i\) => `<tr class=/);
+  assert.match(css, /\.pay-st \.sbtn \.ico/);
+});
+
 test('שם קובץ בעברית ואנגלית נקרא כמו שנכתב: "תעודת משלוח 881.jpg" (לא "jpg.881")', () => {
   const src = js.slice(js.indexOf('const LTR_TAIL'), js.indexOf('const fname'));
   const LTR_TAIL = eval(src.replace(/^const LTR_TAIL = /, '').replace(/;\s*$/, ''));
