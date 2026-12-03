@@ -513,3 +513,17 @@ test('הזמנת מסגרת (03.12.26): מסך סגור ל-API נבדק שוב �
   assert.equal(it.type, 'הזמנת מסגרת');
   assert.equal(it.isNew, false, 'סוג מוכר — לא "חדש"');
 });
+
+test('"בדוק עכשיו" (03.12.26): מסך שנפתח בפריוריטי נכנס מיד, בלי לחכות 6 שעות', async (t) => {
+  reset();
+  const meta = META.replace('<EntityContainer Name="C">', `<EntityType Name="PDEAL"><Key><PropertyRef Name="DEALNAME"/></Key><Property Name="DEALNAME" Type="Edm.String"/>
+    <Property Name="STATDES" Type="Edm.String"/><NavigationProperty Name="PDEALUSER_SUBFORM" Type="Collection(Priority.OData.PORDERUSER)"/></EntityType><EntityContainer Name="C">`)
+    .replace('</EntityContainer>', '<EntitySet Name="PDEAL" EntityType="Priority.OData.PDEAL"/></EntityContainer>');
+  world(t, { meta, blocked: ['NOAPI', 'PDEAL'] });
+  await W.discover({ force: true });
+  t.mock.restoreAll();
+  world(t, { meta, blocked: ['NOAPI'], docs: { PDEAL: [{ DEALNAME: 'BP26000004', STATDES: 'מחכה לאישור', PDEALUSER_SUBFORM: [{ USERLOGIN: 'GolanB' }] }] } });
+  const v = await W.recheck();
+  assert.equal(v.types.find((x) => x.screen === 'PDEAL').status, 'ok');
+  assert.deepEqual((await W.forUser(golan.id)).items.map((x) => [x.docno, x.type]), [['BP26000004', 'הזמנת מסגרת']]);
+});

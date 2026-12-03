@@ -506,6 +506,13 @@ async function adminView() {
   return { types, unmapped, noSigner, users, discoveredAt: f?.at ?? null, sweptAt: state().at ?? null, errors: state().errors ?? [] };
 }
 
+/** "בדוק עכשיו" (מנהלי מערכת): גילוי מחדש של כל המסכים וסבב — ומה שהמסך של המנהלים מציג */
+async function recheck() {
+  await discover({ force: true });
+  await sweep({ force: true });
+  return adminView();
+}
+
 /** שם בעברית / דלוק או כבוי לסוג. מסך שכובה — השורות שלו יוצאות מיד */
 function setType(screen, { name, on } = {}) {
   if (!(found()?.screens ?? []).some((s) => s.screen === screen)) throw Object.assign(new Error('אין סוג כזה'), { status: 404 });
@@ -545,5 +552,5 @@ const screenSpec = (screen) => activeScreens().find((s) => s.screen === screen) 
 module.exports = {
   FULL_EVERY, MAX_SINGLE,
   KNOWN, FALLBACK_NAME, WARN_DAYS, LATE_DAYS, screenSpec,
-  signerOf, headOf, decisionOf, PAID_TYPE, discover, sweep, forUser, refresh, check, adminView, setType, mapUser, start, typeOf
+  signerOf, headOf, decisionOf, PAID_TYPE, discover, recheck, sweep, forUser, refresh, check, adminView, setType, mapUser, start, typeOf
 };

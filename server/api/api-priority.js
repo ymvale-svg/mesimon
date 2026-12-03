@@ -394,6 +394,11 @@ function register(router) {
     adminOnly(ctx);
     sendJson(res, 200, await Waiting.adminView());
   });
+  // 🔄 מנהלי מערכת: "בדוק עכשיו" — כל המסכים מחדש, וסבב (מסך שנפתח בפריוריטי נכנס מיד, 03.12.26)
+  router.post('/api/priority/waiting/recheck', async (req, res, ctx) => {
+    adminOnly(ctx);
+    sendJson(res, 200, await docs(() => Waiting.recheck()));
+  });
   router.get('/api/priority/waiting/:id/check', async (req, res, ctx) => {
     const actor = userOnly(ctx);
     sendJson(res, 200, await docs(() => Waiting.check(actor.id, ctx.params.id)));

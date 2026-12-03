@@ -1602,7 +1602,8 @@
         <section class="panel">
           <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${icon('doc')}</span>מסכים עם רשימת מאשרים</h2>
             <p>כל מסך בפריוריטי שיש בו רשימת מאשרים — נמצא לבד, פעם ביום. סוג חדש מופיע לחותמים מיד ב"ממתין לאישורך"; כאן נותנים לו שם בעברית או מכבים. החותם הבא נמצא לפי אותו כלל בכל המסכים, והקישור נבנה לבד.
-            נבדק לאחרונה: ${esc(when(v.discoveredAt))} · סבב אחרון: ${esc(when(v.sweptAt))}${v.errors.length ? ` · <span class="pill p-warn">${v.errors.length} קריאות נכשלו</span>` : ''}</p></div>
+            נבדק לאחרונה: ${esc(when(v.discoveredAt))} · סבב אחרון: ${esc(when(v.sweptAt))}${v.errors.length ? ` · <span class="pill p-warn">${v.errors.length} קריאות נכשלו</span>` : ''}</p>
+            <button type="button" class="btn small" id="wt-recheck">${ui('refresh')}<span>בדוק עכשיו</span></button></div>
           ${v.types.length ? `<div class="scroll" tabindex="0" role="region" aria-label="סוגי אישורים"><table class="t">
             <thead><tr><th>שם במשימון</th><th>המסך בפריוריטי</th><th>ממתינים עכשיו</th><th>מוצג</th></tr></thead>
             <tbody>${ok.map((t) => `<tr>
@@ -1630,6 +1631,14 @@
       catch (err) { toast(err.message, true); }
     });
     root.addEventListener('click', async (e) => {
+      // 🔄 "בדוק עכשיו" (03.12.26): מסך שנפתח בפריוריטי (למשל PDEAL) — נכנס מיד, בלי לחכות לבדיקה הבאה
+      const rc = e.target.closest('#wt-recheck');
+      if (rc) {
+        rc.disabled = true; rc.classList.add('spin');
+        try { v = await api('POST', '/api/priority/waiting/recheck'); draw(); toast('נבדק מפריוריטי'); }
+        catch (err) { toast(err.message, true); rc.disabled = false; rc.classList.remove('spin'); }
+        return;
+      }
       const sw = e.target.closest('[data-on]');
       if (sw) {
         const on = sw.getAttribute('aria-checked') !== 'true';

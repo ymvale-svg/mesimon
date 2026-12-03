@@ -209,7 +209,7 @@ test('✍️ ממתין לאישורך: עובד מקבל רק את שלו (רי
   const w = await as(emp)('GET', '/api/priority/waiting');
   assert.equal(w.status, 200, w.text);
   assert.deepEqual(w.json.items, []);
-  for (const [m, p] of [['GET', '/api/priority/waiting/admin'], ['PUT', '/api/priority/waiting/types/PORDERS'], ['POST', '/api/priority/waiting/map']]) {
+  for (const [m, p] of [['GET', '/api/priority/waiting/admin'], ['PUT', '/api/priority/waiting/types/PORDERS'], ['POST', '/api/priority/waiting/map'], ['POST', '/api/priority/waiting/recheck']]) {
     assert.equal((await as(emp)(m, p, m === 'GET' ? undefined : {})).status, 403, `${m} ${p}`);
   }
   const a = await as(admin)('GET', '/api/priority/waiting/admin');
