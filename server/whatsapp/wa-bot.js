@@ -1135,7 +1135,7 @@ async function withFollowUps(r) {
 let buttonShapeLogged = false;
 
 /** 🔒 המסמך שהכפתורים של קבלת סחורה / דרישת רכש שואלים עליו — כפתור של מסמך אחר לא עונה כאן (#171) */
-const docDraft = (doc) => (doc ? { doc } : null);
+const docDraft = (doc, company = null) => (doc ? (company ? { doc, company } : { doc }) : null);
 const quietLocationLog = new Map(); // ‎userId‎ → מתי נרשם עדכון מיקום שקט אחרון
 
 /** הודעה פרטית לבוט — קריאות ל-AI בטיפול בה נרשמות לעובד ששלח (💰 ‎ai-usage.js‎) */
@@ -1329,9 +1329,9 @@ async function handleDirectAs(msg) {
   if (otherDoc) {
     // 🔒 "כן, לסגור" / "מאשר" על GR ישן שעדיין טיוטא, כשאין קליטה פתוחה — שואלים שוב על אותה תעודה (סקירה 25.11)
     if (pressed.owner === 'goods_receipt' && !GoodsReceipt.active(user.id, true) && !WaQuestions.isNo(text) && (WaUi.sameLabel(text, WaUi.BTN.confirmFinal) || WaUi.sameLabel(text, WaUi.BTN.approve) || /^(כן|מאשר|מאשרת|👍)/.test(text))) {
-      const od = await GoodsReceipt.oldDraft(user.id, pressed.draft.doc).catch(() => null);
+      const od = await GoodsReceipt.oldDraft(user.id, pressed.draft.doc, pressed.draft.company ?? null).catch(() => null);
       if (od?.status === 'טיוטא') {
-        const ask = `🔒 *${od.docno}* עדיין טיוטא בפריוריטי. להפוך אותה לסופית?\nאחרי הסגירה אי אפשר לבטל מהבוט — רק בפריוריטי.`;
+        const ask = `🔒 *${od.docno}* עדיין טיוטא בפריוריטי (${od.companyName}). להפוך אותה לסופית?\nאחרי הסגירה אי אפשר לבטל מהבוט — רק בפריוריטי.`;
         log({ ...base, text, action: 'goods_receipt', status: 'ok', result: `טיוטא ישנה ${od.docno} — שאלה מחדש`, reply: ask });
         await sendButtons(msg.chatId, ask, [WaUi.BTN.confirmFinal, WaUi.BTN.no], { owner: 'chat', draft: { kind: 'gr_final_old', company: od.company, docno: od.docno }, awaiting: true });
         saveChat(user.id, { ...chatOf(user.id), draft: { kind: 'gr_final_old', company: od.company, docno: od.docno }, awaiting: true });
@@ -1467,7 +1467,7 @@ async function handleDirectAs(msg) {
       // כפתורי תשובה — על ההודעה האחרונה בלבד
       const parts = r.replies.flatMap((reply) => splitMessage(reply));
       for (let i = 0; i < parts.length; i++) {
-        if (i === parts.length - 1 && r.buttons?.length) await sendButtons(msg.chatId, parts[i], r.buttons, { owner: 'goods_receipt', draft: docDraft(GoodsReceipt.docId(user.id)) });
+        if (i === parts.length - 1 && r.buttons?.length) await sendButtons(msg.chatId, parts[i], r.buttons, { owner: 'goods_receipt', draft: docDraft(GoodsReceipt.docId(user.id), GoodsReceipt.docCompany(user.id)) });
         else await sendText(msg.chatId, parts[i]);
       }
       return;
