@@ -333,7 +333,6 @@ async function stage2Now({ force = false } = {}) {
       if (board.length) await Notify.paid(board);
       // 🔗 סגירת חשבוניות: תזכורות לספקים ששולמו ולא שלחו חשבונית מס (רק כשהופעל), ו"בוקר טוב" לכספים
       await Closing.nagRound({ today: todayIL() }).catch((err) => console.error('[משימון] סגירת חשבוניות — תזכורות:', err.message));
-      await Closing.digest({ today: todayIL() }).catch((err) => console.error('[משימון] סגירת חשבוניות — סיכום הבוקר:', err.message));
     }
     await Notify.unpaid({ today: todayIL() });
   } catch (err) {
@@ -463,8 +462,6 @@ async function initiatorNames(items) {
 }
 
 const clean = (v) => String(v ?? '').trim();
-/** "שולם וטרם יצאה חשבונית ספק" (לכספים — 02.12.26): שולם (לפי סכום / מהלוח / ביד), ואין לו חשבונית ספק */
-const paidNoInvoice = (it) => ['guess', 'board', 'manual'].includes(it.paidHow) && !(it.invoices ?? []).length;
 /** הסינון של המסך (גם לייצוא) — כל מה שאינו מועד; המועד — בנפרד, כדי לספור לכל מועד */
 function filterItems(items, f = {}) {
   const sup = clean(f.supplier).toLowerCase();
@@ -472,8 +469,7 @@ function filterItems(items, f = {}) {
     && (!f.company || it.company === f.company)
     && (!f.project || it.project.code === f.project)
     && (!sup || it.supplier.name.toLowerCase().includes(sup) || it.supplier.code.toLowerCase() === sup)
-    && (!f.mine || it.mine)
-    && (!f.noinv || paidNoInvoice(it)));
+    && (!f.mine || it.mine));
 }
 
 /** סכומים: לכל מועד (מספר ושקלים) ולכל ספק (במועד שנבחר). מטבע זר — בנפרד, לא נכנס לסה"כ בשקלים */
@@ -539,12 +535,18 @@ async function report(actor, f = {}) {
   // 🔗 סגירת חשבוניות — רק למי שרואה את הלוח המלא (כספים / הנהלת חשבונות, הנהלה, מנהל מערכת)
   const closer = Closing.allowed(actor);
   const moved = movedMap();
-  const base = (v) => (v === 'pending' ? withGuess(data.items) : v === 'closing' ? (closer ? Closing.rows(allowedCos, f.today ?? todayIL()) : []) : fromStage(v, f.today ?? todayIL()));
+  // 🔗 בלי כפילות (03.12.26): לכספים — תשלום שנפתח מהלוח ונסגר (ואין חשבונית) עובר לסגירת חשבוניות, ויוצא מ"ממתין לתשלום"
+  const pending = () => withGuess(data.items).filter((it) => !closer || it.paidHow !== 'board' || (it.invoices ?? []).length);
+  const base = (v) => (v === 'pending' ? pending() : v === 'closing' ? (closer ? Closing.rows(allowedCos, f.today ?? todayIL()) : []) : fromStage(v, f.today ?? todayIL()));
+  const names = new Map();
+  const nameOf = (id) => { if (!names.has(id)) names.set(id, D.get('SELECT full_name FROM users WHERE id = ?', id)?.full_name ?? ''); return names.get(id); };
   const visible = (list) => {
     const xs = list.map((it) => {
       // 📅 הועבר ל-15 אחר בלוח (גם לפני שהרענון הבא שמר את זה)
       const mv = moved[it.ref];
-      const x = mv && it.payDay !== mv.to ? { ...it, movedFrom: it.payDay, payDay: mv.to } : it;
+      const x0 = mv && it.payDay !== mv.to ? { ...it, movedFrom: it.payDay, payDay: mv.to } : it;
+      // מי העביר ומתי — לכולם ("הועבר מ-… · רבקה · 03.12")
+      const x = mv && x0.movedFrom ? { ...x0, moved: { from: x0.movedFrom, by: nameOf(mv.by), at: String(mv.at ?? '').slice(0, 10) } } : x0;
       return { ...x, bucket: bucketOf(x.payDay, run), mine: mine.is(x), initiatorName: x.initiatorName || x.initiator };
     });
     return all ? xs.filter((it) => allowedCos.includes(it.company)) : xs.filter((it) => it.mine || it.owners?.some((o) => team.has(o)));
@@ -577,9 +579,8 @@ async function report(actor, f = {}) {
     // 🧾 "לחשבונית ספק" — רק לכספים ולמנהל המערכת; ליד כל שורה שאפשר, והטיוטא שכבר נוצרה (‎to-invoice.js‎)
     toInvoice: ToInvoice.allowed(actor) && (view === 'pending' || view === 'closing')
       ? { types: TYPES.map((t) => t.key).filter(ToInvoice.supports), drafts: ToInvoice.draftsFor(shown.map((i) => i.ref)),
-        // חשבון עסקה — קישור למסך שלו; 🔗 הצעות סגירה (חשבונית שהגיעה על משהו ששולם)
-        deals: Object.fromEntries(shown.filter((i) => i.type === 'deal').map((i) => [i.ref, ToInvoice.dealLink(i.company, i.docno)])),
-        closing: ToInvoice.suggestions().filter((s) => allowedCos.includes(s.company)) } : null,
+        // חשבון עסקה — קישור למסך שלו. "הצעות סגירה" — בוטל (03.12.26): ההצעה בשורה של סגירת חשבוניות
+        deals: Object.fromEntries(shown.filter((i) => i.type === 'deal').map((i) => [i.ref, ToInvoice.dealLink(i.company, i.docno)])) } : null,
     // 💸 "תשלום" — העברה בנקאית / המחאה לפני החשבונית, לכל סוגי השורות; והתשלום שכבר נפתח (‎to-payment.js‎)
     toPayment: ToPayment.allowed(actor) && view === 'pending' ? { kinds: ToPayment.KINDS, made: ToPayment.paymentsFor(shown.map((i) => i.ref)) } : null,
     // ✅ "שולם" ביד / להחזיר — לכספים ולמנהל המערכת; 📅 להעביר שורה ל-15 אחר — גם

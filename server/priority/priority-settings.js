@@ -54,8 +54,6 @@ const DEFAULTS = Object.freeze({
   // ‎mailbox‎ — כתובת האינבויס (אליה הספק שולח; ממנה שולחים אם מחוברת במשימון); ‎senderUserId‎ — ממי שולחים כשהאינבויס לא מחוברת;
   // ‎day‎ — מאיזה יום בחודש; ‎everyDays‎ — כל כמה ימים; ‎maxTimes‎ — אחרי כמה תזכורות מפסיקים ומעבירים לטיפול ביד
   invoiceNag: Object.freeze({ enabled: false, mailbox: '', senderUserId: null, day: 25, everyDays: 2, maxTimes: 10 }),
-  // ☀️ "בוקר טוב — סגירת חשבוניות" לכספים / הנהלת החשבונות (ימי עבודה, כשיש הצעות סגירה, ומה-16 כשיש מה לסגור)
-  closingDigest: true,
   readQuota: 2000000,
   writeQuota: 50000,
   alertPct: 85
@@ -244,7 +242,6 @@ function save(input, { org = DEFAULT_ORG, by = null } = {}) {
       if (n.enabled && !n.mailbox) throw new Error('תזכורות לספקים — צריך את כתובת האינבויס (לאן הספק שולח את החשבונית)');
       defs.invoiceNag = n;
     }
-    if ('closingDigest' in b.defaults) defs.closingDigest = Boolean(b.defaults.closingDigest);
     if ('draftTtlHours' in b.defaults) defs.draftTtlHours = Math.min(168, Math.max(1, Number(b.defaults.draftTtlHours) || DEFAULTS.draftTtlHours));
     // 📊 מכסות ואחוז ההתראה — מספר שלם חיובי; אחוז בין 50 ל-99
     for (const k of ['readQuota', 'writeQuota']) {

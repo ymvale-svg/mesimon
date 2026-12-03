@@ -1,7 +1,7 @@
 'use strict';
 /**
  * 🔗 סגירת חשבוניות (‎server/priority/invoice-closing.js‎; ישיבה 03.12.26 — "אפיון — מעקב אישורים ותשלומים.md" סעיף 13):
- * מה ששולם ועוד אין לו חשבונית ספק, תזכורת לספק מה-25 כל יומיים עד שהחשבונית מגיעה, "בוקר טוב" לכספים, ולהעביר שורה ל-15 אחר.
+ * תשלום ודאי שאין עליו חשבונית ספק, תזכורת לספק מה-25 כל יומיים עד שהחשבונית מגיעה, "להוסיף מייל" לכרטיס הספק, ולהעביר שורה ל-15 אחר.
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -11,7 +11,6 @@ const Settings = require('../../../server/priority/priority-settings');
 const Gmail = require('../../../server/integrations/gmail');
 const Mailer = require('../../../server/integrations/mailer');
 const C = require('../../../server/priority/invoice-closing');
-const Notify = require('../../../server/priority/payments-notify');
 const Payments = require('../../../server/priority/payments');
 const SI = require('../../../server/priority/supplier-index');
 
@@ -35,11 +34,11 @@ function mail(o) {
 }
 function nagCfg(t, o = {}) {
   const cur = Settings.defaults();
-  t.mock.method(Settings, 'defaults', () => ({ ...cur, invoiceNag: { ...Settings.DEFAULTS.invoiceNag, enabled: true, mailbox: 'invoice@example.co.il', ...o }, closingDigest: true }));
+  t.mock.method(Settings, 'defaults', () => ({ ...cur, invoiceNag: { ...Settings.DEFAULTS.invoiceNag, enabled: true, mailbox: 'invoice@example.co.il', ...o } }));
 }
 const reset = () => {
   for (const tb of ['payment_items', 'mail_goods_docs', 'priority_suppliers']) D.run(`DELETE FROM ${tb}`);
-  for (const k of [C.NAG, C.DIGEST, 'payments_to_invoice', 'payments_to_payment', Payments.MOVED]) D.setSetting(k, k === C.DIGEST ? '' : {});
+  for (const k of [C.NAG, 'payments_to_invoice', 'payments_to_payment', Payments.MOVED]) D.setSetting(k, {});
   Payments._reset();
 };
 /** שליחה במייל — נרשמת, לא יוצאת */
@@ -50,14 +49,15 @@ function smtp(t) {
   return sent;
 }
 
-test('rows — רק מה ששולם (לפי סכום / מהלוח / ביד) ואין לו חשבונית ספק; לא שולם / יש חשבונית — לא', () => {
+test('rows — רק תשלום ודאי (מהלוח / "שולם" ביד) בלי חשבונית ספק; "נראה ששולם" נשאר בלוח; לא שולם / יש חשבונית — לא', () => {
   reset();
-  item(`${CO}:receipt:GR1`, { paidHow: 'guess', paidAt: '2026-11-15', paymentRef: 'BT26000370', info: { kind: 'BT' } });
+  item(`${CO}:receipt:GR1`, { paidHow: 'board', paidAt: '2026-11-15', paymentRef: 'BT26000370', info: { kind: 'BT' } });
   item(`${CO}:partial:PC2`, { paidHow: 'board', paidAt: '2026-11-16', paymentRef: 'BT26000371' });
+  item(`${CO}:receipt:GR7`, { paidHow: 'guess', paidAt: '2026-11-15', paymentRef: 'BT9' });                  // נראה ששולם — בלוח
   item(`${CO}:deal:TI3`, { stage: 'paid', paidHow: 'manual', paidAt: '2026-11-20' });
   item(`${CO}:receipt:GR4`);                                                                  // לא שולם
   item(`${CO}:receipt:GR5`, { stage: 'paid', paidHow: 'recon', paidAt: '2026-11-15', invoices: ['GI1'] });   // שולם עם חשבונית
-  item(`${CO}:receipt:GR6`, { paidHow: 'guess', paidAt: '2026-11-15', data: { linkedInvoice: 'GI9' } });     // מקושר לחשבונית
+  item(`${CO}:receipt:GR6`, { paidHow: 'board', paidAt: '2026-11-15', data: { linkedInvoice: 'GI9' } });     // מקושר לחשבונית
   const r = C.rows(null, '2026-12-03');
   assert.deepEqual(r.map((x) => x.docno), ['GR1', 'PC2', 'TI3']);
   assert.equal(r[0].days, 18);
@@ -73,23 +73,39 @@ test('nagStart — ה-25 הראשון לפחות שבוע אחרי התשלום'
   assert.equal(C.nagStart(''), '');
 });
 
-test('nagMessage — התאריך, הסכום, הפרויקט, האסמכתא, ובקשה לשלוח לאינבויס', () => {
-  const it = { company: CO, supplier: { code: '1', name: 'שוורץ' }, paidAt: '2026-12-15', amount: 4720, project: { name: 'אלעד סנטר' }, paymentRef: 'BT26000414', payKind: 'BT' };
+test('nagMessage — תאריך, סכום, פרויקט, האסמכתא של הספק, מאיזה חשבון שולם, וחתימה עם שם החברה; בלי מספר התשלום שלנו', () => {
+  const it = { company: CO, type: 'receipt', booknum: '4417', supplier: { code: '1', name: 'שוורץ' }, paidAt: '2026-12-15', amount: 4720,
+    project: { name: 'אלעד סנטר' }, paymentRef: 'BT26000414', payKind: 'BT', bank: 'בנק לאומי 123456 (101)' };
   const m = C.nagMessage([it], { mailbox: 'invoice@example.co.il' });
   assert.match(m.subject, /טרם התקבלה חשבונית מס/);
   assert.match(m.text, /15\.12\.2026/);
   assert.match(m.text, /4,720\.00/);
   assert.match(m.text, /אלעד סנטר/);
-  assert.match(m.text, /BT26000414/);
+  assert.match(m.text, /האסמכתא שלכם: תעודת משלוח 4417/);
+  assert.match(m.text, /שולם מחשבון: בנק לאומי 123456/);
+  assert.doesNotMatch(m.text, /BT26000414/);
   assert.match(m.text, /invoice@example\.co\.il/);
-  assert.match(C.nagMessage([it, { ...it, paymentRef: 'CH1', payKind: 'CH' }], { count: 2 }).subject, /^תזכורת 3:/);
+  assert.match(m.text, /הנהלת החשבונות\n\S/, 'שם החברה בחתימה');
+  assert.equal(C.supplierRef({ type: 'deal', booknum: 'Q7' }), 'חשבונית עסקה Q7');
+  assert.equal(C.supplierRef({ type: 'receipt', booknum: '' }), '');
+  assert.match(C.nagMessage([it, { ...it, booknum: '4418' }], { count: 2 }).subject, /^תזכורת 3:/);
+});
+
+test('sendNag — מאיזה חשבון שולם: התיאור של חשבון הבנק מפריוריטי (תשלום מהלוח)', async (t) => {
+  reset();
+  item(`${CO}:receipt:GR1`, { paidHow: 'board', paidAt: '2026-12-15', booknum: '4417' });
+  D.setSetting('payments_to_payment', { [`${CO}:receipt:GR1`]: { company: CO, kind: 'bt', ivnum: 'BT1', cashname: '101', final: true } });
+  const sent = smtp(t);
+  Fakes.priority(t, { supplierContact: async () => ({ email: 'a@b.co.il' }), paymentBanks: async () => [{ cashname: '101', des: 'בנק לאומי 123456' }] });
+  await C.nagAction(actor(admin), `${CO}:601308`, { action: 'send' });
+  assert.match(sent[0].text, /שולם מחשבון: בנק לאומי 123456 \(101\)/);
 });
 
 test('nagRound — כבוי ← כלום; פעיל: מה-25, מייל אחד לספק עם כל התשלומים, "השב" לאינבויס, ושוב רק אחרי יומיים', async (t) => {
   reset();
-  item(`${CO}:receipt:GR1`, { paidHow: 'guess', paidAt: '2026-12-15', paymentRef: 'BT1' });
+  item(`${CO}:receipt:GR1`, { paidHow: 'board', paidAt: '2026-12-15', paymentRef: 'BT1' });
   item(`${CO}:receipt:GR2`, { paidHow: 'board', paidAt: '2026-12-14', paymentRef: 'BT2' });
-  item(`${CO}:receipt:GR3`, { paidHow: 'guess', paidAt: '2026-12-15', sup: '999', supName: 'ספק אחר' });
+  item(`${CO}:receipt:GR3`, { paidHow: 'board', paidAt: '2026-12-15', sup: '999', supName: 'ספק אחר' });
   const sent = smtp(t);
   Fakes.priority(t, { supplierContact: async (c, sup) => ({ email: sup === '999' ? '' : 'office@schwartz.co.il', contact: null }) });
   assert.equal(await C.nagRound({ today: '2026-12-27' }), 0, 'כבוי — לא שולחים');
@@ -112,8 +128,8 @@ test('nagRound — כבוי ← כלום; פעיל: מה-25, מייל אחד ל�
 test('nagRound — החשבונית הגיעה במייל (אותו ח.פ., אותו סכום) ← מפסיקים; נפתחה טיוטא ← מפסיקים', async (t) => {
   reset();
   D.run('INSERT OR REPLACE INTO priority_suppliers (company, supname, des, vat, sup, updated_at) VALUES (?,?,?,?,?,?)', CO, '601308', 'שוורץ', '510242670', 1, D.nowIso());
-  item(`${CO}:receipt:GR1`, { paidHow: 'guess', paidAt: '2026-12-15', amount: 1180 });
-  item(`${CO}:receipt:GR2`, { paidHow: 'guess', paidAt: '2026-12-15', amount: 500, sup: '777' });
+  item(`${CO}:receipt:GR1`, { paidHow: 'board', paidAt: '2026-12-15', amount: 1180 });
+  item(`${CO}:receipt:GR2`, { paidHow: 'board', paidAt: '2026-12-15', amount: 500, sup: '777' });
   D.setSetting('payments_to_invoice', { [`${CO}:receipt:GR2`]: { company: CO, ivnum: 'T12' } });
   mail({ vat: '51-024267-0', number: '7001', total: 1180, date: '2026-12-20' });
   const sent = smtp(t);
@@ -130,7 +146,7 @@ test('nagRound — החשבונית הגיעה במייל (אותו ח.פ., או
 
 test('nagRound — מקסימום פעמים ← הופסק ("לטפל ביד"), לא שולחים עוד', async (t) => {
   reset();
-  item(`${CO}:receipt:GR1`, { paidHow: 'guess', paidAt: '2026-12-15' });
+  item(`${CO}:receipt:GR1`, { paidHow: 'board', paidAt: '2026-12-15' });
   const sent = smtp(t);
   Fakes.priority(t, { supplierContact: async () => ({ email: 'a@b.co.il' }) });
   nagCfg(t, { maxTimes: 2, everyDays: 1 });
@@ -144,7 +160,7 @@ test('nagRound — מקסימום פעמים ← הופסק ("לטפל ביד"),
 
 test('nagRound — מתיבת האינבויס כשהיא מחוברת למשימון (Gmail), באותו שרשור', async (t) => {
   reset();
-  item(`${CO}:receipt:GR1`, { paidHow: 'guess', paidAt: '2026-12-15' });
+  item(`${CO}:receipt:GR1`, { paidHow: 'board', paidAt: '2026-12-15' });
   const box = user({ full_name: 'אינבויס' });
   D.run("INSERT OR REPLACE INTO mail_connections (user_id, email, scope, state, created_at) VALUES (?, 'invoice@example.co.il', 'x', 'ok', ?)", box.id, D.nowIso());
   t.mock.method(Gmail, 'canSend', () => true);
@@ -161,40 +177,48 @@ test('nagRound — מתיבת האינבויס כשהיא מחוברת למשי�
   D.run('DELETE FROM mail_connections WHERE user_id = ?', box.id);
 });
 
-test('nagAction — רק כספים; "לשלוח עכשיו" גם כשהאוטומטי כבוי; להפסיק; מייל אחר לספק', async (t) => {
+test('nagAction — רק כספים; "לשלוח" גם כשהאוטומטי כבוי; "להוסיף מייל" ← בכרטיס הספק בפריוריטי', async (t) => {
   reset();
-  item(`${CO}:receipt:GR1`, { paidHow: 'guess', paidAt: '2026-12-15' });
+  item(`${CO}:receipt:GR1`, { paidHow: 'board', paidAt: '2026-12-15' });
   const sent = smtp(t);
-  Fakes.priority(t, { supplierContact: async () => ({ email: '' }) });
+  const pr = Fakes.priority(t, { supplierContact: async () => ({ email: '' }) });
   const key = `${CO}:601308`;
   await assert.rejects(C.nagAction(actor(plain), key, { action: 'send' }), (e) => e.status === 403);
-  await assert.rejects(C.nagAction(actor(admin), key, { action: 'send' }), /אין מייל לספק/);
+  await assert.rejects(C.nagAction(actor(admin), key, { action: 'send' }), /אין מייל בכרטיס הספק/);
+  assert.equal(C.rows(null, '2026-12-27')[0].nag.missing, true);
   await assert.rejects(C.nagAction(actor(admin), key, { action: 'email', email: 'לא מייל' }), /לא תקינה/);
-  await C.nagAction(actor(admin), key, { action: 'email', email: 'Billing@Schwartz.co.il' });
+  const e = await C.nagAction(actor(admin), key, { action: 'email', email: 'Billing@Schwartz.co.il' });
+  assert.equal(e.saved, 'priority');
+  assert.deepEqual(pr.wrote('setSupplierEmail')[0].args, [CO, '601308', 'billing@schwartz.co.il']);
+  assert.equal(C.rows(null, '2026-12-27')[0].nag.missing, false);
+  assert.equal('to' in C.rows(null, '2026-12-27')[0].nag, false, 'בלי כתובת המייל בשורה');
   const r = await C.nagAction(actor(admin), key, { action: 'send' });
-  assert.equal(r.to, 'billing@schwartz.co.il');
-  assert.equal(sent.length, 1);
+  assert.equal(r.count, 1);
+  assert.equal(sent[0].to, 'billing@schwartz.co.il');
   await C.nagAction(actor(admin), key, { action: 'stop' });
   nagCfg(t, { everyDays: 1 });
-  assert.equal(await C.nagRound({ today: '2026-12-29' }), 0, 'הופסק ביד — לא שולחים');
+  assert.equal(await C.nagRound({ today: '2026-12-29' }), 0, 'הופסק — לא שולחים');
   await C.nagAction(actor(admin), key, { action: 'resume' });
   assert.equal(await C.nagRound({ today: '2026-12-29' }), 1);
 });
 
-test('digest — לכספים, פעם ביום, בימי עבודה; לפני ה-16 רק כשיש הצעות סגירה', async (t) => {
+test('nagAction "להוסיף מייל" — פריוריטי סירבה (חברה לא פתוחה לכתיבה) ← נשמר רק במשימון, עם אזהרה', async (t) => {
   reset();
-  const fin = user({ full_name: 'הנהלת חשבונות' });
-  t.mock.method(Notify, 'financeUsers', () => [fin.id]);
+  item(`${CO}:receipt:GR1`, { paidHow: 'board', paidAt: '2026-12-15' });
   const sent = smtp(t);
-  item(`${CO}:receipt:GR1`, { paidHow: 'guess', paidAt: '2026-11-15', info: { ambiguous: true } });
-  assert.equal(await C.digest({ today: '2026-12-03' }), false, 'לפני ה-16 ואין הצעות');
-  D.setSetting(C.DIGEST, '');
-  assert.equal(await C.digest({ today: '2026-12-18' }), false, 'שישי');
-  assert.equal(await C.digest({ today: '2026-12-17' }), true);
-  assert.equal(sent.length, 1);
-  assert.match(sent[0].subject, /סגירת חשבוניות: 1 תשלומים/);
-  assert.match(sent[0].text, /שיוך לבדיקה/);
-  assert.equal(await C.digest({ today: '2026-12-17' }), false, 'פעם ביום');
+  Fakes.priority(t, { supplierContact: async () => ({ email: '' }) }, { writes: { setSupplierEmail: async () => { throw new Error('החברה אינה פתוחה לכתיבה'); } } });
+  const e = await C.nagAction(actor(admin), `${CO}:601308`, { action: 'email', email: 'a@b.co.il' });
+  assert.equal(e.saved, 'local');
+  assert.match(e.warning, /רק במשימון/);
+  await C.nagAction(actor(admin), `${CO}:601308`, { action: 'send' });
+  assert.equal(sent[0].to, 'a@b.co.il');
+});
+
+test('"בוקר טוב — סגירת חשבוניות" — בוטל: אין סיכום, אין הגדרה', () => {
+  assert.equal(C.digest, undefined);
+  assert.equal('closingDigest' in Settings.DEFAULTS, false);
+  const src = require('fs').readFileSync(require.resolve('../../../server/priority/payments.js'), 'utf8');
+  assert.doesNotMatch(src, /Closing\.digest/);
 });
 
 test('"תשלום לבדיקה" (כמה תשלומים באותו סכום) — לא נשלח יותר במייל מהשלב השני', () => {
@@ -211,25 +235,34 @@ test('movePayDay — רק כספים; ל-15 אחר, נשמר גם ברענון; 
   assert.deepEqual(r, { ref: `${CO}:receipt:GR1`, payDay: '2026-12-15', movedFrom: '2027-01-15' });
   assert.equal(D.get('SELECT pay_day FROM payment_items WHERE ref = ?', `${CO}:receipt:GR1`).pay_day, '2026-12-15');
   // רענון מפריוריטי מחשב שוב 15.01 — ההעברה גוברת
-  const it = { ref: `${CO}:receipt:GR1`, company: CO, type: 'receipt', docno: 'GR1', amount: 1180, payDay: '2027-01-15', invoices: [] };
+  const it = { ref: `${CO}:receipt:GR1`, company: CO, type: 'receipt', docno: 'GR1', amount: 1180, currency: 'ש"ח', payDay: '2027-01-15', invoices: [], supplier: { code: '601308', name: 'שוורץ' }, project: { code: 'P1', name: 'אלעד סנטר' } };
   Payments.persist([it], new Set([`${CO}:receipt`]));
   assert.equal(it.payDay, '2026-12-15');
   assert.equal(it.movedFrom, '2027-01-15');
   assert.equal(D.get('SELECT pay_day FROM payment_items WHERE ref = ?', `${CO}:receipt:GR1`).pay_day, '2026-12-15');
+  // בלוח: מי העביר ומתי — לכולם
+  Fakes.priority(t, {});
+  const rp = await Payments.report(actor(admin), { view: 'pending', bucket: '', today: '2026-12-03' });
+  const row = rp.items.find((i) => i.ref === `${CO}:receipt:GR1`);
+  assert.equal(row.moved?.by, 'מנהלת חשבונות');
+  assert.equal(row.moved?.from, '2027-01-15');
   const back = await Payments.movePayDay(actor(admin), `${CO}:receipt:GR1`, '');
   assert.deepEqual(back, { ref: `${CO}:receipt:GR1`, payDay: '2027-01-15', movedFrom: '' });
   assert.deepEqual(D.getSetting(Payments.MOVED, {}), {});
 });
 
-test('report — "סגירת חשבוניות" רק לכספים; אחרים — התצוגה הרגילה', async (t) => {
+test('report — "סגירת חשבוניות" רק לכספים, בלי כפילות עם "ממתין לתשלום"; אחרים — התצוגה הרגילה', async (t) => {
   reset();
-  item(`${CO}:receipt:GR1`, { paidHow: 'guess', paidAt: '2026-11-15' });
+  item(`${CO}:receipt:GR1`, { paidHow: 'board', paidAt: '2026-11-15' });
   Fakes.priority(t, {});
   const a = await Payments.report(actor(admin), { view: 'closing', today: '2026-12-03' });
   assert.equal(a.view, 'closing');
   assert.deepEqual(a.items.map((i) => i.docno), ['GR1']);
   assert.equal(a.viewCounts.closing, 1);
   assert.equal(a.closing.enabled, false);
+  assert.equal(a.toInvoice?.closing, undefined, 'אין פאנל "הצעות סגירה"');
+  const pend = await Payments.report(actor(admin), { view: 'pending', bucket: '', today: '2026-12-03' });
+  assert.equal(pend.items.some((i) => i.docno === 'GR1'), false, 'לכספים — רק בסגירת חשבוניות');
   const p = await Payments.report(actor(plain), { view: 'closing', today: '2026-12-03' });
   assert.equal(p.view, 'pending');
   assert.equal('closing' in p.viewCounts, false);
@@ -240,8 +273,7 @@ test('הגדרות — תזכורות לספקים: כבוי כברירת מחד
   assert.equal(Settings.DEFAULTS.invoiceNag.enabled, false);
   assert.throws(() => Settings.save({ defaults: { invoiceNag: { enabled: true, mailbox: '' } } }), /כתובת האינבויס/);
   assert.throws(() => Settings.save({ defaults: { invoiceNag: { mailbox: 'לא כתובת' } } }), /לא תקינה/);
-  const s = Settings.save({ defaults: { invoiceNag: { enabled: true, mailbox: 'Invoice@Example.co.il', day: 40, everyDays: 0, maxTimes: 5 }, closingDigest: false } });
+  const s = Settings.save({ defaults: { invoiceNag: { enabled: true, mailbox: 'Invoice@Example.co.il', day: 40, everyDays: 0, maxTimes: 5 } } });
   assert.deepEqual(s.defaults.invoiceNag, { enabled: true, mailbox: 'invoice@example.co.il', senderUserId: null, day: 28, everyDays: 2, maxTimes: 5 });
-  assert.equal(s.defaults.closingDigest, false);
-  Settings.save({ defaults: { invoiceNag: { enabled: false }, closingDigest: true } });
+  Settings.save({ defaults: { invoiceNag: { enabled: false } } });
 });

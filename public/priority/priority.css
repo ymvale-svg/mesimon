@@ -672,6 +672,28 @@ input.aa-name { max-width: 280px; }
 .mbtns .btn .ico, .qa .btn .ico { width: 14px; height: 14px; }
 
 /* 🔗 סגירת חשבוניות — התזכורת לספק בשורה; 📅 להעביר ל-15 אחר */
-.pay-nag-btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
-.pay-nag-c { min-width: 190px; }
+.pay-nag-c { min-width: 170px; }
+.pay-nag-c .btn { display: flex; margin-top: 4px; }
+/* 🔗 סגירת חשבוניות (03.12.26): מיון בכותרות, סיכום, גרירת קובץ לשורה */
+.pay-sort { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; border-radius: 4px; }
+.pay-sort span { font-size: 11px; opacity: .55; }
+.pay-sort:hover { color: var(--text); }
+.pay-sort:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+th[aria-sort="ascending"] .pay-sort, th[aria-sort="descending"] .pay-sort { color: var(--brand); }
+th[aria-sort="ascending"] .pay-sort span, th[aria-sort="descending"] .pay-sort span { opacity: 1; }
+.pay-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+.pay-stats > div { background: var(--surface-2, var(--surface)); border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; display: grid; gap: 2px; }
+.pay-stats span { color: var(--mute); font-size: 12.5px; }
+.pay-stats b { font-size: 19px; }
+.pay-close-t tr.drop-over td { background: color-mix(in srgb, var(--prio) 16%, transparent) !important; }
+.pay-close-t tr.drop-over { outline: 2px dashed var(--prio); outline-offset: -2px; }
+.pay-moved { color: var(--warn-text, var(--warn)); }
+@media (max-width: 760px) {
+  .pay-stats { grid-template-columns: 1fr 1fr; }
+  .pay-stats > div:last-child { grid-column: 1 / -1; }
+  table.t.pay-close-t td[data-label="חברה"], table.t.pay-close-t td[data-label="חשבונית במייל"], table.t.pay-close-t td[data-label="תזכורת לספק"], table.t.pay-close-t td.pay-inv { flex-basis: 100%; }
+  table.t.pay-close-t td[data-label="חשבונית במייל"]:has(.muted), table.t.pay-close-t td[data-label="תזכורת לספק"]:has(> .muted:only-child) { display: none; }
+  table.t.pay-close-t .btn { min-height: 44px; }
+  table.t.pay-close-t td.pay-inv .btn, table.t.pay-close-t td[data-label="חשבונית במייל"] .btn { width: 100%; justify-content: center; }
+}
 .pay-move { display: block; margin-top: 6px; max-width: 130px; font-size: 12px; padding: 2px 4px; }
