@@ -625,7 +625,7 @@ function headerLines(s, { notes = [] } = {}) {
     `📅 תאריך: *${ymdHe(s.date)}*${s.date === today() ? ' (היום)' : ''}`,
     s.project ? `📁 פרויקט: *${s.project.des}* (${s.project.code})${s.projectFrom === 'pref' ? ' — הבחירה האחרונה שלך' : s.projectFrom === 'only' ? ' — הפרויקט היחיד בחברה' : ''}` : null,
     s.warehouse ? `🏬 מחסן: *${s.warehouseName || s.warehouse}* (${s.warehouse})${s.warehouseFrom === 'pref' ? ' — הבחירה האחרונה שלך' : ''}` : null,
-    s.building ? `📍 ${partLabel(s)}: *${buildingName(s.building)}* (${s.building.chapter})${s.buildingFrom === 'pref' ? ' — הבחירה האחרונה שלך' : s.buildingFrom === 'only' ? ' — היחיד בפרויקט' : s.buildingFrom === 'hint' ? ' — לפי הבקשה' : ''}` : null,
+    s.building ? `📍 ${partLabel(s)}: *${buildingName(s.building)}* (${s.building.chapter})${s.buildingFrom === 'pref' ? ' — הבחירה האחרונה שלך' : s.buildingFrom === 'only' ? ' — היחיד בפרויקט' : s.buildingFrom === 'hint' ? ' — לפי הבקשה' : s.buildingFrom === 'project' ? ' — כמו בקבלות של הפרויקט' : ''}` : null,
     s.demandCode ? `📋 ${s.demandCode.des}${s.codeFrom === 'pref' ? ' — הבחירה האחרונה שלך' : ''}` : null,
     ...notes
   ].filter(Boolean);
@@ -1048,15 +1048,20 @@ const tradeOf = (it) => {
 /** המשאבים שהשורה יכולה להיות עליהם: מתחת לחלק בכרטיס הפרויקט; באזור — המשאבים של המקצוע של הפריט */
 function topicsFor(s, b, it) {
   if ((b?.topics ?? []).length) return b.topics;
-  if (s.chaptersFrom !== 'coding') return [];
+  if (!['coding', 'fixed'].includes(s.chaptersFrom)) return [];
   const trade = tradeOf(it);
   return (trade && Lists.cachedCoding(s.company)?.find((c) => c.chapter === trade)?.topics) || [];
 }
 async function chooseBuilding(s, pre = []) {
   if (s.editOf || s.building !== undefined || !s.project?.code) return null;
-  // 📋 האזורים: מכרטיס הפרויקט כשיש בו טבלה, ואחרת מהדוח "רשימת מרכזי רווח" (בכרטיס אין — test11, a160226)
-  const { list, from, none } = await Lists.areas(s.company, s.project.code);
-  s.chaptersFrom = from === 'coding' ? 'coding' : 'card';
+  // 📋 האזורים: מכרטיס הפרויקט כשיש בו טבלה, ואחרת מהדוח "רשימת מרכזי רווח" (בכרטיס אין — test11, a160226).
+  // 📍 לפי הפרויקט (03.12.26): עובד לפי אזורים — שואלים; לא ("200 בדק", "150 מטה") — תת הפרק שלו, בלי שאלה; חדש — כמו קודם
+  const { mode, list, used, fixed, from, none } = await Lists.projectAreas(s.company, s.project.code);
+  s.chaptersFrom = from === 'card' ? 'card' : mode === 'fixed' ? 'fixed' : 'coding';
+  s.usedChapters = used ?? [];
+  if (mode === 'fixed') { s.buildings = list; s.building = fixed; s.buildingFrom = 'project'; return null; }
+  // פרויקט חדש — בלי שאלה; "אזור …" / "תת פרק …" עדיין משייך
+  if (mode === 'none') { s.buildings = list ?? []; s.building = null; return null; }
   if (none && !noChapterForm.has(s.company)) {
     noChapterForm.add(s.company);
     alertAdmins({ full_name: '' }, s, 'לא נמצאו תתי הפרקים של הפרויקט', [`בכרטיס הפרויקט ${s.project.code} לא נמצאו תתי הפרקים, והדוח "רשימת מרכזי רווח" לא זמין — הבוט לא שואל על תת פרק בחברה הזו.`]);
@@ -1088,7 +1093,7 @@ function detectPart(s, text) {
 }
 const buildingName = (b) => b.chapterDes || b.chapter;
 /** "תת פרק" — כשהרשימה היא תתי הפרקים של החברה (מרכזי רווח); "חלק בפרויקט" — מכרטיס הפרויקט */
-const partLabel = (s) => (s?.chaptersFrom === 'coding' ? 'אזור בפרויקט' : 'חלק בפרויקט');
+const partLabel = (s) => (s?.chaptersFrom === 'coding' ? 'אזור בפרויקט' : s?.chaptersFrom === 'fixed' ? 'תת פרק' : 'חלק בפרויקט');
 const MANY_CHAPTERS = 8;
 function askBuilding(s, pre = [], head = null, only = null) {
   s.step = 'building';
@@ -1099,7 +1104,8 @@ function askBuilding(s, pre = [], head = null, only = null) {
   const last = Prefs.of(s.uid, s.company)?.buildings?.[s.project?.code];
   const recent = Prefs.of(s.uid, s.company)?.recentChapters ?? [];
   const list = only ?? all;
-  const rank = (b) => (b.chapter === last ? 0 : recent.includes(b.chapter) ? 1 + recent.indexOf(b.chapter) : 99);
+  const used = s.usedChapters ?? [];
+  const rank = (b) => (b.chapter === last ? 0 : recent.includes(b.chapter) ? 1 + recent.indexOf(b.chapter) : used.includes(b.chapter) ? 10 + used.indexOf(b.chapter) : 99);
   const sorted = only ? list : [...list].sort((a, b) => rank(a) - rank(b));
   const opts = (coding && !only ? sorted.filter((b) => rank(b) < 99) : sorted).slice(0, 3);
   const btns = labels(opts.map(buildingName));
@@ -1277,7 +1283,7 @@ async function headerCommand(s, t) {
     return back(s, `📍 ${partLabel(s)}: *${buildingName(b)}* (${b.chapter}).`);
   }
   // שם החלק לבד ("חניון") — שינוי החלק של הדרישה
-  if ((s.buildings ?? []).length && s.chaptersFrom !== 'coding' && s.step !== 'building' && s.step !== 'topic' && !s.editOf && t.split(/\s+/).length <= 3 && !/\d/.test(t)) {
+  if ((s.buildings ?? []).length && s.chaptersFrom === 'card' && s.step !== 'building' && s.step !== 'topic' && !s.editOf && t.split(/\s+/).length <= 3 && !/\d/.test(t)) {
     const b = detectPart(s, t);
     if (b && (normalize(t) === normalize(buildingName(b)) || !/\s/.test(t.trim()))) {
       setBuilding(s, b);

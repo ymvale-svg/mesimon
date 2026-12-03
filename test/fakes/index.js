@@ -58,6 +58,8 @@ function priority(t, reads = {}, { writes = {}, enabled = true } = {}) {
   const log = [];
   // הרשימות השמורות מפריוריטי (‎priority-lists.js‎) — כל בדיקה מתחילה בלעדיהן, ורואה את הזיוף שלה
   require('../../server/priority/priority-lists')._reset();
+  // אינדקס שורות הקבלות (‎gr-lines.js‎) — גם הוא נשמר במסד; כל בדיקה מתחילה בלעדיו
+  require('../../server/core').Db.run("DELETE FROM settings WHERE key LIKE 'gr_lines:%'");
   t.mock.method(Priority, 'isEnabled', () => enabled);
   for (const name of Object.keys(Priority)) {
     if (typeof Priority[name] !== 'function' || name === 'isEnabled' || /^[A-Z]/.test(name)) continue;

@@ -586,7 +586,7 @@ function summaryText(s, gr) {
     `🧾 הזמנה: ${s.order ? s.order.ordname : 'ללא הזמנה'}`,
     `📁 פרויקט: ${gr.PROJDOCNO ?? ''} ${gr.PROJDES ?? ''}`.trim(),
     `🏬 מחסן: ${gr.TOWARHSDES ? `${gr.TOWARHSDES} (${gr.TOWARHSNAME})` : gr.TOWARHSNAME ?? ''}`,
-    s.area ? `📍 אזור בפרויקט: ${areaName(s.area)} (${s.area.chapter})` : null,
+    s.area ? `📍 ${s.areaFrom === 'project' ? 'תת פרק' : 'אזור בפרויקט'}: ${areaName(s.area)} (${s.area.chapter})${s.areaFrom === 'project' ? ' — כמו בקבלות של הפרויקט' : ''}` : null,
     `💳 תנאי תשלום: ${Priority.payLabel(gr.MED_MXPAYCODE) || gr.MED_MXPAYDES || '—'}${dueText(s, gr.MED_MXPAYCODE)}${s.order?.payCode && s.order.payCode !== gr.MED_MXPAYCODE ? ` ⚠️ בהזמנה: ${Priority.payLabel(s.order.payCode)}` : ''}`
   ].filter(Boolean);
   const lines = gr.lines.map((l, i) =>
@@ -1359,9 +1359,13 @@ const areaName = (a) => a.chapterDes || a.chapter;
 async function chooseArea(s) {
   if (s.areaProject !== (s.project?.code ?? null)) { s.area = undefined; s.areaProject = s.project?.code ?? null; }
   if (s.order || s.area !== undefined || !freeLines(s).length || !s.project?.code) return null;
-  const { list } = await Lists.areas(s.company, s.project.code).catch(() => ({ list: [] }));
+  // 📍 לפי הפרויקט (03.12.26): עובד לפי אזורים — שואלים; לא ("200 בדק", "150 מטה") — תת הפרק שלו, בלי שאלה; חדש — כמו קודם
+  const { mode, list, used, fixed } = await Lists.projectAreas(s.company, s.project.code).catch(() => ({ mode: 'none', list: [], used: [] }));
   s.areas = list;
-  if (!list.length) { s.area = null; return null; }
+  s.usedAreas = used ?? [];
+  s.areaFrom = null;
+  if (mode === 'fixed') { s.area = fixed; s.areaFrom = 'project'; return null; }
+  if (mode === 'none' || !list.length) { s.area = null; return null; }
   if (list.length === 1) { s.area = list[0]; return null; }
   return askArea(s);
 }
@@ -1372,7 +1376,8 @@ function askArea(s, head = '📍 *לאיזה אזור בפרויקט שייכת 
   const pref = prefsOf(s.uid, s.company);
   const last = pref?.buildings?.[s.project?.code];
   const recent = pref?.recentChapters ?? [];
-  const rank = (a) => (a.chapter === last ? 0 : recent.includes(a.chapter) ? 1 + recent.indexOf(a.chapter) : 99);
+  const used = s.usedAreas ?? [];
+  const rank = (a) => (a.chapter === last ? 0 : recent.includes(a.chapter) ? 1 + recent.indexOf(a.chapter) : used.includes(a.chapter) ? 10 + used.indexOf(a.chapter) : 99);
   const list = only ?? all;
   const sorted = only ? list : [...list].sort((a, b) => rank(a) - rank(b));
   const opts = (list.length > MANY_AREAS && !only ? sorted.filter((a) => rank(a) < 99) : sorted).slice(0, 3);
@@ -1396,6 +1401,7 @@ async function onArea(s, t) {
   }
   if (!a) return looksUnrelated(t) ? pass(s, 'לא תשובה לאזור') : askArea(s, '📍 לא מצאתי אזור כזה בפרויקט. לאיזה אזור?');
   s.area = a;
+  s.areaFrom = 'user';
   s.areaProject = s.project?.code ?? null;
   const pref = prefsOf(s.uid, s.company);
   Prefs.set(s.uid, s.company, 'buildings', { ...(pref?.buildings ?? {}), [s.project.code]: a.chapter });
@@ -2611,6 +2617,13 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
       if (s.pendingNew && !file) { const r = await answerPendingNew(user, s, t); if (r) return r; }
       if (file) return routeFile(user, s, file, t);
       if (/^(מחסן|מחסנים|שנה מחסן|לשנות מחסן|החלף מחסן|פירוט מחסנים|רשימת מחסנים)([\s,.!?]|$)/.test(t.trim())) return listWarehouses(s);
+      // 📍 "תת פרק …" / "אזור …" — לפני הטיוטא (קבלה בלי הזמנה)
+      const am = !s.order && (s.areas ?? []).length ? t.match(/^\s*(?:(?:לשנות|שנה|תשנה)\s+)?(?:תת\s*פרק|אזור)(?:\s+אחר)?(?=[\s:\-–]|$)\s*[:\-–]?\s*([\s\S]*)$/) : null;
+      if (am) {
+        const what = am[1].replace(/\s+/g, ' ').trim();
+        if (!what || /^אחר$/.test(what)) return askArea(s, '📍 *לאיזה תת פרק?*');
+        return onArea(s, what);
+      }
       // "פרויקט …" — פרויקט אחר (במקום ברירת המחדל); המחסן נבחר מחדש
       const pm = t.match(/^\s*(?:(?:לשנות|שנה|תשנה)\s+)?(?:ה)?(?:פרו+י+קט|פרוקט)(?:\s+אחר)?(?=[\s:\-–]|$)\s*[:\-–]?\s*([\s\S]*)$/);
       if (pm) {

@@ -1342,8 +1342,10 @@ test('📋 אין תתי פרקים בכרטיס הפרויקט — האזורי
     throw new Error('לא בבדיקה');
   });
   t.mock.method(console, 'error', () => {});
-  const pr = priority(t, { projectChapters: async () => null });
-  ai(t);
+  // בקבלות של PR1 — אזורים (P1, S0): הפרויקט עובד לפי אזורים
+  const gl = (ch) => ({ PARTNAME: 'X-1', PDES: 'פריט', BUD_SUBCHAPTERNAME: ch, BUD_SUBTOPICNAME: '20-10' });
+  const pr = priority(t, { projectChapters: async () => null,
+    receiptLines: async () => [{ DOC: 2, DOCNO: 'GR2', PROJDOCNO: 'PR1', lines: [gl('S0'), gl('S0'), gl('101')] }, { DOC: 1, DOCNO: 'GR1', PROJDOCNO: 'PR1', lines: [gl('P1')] }] });
   H.claude(t, {
     edit: () => ({ action: 'add', adds: [{ description: 'שק מלט', qty: 10, unit: 'שק', note: '' }], updates: [], removes: [], question: '' }),
     match: (input) => ({ results: input.items.map((it) => ({ line: it.line, kind: 'exact', codes: ['M-1'], chapter: '', topic: '', why: '' })) })
@@ -1354,6 +1356,7 @@ test('📋 אין תתי פרקים בכרטיס הפרויקט — האזורי
   assert.match(r.text, /לאיזה אזור בפרויקט\?\* \(תת פרק\)/);
   assert.doesNotMatch(r.text, /• מבנה C/, '10 אזורים — לא כל הרשימה');
   assert.match(r.text, /כתבו את שם האזור במילים שלכם/);
+  H.assertButtons(r.buttons, ['מבנה A', 'חניון משותף'], 'הכפתורים — האזורים שבשימוש בפרויקט, הנפוץ קודם');
   r = await say('חניון');                        // שתי התאמות — כפתורים
   assert.match(r.text, /לאיזה מהם\?/);
   H.assertButtons(r.buttons, ['חניון משותף', 'חניון למבנה']);
@@ -1375,6 +1378,52 @@ test('📋 אין תתי פרקים בכרטיס הפרויקט — האזורי
   r = await say('10 שקי מלט');
   assert.doesNotMatch(r.text, /לאיזה משאב/);
   assert.match(r.text, /✅ M-1 שק מלט · מבנה A \/ תבניות/);
+});
+
+test('📍 פרויקט שלא עובד לפי אזורים (בקבלות שלו — "200 בדק"): בלי שאלה, תת הפרק שלו; פרויקט חדש — הקידוד של הפריט', async (t) => {
+  H.at(t);
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  Prefs.set(u.id, 'test11', 'demandCode', '01');
+  const Reports = require('../../../server/integrations/priority-reports');
+  const row = (des, code) => `<tr><td></td><td></td><td>${des}</td><td>${code}</td></tr>`;
+  const html = '<table><tr><th>תאור עץ מרכזי רווח</th><th>קוד עץ מרכזי רווח</th><th>תאור מרכז רווח</th><th>מרכז רווח</th></tr>'
+    + '<tr><td>חתך: 3</td></tr>' + row('שלד', '20') + row('כללי', '101') + row('בדק', '200') + row('מבנה A', 'S0') + row('חניון משותף', 'P1')
+    + '<tr><td>חתך: 4</td></tr>' + row('בטון', '20-10') + row('אינסטלציה', '200-07') + row('חשמל', '200-10') + '</table>';
+  t.mock.method(Reports, 'available', () => true);
+  t.mock.method(Reports, 'run', async (c, name) => { if (name === 'PROFITCENTERS') return { html, empty: false }; throw new Error('לא בבדיקה'); });
+  t.mock.method(console, 'error', () => {});
+  const gl = (ch, tp) => ({ PARTNAME: 'X-1', PDES: 'פריט', BUD_SUBCHAPTERNAME: ch, BUD_SUBCHAPTERDES: '', BUD_SUBTOPICNAME: tp });
+  const pr = priority(t, { projectChapters: async () => null,
+    receiptLines: async () => [{ DOC: 1, DOCNO: 'GR1', PROJDOCNO: 'PR2', lines: [gl('200', '200-07'), gl('200', '200-07'), gl('101', '98-10')] }] });
+  H.claude(t, {
+    edit: () => ({ action: 'add', adds: [{ description: 'שק מלט', qty: 10, unit: 'שק', note: '' }], updates: [], removes: [], question: '' }),
+    match: (input) => ({ results: input.items.map((it) => ({ line: it.line, kind: 'exact', codes: ['M-1'], chapter: '', topic: '', why: '' })) })
+  });
+  const { say } = H.chat(t, u);
+  await say('דרישת רכש');
+  let r = await say('נהריה מגרש 12');
+  assert.doesNotMatch(r.text, /לאיזה אזור/);
+  assert.match(r.text, /📍 תת פרק: \*בדק\* \(200\) — כמו בקבלות של הפרויקט/);
+  r = await say('10 שקי מלט');
+  assert.match(r.text, /לאיזה משאב\?/, 'המשאבים של "200 בדק"');
+  H.assertButtons(r.buttons, ['אינסטלציה', 'חשמל']);
+  r = await say('חשמל');
+  // לשנות — "תת פרק …"
+  r = await say('תת פרק כללי');
+  assert.match(r.text, /📍 תת פרק: \*כללי\* \(101\)/);
+  await say('תת פרק בדק');
+  await say(BTN.done);
+  assert.deepEqual(pr.wrote('addDemandLine')[0].args[2], { part: 'M-1', qty: 10, chapter: '200', topic: '200-10' });
+
+  // פרויקט בלי קבלות (חדש) — בלי שאלה, והשורה על הקידוד של הפריט, כמו קודם
+  await say('דרישת רכש');
+  r = await say('אלעד 49 צפון');
+  assert.doesNotMatch(r.text, /לאיזה אזור|📍/);
+  r = await say('10 שקי מלט');
+  assert.doesNotMatch(r.text, /לאיזה משאב/);
+  await say(BTN.done);
+  assert.deepEqual(pr.wrote('addDemandLine')[1].args[2], { part: 'M-1', qty: 10, chapter: '20', topic: '20-10' });
 });
 
 test('📍 חלק אחד בפרויקט — בלי שאלה; בלי תתי פרקים — כמו קודם', async (t) => {

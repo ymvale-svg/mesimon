@@ -21,6 +21,7 @@ const D = require('../core').Db;
 const Ports = require('../core').Ports;
 const Priority = require('../integrations').Priority;
 const Reports = require('../integrations').PriorityReports;
+const GrLines = require('./gr-lines');
 
 const workHours = () => !Ports.has('waBot') || Ports.get('waBot').workHours();
 const REFRESH_MS = 24 * 3600000;
@@ -175,6 +176,30 @@ module.exports = {
     if (card?.length) return { list: card, from: 'card' };
     const coding = await module.exports.coding(company);
     return { list: areasOf(coding), from: coding ? 'coding' : null, none: card === null && coding === null };
+  },
+  /**
+   * 📍 מה עושים עם תת הפרק בפרויקט הזה (03.12.26) — לפי השורות של הקבלות שלו (‎gr-lines.js‎, בלי קריאה נוספת):
+   *  - ‎ask‎ — הפרויקט עובד לפי אזורים (יש בשורות שלו אזור), או שיש לו תתי פרקים בכרטיס: שואלים. ‎used‎ — האזורים שבשימוש
+   *    בפרויקט, הנפוץ קודם (הם הכפתורים), ו-‎list‎ — הם, ואחריהם שאר האזורים (לכתיבה במילים).
+   *  - ‎fixed‎ — הפרויקט לא עובד לפי אזורים ("200 בדק", "150 מטה", "101 כללי"): לא שואלים; ‎fixed‎ — תת הפרק הנפוץ בשורות
+   *    שלו, ו-‎list‎ — כל תתי הפרקים (לשינוי, "תת פרק …").
+   *  - ‎none‎ — אין קבלות לפרויקט (פרויקט חדש): לא שואלים, והשורות על הקידוד של הפריט — כמו קודם.
+   */
+  projectAreas: async (company, project) => {
+    const { list, from, none } = await module.exports.areas(company, project);
+    if (from === 'card') return { mode: 'ask', list, used: [], from };
+    if (!list.length) return { mode: 'none', list: [], used: [], from, none };
+    const hist = await GrLines.projectChapters(company, project);
+    const area = (ch) => list.find((a) => a.chapter === ch && !/כללי/.test(a.chapterDes ?? ''));
+    const used = hist.filter((h) => area(h.chapter)).map((h) => h.chapter);
+    if (used.length) return { mode: 'ask', list: [...used.map(area), ...list.filter((a) => !used.includes(a.chapter))], used, from };
+    if (hist.length) {
+      const coding = module.exports.cachedCoding(company) ?? [];
+      const top = hist[0];
+      const fixed = coding.find((c) => c.chapter === top.chapter) ?? { chapter: top.chapter, chapterDes: top.chapterDes ?? '', topics: [] };
+      return { mode: 'fixed', fixed, list: coding.length ? coding : [fixed], used: [], from };
+    }
+    return { mode: 'none', list, used: [], from };
   },
   areasOf,
   matchAreas,
