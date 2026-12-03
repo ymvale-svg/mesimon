@@ -550,9 +550,12 @@ async function report(actor, f = {}) {
   const runs = view !== 'pending' ? [] : [...new Set([0, 1, 2].map((n) => addRuns(run, n)).concat(filtered.map((i) => i.bucket).filter((b) => /^\d{4}-/.test(b))))].sort();
   const keys = view !== 'pending' ? [] : ['late', ...runs, 'none'];
   const byBucket = Object.fromEntries(keys.map((b) => [b, totals(filtered.filter((i) => i.bucket === b)).all]));
+  // ‎unpaid‎ — "טרם שולם" (03.12.26): כל מה שלא נמצא לו תשלום, בלי קשר למועד (מחליף את "באיחור" במסך)
+  const unpaid = (i) => !i.paidAt;
+  if (view === 'pending') byBucket.unpaid = totals(filtered.filter(unpaid)).all;
   // ‎next‎ — ה-15 הקרוב (ברירת המחדל של המסך)
   const bucket = view !== 'pending' ? '' : f.bucket === 'next' ? run : f.bucket || '';
-  const shown = bucket ? filtered.filter((i) => i.bucket === bucket) : filtered;
+  const shown = bucket === 'unpaid' ? filtered.filter(unpaid) : bucket ? filtered.filter((i) => i.bucket === bucket) : filtered;
   if (view === 'paid') shown.sort((a, b) => (b.paidAt || '').localeCompare(a.paidAt || '') || a.docno.localeCompare(b.docno));
   else shown.sort((a, b) => (a.payDay || '9999').localeCompare(b.payDay || '9999') || a.supplier.name.localeCompare(b.supplier.name, 'he') || a.docno.localeCompare(b.docno));
   return {

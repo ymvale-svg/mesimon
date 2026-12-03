@@ -51,6 +51,8 @@
     ext: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     check: '<path d="M20 6 9 17l-5-5"/>',
+    chevL: '<path d="m15 18-6-6 6-6"/>',
+    chevR: '<path d="m9 18 6-6-6-6"/>',
     refresh: '<path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/>',
     download: '<path d="M12 4v12M7 11l5 5 5-5"/><path d="M4 20h16"/>',
     alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
@@ -852,6 +854,8 @@
   const payFilter = { view: 'pending', bucket: 'next', type: '', company: '', project: '', supplier: '', mine: false, noinv: false };
   // 🚦 לוח הסטטוסים (03.12.26): הכל · שולם · לא שולם · המחאה · העברה — סינון במסך, בתוך התצוגה והמועד
   let payState = 'all';
+  let payRun = '';   // ה-15 שמוצג באריח (גם כשנבחר אריח אחר)
+  const kpiShown = new Map();   // הסכום האחרון שהוצג בכל אריח — הספירה מתחילה ממנו
 
   let payPoll = null;
   async function payments(refresh = false) {
@@ -867,16 +871,32 @@
     const other = (o) => Object.entries(o ?? {}).map(([cur, v]) => `${shekel(v)} ${esc(cur)}`).join(' · ');
     const money = (t) => `₪${shekel(t.ils)}${Object.keys(t.other ?? {}).length ? ` <span class="muted small">+ ${other(t.other)}</span>` : ''}`;
     // כל חודש שיש בו תשלום (ולפחות שלושת הקרובים); באיחור וחסר תנאי — רק כשיש
-    const BUCKETS = [['late', 'באיחור'], ...r.runs.map((d) => [d, dmy15(d)]), ['none', 'חסר תנאי תשלום'], ['', 'הכל']];
-    const chips = BUCKETS.filter(([k]) => !k || r.runs.includes(k) || r.byBucket[k]?.count).map(([k, label]) => {
-      const t = k ? r.byBucket[k] : Object.values(r.byBucket).reduce((a, x) => ({ count: a.count + x.count, ils: a.ils + x.ils }), { count: 0, ils: 0 });
-      return `<button type="button" class="chip pay-b${k === 'late' && t?.count ? ' late' : ''}" data-b="${k}" aria-pressed="${payFilter.bucket === k}">
-        <b>${k === 'late' ? ui('alert') : k === '' ? ui('list') : k === 'none' ? '' : ui('calendar')}${esc(label)}</b>${t ? `<span class="pay-b-sum num">${t.count ? `₪${shekel(t.ils)}` : '—'}</span><span class="pay-b-n num">${t.count} מסמכים</span>` : ''}</button>`;
-    }).join('');
+    // 🎯 המועד (03.12.26, בהשראת "KPI Stat Card" ו-"Segmented Control" מ-21st.dev): שלושה אריחים — טרם שולם (כל מה שלא נמצא לו
+    //    תשלום, בלי קשר למועד) · לתשלום ב-15 (ברירת המחדל: הקרוב; לחיצה — ה-15 הבא, ובסוף חוזר; חצים לשני הכיוונים) · הכל.
+    //    "חסר תנאי תשלום" — פס אזהרה, רק לכספים (רק הם מתקנים בפריוריטי)
+    const runs = r.runs ?? [];
+    const curRun = runs.includes(r.bucket) ? r.bucket : runs.includes(payRun) ? payRun : runs[0] ?? '';
+    payRun = curRun;
+    const ri = runs.indexOf(curRun);
+    const sumOf = (k) => (k === '' ? Object.entries(r.byBucket ?? {}).filter(([b]) => b !== 'unpaid').reduce((a, [, x]) => ({ count: a.count + x.count, ils: a.ils + x.ils }), { count: 0, ils: 0 }) : r.byBucket?.[k] ?? { count: 0, ils: 0 });
+    const docs = (n) => (n === 1 ? 'מסמך אחד' : `${n} מסמכים`);
+    const kpiBody = (k, tone, label, extra = '') => { const t = sumOf(k); return `<span class="kpi-h"><i class="kpi-dot ${tone}"></i><span>${label}</span>${extra}</span>
+        <span class="kpi-v num" data-k="${esc(k || 'all')}" data-to="${Math.round(t.ils)}">₪${Math.round(t.ils).toLocaleString('he-IL')}</span><span class="kpi-n">${docs(t.count)}</span>`; };
+    const kpis = r.view !== 'pending' ? '' : `<div class="pay-kpis" role="group" aria-label="מה להציג">
+      <button type="button" class="kpi" data-b="unpaid" aria-pressed="${r.bucket === 'unpaid'}">${kpiBody('unpaid', 'bad', 'טרם שולם')}</button>
+      <div class="kpi kpi-run" aria-pressed="${r.bucket === curRun}">
+        <button type="button" class="kpi-main" data-b="${esc(curRun)}" title="${r.bucket === curRun ? 'לחיצה — ה-15 הבא' : 'להציג'}">${kpiBody(curRun, 'brand', `לתשלום ב-<b class="num">${dmy15(curRun)}</b>`, ri === 0 ? ' <span class="kpi-tag">הקרוב</span>' : '')}</button>
+        <span class="kpi-nav"><button type="button" class="kpi-step" data-step="-1" aria-label="ה-15 הקודם" ${ri <= 0 ? 'disabled' : ''}>${ui('chevR')}</button><span class="kpi-pos num" aria-hidden="true">${ri + 1}/${runs.length}</span><button type="button" class="kpi-step" data-step="1" aria-label="ה-15 הבא" ${ri >= runs.length - 1 ? 'disabled' : ''}>${ui('chevL')}</button></span>
+      </div>
+      <button type="button" class="kpi" data-b="" aria-pressed="${r.bucket === ''}">${kpiBody('', 'mute', 'הכל')}</button>
+    </div>
+    ${r.canConfirm && r.byBucket?.none?.count ? `<div class="pay-warn${r.bucket === 'none' ? ' on' : ''}">${ui('alert')}<span><b>${docs(r.byBucket.none.count)}</b> (₪${shekel(r.byBucket.none.ils)}) בלי תנאי תשלום — אין להם מועד. לתקן בפריוריטי.</span>
+      <button type="button" class="btn small" data-b="${r.bucket === 'none' ? esc(curRun) : 'none'}">${r.bucket === 'none' ? 'סגירה' : 'להציג'}</button></div>` : ''}`;
     const opt = (v, label, cur) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(label)}</option>`;
     // 💰 שלב 2: ממתין לתשלום · בחשבונית (יצא מהרשימה של פריוריטי, עוד לא שולם) · שולם (120 הימים האחרונים)
     const VIEW_LABEL = { pending: 'ממתין לתשלום', invoiced: 'בחשבונית', paid: 'שולם' };
-    const views = Object.entries(VIEW_LABEL).map(([k, label]) => `<button type="button" class="chip pay-v" data-v="${k}" aria-pressed="${r.view === k}">${esc(label)} <span class="cnt num">${r.viewCounts?.[k] ?? 0}</span></button>`).join('');
+    const segBtn = (cls, attr, k, on, label, n, icon = '') => `<button type="button" role="radio" class="seg-o ${cls}" ${attr}="${k}" aria-checked="${on}" tabindex="${on ? 0 : -1}">${icon ? ui(icon) : ''}<span>${label}</span><span class="seg-n num">${n}</span></button>`;
+    const views = Object.entries(VIEW_LABEL).map(([k, label]) => segBtn('pay-v', 'data-v', k, r.view === k, esc(label), r.viewCounts?.[k] ?? 0)).join('');
     // שולם (ירוק, עם התאריך) או לא שולם (פס אדום בצד) — לכל שורה. תשלום באותו סכום לאותו ספק (עד חצי שקל) — שולם, בירוק (02.12.26)
     const isPaid = (i) => r.view === 'paid' || Boolean(i.paidAt);
     // המחאה: המספר, ונפרעה / טרם נפרעה (לפי "צ'קים לפירעון")
@@ -930,11 +950,11 @@
       if (i.paidHow === 'board') return '';
       return `<span class="pay-pay-btns"><button type="button" class="btn small prio pay-pay-go" data-kind="bt" title="העברה בנקאית (BT) — לפני שיש חשבונית">${ui('transfer')}<span>העברה</span></button><button type="button" class="btn small prio pay-pay-go" data-kind="ch" title="המחאה (CH) — לפני שיש חשבונית">${ui('cheque')}<span>המחאה</span></button></span>`;
     };
-    const ST = { all: () => true, paid: (i) => isPaid(i), unpaid: (i) => !isPaid(i), CH: (i) => isPaid(i) && kindOf(i) === 'CH', BT: (i) => isPaid(i) && kindOf(i) === 'BT' };
+    const ST = { all: () => true, paid: (i) => isPaid(i), CH: (i) => isPaid(i) && kindOf(i) === 'CH', BT: (i) => isPaid(i) && kindOf(i) === 'BT' };
     if (!ST[payState]) payState = 'all';
     const shown = r.items.filter(ST[payState]);
-    const stBtn = (k, label, cls, icon = '') => `<button type="button" class="sbtn" data-st="${k}" aria-pressed="${payState === k}">${cls ? `<span class="pill ${cls}"><span class="sdot"></span>${label}</span>` : icon ? `<span>${ui(icon)}${label}</span>` : label} <b class="num">${r.items.filter(ST[k]).length}</b></button>`;
-    const stBoard = `<div class="sent-sum pay-st" role="group" aria-label="סינון לפי מצב התשלום">${stBtn('all', 'הכל')}${stBtn('paid', 'שולם', 'p-ok')}${stBtn('unpaid', 'לא שולם', 'p-bad')}${stBtn('CH', 'המחאה', '', 'cheque')}${stBtn('BT', 'העברה', '', 'transfer')}</div>`;
+    const stBtn = (k, label, icon = '') => segBtn('pay-s', 'data-st', k, payState === k, label, r.items.filter(ST[k]).length, icon);
+    const stBoard = r.view === 'invoiced' ? '' : `<div class="seg pay-st" role="radiogroup" aria-label="אמצעי התשלום">${stBtn('all', 'הכל')}${stBtn('paid', 'שולם', 'check')}${stBtn('CH', 'המחאה', 'cheque')}${stBtn('BT', 'העברה', 'transfer')}</div>`;
     const ilsOf = (xs) => xs.reduce((s, i) => s + (i.currency === 'ש"ח' ? Number(i.amount) || 0 : 0), 0);
     const rows = shown.map((i) => `<tr class="${isPaid(i) ? 'pay-paid' : 'pay-unpaid'}">
         ${r.view === 'pending' ? `<td class="num pay-day" data-label="מועד">${first(i)}</td>` : `<td class="num pay-day" data-label="${firstCol}">${first(i)}</td>`}
@@ -958,9 +978,8 @@
       <div class="chain-h pay-head"><div><h1>${{ all: 'תשלומים', team: 'תשלומים — המחלקה שלי' }[r.scope] ?? 'התשלומים שלי'}</h1><p class="muted">${esc(intro)}</p></div>
         <div class="row-actions"><button class="btn pay-refresh" type="button">${ui('refresh')}<span>רענון מפריוריטי</span></button><a class="btn" download href="/api/priority/payments?${new URLSearchParams([...q].filter(([k]) => k !== 'refresh'))}&format=xlsx" title="מה שמוצג עכשיו — גיליון לכל חברה">${ui('download')}<span>ייצוא לאקסל</span></a></div></div>
       ${errs}
-      <div class="filters pay-views" role="group" aria-label="סטטוס">${views}</div>
-      ${stBoard}
-      ${r.view === 'pending' ? `<div class="pay-buckets" role="group" aria-label="מועד התשלום">${chips}</div>` : `<p class="muted small">${r.view === 'paid' ? 'מה ששולם ב-120 הימים האחרונים. "זוהה לפי סכום" — התשלום עוד לא הותאם לחשבונית בכרטיס הספק בפריוריטי.' : 'מסמכים שהפכו לחשבונית ספק (GI) ועוד לא שולמו.'}</p>`}
+      <div class="pay-bar"><div class="seg pay-views" role="radiogroup" aria-label="סטטוס">${views}</div>${stBoard}</div>
+      ${r.view === 'pending' ? kpis : `<p class="muted small">${r.view === 'paid' ? 'מה ששולם ב-120 הימים האחרונים. "זוהה לפי סכום" — התשלום עוד לא הותאם לחשבונית בכרטיס הספק בפריוריטי.' : 'מסמכים שהפכו לחשבונית ספק (GI) ועוד לא שולמו.'}</p>`}
       <div class="grid-form pay-f">
         <label>סוג<select data-f="type">${opt('', 'הכל', payFilter.type)}${r.types.map((t) => opt(t.key, t.label, payFilter.type)).join('')}</select></label>
         ${r.facets.companies.length > 1 || payFilter.company ? `<label>חברה<select data-f="company">${opt('', 'כל החברות', payFilter.company)}${r.facets.companies.map((c) => opt(c, company(c), payFilter.company)).join('')}</select></label>` : ''}
@@ -976,8 +995,8 @@
         </section>
       </div></div>`;
 
-    main.querySelector('.pay-st').addEventListener('click', (e) => {
-      const b = e.target.closest('.sbtn');
+    main.querySelector('.pay-st')?.addEventListener('click', (e) => {
+      const b = e.target.closest('.seg-o');
       if (!b) return;
       payState = b.dataset.st;
       payments().then(() => main.querySelector(`.pay-st [data-st="${b.dataset.st}"]`)?.focus());
@@ -988,11 +1007,39 @@
       payFilter.view = c.dataset.v;
       payments().then(() => main.querySelector(`.pay-v[data-v="${c.dataset.v}"]`)?.focus());
     });
-    main.querySelector('.pay-buckets')?.addEventListener('click', (e) => {
-      const c = e.target.closest('.chip');
-      if (!c) return;
-      payFilter.bucket = c.dataset.b;
-      payments().then(() => main.querySelector(`.pay-b[data-b="${c.dataset.b}"]`)?.focus());
+    // האריחים: לחיצה על אריח ה-15 כשהוא כבר מוצג — ה-15 הבא (ובסוף — חזרה לקרוב); החצים — קדימה ואחורה
+    const go = (b, focus) => { payFilter.bucket = b; return payments().then(() => main.querySelector(focus)?.focus()); };
+    main.querySelector('.pay-kpis')?.addEventListener('click', (e) => {
+      const step = e.target.closest('.kpi-step');
+      if (step) { const n = runs[ri + Number(step.dataset.step)]; if (n) { payRun = n; go(n, `.kpi-step[data-step="${step.dataset.step}"]`); } return; }
+      const main1 = e.target.closest('.kpi-main');
+      if (main1) { const n = r.bucket === curRun ? runs[(ri + 1) % runs.length] : curRun; payRun = n; go(n, '.kpi-main'); return; }
+      const k = e.target.closest('.kpi[data-b]');
+      if (k) go(k.dataset.b, `.kpi[data-b="${k.dataset.b}"]`);
+    });
+    main.querySelector('.pay-warn button')?.addEventListener('click', (e) => go(e.currentTarget.dataset.b, '.pay-warn button'));
+    // שקעים: חצים במקלדת עוברים בין האפשרויות (כמו ‎radiogroup‎)
+    main.querySelectorAll('.seg').forEach((g) => g.addEventListener('keydown', (e) => {
+      if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+      const os = [...g.querySelectorAll('.seg-o')];
+      const at = os.indexOf(document.activeElement);
+      const n = os[(at + (e.key === 'ArrowLeft' ? 1 : -1) + os.length) % os.length];
+      if (n) { e.preventDefault(); n.click(); }
+    }));
+    // הסכומים באריחים נספרים מהערך הקודם לחדש (בלי — כשמבקשים פחות תנועה)
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    main.querySelectorAll('.kpi-v[data-to]').forEach((el) => {
+      const to = Number(el.dataset.to);
+      const from = kpiShown.get(el.dataset.k) ?? (still ? to : 0);
+      kpiShown.set(el.dataset.k, to);
+      if (still || from === to) return;
+      const t0 = performance.now();
+      const tick = (now) => {
+        const p = Math.min(1, (now - t0) / 700);
+        el.textContent = `₪${Math.round(from + (to - from) * (1 - (1 - p) ** 4)).toLocaleString('he-IL')}`;
+        if (p < 1) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
     });
     let typing = null;
     main.querySelector('.pay-f').addEventListener('input', (e) => {
