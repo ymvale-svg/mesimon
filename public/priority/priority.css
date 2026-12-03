@@ -9,6 +9,8 @@
   --accent: #c2410c; --accent-bg: #fff3eb;
   --ok: #15803d; --ok-bg: #f0fdf4; --warn: #b45309; --warn-bg: #fffbeb; --bad: #b91c1c; --bad-bg: #fef2f2; --info: #2563eb; --info-bg: #eff6ff;
   --shadow: 0 4px 14px rgba(15, 23, 42, .08);
+  /* פריוריטי: הטורקיז של הלוגו (‎#5BCEFB‎) לכפתורים שפותחים אותה, והסגול של השם */
+  --prio: #5bcefb; --prio-hover: #38bdf8; --on-prio: #072a3f; --prio-ink: #075985; --prio-name: #3b35e3;
   --r: 10px; --r-lg: 14px;
   font-family: "Segoe UI", "Assistant", "Rubik", Arial, sans-serif;
   color-scheme: light;
@@ -21,6 +23,7 @@
     --accent: #fb923c; --accent-bg: #3a2210;
     --ok: #4ade80; --ok-bg: #11301d; --warn: #fbbf24; --warn-bg: #36270e; --bad: #f87171; --bad-bg: #3a1618; --info: #60a5fa; --info-bg: #12233d;
     --shadow: 0 4px 14px rgba(0, 0, 0, .35);
+    --prio: #38bdf8; --prio-hover: #7dd3fc; --on-prio: #04202f; --prio-ink: #7dd3fc; --prio-name: #8f8bff;
     color-scheme: dark;
   }
 }
@@ -49,9 +52,8 @@ code, .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px;
 /* הלוגו המשותף: הסמל של משימון | הסמל של פריוריטי (‎priority-mark.svg‎). סמל הלשונית — ‎logo.svg‎ */
 .brand-mesimon { width: 30px; height: 30px; border-radius: 8px; display: block; }
 .brand-x { width: 1px; height: 22px; background: var(--border-strong); }
-.brand-prio { display: inline-flex; align-items: center; gap: 6px; color: #3b35e3; font-weight: 700; font-size: 16px; }
+.brand-prio { display: inline-flex; align-items: center; gap: 6px; color: var(--prio-name); font-weight: 700; font-size: 16px; }
 .brand-prio img { width: 19px; height: 23px; display: block; }
-@media (prefers-color-scheme: dark) { .brand-prio { color: #8f8bff; } }
 .tabs { display: flex; gap: 4px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; min-width: 0; }
 .tabs::-webkit-scrollbar { display: none; }
 .tabs a { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px; border-radius: 8px; color: var(--soft); text-decoration: none; font-weight: 600; white-space: nowrap; flex: none; }
@@ -140,7 +142,6 @@ table.t input[type="text"] { border: 1px solid var(--border); border-radius: 7px
 .tpls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 13.5px; color: var(--mute); }
 .dirty { color: var(--accent); font-weight: 700; font-size: 13.5px; }
 
-.log li { margin-bottom: 6px; }
 .toast:empty { display: none; }
 .toast { position: fixed; bottom: calc(18px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 9px 18px; border-radius: 10px; font-weight: 600; box-shadow: var(--shadow); z-index: 20; max-width: calc(100% - 32px); }
 .toast.bad { background: var(--bad); color: #fff; }
@@ -397,11 +398,18 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: flex; flex-directio
 .pay-f .pay-mine span { display: inline-flex; gap: 6px; align-items: center; min-height: 36px; color: var(--soft); font-size: 14px; }
 .pay-body { display: flex; flex-direction: column; gap: 14px; }
 .pay-amt { font-weight: 700; }
-.pay-t td { vertical-align: top; white-space: normal; min-width: 70px; }
-.pay-t td:nth-child(3) { min-width: 140px; }
-.pay-t td.pay-amt, .pay-t td.num { white-space: nowrap; }
+/* לוח התשלומים — לכל רוחב המסך (‎.main.full‎), והטבלה נכנסת בלי גלילה לרוחב (02.12.26): טקסט ארוך יורד שורה, לא מרחיב */
+.main.full { max-width: none; }
+.pay-t th { white-space: normal; }
+.pay-t td { vertical-align: top; white-space: normal; min-width: 0; padding-inline: 6px; }
+.pay-t td.pay-sup { min-width: 120px; }
+.pay-t td.pay-amt, .pay-t td.num, .pay-t td.pay-day { white-space: nowrap; }
+.pay-t td.pay-inv { white-space: nowrap; width: 1%; }
+.pay-t td .ltr-inline { overflow-wrap: anywhere; }
 
 .pay-head .row-actions { flex: none; }
+/* שולם — ירוק; לא שולם — פס אדום בצד בלבד, בלי רקע (הוחלט 02.12.26: ב"ממתין" כמעט הכל לא שולם, והטבלה הייתה כולה ורודה) */
+.pay-t tr.pay-paid td { background: var(--ok-bg); }
 @media (max-width: 760px) {
   /* כרטיסי המועד: פס אחד שגולל לרוחב, במקום שלוש שורות */
   .pay-buckets { flex-wrap: nowrap; overflow-x: auto; scroll-snap-type: x proximity; margin-inline: -16px; padding: 2px 16px 6px; scrollbar-width: none; }
@@ -418,6 +426,9 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: flex; flex-directio
   .pay-t thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .pay-t tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 12px 2px; border-top: 1px solid var(--border); }
   .pay-t tbody tr:first-child { border-top: 0; }
+  .pay-t tr.pay-paid { background: var(--ok-bg); }
+  .pay-t tr.pay-paid { padding-inline: 10px; border-radius: 10px; margin-top: 6px; border-top: 0; }
+  table.t.pay-t tr td { background: none; }
   table.t.pay-t td { display: inline; border: 0; padding: 0; white-space: normal; min-width: 0 !important; font-size: 13px; color: var(--soft); order: 3; }
   table.t.pay-t td .small { display: inline; font-size: 12.5px; }
   table.t.pay-t td .small::before { content: " · "; }
@@ -508,6 +519,41 @@ table.defs td.ltr { text-align: right; direction: ltr; unicode-bidi: isolate; }
 .u-more summary { cursor: pointer; font-size: 14px; color: var(--soft); padding: 4px 0; }
 .u-months { gap: 6px; }
 
+/* 🧾 חשבונית ספק — החלון שמבקש את מספר החשבונית, כשאין במסמך */
+.pay-inv-dlg { border: 1px solid var(--border-strong); border-radius: 14px; padding: 20px; width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; background: var(--surface); color: var(--text); }
+.pay-inv-dlg::backdrop { background: rgb(0 0 0 / 35%); }
+.pay-inv-f { display: grid; gap: 10px; }
+.pay-inv-f h2 { margin: 0; font-size: 18px; }
+.pay-inv-f label { display: grid; gap: 4px; font-weight: 700; }
+/* 🧾 חלון "חשבונית ספק" — אפשרויות */
+.pay-inv-f fieldset { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; margin: 0; display: grid; gap: 4px; }
+.pay-inv-f legend { font-weight: 700; padding: 0 4px; }
+.pay-inv-opt { display: flex !important; align-items: flex-start; gap: 8px; font-weight: 400 !important; }
+.pay-inv-opt input { margin-top: 4px; }
+.pay-inv-opt a { margin-inline-start: 6px; }
+/* 💸 תשלום: שני כפתורים בשורה (העברה / המחאה) */
+.pay-pay-btns { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.pay-inv-f select { font: inherit; padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--text); }
+.pay-inv-f [hidden] { display: none !important; }
+/* 📄 סריקה שנגררת לחלון "חשבונית ספק" */
+.pay-drop { display: block !important; border: 2px dashed var(--border-strong); border-radius: 10px; padding: 14px; text-align: center; font-weight: 400 !important; cursor: pointer; }
+.pay-drop.over, .pay-drop:focus-within { border-color: var(--prio); background: color-mix(in srgb, var(--prio) 12%, transparent); }
+.pay-scan-out .pill { margin-top: 4px; white-space: normal; }
+.pay-confirm, .pay-unconfirm { margin-top: 4px; }
+/* 🔗 הצעות סגירה */
+.pay-close-l { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.pay-close-l li { border-top: 1px solid var(--border); padding-top: 8px; }
+.pay-close-l li:first-child { border-top: 0; padding-top: 0; }
+.pay-close-l .btn { margin-top: 4px; }
+.pay-inv-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pay-inv-checks .note { margin: 0; }
+.pay-inv-twin .btn { margin-inline-start: 6px; }
+@media (max-width: 520px) { .pay-inv-row { grid-template-columns: 1fr; } }
+
+/* כפתורים שפותחים את פריוריטי — בכחול הטורקיז של פריוריטי (הלוגו: ‎#5BCEFB‎), גם בלוח התשלומים וגם ב"ממתין לאישורך" */
+.btn.prio { background: var(--prio); border-color: var(--prio); color: var(--on-prio); }
+.btn.prio:hover:not(:disabled) { background: var(--prio-hover); border-color: var(--prio-hover); color: var(--on-prio); }
+
 /* 📤 ששלחתי לאישור — מצב בצבע (01.12.26): 🟠 ממתין · 🟢 אושר · 🔴 נדחה */
 .sent-sum { display: flex; gap: 8px; flex-wrap: wrap; padding: 12px 18px 0; }
 .sent-sum .sbtn { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 10px; padding: 5px 12px; background: var(--surface); font-weight: 600; }
@@ -528,3 +574,99 @@ table.defs td.ltr { text-align: right; direction: ltr; unicode-bidi: isolate; }
 .appr .seg-t[aria-selected="true"] { color: var(--brand-ink); border-bottom-color: var(--brand); }
 .appr .seg-t .cnt { background: var(--surface-2); color: var(--text); border-radius: 999px; padding: 0 8px; font-size: 13px; }
 .appr .seg-t[aria-selected="true"] .cnt { background: var(--brand); color: var(--on-brand); }
+
+/* ---------- 🎨 סבב עיצוב 02.12.26 (21st + ui-ux-pro-max): אייקונים בכפתורים, צבעים רגועים בטבלאות, ריווח ---------- */
+/* כפתור אייקון בלבד — ריבועי, לפחות 32px (נגיעה), עם aria-label ו-title */
+.btn.icon-only { padding: 0; width: 36px; flex: none; }
+.btn.small.icon-only { width: 32px; min-height: 32px; }
+.btn.small .ico { width: 15px; height: 15px; }
+.btn.small { gap: 5px; }
+/* פריוריטי בתוך שורות הטבלה — רך (גוון ומסגרת), כדי ששלושה כפתורים בשורה לא יצעקו. הכפתור המלא — לפעולה הראשית בחלון */
+.pay-t .btn.prio, .appr-t .btn.prio, .pay-close-l .btn.prio {
+  background: color-mix(in srgb, var(--prio) 16%, var(--surface)); border-color: color-mix(in srgb, var(--prio) 65%, var(--surface)); color: var(--prio-ink); }
+.pay-t .btn.prio:hover:not(:disabled), .appr-t .btn.prio:hover:not(:disabled), .pay-close-l .btn.prio:hover:not(:disabled) {
+  background: var(--prio); border-color: var(--prio); color: var(--on-prio); }
+/* המונה בצ'יפ הנבחר נקרא (היה אפור על ירוק — לא נראה) */
+.chip .cnt { font-weight: 700; opacity: .8; margin-inline-start: 2px; }
+.chip[aria-pressed="true"] .cnt { color: inherit; opacity: 1; }
+.pay-t tr.pay-unpaid td:first-child { box-shadow: inset -3px 0 0 var(--bad); }
+.pay-t tr.pay-paid td:first-child { box-shadow: inset -3px 0 0 var(--ok); }
+.pay-t td.pay-inv, .pay-t td.pay-pay { vertical-align: middle; }
+/* ריווח: כותרת המסך, הסינון והטבלה — מרווח אחיד */
+.pay { gap: 16px; }
+.pay-head p { margin-top: 4px; max-width: 80ch; }
+.pay-f label { color: var(--soft); font-weight: 600; }
+@media (max-width: 760px) {
+  /* באג (02.12.26): ה"·" שמפריד בין פרטים בכרטיס נכנס גם לכפתורים ("· העברה"), והכפתורים עלו זה על זה */
+  table.t.pay-t td .btn.small::before { content: none; }
+  table.t.pay-t td .btn.small { display: inline-flex; font-size: 13px; }
+  table.t.pay-t tr td:first-child { box-shadow: none; }
+  table.t.pay-t td.pay-inv, table.t.pay-t td.pay-pay { order: 4; display: inline-flex; flex-wrap: wrap; gap: 6px; width: auto; margin-top: 4px; }
+  table.t.pay-t td.pay-inv:empty, table.t.pay-t td.pay-pay:empty { display: none; }
+  /* כרטיס "לא שולם" בטלפון: פס אדום בצד הכרטיס */
+  .pay-t tr.pay-unpaid { box-shadow: inset -3px 0 0 var(--bad); padding-inline: 10px 2px; }
+  /* בטלפון: "רענון" ו"ייצוא" — אייקון וכיתוב קצר באותה שורה */
+  .pay-head .row-actions .btn { min-height: 40px; }
+}
+
+/* ---------- 🎨 סבב עיצוב — מחירונים (02.12.26) ---------- */
+input[type="checkbox"] { accent-color: var(--brand); }
+.pl-h { display: flex; align-items: center; gap: 10px; }
+.pl-h .wt-ic { width: 32px; height: 32px; border-radius: 9px; background: var(--brand-light); color: var(--brand-ink); display: grid; place-items: center; flex: none; }
+.pl-h .wt-ic svg { width: 18px; height: 18px; }
+.pl-ord { color: var(--soft); font-weight: 600; font-size: 15px; margin-inline-start: 4px; }
+/* הטבלה לא נמתחת לכל הרוחב — המחיר צמוד לפריט */
+.pl-offer table.t { width: auto; min-width: min(100%, 560px); }
+.pl-offer table.t th:first-child, .pl-offer table.t td:first-child { width: 36px; }
+.pl-item { display: flex; flex-direction: column; gap: 1px; cursor: pointer; font-weight: 600; }
+.pl-part { font-family: ui-monospace, Consolas, monospace; font-size: 12px; font-weight: 400; color: var(--mute); }
+/* פריט שלא נבחר — מעומעם, כדי שיהיה ברור מה ייכנס */
+.pl-offer tr:has(.pl-pick:not(:checked)) .pl-item, .pl-offer tr:has(.pl-pick:not(:checked)) .pl-unit { color: var(--mute); }
+.pl-offer tr:has(.pl-pick:not(:checked)) .pl-price { opacity: .6; }
+.pl-multi { color: var(--warn); display: flex; white-space: normal; align-items: center; gap: 4px; margin-top: 2px; }
+.pl-multi .ico { width: 13px; height: 13px; }
+.pl-offer .grid-form { margin-top: 2px; }
+.pl-n { background: color-mix(in srgb, var(--on-brand) 22%, transparent); border-radius: 999px; padding: 0 7px; font-size: 12.5px; margin-inline-start: 2px; }
+.pl-recent .btn.confirm { background: var(--bad); border-color: var(--bad); color: #fff; }
+.pl-recent td { padding-block: 10px; }
+@media (max-width: 560px) {
+  .pl-offer table.t { width: 100%; min-width: 0; }
+  .pl-offer .row-actions .btn { white-space: nowrap; }
+  .pl-offer .row-actions .pl-write { flex: 1 1 auto; }
+  .pl-offer .row-actions .pl-decline { flex: 0 1 auto; }
+  .pl-h { font-size: 16px; }
+}
+
+/* ---------- 🎨 סבב עיצוב — הגדרות (02.12.26) ---------- */
+/* כותרת אזור: אייקון בריבוע בגוון המותג, כמו בכרטיסי הבית */
+.sec-h { display: flex; align-items: center; gap: 10px; }
+.sec-ic { width: 32px; height: 32px; border-radius: 9px; background: var(--brand-light); color: var(--brand-ink); display: grid; place-items: center; flex: none; }
+.sec-ic .ico { width: 18px; height: 18px; }
+.panel-h p { line-height: 1.6; }
+table.t input.co-name { min-width: 180px; }
+/* "מי עוד מקבל שולם" — שורה לכל צירוף, עם הסרה באייקון */
+#cc-list { gap: 6px; }
+.cc-row { display: flex; align-items: center; gap: 8px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 4px 6px 4px 12px; width: fit-content; max-width: 100%; }
+/* יומן שינויים — מתי · מי · מה, בלי תבליטים */
+ul.log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+ul.log li { display: grid; grid-template-columns: 120px 90px minmax(0, 1fr); gap: 4px 12px; padding: 8px 0; border-top: 1px solid var(--border); font-size: 14px; }
+ul.log li:first-child { border-top: 0; }
+ul.log time { color: var(--mute); direction: ltr; text-align: right; }
+table.defs td:last-child { font-weight: 600; }
+@media (max-width: 560px) {
+  ul.log li { grid-template-columns: auto minmax(0, 1fr); }
+  ul.log li span { grid-column: 1 / -1; }
+  .savebar #save { flex: 1; }
+}
+
+/* ---------- 🎨 סבב עיצוב — הרשאות וסוגי אישורים (02.12.26) ---------- */
+.sec-ic svg:not(.ico) { width: 18px; height: 18px; }
+/* תיבת ההרשאה: אייקון SVG במקום התו ✓ — לבן על ירוק, שקוף כשכבוי */
+.ck { display: inline-grid; place-items: center; }
+.ck .ico { width: 16px; height: 16px; stroke-width: 3; }
+input.aa-name { max-width: 280px; }
+.pill .ico { margin-inline-end: 2px; }
+/* מסך העבודה: ההסבר בראש — רמז ניטרלי (היה גלולה ירוקה, כאילו מצב "תקין") */
+.ctx-hint { color: var(--soft); background: var(--surface-2); border: 1px solid var(--border); font-size: 13px; font-weight: 600; }
+.pv-open { gap: 4px; font-weight: 600; }
+.mbtns .btn .ico, .qa .btn .ico { width: 14px; height: 14px; }

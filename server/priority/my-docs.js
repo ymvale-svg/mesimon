@@ -68,6 +68,11 @@ const COMMAND = /^\P{L}*(?:שלח|תשלח|תשלחי|שלחי|כתוב|תכתו
 const TASK_CMD = /^\P{L}*(?:\S+\s+){0,2}(?:משימה|מסימה)\s+(?:ל|על|ש)/u;
 /** "התשלומים שלי" — סיכום (גם הכפתור) */
 const MINE_LIST = /^\P{L}*(?:מה\s+(?:עם\s+)?)?(?:ה)?תשלומים\s+שלי/u;
+/** "מה ממתין לאישורי?", "מה אני צריך לאשר?" — מה שאני החותם הבא בו או המחליף (‎PriorityWaiting.forUser‎, 02.12.26) */
+const WAIT_ME = /(?:ממתי[נן]|מחכ)\S*\s+(?:ל)?(?:אישור|חתימה)\S*\s+(?:שלי|ממני)|(?:ממתי[נן]|מחכ)\S*\s+(?:ל)?(?:אישורי|חתימתי|אישורך|חתימתך)(?![\u0590-\u05FF])|(?:מה|איזה|אילו)\s+(?:אני\s+|עליי\s+|יש\s+לי\s+)?(?:צרי(?:ך|כה|כים)\s+)?(?:לאשר|לחתום)/;
+/** "מה שלחתי לאישור (וטרם אושר)?" — מה ששלחתי: ממתין (אצל מי), אושר / נדחה (מי ומתי) */
+const SENT_Q = /(?<![\u0590-\u05FF])(?:ש)?(?:שלחתי|העברתי|הגשתי)\s+(?:\S+\s+){0,2}?(?:ל)?(?:אישור|חתימה)/;
+const NOT_YET = /טרם|עוד\s+לא|לא\s+(?:אושר|נחתם)|ממתינ|מחכ|תקוע/;
 /** "שלי" / "שעשיתי" — רק של השואל */
 const MINE_ONLY = new RegExp(`(?<![${HE}])(?:ש)?(?:עשיתי|שלחתי|פתחתי|העברתי|קלטתי|הגשתי)(?![${HE}])|(?<![${HE}])שלי(?![${HE}])`);
 
@@ -135,7 +140,9 @@ function isRequest(text) {
   const t = String(text ?? '').trim();
   if (!t || t.length > 300) return false;
   if (MINE_LIST.test(t)) return true;
-  if (COMMAND.test(t) || TASK_CMD.test(t)) return false;
+  if (TASK_CMD.test(t)) return false;
+  if (WAIT_ME.test(t) || SENT_Q.test(t)) return true;
+  if (COMMAND.test(t)) return false;
   if (ORDERED.test(t)) return true;
   const status = PAID.test(t) || APPROVED.test(t) || WHERE.test(t) || HOW_MUCH.test(t);
   const doc = Object.values(KIND_RE).some((re) => re.test(t)) || ANY_DOC.test(t) || /[A-Za-z]{2,3}\s*\d{4,}/.test(t);
@@ -256,6 +263,7 @@ function payOf(row, d, run) {
     invoices: json(row.invoices, []), amount: Number(row.amount ?? d.amount ?? 0), currency: d.currency || ILS, terms: d.terms || '' };
   if (row.stage === 'paid') return { ...base, state: 'paid', how: row.paid_how || '' };
   if (row.stage === 'open' && row.paid_how === 'guess') return { ...base, state: 'guess' };
+  if (row.stage === 'open' && row.paid_how === 'board') return { ...base, state: 'paid', how: 'board' };   // תשלום מהלוח שנסגר — עוד בלי חשבונית
   if (row.stage === 'invoiced') return { ...base, state: 'invoiced' };
   if (row.stage === 'cancelled') return { ...base, state: 'cancelled' };
   if (row.stage === 'gone') return { ...base, state: 'gone' };
@@ -560,7 +568,7 @@ function payLine(p) {
   if (!p) return '';
   const amt = p.amount ? ` · ${money(p.amount, p.currency)}` : '';
   switch (p.state) {
-    case 'paid': return `💰 שולם ב-*${dmy(p.paidAt) || '—'}*${p.paymentRef ? ` (${p.paymentRef})` : ''}${amt}${p.how === 'amount' ? ' — זוהה לפי סכום' : ''}`;
+    case 'paid': return `💰 שולם ב-*${dmy(p.paidAt) || '—'}*${p.paymentRef ? ` (${p.paymentRef})` : ''}${amt}${p.how === 'amount' ? ' — זוהה לפי סכום' : p.how === 'board' ? ' — עוד בלי חשבונית מס' : ''}`;
     case 'guess': return `💰 נראה ששולם ב-${dmy(p.paidAt)}${p.paymentRef ? ` (${p.paymentRef})` : ''}${amt} — זוהה לפי סכום, עוד לא ודאי`;
     case 'invoiced': return `🧾 בחשבונית ${p.invoices.join(', ') || 'ספק'}${p.payDay ? ` · ישולם ב-*${dmy(p.payDay)}*` : ''}${amt}`;
     case 'scheduled': return `📅 ישולם ב-*${dmy(p.payDay)}*${amt}${p.terms ? ` (${p.terms})` : ''}`;
@@ -656,10 +664,68 @@ async function request(actor, text, opts = {}) {
   return r;
 }
 
+// ---------------------------------------------------------------------------
+// ✍️ ממתין לאישורי · 📤 ששלחתי לאישור — מהטבלאות של "ממתין לאישורך" (‎priority-waiting.js‎), בלי פנייה לפריוריטי
+// ---------------------------------------------------------------------------
+
+const SHOW_MAX = 10;
+const asOf = (at) => (at ? ` (נכון ל-${new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' }).format(new Date(at))})` : '');
+const screenLink = () => (appRoot() ? `כל הפרטים והקישור לכל מסמך: ${appRoot()}/priority` : '');
+const ago = (days) => (days >= 1 ? ` · ${days === 1 ? 'יום' : `${days} ימים`}` : ' · מהיום');
+const what = (c) => [`${c.type} *${c.docno}*`, c.party, c.project, Number.isFinite(Number(c.amount)) && c.amount ? money(c.amount) : ''].filter(Boolean).join(' · ');
+const more = (n) => (n > SHOW_MAX ? [`ועוד ${n - SHOW_MAX}…`] : []);
+
+/** "מה ממתין לאישורי?" — כחותם הבא או כמחליף. הוותיק קודם */
+async function waitingForMe(actor) {
+  const { items, at } = await Waiting.forUser(actor.id);
+  const mine = items.filter((c) => c.role === 'sign' || c.role === 'alt');
+  if (!mine.length) return { text: `✅ אין כרגע שום דבר שממתין לאישור שלך בפריוריטי${asOf(at)}.`, buttons: [], result: 'ממתין לאישורי — ריק' };
+  const lines = [`✍️ *ממתינים לאישור שלך — ${mine.length}*${asOf(at)}`];
+  for (const c of mine.slice(0, SHOW_MAX)) {
+    lines.push(`• ${c.level === 'late' ? '🔴 ' : c.level === 'warn' ? '🟠 ' : ''}${what(c)}${ago(c.days)}${c.altFor ? ` (במקום ${c.altFor})` : ''}`);
+  }
+  lines.push(...more(mine.length), '', 'האישור עצמו — בפריוריטי.', screenLink());
+  return { text: lines.filter((l, i, a) => l || a[i - 1]).join('\n').trim(), buttons: [], result: `ממתין לאישורי: ${mine.length}` };
+}
+
+/** "מה שלחתי לאישור?" — ממתין (אצל מי, כמה זמן) · אושר (מי, מתי, ומתי ישולם) · נדחה (מי, מתי). ‎onlyOpen‎ — "וטרם אושר" */
+async function sentByMe(actor, { onlyOpen = false } = {}) {
+  const { items, at } = await Waiting.forUser(actor.id);
+  const sent = items.filter((c) => c.role === 'sent');
+  const open = sent.filter((c) => c.state === 'wait');
+  const ok = onlyOpen ? [] : sent.filter((c) => c.state === 'ok');
+  const bad = onlyOpen ? [] : sent.filter((c) => c.state === 'bad');
+  if (!open.length && !ok.length && !bad.length) {
+    return { text: onlyOpen ? `✅ כל מה ששלחת לאישור כבר טופל — אין מסמך שלך שמחכה לאישור${asOf(at)}.` : `לא מצאתי מסמכים ששלחת לאישור לאחרונה${asOf(at)}.`, buttons: [], result: 'ששלחתי לאישור — ריק' };
+  }
+  const lines = [];
+  if (open.length) {
+    lines.push(`⏳ *עוד לא אושרו — ${open.length}*${asOf(at)}`);
+    for (const c of open.slice(0, SHOW_MAX)) lines.push(`• ${what(c)} — מחכה ל*${c.waitingFor || 'החותם הבא'}*${ago(c.days)}`);
+    lines.push(...more(open.length));
+  } else if (onlyOpen) lines.push(`✅ אין מסמך שלך שמחכה לאישור${asOf(at)}.`);
+  const payText = (p) => (!p ? '' : p.stage === 'invoiced' ? ' · בחשבונית' : p.payDay ? ` · ישולם ב-${dmy(p.payDay)}` : '');
+  if (ok.length) {
+    lines.push('', `✅ *אושרו — ${ok.length}*`);
+    for (const c of ok.slice(0, SHOW_MAX)) lines.push(`• ${what(c)} — ${c.decidedBy ? `אישר ${c.decidedBy}` : 'אושר'}${c.decidedAt ? ` ב-${dmy(isoDay(c.decidedAt))}` : ''}${payText(c.pay)}`);
+    lines.push(...more(ok.length));
+  }
+  if (bad.length) {
+    lines.push('', `❌ *נדחו — ${bad.length}*`);
+    for (const c of bad.slice(0, SHOW_MAX)) lines.push(`• ${what(c)} — ${c.decidedBy ? `דחה ${c.decidedBy}` : 'נדחה'}${c.decidedAt ? ` ב-${dmy(isoDay(c.decidedAt))}` : ''}${c.docStatus ? ` (${c.docStatus})` : ''}`);
+    lines.push(...more(bad.length));
+  }
+  const link = screenLink();
+  if (link) lines.push('', link);
+  return { text: lines.join('\n').trim(), buttons: [], result: `ששלחתי לאישור: ${open.length} ממתינים, ${ok.length} אושרו, ${bad.length} נדחו` };
+}
+
 async function requestInner(actor, text, { today } = {}) {
   const t = String(text ?? '').trim();
   if (actor?.type !== 'user' || !isRequest(t)) return null;
   if (MINE_LIST.test(t)) return mineSummary(actor, { today });
+  if (WAIT_ME.test(t)) return waitingForMe(actor);
+  if (SENT_Q.test(t)) return sentByMe(actor, { onlyOpen: NOT_YET.test(t) });
   let q = parse(t);
   const { docs, scope, errors, live } = await gather(actor, q, { today });
   if (q.kinds.includes('order')) return { ...(await ordersAnswer(docs, live)), errors };
@@ -748,4 +814,4 @@ function alertErrors(errors) {
 
 const _reset = () => { prUsers = null; };
 
-module.exports = { KIND, KINDS, MINE_BTN, isRequest, parse, request, answer, itemsNote, approvalOf, match, gather, render, _reset };
+module.exports = { WAIT_ME, SENT_Q, KIND, KINDS, MINE_BTN, isRequest, parse, request, answer, itemsNote, approvalOf, match, gather, render, _reset };

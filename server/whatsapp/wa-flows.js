@@ -43,7 +43,7 @@ const Instinct = require('./instinct');
 const { appRoot, currentMsg, incoming, doneEmoji, emailText, enqueueAs, firstName, hooks, localDate, log, react, reactNow, recentFiles, signatureFields, taskLink, WALK, MSG_BREAK } = require('./wa-base');
 const { actionOf, CANCEL, checkDraft, draftText, featuresText, helpText, localDay, PLAIN_FEATURES, PLAIN_GREETING, PLAIN_HELP, PLAIN_INSIGHTS, PLAIN_LIST, PLAIN_TODAY, READ_ALOUD, shortDate, YES } = require('./wa-private');
 const { meetCoordRun, pushToUser, rfqHandoff, rfqPrepare, rfqSend } = require('./wa-proactive');
-const { businessCommand, closeAlerted, closureDecision, confirmPending, contactOf, draftEmail, findRecipients, sendPlainMail, replyOffer, MAIL_WALK_BTN, isMailWalkStart, mailWalkIntro, mailWalkAt, mailWalkEnd, startGoodsFromMail, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON } = require('./wa-mail');
+const { businessCommand, closeAlerted, closureDecision, confirmPending, contactOf, draftEmail, findRecipients, sendPlainMail, replyOffer, MAIL_WALK_BTN, isMailWalkStart, mailWalkIntro, mailWalkAt, mailWalkEnd, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON } = require('./wa-mail');
 const { agentsText, cut, menuButtons, pairsOf, menuOptions, menuText, parseClosureCommand, parseSuggestionCommand, PLAIN_AGENTS, walkAction, walkButtons, walkText } = require('./wa-menu');
 const { meetingAudioAllowed, meetingAudioRelink, meetingSummaryEdit, meetingAudioTurn, timelessAudioCheck, TRANSLATE } = require('./wa-meeting');
 
@@ -561,22 +561,9 @@ async function flowOnPaceOffer(ctx) {
   return NEXT;
 }
 
-// 🔕 "להפסיק לשלוח לך הצעות לקבלת סחורה?" — אחרי 5 הצעות בלי תשובה
-async function flowOnGoodsStop(ctx) {
+async function flowOnMailRemind(ctx) {
   let { actor, dry, keep, out, state, t } = ctx;
-  if (state.awaiting && state.draft?.kind === 'goods_stop') {
-    const r = dry ? null : MailActions.answerGoodsStop(actor.id, t);
-    if (r) return out(r.text, { draft: null }, { action: 'goods_offer', status: 'ok', result: r.result });
-    keep.draft = null;
-    state = { ...state, draft: null, awaiting: false };
-  }
-  ctx.state = state;
-  return NEXT;
-}
-
-async function flowOnMailRemindOrGoods(ctx) {
-  let { actor, dry, keep, out, state, t, user } = ctx;
-  if (state.awaiting && ['mail_remind', 'goods_offer'].includes(state.draft?.kind)) {
+  if (state.awaiting && state.draft?.kind === 'mail_remind') {
     const d = state.draft;
     if (d.kind === 'mail_remind') {
       const r = dry ? null : MailActions.answerReminder(actor.id, d, t, { closeAlerted });
@@ -604,15 +591,8 @@ async function flowOnMailRemindOrGoods(ctx) {
         if (q) return out(`${r.text}\n\n${q.text}`, { draft: q.draft, awaiting: true }, { action: 'mail_deadline', status: 'ok', result: `${r.result.slice(0, 200)} — להשתיק?`, buttons: [WaUi.BTN.yes, WaUi.BTN.no] });
         return out(r.text, { draft: null }, { action: 'mail_deadline', status: 'ok', result: r.result.slice(0, 300) });
       }
-    } else {
-      const r = dry ? null : MailActions.answerGoods(d, t);
-      if (r) {
-        if (r.start) startGoodsFromMail(user, d.goodsId);
-        return out(r.text, { draft: null }, { action: 'goods_offer', status: 'ok', result: r.result.slice(0, 300), react: r.react });
-      }
     }
-    // כל דבר אחר — נושא חדש; השאלה יורדת. חשבונית שלא נענתה — לא שואלים שוב (הוחלט 11.11.26: "התעלם — אז התעלם")
-    if (d.kind === 'goods_offer') D.run("UPDATE mail_goods_docs SET status = 'ignored' WHERE id = ? AND status = 'asked'", d.goodsId);
+    // כל דבר אחר — נושא חדש; השאלה יורדת
     keep.draft = null;
     state = { ...state, draft: null, awaiting: false };
   }
@@ -1386,5 +1366,5 @@ const switchCancels = () => Boolean(D.getSetting('wa_topic_switch_cancels', true
 const DRAFT_ONLY = /(?:(?:בלי|לא\s+משנה|אין\s+לי\s+(?:את\s+)?|עזוב(?:\s+את)?)\s*ה?(?:כתובת|מייל|נמען)|רק\s+ת?(?:נסח|כתוב)|ת?נסח\s+(?:לי\s+)?(?:רק\s+)?(?:את\s+)?ה?(?:מלל|טקסט|נוסח))/;
 
 module.exports = {
-  SEND_NOW, DRAFT_ONLY, BOQ_REQUEST, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnGoodsStop, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemindOrGoods, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels
+  SEND_NOW, DRAFT_ONLY, BOQ_REQUEST, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels
 };

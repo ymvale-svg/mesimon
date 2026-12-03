@@ -70,7 +70,7 @@ const row = (ref, o = {}) => {
 const get = (ref) => ({ ...D.get('SELECT stage, invoices, paid_at, payment_ref, paid_how FROM payment_items WHERE ref = ?', ref) });
 const pool = async (jobs) => { for (const j of jobs) await j(); };
 
-test('resolvePaid: יצא לחשבונית ששולמה — "שולם"; GI שלא שולם — "בחשבונית"; עוד ברשימה ובאותו סכום — "נראה ששולם" בלי לצאת', async (t) => {
+test('resolvePaid: יצא לחשבונית ששולמה — "שולם"; GI שלא שולם — "בחשבונית"; עוד ברשימה ובאותו סכום — "שולם" לפי סכום, בלי לצאת', async (t) => {
   D.run('DELETE FROM payment_items');
   row('a160226:receipt:GR1', { stage: 'gone' });
   row('a160226:receipt:GR2', { stage: 'gone' });
@@ -85,12 +85,24 @@ test('resolvePaid: יצא לחשבונית ששולמה — "שולם"; GI של�
     payLedger: async () => [inv('GI10', 1500, '2026-10-05', { recon: 3 }), pay('BT9', 1500, '2026-10-20', { recon: 3 }), inv('GI11', 700), pay('BT8', 5000, '2026-10-15')]
   });
   const r = await Paid.resolvePaid(['a160226'], { today: TODAY, pool });
-  assert.deepEqual(r.newlyPaid.sort(), ['a160226:partial:PC1', 'a160226:receipt:GR1']);
+  // PC2 — שולם לפי סכום (עוד בלי חשבונית): גם הוא מקבל "שולם" (הוחלט 02.12.26 — מוצג לעובד כשולם)
+  assert.deepEqual(r.newlyPaid.sort(), ['a160226:partial:PC1', 'a160226:partial:PC2', 'a160226:receipt:GR1']);
   assert.deepEqual(get('a160226:receipt:GR1'), { stage: 'paid', invoices: '["GI10"]', paid_at: '2026-10-20', payment_ref: 'BT9', paid_how: 'recon' });
   assert.equal(get('a160226:receipt:GR2').stage, 'invoiced');
   assert.deepEqual(get('a160226:partial:PC2'), { stage: 'open', invoices: '[]', paid_at: '2026-10-15', payment_ref: 'BT8', paid_how: 'guess' });
   assert.equal(get('a160226:receipt:GR3').stage, 'open');
   assert.equal(get('a160226:receipt:GR3').paid_how, '');
+});
+
+test('resolvePaid: קבלת סחורה בלי חשבונית ועם העברה באותו סכום — "נראה ששולם" (ישיבה 02.12.26); שורה ששולמה מהלוח (board) — לא נוגעים', async (t) => {
+  D.run('DELETE FROM payment_items');
+  row('a160226:receipt:GR20', { data: { amount: 2360, total: 5000 } });                    // היתרה שלא בחשבונית — 2,360
+  row('a160226:receipt:GR21', { data: { amount: 777 } });
+  D.run("UPDATE payment_items SET paid_at = '2026-11-02', payment_ref = 'BT50', paid_how = 'board' WHERE ref = 'a160226:receipt:GR21'");
+  Fakes.priority(t, { payInvoices: async () => [], payLedger: async () => [pay('BT40', 2360, '2026-10-20'), pay('BT41', 777, '2026-10-21')] });
+  await Paid.resolvePaid(['a160226'], { today: TODAY, pool });
+  assert.deepEqual(get('a160226:receipt:GR20'), { stage: 'open', invoices: '[]', paid_at: '2026-10-20', payment_ref: 'BT40', paid_how: 'guess' });
+  assert.deepEqual(get('a160226:receipt:GR21'), { stage: 'open', invoices: '[]', paid_at: '2026-11-02', payment_ref: 'BT50', paid_how: 'board' });
 });
 
 test('התצוגות: ממתין (עם "נראה ששולם") · בחשבונית · שולם — וגם אקסל עם עמודת "תשלום"', async (t) => {
@@ -144,7 +156,7 @@ test('"שולם": למי שהעביר, למנהל המחלקה שלו ולמי �
   D.setSetting(Notify.FROM_KEY, null);
 });
 
-test('"לא שולם ב-15": בימים 16–20, רק למי שהעביר, פעם אחת למועד; לא על חשבון הסבה ולא על "נראה ששולם"', async (t) => {
+test('"לא שולם ב-15": ביום הבדיקה (ה-18, או יום העבודה הבא), רק למי שהעביר, פעם אחת למועד; לא על חשבון הסבה ולא על "נראה ששולם"', async (t) => {
   D.run('DELETE FROM payment_items');
   const a = user({ role: 'employee' });
   const mails = [];
@@ -155,12 +167,17 @@ test('"לא שולם ב-15": בימים 16–20, רק למי שהעביר, פע�
   row('a160226:partial:PC10', { owners: [a.id], data: { payDay: '2026-12-15', project: { code: 'X', name: 'הסבה — רחוב הרצל' } } });
   row('a160226:partial:PC11', { owners: [a.id], data: { payDay: '2026-12-15' } });
   D.run("UPDATE payment_items SET paid_how = 'guess' WHERE ref = 'a160226:partial:PC11'");
-  assert.equal(await Notify.unpaid({ today: '2026-12-14' }), 0, 'לפני ה-16');
-  assert.equal(await Notify.unpaid({ today: '2026-12-16' }), 1);
+  // 18.12.26 — שישי ← הבדיקה ביום ראשון 20.12. עד אז (גם 17 — 3 ימים אחרי המועד) — כלום
+  assert.equal(Notify.checkDay('2026-12-01'), '2026-12-20');
+  assert.equal(Notify.checkDay('2026-11-01'), '2026-11-18');
+  assert.equal(await Notify.unpaid({ today: '2026-12-17' }), 0, 'לפני יום הבדיקה');
+  assert.equal(await Notify.unpaid({ today: '2026-12-18' }), 0, 'שישי — לא יום עבודה');
+  assert.equal(await Notify.unpaid({ today: '2026-12-20' }), 1);
   assert.deepEqual(mails.map((m) => m.toName), [a.full_name]);
   assert.match(mails[0].subject, /לא שולם ב-15\.12\.2026/);
-  assert.equal(await Notify.unpaid({ today: '2026-12-17' }), 0, 'פעם אחת למועד');
-  assert.equal(await Notify.unpaid({ today: '2026-12-25' }), 0, 'אחרי ה-20 — לא');
+  assert.equal(await Notify.unpaid({ today: '2026-12-21' }), 0, 'פעם אחת למועד');
+  D.run("UPDATE payment_items SET notified = '{}'");
+  assert.equal(await Notify.unpaid({ today: '2026-12-26' }), 0, 'אחרי ה-25 — לא');
   D.setSetting(Notify.FROM_KEY, null);
 });
 
@@ -175,4 +192,23 @@ test('הגדרות: "מי עוד מקבל שולם" — מחלקה קיימת ו
   assert.throws(() => Settings.save({ defaults: { paidCc: { 999999: [u.id] } } }), /מחלקה/);
   assert.throws(() => Settings.save({ defaults: { paidCc: { [dept]: [999999] } } }), /משתמש/);
   Settings.save({ defaults: { paidCc: {} } });
+});
+
+test('confirmPaid — "נראה ששולם" ← "שולם" ביד (יוצא מממתין, נשאר גם ברענון, היוזם מקבל הודעה); להחזיר; עובד רגיל — לא (ישיבה 02.12.26)', async () => {
+  D.run('DELETE FROM payment_items');
+  const fin = user({ role: 'admin' });
+  const someone = user({ full_name: 'עובד בלי לוח' });
+  row('a160226:deal:TI90', { owners: [someone.id] });
+  D.run("UPDATE payment_items SET paid_at = '2026-11-20', payment_ref = 'BT77', paid_how = 'guess' WHERE ref = 'a160226:deal:TI90'");
+  D.setSetting(Notify.FROM_KEY, '2026-01-01');
+  await assert.rejects(() => Payments.confirmPaid(actor(someone), 'a160226:deal:TI90'), (e) => e.status === 403);
+  await Payments.confirmPaid(actor(fin), 'a160226:deal:TI90');
+  assert.deepEqual(get('a160226:deal:TI90'), { stage: 'paid', invoices: '[]', paid_at: '2026-11-20', payment_ref: 'BT77', paid_how: 'manual' });
+  assert.ok(JSON.parse(D.get('SELECT notified FROM payment_items WHERE ref = ?', 'a160226:deal:TI90').notified).paid, 'נשלח "שולם"');
+  // פריוריטי עוד מחזירה אותו ברשימה — נשאר "שולם"
+  const data = JSON.parse(D.get('SELECT data FROM payment_items WHERE ref = ?', 'a160226:deal:TI90').data);
+  Payments.persist([data], new Set(['a160226:deal']));
+  assert.equal(get('a160226:deal:TI90').stage, 'paid');
+  await Payments.confirmPaid(actor(fin), 'a160226:deal:TI90', { undo: true });
+  assert.deepEqual(get('a160226:deal:TI90'), { stage: 'open', invoices: '[]', paid_at: '', payment_ref: '', paid_how: '' });
 });

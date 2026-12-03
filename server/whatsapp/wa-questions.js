@@ -21,7 +21,7 @@ const KEEP = 15;                          // שאלות אחרונות לכל ע
 const TTL_MS = 2 * 24 * 60 * 60 * 1000;   // יומיים
 /** שאלות יזומות שבטוח להחזיר: התשובה להן בודקת במסד אם כבר טופלו */
 // ‎plain_mail‎ — "מייל מוכן לאישור" שנשלח כשהיה פתוח משהו אחר; אחרי שנענה (גם בטקסט) — ‎markAnsweredKey‎, ולא נשלח פעמיים
-const RESTORABLE = new Set(['goods_offer', 'mail_remind', 'sent_followup', 'plain_mail']);
+const RESTORABLE = new Set(['mail_remind', 'sent_followup', 'plain_mail']);
 /** פעולה שאין ממנה חזרה (מייל שנשלח) — חוזרת רק כשעוד לא נענתה; "שינוי דעה" עליה היה שולח פעמיים */
 const ONCE = new Set(['plain_mail']);
 

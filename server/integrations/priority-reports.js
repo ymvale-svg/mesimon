@@ -24,6 +24,9 @@ const REPORTS = Object.freeze({
   NOINVDINV: 'R',            // חשבוניות עסקה ללא חשבוניות רכש
   SUPNOTRECON: 'R',          // חשבוניות פתוחות (ספקים) — "שולם"
   QINVOICES2: 'P',           // העברות בנקאיות — דו"ח מפורט — "שולם": מתי ובאיזו העברה
+  WTAX3: 'P',                // ניכוי מס במקור (למילוי 0856 ב') — "מס. זהות/תיק" (ח.פ.) לכל ספק ששולם בשנה — אינדקס הספקים (02.12.26)
+  ACCNOTRECON_CURR: 'P',     // תנועות לא מותאמות — לחשבון "צ'קים לפירעון": המחאה שעוד בו — טרם נפרעה (02.12.26)
+  SUPPAYMENT2: 'P',          // תשלומים לספקים — פירוט: העברות (BT) וגם המחאות (CH), סכום כולל, ניכוי במקור (נבדק 01.12.26)
   RESTUSE: 'P'               // ספירת טרנזקציות API
 });
 
@@ -131,6 +134,61 @@ function run(company, name, opts = {}) {
 }
 
 // ---------------------------------------------------------------------------
+// ⚙️ פעולה ממסך ("הפעלות" — כמו בחירה מרשימת הפעולות במסך), על שורה אחת (02.12.26)
+// ---------------------------------------------------------------------------
+
+/**
+ * הפעולות המותרות — "מסך:פעולה" ← התשובה לשאלת אפשרויות (‎inputOptions‎, מספר האפשרות). רשימה סגורה: פעולה מוסיפים רק אחרי
+ * שנבדקה ב-test11. רשימת הפעולות של מסך — ‎form.activations‎ (נבדק: "חשבוניות ספק מרכזות", "חשבוניות עסקה מספק" ועוד).
+ */
+const ACTIONS = Object.freeze({
+  // "קבלת/אימות הקצאה לחשבונית רכש" — שואלת "לקבל פירוט לחשבונית" (1 = לא). נבדק ב-test11 על טיוטא עם ‎SDINUMIT‎ (02.12.26)
+  'PINVOICES:GETCONFNUMPUR': { option: 1 }
+});
+
+async function activateNow(company, formName, keyField, keyValue, ename) {
+  const spec = ACTIONS[`${formName}:${ename}`];
+  await ensureLogin(company);
+  const messages = [];
+  const onMsg = (m) => { if (m?.message) messages.push({ type: m.type ?? '', text: String(m.message).trim() }); };
+  const form = await loadSdk().formStart(formName, onMsg, () => {}, company, 1);
+  try {
+    await form.setSearchFilter({ or: 0, ignorecase: 1, QueryValues: [{ field: keyField, fromval: String(keyValue), op: '=', sort: 0, isdesc: 0 }] });
+    const rows = await form.getRows(1);
+    if (!rows?.[formName]?.[1]) throw new ReportError(`${keyValue} לא נמצא ב${formName}`);
+    await form.setActiveRow(1);
+    let d = await form.activateStart(ename, 'P');
+    for (let i = 0; i < MAX_STEPS && d && d.type !== 'end'; i++) {
+      const p = d.proc;
+      if (d.type === 'message') {
+        messages.push({ type: d.messagetype ?? '', text: String(d.message ?? '').trim() });
+        if (d.messagetype === 'error') { await p.cancel?.().catch(() => {}); break; }
+        d = await p.message(1);
+      } else if (d.type === 'inputOptions') {
+        d = await p.inputOptions(1, spec.option ?? 1);
+      } else {
+        d = await p.continueProc();
+      }
+    }
+    await form.activateEnd?.().catch(() => {});
+  } finally {
+    await form.endCurrentForm?.().catch(() => {});
+  }
+  return { messages };
+}
+
+/**
+ * הפעלת פעולה ממסך על שורה (‎keyField = keyValue‎). רק מ-‎ACTIONS‎, ורק בחברה שפתוחה לכתיבה (‎PRIORITY_COMPANIES‎) — פעולה יכולה
+ * לשנות נתונים. ‎{ messages: [{ type, text }] }‎ — מה שפריוריטי ענתה (מידע / אזהרה / שגיאה).
+ */
+function activate(company, formName, keyField, keyValue, ename) {
+  if (!ACTIONS[`${formName}:${ename}`]) return Promise.reject(new ReportError(`הפעולה ${ename} אינה ברשימת הפעולות המותרות`));
+  if (!Priority.allowed().includes(company)) return Promise.reject(new ReportError(`החברה ${company} אינה פתוחה לכתיבה`));
+  if (!available()) return Promise.reject(new ReportError('ה-Web SDK של פריוריטי אינו זמין'));
+  return serial(() => withTimeout(activateNow(company, formName, keyField, keyValue, ename), TIMEOUT_MS, ename).catch((e) => { session = null; throw errorOf(e); }));
+}
+
+// ---------------------------------------------------------------------------
 // פענוח — טבלת הדוח (‎HTML‎) לשורות
 // ---------------------------------------------------------------------------
 
@@ -174,4 +232,4 @@ function isoDate(s) {
   return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
 }
 
-module.exports = { REPORTS, available, run, table, number, isoDate, ReportError, _setSdk: (s) => { sdk = s; session = null; }, _fromDataUri: fromDataUri };
+module.exports = { REPORTS, ACTIONS, available, run, activate, table, number, isoDate, ReportError, _setSdk: (s) => { sdk = s; session = null; }, _fromDataUri: fromDataUri };
