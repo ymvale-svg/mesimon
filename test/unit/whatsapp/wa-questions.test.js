@@ -38,7 +38,7 @@ test('record / find / markAnswered — עד 15 אחרונות לעובד, ופג
 });
 
 test('decide — פתוחה / להחזיר (יזומה שנדחקה) / סגורה / חופשי', () => {
-  const offer = { kind: 'goods_offer', goodsId: 5 };
+  const offer = { kind: 'mail_remind', suggestionId: 5, title: 'x' };
   const mailTask = { kind: 'mail_task', suggestionIds: [3] };
   const q = (draft, extra = {}) => ({ owner: 'chat', awaiting: true, draft, key: Q.draftKey(draft), answered: false, ...extra });
   assert.equal(Q.decide(q(mailTask), { ...mailTask, askedAt: 'x' }), 'current');
@@ -59,10 +59,10 @@ test('replyToOf — מזהה ההודעה מכל צורת כפתור, וציטו
 });
 
 test('decide — שינוי דעה על שאלה יזומה: כפתור אחר על אותה שאלה מחזיר אותה; אותו כפתור — סגורה', () => {
-  const offer = { kind: 'goods_offer', goodsId: 5 };
-  const q = { owner: 'chat', awaiting: true, draft: offer, key: Q.draftKey(offer), answered: true, answer: 'לא ❌' };
-  assert.equal(Q.decide(q, null, { text: 'קבלת סחורה 📦' }), 'restore');
-  assert.equal(Q.decide(q, null, { text: 'לא ❌' }), 'closed');
+  const offer = { kind: 'mail_remind', suggestionId: 5, title: 'x' };
+  const q = { owner: 'chat', awaiting: true, draft: offer, key: Q.draftKey(offer), answered: true, answer: 'התעלם 🙈' };
+  assert.equal(Q.decide(q, null, { text: 'טיפלתי ✅' }), 'restore');
+  assert.equal(Q.decide(q, null, { text: 'התעלם 🙈' }), 'closed');
 });
 
 test('decide — התראה על מייל שנדחקה: חוזרת כל עוד המייל לא טופל במסד', () => {

@@ -58,7 +58,22 @@
     list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
     home: '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
-    shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>'
+    shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
+    // 🎨 סבב עיצוב 02.12.26: אייקונים לכפתורי לוח התשלומים
+    invoice: '<path d="M6 2h9l5 5v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M14 2v6h6M9 13h6M9 17h6"/>',
+    transfer: '<path d="M4 8h14M14 4l4 4-4 4"/><path d="M20 16H6M10 12l-4 4 4 4"/>',
+    cheque: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 14c1.5-2 2.5-2 3.5 0s2 2 3.5 0M15 10h3"/>',
+    undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+    // 🎨 הגדרות (02.12.26): אייקון לכל אזור
+    chart: '<path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/>',
+    plug: '<path d="M9 2v6M15 2v6"/><path d="M6 8h12v4a6 6 0 0 1-12 0z"/><path d="M12 18v4"/>',
+    building: '<rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 7h2M13 7h2M9 11h2M13 11h2M9 15h2M13 15h2M10 21v-3h4v3"/>',
+    cart: '<path d="M3 4h2l2.4 11.2a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 8H6.2"/><circle cx="9" cy="20" r="1.3"/><circle cx="17" cy="20" r="1.3"/>',
+    users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/>',
+    sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+    history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>',
+    play: '<path d="M17 4v16L4 12z"/>',   // מימין לשמאל — "קדימה" פונה שמאלה
+    save: '<path d="M5 3h11l3 3v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 3v5h7V3M8 21v-7h8v7"/>'
   };
   /*
    * שם קובץ בעמוד מימין לשמאל: "תעודת משלוח 881.jpg" הוצג "jpg.881 תעודת משלוח". החלק האחרון, כשהוא מתחיל באנגלית או
@@ -185,7 +200,8 @@
     const typeCell = (w) => `<span class="wt"><span class="wt-ic">${icon(w.icon)}</span><span>${esc(w.type)}${w.isNew ? ' <span class="pill p-brand">חדש</span>' : ''}${w.altFor ? `<span class="alt">כמחליף של ${esc(w.altFor)}</span>` : ''}</span></span>`;
     // מסמך שכבר הוכרע (‎id‎ שלילי — מההיסטוריה) — אין מה לבדוק כשחוזרים מפריוריטי
     // 📤 ששלחתי שאושר — בלי כפתור (הוחלט 01.12.26): אין מה לעשות בו. נדחה — עם כפתור, לתקן ולשלוח שוב
-    const openBtn = (w) => (w.role === 'sent' && stateOf(w) === 'ok' ? '' : `<a class="btn prio small wo" href="${esc(w.link)}" target="_blank" rel="noopener"${w.id > 0 ? ` data-open="${w.id}"` : ''}>פתיחה בפריוריטי ${ui('ext')}<span class="sr-only"> — ${esc(w.type)} ${esc(w.docno)}</span></a>`);
+    // בטבלה (‎compact‎) — אייקון בלבד, עם שם מלא לקוראי מסך ובריחוף; בכרטיס בטלפון — עם הכיתוב (סבב עיצוב 02.12.26)
+    const openBtn = (w, compact = false) => (w.role === 'sent' && stateOf(w) === 'ok' ? '' : `<a class="btn prio small wo${compact ? ' icon-only' : ''}" href="${esc(w.link)}" target="_blank" rel="noopener"${w.id > 0 ? ` data-open="${w.id}"` : ''}${compact ? ' title="פתיחה בפריוריטי"' : ''}>${compact ? '' : 'פתיחה בפריוריטי '}${ui('ext')}<span class="sr-only">${compact ? 'פתיחה בפריוריטי' : ''} — ${esc(w.type)} ${esc(w.docno)}</span></a>`);
     const sumOf = (w) => money(w.amount) || '—';
 
     function draw() {
@@ -209,7 +225,7 @@
       const sbtn = (k, label, cls) => `<button class="sbtn" data-s="${k}" aria-pressed="${sentState === k}">${cls ? `<span class="pill ${cls}"><span class="sdot"></span>${label}</span>` : label} <b class="num">${k === 'all' ? sent.length : cnt(k)}</b></button>`;
       box.innerHTML = `<section class="appr" aria-labelledby="appr-h">
         <div class="appr-head"><h2 id="appr-h">אישורים בפריוריטי</h2>
-          <span class="fresh"><span id="appr-at">${esc(ago(data.at))}</span> <button class="btn small" id="appr-refresh">${ui('refresh')} רענון</button></span></div>
+          <span class="fresh"><span id="appr-at">${esc(ago(data.at))}</span> <button class="btn small icon-only" id="appr-refresh" aria-label="רענון" title="רענון">${ui('refresh')}</button></span></div>
         <div class="seg" role="tablist" aria-label="אישורים">${tabBtn('mine', 'ממתין לאישורי', items.length)}${tabBtn('sent', 'שלחתי לאישור', sent.length)}</div>
         ${!isSent && (types.length > 1 || alt.length) ? `<div class="chips" role="group" aria-label="סינון לפי סוג"><button class="chip" data-f="all" aria-pressed="${filter === 'all'}">הכל <b class="num">${items.length}</b></button>${types.length > 1 ? types.map((t) => `<button class="chip" data-f="${esc(t)}" aria-pressed="${filter === t}">${esc(t)} <b class="num">${items.filter((w) => w.type === t).length}</b></button>`).join('') : ''}${alt.length ? `<button class="chip chip-alt" data-f="${ALT}" aria-pressed="${filter === ALT}">כמחליף <b class="num">${alt.length}</b></button>` : ''}</div>` : ''}
         ${isSent ? `<div class="sent-sum" role="group" aria-label="סינון לפי מצב">${sbtn('all', 'הכל')}${sbtn('wait', 'ממתין', 'p-warn')}${sbtn('ok', 'אושר', 'p-ok')}${sbtn('bad', 'נדחה', 'p-bad')}</div>
@@ -222,10 +238,10 @@
             <td>${statePill(w)}</td><td>${typeCell(w)}</td><td class="ltr num">${esc(w.docno)}</td>
             <td>${esc(w.companyName)}${w.project ? `<span class="sub">${esc(w.project)}</span>` : ''}</td>
             <td class="wrap">${esc(w.party || '—')}</td><td class="num">${sumOf(w)}</td>
-            <td class="wrap">${sentWhat(w)}${stateOf(w) === 'wait' ? ` · ${age(w)}` : ''}</td><td>${openBtn(w)}</td></tr>` : `<tr>
+            <td class="wrap">${sentWhat(w)}${stateOf(w) === 'wait' ? ` · ${age(w)}` : ''}</td><td>${openBtn(w, true)}</td></tr>` : `<tr>
             <td>${typeCell(w)}</td><td class="ltr num">${esc(w.docno)}</td>
             <td>${esc(w.companyName)}${w.project ? `<span class="sub">${esc(w.project)}</span>` : ''}</td>
-            <td class="wrap">${esc(w.party || '—')}</td><td class="num">${sumOf(w)}</td><td>${esc(w.owner || '—')}</td><td>${age(w)}</td><td>${openBtn(w)}</td></tr>`)).join('')}</tbody></table></div>
+            <td class="wrap">${esc(w.party || '—')}</td><td class="num">${sumOf(w)}</td><td>${esc(w.owner || '—')}</td><td>${age(w)}</td><td>${openBtn(w, true)}</td></tr>`)).join('')}</tbody></table></div>
         <div class="appr-cards"${shown.length ? '' : ' hidden'}>${shown.map((w) => (w.done ? `<div class="appr-card appr-done">${ui('check')} ${esc(w.done)}</div>` : `<div class="appr-card${isSent ? ` st-${stateOf(w)}` : ''}">
             <div class="r1">${typeCell(w)}${isSent ? statePill(w) : age(w)}</div>
             <div class="r2"><span class="ltr num">${esc(w.docno)}</span><span>${esc(w.companyName)}</span></div>
@@ -236,9 +252,10 @@
     }
 
     async function refresh(btn) {
-      if (btn) { btn.disabled = true; btn.textContent = 'מעדכן…'; }
+      // כפתור אייקון: מסתובב בזמן הרענון (במקום להחליף את הכיתוב)
+      if (btn) { btn.disabled = true; btn.classList.add('spin'); btn.setAttribute('aria-label', 'מעדכן…'); }
       try { data = await api('POST', '/api/priority/waiting/refresh'); draw(); toast('עודכן מפריוריטי'); }
-      catch (e) { toast(e.message, true); if (btn) { btn.disabled = false; btn.textContent = 'רענון'; } }
+      catch (e) { toast(e.message, true); if (btn) { btn.disabled = false; btn.classList.remove('spin'); btn.setAttribute('aria-label', 'רענון'); } }
     }
 
     /** העובד חזר מפריוריטי — בדיקה של המסמך שפתח */
@@ -348,7 +365,7 @@
         </nav>
         <section class="center">
           <div class="ctx"><div><h1>${esc(d.label)}</h1><span class="muted" id="ws-meta"></span></div>
-            ${d.ready ? `<span class="pill p-ok ctx-note">"להתחיל כאן" — עובדים על המסמך במסך · "לבוט" — ממשיכים בוואטסאפ</span>` : `<span class="pill p-mute ctx-note">איסוף בלבד — הקליטה תיבנה בהמשך (${NEXT[d.key]} בתור)</span>`}</div>
+            ${d.ready ? `<span class="ctx-note ctx-hint">"להתחיל כאן" — עובדים על המסמך במסך · "לבוט" — ממשיכים בוואטסאפ</span>` : `<span class="pill p-mute ctx-note">איסוף בלבד — הקליטה תיבנה בהמשך (${NEXT[d.key]} בתור)</span>`}</div>
           <div class="split" id="split">
             <div class="queue" id="queue"></div>
             ${d.ready ? '<section class="desk" id="desk" aria-label="עבודה על המסמך" hidden></section>' : ''}
@@ -377,7 +394,7 @@
             <span class="qs muted">${x.docno ? `<b class="ltr-inline">${esc(x.docno)}</b> · ` : ''}${x.source === 'mail' ? esc(x.subject || x.fromEmail) : x.source === 'whatsapp' ? 'נפתח בוואטסאפ' : 'הועלה במסך'} · ${fmtAt(x.at)}</span>
           </button>
           <span class="qa">
-            ${d.ready && !deskBusy && ['new', 'bot'].includes(x.stage) && desk?.openDocId !== x.id ? `<button type="button" class="btn small pri" data-start="${x.id}" aria-label="להתחיל כאן: ${esc(x.filename)}">להתחיל כאן</button>` : ''}
+            ${d.ready && !deskBusy && ['new', 'bot'].includes(x.stage) && desk?.openDocId !== x.id ? `<button type="button" class="btn small pri" data-start="${x.id}" aria-label="להתחיל כאן: ${esc(x.filename)}">${ui('play')}<span>להתחיל כאן</span></button>` : ''}
             ${d.ready && x.stage === 'new' ? `<button type="button" class="btn small" data-bot="${x.id}" aria-label="לשלוח לבוט: ${esc(x.filename)}">${ui('bot')} לבוט</button>` : ''}
             ${['new', 'bot'].includes(x.stage) ? (confirmDel === x.id
               ? `<button type="button" class="btn small confirm" data-del="${x.id}">${x.source === 'upload' ? 'למחוק?' : 'להוציא?'}</button>`
@@ -391,9 +408,9 @@
       $('#mail-n').textContent = mails.length || '';
       $('#mails').innerHTML = mails.length ? mails.map((m) => {
         const who = `<span class="sr-only"> — ${esc(m.supplier || m.fromName || m.fromEmail)}, ${esc(m.filename)}</span>`;
-        const btns = [`<button type="button" class="btn small pri" data-take="${m.id}" data-doc="${d.key}">${esc(d.label)}${who}</button>`];
+        const btns = [`<button type="button" class="btn small pri" data-take="${m.id}" data-doc="${d.key}">${ui('plus')}<span>${esc(d.label)}</span>${who}</button>`];
         if (m.guess !== d.key && allowed(m.guess)) btns.push(`<button type="button" class="btn small" data-take="${m.id}" data-doc="${m.guess}">${esc(label(m.guess))}${who}</button>`);
-        btns.push(`<button type="button" class="btn small" data-dismiss="${m.id}">לא רלוונטי${who}</button>`);
+        btns.push(`<button type="button" class="btn small" data-dismiss="${m.id}">${ui('x')}<span>לא רלוונטי</span>${who}</button>`);
         return `<div class="mail">
           <span class="mfrom"><b>${esc(m.supplier || m.fromName || m.fromEmail)}</b><time>${fmtAt(m.at)}</time></span>
           <span class="msubj">${esc(m.subject)}</span>
@@ -410,7 +427,7 @@
       if (!x) { $('#preview').innerHTML = '<p class="muted">בחרו מסמך מהתור כדי לראות אותו כאן.</p>'; return; }
       const src = `/api/priority/docs/${x.id}/file`;
       if (!x.filename) { $('#preview').innerHTML = '<p class="muted">למסמך הזה אין קובץ במשימון — הוא נפתח ישר בוואטסאפ.</p>'; return; }
-      $('#preview').innerHTML = `<div class="pv-h"><span>${fname(x.filename)}</span><a class="pv-open" href="${src}" target="_blank" rel="noopener">פתיחה בחלון<span class="sr-only"> (חלון חדש)</span></a></div><p class="muted" aria-busy="true">טוען את המסמך…</p>`;
+      $('#preview').innerHTML = `<div class="pv-h"><span>${fname(x.filename)}</span><a class="pv-open" href="${src}" target="_blank" rel="noopener">${ui('ext')}<span>פתיחה בחלון</span><span class="sr-only"> (חלון חדש)</span></a></div><p class="muted" aria-busy="true">טוען את המסמך…</p>`;
       // טעינה קודם: קובץ שלא ירד (Gmail) — הודעה ברורה, לא שגיאה גולמית בתוך המסגרת
       const ticket = (previewTicket = (previewTicket || 0) + 1);
       fetch(src, { credentials: 'same-origin' }).then(async (r) => {
@@ -445,7 +462,7 @@
           : '<span class="pill p-mute">לקריאה בלבד</span>';
         const empty = !desk.messages?.length
           ? (doc?.source === 'whatsapp' ? '<p class="muted">המסמך הזה נקלט בוואטסאפ — השיחה שמורה ביומן הבוט.</p>'
-            : doc?.stage === 'new' ? `<p class="muted">המסמך עוד לא התחיל.</p><button type="button" class="btn pri" data-start="${doc.id}">להתחיל כאן</button>`
+            : doc?.stage === 'new' ? `<p class="muted">המסמך עוד לא התחיל.</p><button type="button" class="btn pri" data-start="${doc.id}">${ui('play')}<span>להתחיל כאן</span></button>`
               : doc?.stage === 'bot' ? '<p class="muted">המסמך נשלח לבוט — השיחה בוואטסאפ.</p>' : '<p class="muted">אין שיחה שמורה למסמך הזה.</p>')
           : '';
         box.innerHTML = `<div class="desk-h">${status}${doc?.docno ? `<span class="pill p-brand ltr-inline">${esc(doc.docno)}</span>` : ''}</div>
@@ -454,7 +471,7 @@
           ${desk.openDocId && desk.openDocId !== desk.docId ? `<button type="button" class="btn" data-view-doc="${desk.openDocId}">חזרה למסמך שבעבודה</button>` : ''}
           ${n ? `<div class="desk-done"><p class="muted">${esc(d.label)} הבאה בתור:</p>
             <div class="next-doc"><b>${esc(n.supplier || n.fromName || n.filename)}</b><span class="muted">${fname(n.filename)}${n.pages ? ` · ${n.pages + 1} עמודים` : ''}</span></div>
-            <button type="button" class="btn pri" data-start="${n.id}">להתחיל את המסמך הבא</button></div>` : ''}`;
+            <button type="button" class="btn pri" data-start="${n.id}">${ui('play')}<span>להתחיל את המסמך הבא</span></button></div>` : ''}`;
         const talk = $('#talk'); if (talk) talk.scrollTop = talk.scrollHeight;
         return;
       }
@@ -762,26 +779,26 @@
   async function pricelist() {
     const b = await api('GET', '/api/priority/pricelist');
     const card = (o) => {
-      const head = `<div class="panel-h"><h2>${esc(o.supplier)} <span class="muted ltr-inline">${esc(o.ordname)}</span></h2>
+      const head = `<div class="panel-h"><h2 class="pl-h"><span class="wt-ic">${icon('order')}</span><span>${esc(o.supplier)} <span class="pl-ord ltr-inline">${esc(o.ordname)}</span></span></h2>
         <p>${esc([o.project, o.companyName, fmtAt(o.createdAt)].filter(Boolean).join(' · '))}${o.busy ? ` · <span class="pill p-warn">בטיפול אצל ${esc(o.handler)}</span>` : ''}</p></div>`;
       const rows = o.items.map((it) => `<tr>
-          <td><input type="checkbox" class="pl-pick" data-n="${it.n}" ${it.pick ? 'checked' : ''} aria-label="להוסיף: ${esc(it.des)}"></td>
-          <td>${esc(it.des)}<div class="muted ltr-inline small">${esc(it.part)}</div></td>
+          <td><input type="checkbox" class="pl-pick" id="pl-${o.id}-${it.n}" data-n="${it.n}" ${it.pick ? 'checked' : ''}></td>
+          <td><label class="pl-item" for="pl-${o.id}-${it.n}"><span class="sr-only">להוסיף: </span>${esc(it.des)}<span class="pl-part ltr">${esc(it.part)}</span></label></td>
           <td class="muted pl-unit">${esc(it.unit || '')}</td>
-          <td class="pl-pr"><input class="cell-in num pl-price" data-n="${it.n}" inputmode="decimal" value="${esc(it.price)}" aria-label="מחיר: ${esc(it.des)}"> <span class="muted">${esc(o.currency)}</span><span class="pl-unit-in muted small">${it.unit ? ` / ${esc(it.unit)}` : ''}</span>${it.prices > 1 ? `<div class="muted small">בהזמנה ב-${it.prices} מחירים</div>` : ''}</td>
+          <td class="pl-pr"><input class="cell-in num pl-price" data-n="${it.n}" inputmode="decimal" value="${esc(it.price)}" aria-label="מחיר: ${esc(it.des)}"><span class="pl-unit-in muted small">${it.unit ? ` / ${esc(it.unit)}` : ''}</span>${it.prices > 1 ? `<div class="pl-multi small">${ui('alert')} בהזמנה ב-${it.prices} מחירים</div>` : ''}</td>
         </tr>`).join('');
       return `<section class="panel pl-offer" data-id="${o.id}">${head}
-        <div class="scroll"><table class="t"><tr><th scope="col"><span class="sr-only">לבחור</span></th><th scope="col">פריט</th><th scope="col" class="pl-unit">יחידה</th><th scope="col">מחיר נטו</th></tr>${rows}</table></div>
+        <div class="scroll"><table class="t"><tr><th scope="col"><span class="sr-only">לבחור</span></th><th scope="col">פריט</th><th scope="col" class="pl-unit">יחידה</th><th scope="col">מחיר נטו (${esc(o.currency)})</th></tr>${rows}</table></div>
         <div class="grid-form"><label>מחירון<select class="pl-list">${o.lists.map((l) => `<option value="${esc(plKey(l))}" ${plKey(l) === plKey(o.list) ? 'selected' : ''}>${esc(listName(l))}</option>`).join('')}</select></label></div>
         <p class="muted small">המחיר — אחרי הנחת השורה. הפריטים שנבחרו ייכנסו למחירון וגם ל"מוצרים לספק".</p>
-        <div class="row-actions"><button class="btn pri pl-write" ${o.busy ? 'disabled' : ''}>${ui('plus')}<span>להוסיף למחירון</span></button><button class="btn pl-decline" ${o.busy ? 'disabled' : ''}>לא להוסיף</button><span class="pl-confirm" role="status"></span></div>
+        <div class="row-actions"><button class="btn pri pl-write" ${o.busy ? 'disabled' : ''}>${ui('plus')}<span>להוסיף למחירון</span><span class="pl-n cnt num">${o.items.filter((it) => it.pick).length}/${o.items.length}</span></button><button class="btn pl-decline" ${o.busy ? 'disabled' : ''}>${ui('x')}<span>לא להוסיף</span></button><span class="pl-confirm" role="status"></span></div>
       </section>`;
     };
     const recent = b.recent.map((o) => {
       const [cls, label] = PL_STATUS[o.status] ?? ['p-mute', o.status];
       return `<tr data-id="${o.id}"><td>${esc(o.supplier)} <span class="muted ltr-inline">${esc(o.ordname)}</span></td><td><span class="pill ${cls}">${label}</span></td>
         <td>${o.status === 'done' ? esc(o.written.map((w) => w.des).join(', ')) : ''}</td><td class="muted">${esc(o.handler)}${o.doneAt ? ` · ${fmtAt(o.doneAt)}` : ''}</td>
-        <td>${o.canUndo ? '<button class="btn small pl-undo">לבטל</button>' : ''}</td></tr>`;
+        <td>${o.canUndo ? `<button class="btn small pl-undo">${ui('undo')}<span>ביטול</span></button>` : ''}</td></tr>`;
     }).join('');
     main.innerHTML = `
       <div class="greet"><h1>פריטים למחירון</h1><p>פריטים מהזמנות רכש סופיות שאינם במחירון של הספק (מחירון הפרויקט של ההזמנה או הכללי). פריט שכבר במחירון — לא מוצע.</p></div>
@@ -800,7 +817,9 @@
       const o = b.open.find((x) => String(x.id) === id);
       let armed = false;
       const conf = sec.querySelector('.pl-confirm');
-      sec.addEventListener('input', () => { armed = false; conf.textContent = ''; });
+      // המונה בכפתור — כמה פריטים נבחרו מתוך כמה
+      const pickN = () => { sec.querySelector('.pl-n').textContent = `${sec.querySelectorAll('.pl-pick:checked').length}/${o.items.length}`; };
+      sec.addEventListener('input', () => { armed = false; conf.textContent = ''; pickN(); });
       sec.querySelector('.pl-write').addEventListener('click', () => {
         const items = o.items.map((it) => ({ n: it.n, pick: sec.querySelector(`.pl-pick[data-n="${it.n}"]`).checked, price: Number(String(sec.querySelector(`.pl-price[data-n="${it.n}"]`).value).replace(/,/g, '')) }));
         const n = items.filter((x) => x.pick).length;
@@ -820,7 +839,7 @@
         const btn = e.target.closest('.pl-undo');
         if (!btn) return;
         const id = btn.closest('tr').dataset.id;
-        if (armedId !== id) { armedId = id; btn.textContent = 'ללחוץ שוב לביטול'; return; }
+        if (armedId !== id) { armedId = id; btn.classList.add('confirm'); btn.querySelector('span').textContent = 'ללחוץ שוב לביטול'; return; }
         send(id, { action: 'undo' }, 'בוטל');
       });
     }
@@ -830,7 +849,7 @@
   const shekel = (n) => Number(n ?? 0).toLocaleString('he-IL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const dm = (d) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(2, 4)}` : '');
   const dmy15 = (d) => (d ? `15.${d.slice(5, 7)}${d.slice(0, 4) !== String(new Date().getFullYear()) ? `.${d.slice(2, 4)}` : ''}` : '');
-  const payFilter = { view: 'pending', bucket: 'next', type: '', company: '', project: '', supplier: '', mine: false };
+  const payFilter = { view: 'pending', bucket: 'next', type: '', company: '', project: '', supplier: '', mine: false, noinv: false };
 
   let payPoll = null;
   async function payments(refresh = false) {
@@ -855,13 +874,15 @@
     const opt = (v, label, cur) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(label)}</option>`;
     // 💰 שלב 2: ממתין לתשלום · בחשבונית (יצא מהרשימה של פריוריטי, עוד לא שולם) · שולם (120 הימים האחרונים)
     const VIEW_LABEL = { pending: 'ממתין לתשלום', invoiced: 'בחשבונית', paid: 'שולם' };
-    const views = Object.entries(VIEW_LABEL).map(([k, label]) => `<button type="button" class="chip pay-v" data-v="${k}" aria-pressed="${r.view === k}">${esc(label)} <span class="num muted">${r.viewCounts?.[k] ?? 0}</span></button>`).join('');
-    // שולם (ירוק, עם התאריך) או לא שולם (אדום בהיר) — לכל שורה. "נראה ששולם" עוד לא אושר: לא שולם
-    const isPaid = (i) => i.paidHow !== 'guess' && (r.view === 'paid' || Boolean(i.paidAt));
+    const views = Object.entries(VIEW_LABEL).map(([k, label]) => `<button type="button" class="chip pay-v" data-v="${k}" aria-pressed="${r.view === k}">${esc(label)} <span class="cnt num">${r.viewCounts?.[k] ?? 0}</span></button>`).join('');
+    // שולם (ירוק, עם התאריך) או לא שולם (פס אדום בצד) — לכל שורה. תשלום באותו סכום לאותו ספק (עד חצי שקל) — שולם, בירוק (02.12.26)
+    const isPaid = (i) => r.view === 'paid' || Boolean(i.paidAt);
+    // המחאה: המספר, ונפרעה / טרם נפרעה (לפי "צ'קים לפירעון")
+    const checkLine = (i) => (i.payKind === 'CH' ? `<div class="muted small">המחאה${i.checkNo ? ` <span class="ltr-inline">${esc(i.checkNo)}</span>` : ''}${i.checkCleared === true ? ' · נפרעה' : i.checkCleared === false ? ' · טרם נפרעה' : ''}</div>` : '');
     const payCell = (i) => {
-      if (i.paidHow === 'guess') return `<span class="pill p-warn" title="תשלום ${esc(i.paymentRef)} באותו סכום לאותו ספק — עוד לא הותאם בפריוריטי">נראה ששולם ${dm(i.paidAt)}</span>`;
+      if (i.paidHow === 'guess') return `<span class="pill p-ok" title="תשלום ${esc(i.paymentRef)} באותו סכום לאותו ספק — עוד לא הותאם לחשבונית בפריוריטי">שולם ${dm(i.paidAt)}</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${checkLine(i)}<div class="muted small">עוד בלי חשבונית ספק</div>${r.canConfirm && i.ambiguous ? `<div><span class="pill p-warn" title="כמה תשלומים באותו סכום לספק: ${esc((i.payOptions ?? []).join(', '))} — השיוך לפי התאריך">שיוך לבדיקה</span></div>` : ''}`;
       if (i.paidHow === 'board') return `<span class="pill p-ok" title="התשלום נפתח מהלוח ונסגר בפריוריטי — מחכים לחשבונית המס">שולם ${dm(i.paidAt)}</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div><div class="muted small">עוד בלי חשבונית מס</div>`;
-      if (r.view === 'paid' && i.paidHow === 'manual') return `<span class="pill p-ok">שולם ${dm(i.paidAt)}</span>${i.paymentRef ? `<div class="muted small ltr-inline">${esc(i.paymentRef)}</div>` : ''}<div class="muted small">סומן ביד</div>${r.canConfirm ? `<button type="button" class="btn small pay-unconfirm" data-ref="${esc(i.ref)}">להחזיר לממתין</button>` : ''}`;
+      if (r.view === 'paid' && i.paidHow === 'manual') return `<span class="pill p-ok">שולם ${dm(i.paidAt)}</span>${i.paymentRef ? `<div class="muted small ltr-inline">${esc(i.paymentRef)}</div>` : ''}<div class="muted small">סומן ביד</div>${r.canConfirm ? `<button type="button" class="btn small pay-unconfirm" data-ref="${esc(i.ref)}">${ui('undo')}<span>להחזיר לממתין</span></button>` : ''}`;
       if (r.view === 'paid') return `<span class="pill p-ok">שולם ${dm(i.paidAt)}</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${i.paidHow === 'amount' ? '<div class="muted small">זוהה לפי סכום</div>' : ''}`;
       if (r.view === 'invoiced') return `<span class="pill p-bad">לא שולם</span><div class="muted small ltr-inline">${esc((i.invoices ?? []).join(', '))}</div>`;
       return '';
@@ -869,7 +890,7 @@
     // העמודה הראשונה: ממתין — המועד (ו"נראה ששולם"); בחשבונית — החשבונית; שולם — מתי ובמה
     const firstCol = { pending: 'מועד', invoiced: 'בחשבונית', paid: 'שולם' }[r.view];
     const first = (i) => (r.view === 'pending'
-      ? `${i.payDay ? dm(i.payDay) : '<span class="pill p-warn">חסר</span>'}${i.bucket === 'late' ? ' <span class="pill p-bad">באיחור</span>' : ''}${i.paidHow === 'board' ? '' : '<div class="muted small">לא שולם</div>'}${i.paidHow === 'guess' || i.paidHow === 'board' ? `<div>${payCell(i)}</div>` : ''}${r.canConfirm && (i.paidHow === 'guess' || i.paidHow === 'board') ? `<button type="button" class="btn small pay-confirm" data-ref="${esc(i.ref)}" title="שולם בוודאות — להוציא מ'ממתין לתשלום'">שולם ✓</button>` : ''}`
+      ? `${i.payDay ? dm(i.payDay) : '<span class="pill p-warn">חסר</span>'}${i.bucket === 'late' ? ' <span class="pill p-bad">באיחור</span>' : ''}${i.paidHow === 'board' || i.paidHow === 'guess' ? '' : '<div class="muted small">לא שולם</div>'}${i.paidHow === 'guess' || i.paidHow === 'board' ? `<div>${payCell(i)}</div>` : ''}${r.canConfirm && (i.paidHow === 'guess' || i.paidHow === 'board') ? `<button type="button" class="btn small pay-confirm" data-ref="${esc(i.ref)}" title="שולם בוודאות — להוציא מ'ממתין לתשלום'">${ui('check')}<span>שולם</span></button>` : ''}`
       : payCell(i));
     // 🧾 "חשבונית ספק" (כספים ומנהל מערכת): טיוטא שכבר נוצרה — קישור; אחרת כפתור (בינתיים — קבלות סחורה)
     // טיוטא שכבר נוצרה — מי יצר ומתי ("API VPLANS" בפריוריטי בלבל — 02.12.26)
@@ -880,7 +901,7 @@
       // חשבון עסקה — המשיכה לחשבונית ספק במסך שלו בפריוריטי (מהלוח — עוד לא)
       const deal = r.toInvoice?.deals?.[i.ref];
       if (deal) return `<a class="btn small prio" href="${esc(deal)}" target="_blank" rel="noopener" title="המשיכה לחשבונית ספק — במסך בפריוריטי">חשבון עסקה בפריוריטי ${ui('ext')}</a>`;
-      return r.toInvoice?.types.includes(i.type) ? '<button type="button" class="btn small prio pay-inv-go">חשבונית ספק</button>' : '';
+      return r.toInvoice?.types.includes(i.type) ? `<button type="button" class="btn small prio pay-inv-go">${ui('invoice')}<span>חשבונית ספק</span></button>` : '';
     };
     // 🔗 הצעות סגירה: חשבונית שהגיעה במייל על משהו ששולם — הלחיצה פותחת את חלון "חשבונית ספק" (שם הבדיקה, ומה שמסומן נרשם)
     const closing = r.toInvoice?.closing ?? [];
@@ -890,14 +911,14 @@
         · חשבונית <span class="ltr-inline">${esc(s.invoice.number || '—')}</span>${s.invoice.total ? ` · ₪${shekel(s.invoice.total)}` : ''}${s.invoice.date ? ` · ${dm(s.invoice.date)}` : ''}
         <a href="${esc(s.invoice.file)}" target="_blank" rel="noopener" class="small">צפייה ${ui('ext')}</a>
         <div class="muted small">${s.docs.map((d) => `${esc(typeLabel(d.type))} <span class="ltr-inline">${esc(d.docno)}</span>`).join(', ')} ← שולם ב-<span class="ltr-inline">${esc(s.payments.join(', '))}</span></div>
-        <button type="button" class="btn small prio pay-close-go" data-k="${k}">לחשבונית ספק</button></li>`).join('')}</ul></section>` : '';
+        <button type="button" class="btn small prio pay-close-go" data-k="${k}">${ui('invoice')}<span>לחשבונית ספק</span></button></li>`).join('')}</ul></section>` : '';
     // 💸 "תשלום" (כספים ומנהל מערכת): העברה בנקאית / המחאה לפני החשבונית — שני כפתורים; תשלום שכבר נפתח — קישור
     const payLink = (d) => `<a class="btn small prio" href="${esc(d.link)}" target="_blank" rel="noopener" title="${esc(d.label)}">${d.kind === 'ch' ? 'המחאה' : 'העברה'} ${d.final ? 'שולמה' : 'בפריוריטי'} · <span class="ltr-inline">${esc(d.ivnum)}</span></a>`;
     const payGoCell = (i) => {
       const d = r.toPayment?.made?.[i.ref];
       if (d) return payLink(d);
       if (i.paidHow === 'board') return '';
-      return `<span class="pay-pay-btns"><button type="button" class="btn small prio pay-pay-go" data-kind="bt" title="העברה בנקאית (BT) — לפני שיש חשבונית">העברה</button><button type="button" class="btn small prio pay-pay-go" data-kind="ch" title="המחאה (CH) — לפני שיש חשבונית">המחאה</button></span>`;
+      return `<span class="pay-pay-btns"><button type="button" class="btn small prio pay-pay-go" data-kind="bt" title="העברה בנקאית (BT) — לפני שיש חשבונית">${ui('transfer')}<span>העברה</span></button><button type="button" class="btn small prio pay-pay-go" data-kind="ch" title="המחאה (CH) — לפני שיש חשבונית">${ui('cheque')}<span>המחאה</span></button></span>`;
     };
     const rows = r.items.map((i) => `<tr class="${isPaid(i) ? 'pay-paid' : 'pay-unpaid'}">
         ${r.view === 'pending' ? `<td class="num pay-day" data-label="מועד">${first(i)}</td>` : `<td class="num pay-day" data-label="${firstCol}">${first(i)}</td>`}
@@ -929,6 +950,7 @@
         <label>פרויקט<select data-f="project">${opt('', 'כל הפרויקטים', payFilter.project)}${r.facets.projects.map((p) => opt(p.code, p.name, payFilter.project)).join('')}</select></label>
         <label>ספק<input data-f="supplier" type="search" value="${esc(payFilter.supplier)}" placeholder="שם או מספר ספק"></label>
         ${r.scope !== 'mine' ? `<label class="pay-mine"><span><input type="checkbox" data-f="mine" ${payFilter.mine ? 'checked' : ''}> רק מה שיזמתי</span></label>` : ''}
+        ${r.canConfirm && r.view !== 'invoiced' ? `<label class="pay-mine"><span><input type="checkbox" data-f="noinv" ${payFilter.noinv ? 'checked' : ''}> שולם וטרם יצאה חשבונית ספק</span></label>` : ''}
       </div>
       <div class="pay-body">
         ${closingPanel}
@@ -964,11 +986,12 @@
     // אחת), ומספר החשבונית ← "פתיחה בפריוריטי": טיוטא עם הקבלות משוכות והקובץ מהמייל בנספחים ← נפתחת בלשונית חדשה
     const openInvoiceDialog = async (cell) => {
       const go = cell.querySelector('.pay-inv-go');
-      if (go) { go.disabled = true; go.textContent = 'רגע…'; }
+      const goLabel = go?.querySelector('span');
+      if (go) { go.disabled = true; goLabel.textContent = 'רגע…'; }
       let o;
       try { o = await api('GET', `/api/priority/payments/to-invoice?ref=${encodeURIComponent(cell.dataset.ref)}`); }
-      catch (err) { toast(err.message, true); if (go) { go.disabled = false; go.textContent = 'חשבונית ספק'; } return; }
-      if (go) { go.disabled = false; go.textContent = 'חשבונית ספק'; }
+      catch (err) { toast(err.message, true); if (go) { go.disabled = false; goLabel.textContent = 'חשבונית ספק'; } return; }
+      if (go) { go.disabled = false; goLabel.textContent = 'חשבונית ספק'; }
       if (o.existing) { cell.innerHTML = invLink(o.existing); window.open(o.existing.link, '_blank', 'noopener'); return; }
       const money = (n, cur) => (cur && cur !== 'ש"ח' ? `${shekel(n)} ${esc(cur)}` : `₪${shekel(n)}`);
       const dlg = document.createElement('dialog');
@@ -1122,11 +1145,13 @@
           <fieldset><legend>מה משלמים</legend>${o.docs.map((d, k) => `<label class="pay-inv-opt"><input type="checkbox" name="refs" value="${esc(d.ref)}" data-amount="${d.amount}" ${d.checked ? 'checked' : ''} ${k === 0 ? 'disabled' : ''}>
             <span>${esc(typeLabel(d.type))} <span class="ltr-inline">${esc(d.docno)}</span>${d.booknum ? ` · אסמכתא <span class="ltr-inline">${esc(d.booknum)}</span>` : ''} · ${money(d.amount, d.currency)}${d.payDay ? ` · ל-${esc(dm(d.payDay))}` : ''}${d.invoice ? ' <span class="pill p-warn" title="יש כבר חשבונית מס — עדיף לפתוח קודם חשבונית ספק ולשייך אליה את התשלום">יש חשבונית</span>' : ''}</span></label>`).join('')}
             <p class="muted small pay-inv-sum"></p></fieldset>
-          <label>סכום לתשלום (₪)<input name="amount" type="number" step="0.01" min="0.01" required inputmode="decimal"></label>
+          <label>סכום כולל (₪) <span class="muted small">— לפני ניכוי במקור</span><input name="amount" type="number" step="0.01" min="0.01" required inputmode="decimal"></label>
           <label>מחשבון<select name="cashname" required></select></label>
           <label>תאריך <span class="pay-date-l"></span><input name="payDate" type="date" required value="${esc(o.date)}"></label>
           <label class="pay-ch">מספר ההמחאה <span class="muted small">(לא חובה)</span><input name="checknum" maxlength="20" autocomplete="off"></label>
-          <p class="muted small">נפתח בפריוריטי <b>בטיוטא</b>, בלי שיוך לחשבונית — את החשבונית משייכים במסך כשהיא מגיעה. סוגרים לפקודה במסך.</p>
+          <p class="muted small">נפתח בפריוריטי <b>בטיוטא</b>, בלי שיוך לחשבונית — את החשבונית משייכים במסך כשהיא מגיעה. סוגרים לפקודה במסך.
+            <b>ניכוי במקור</b> לפי האחוז בכרטיס הספק מקוזז בפריוריטי — יוצא הנטו לתשלום. בפרטים: "העברה ל…" / "צ'ק ל…", והבעלים — את/ה.
+            יש כבר חשבונית ספק על המסמך — היא מסומנת ב"סימון חשבוניות לתשלום", והסכום והניכוי לפיה.</p>
           <div class="row-actions"><button class="btn prio" type="submit" value="ok">פתיחה בפריוריטי ${ui('ext')}</button><button class="btn" type="submit" value="cancel" formnovalidate>ביטול</button></div>
         </form>`;
       document.body.append(dlg);
@@ -1165,7 +1190,10 @@
       try {
         const res = await api('POST', '/api/priority/payments/to-payment', { ref: cell.dataset.ref, ...body });
         for (const ref of body.refs ?? [cell.dataset.ref]) { const c = main.querySelector(`.pay-pay[data-ref="${CSS.escape(ref)}"]`); if (c) c.innerHTML = payLink(res); }
-        toast(res.existing ? `${res.label} ${res.ivnum} כבר נפתחה — נפתחת בפריוריטי` : `נפתחה ${res.label} ${res.ivnum} בטיוטא, ₪${shekel(res.amount)}${res.docs?.length > 1 ? ` על ${res.docs.length} מסמכים` : ''} — נפתחת בפריוריטי`);
+        // ניכוי במקור — פריוריטי חישבה לפי כרטיס הספק: כמה ניכוי וכמה נטו לתשלום
+        const wt = res.wtax > 0 ? ` · ניכוי במקור ₪${shekel(res.wtax)} · נטו לתשלום ₪${shekel(res.net)}` : res.wtax === 0 ? ' · בלי ניכוי במקור' : '';
+        const mk = res.marked?.length ? ` · סומנה לתשלום ${res.marked.join(', ')}` : '';
+        toast(res.existing ? `${res.label} ${res.ivnum} כבר נפתחה — נפתחת בפריוריטי` : `נפתחה ${res.label} ${res.ivnum} בטיוטא, ₪${shekel(res.amount)}${res.docs?.length > 1 ? ` על ${res.docs.length} מסמכים` : ''}${mk}${wt} — נפתחת בפריוריטי`);
         if (win) win.location.href = res.link; else window.open(res.link, '_blank', 'noopener');
       } catch (err) {
         win?.close();
@@ -1334,9 +1362,10 @@
     const conn = s.connection;
 
     main.innerHTML = `
+      <div class="greet"><h1>הגדרות פריוריטי</h1><p>החיבור, החברות, מי מקבל מה, ומכסות הטרנזקציות. השינויים נשמרים בכפתור "שמירה" שבתחתית.</p></div>
       ${s.testLock ? `<p class="note warn">${ui('alert')} סביבת בדיקות: אף חברה אינה פתוחה לכתיבה, מה שלא יישמר כאן.</p>` : ''}
       <section class="panel" id="usage">
-        <div class="panel-h"><h2>צריכת טרנזקציות</h2><p>המונה של החודש — מתאפס ב-1 לחודש. קריאה = כל שורה שחוזרת מפריוריטי (כולל תתי-מסכים), כתיבה = פעולה. לפי הספירה של משימון — הקובע הוא דוח "ספירת טרנזקציות API" של פריוריטי. ב-${esc(s.defaults.alertPct ?? 85)}% מהמכסה, וב-100%, מנהלי המערכת מקבלים התראה.</p></div>
+        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('chart')}</span>צריכת טרנזקציות</h2><p>המונה של החודש — מתאפס ב-1 לחודש. קריאה = כל שורה שחוזרת מפריוריטי (כולל תתי-מסכים), כתיבה = פעולה. לפי הספירה של משימון — הקובע הוא דוח "ספירת טרנזקציות API" של פריוריטי. ב-${esc(s.defaults.alertPct ?? 85)}% מהמכסה, וב-100%, מנהלי המערכת מקבלים התראה.</p></div>
         <div id="usage-body"><p class="muted">טוען…</p></div>
         <div class="grid-form">
           <label for="q-read">מכסת קריאות לחודש<input id="q-read" class="ltr num" inputmode="numeric" value="${esc(Number(s.defaults.readQuota ?? 2000000).toLocaleString('en-US'))}"></label>
@@ -1347,24 +1376,29 @@
       </section>
 
       <section class="panel">
-        <div class="panel-h"><h2>חיבור לפריוריטי</h2><p>משתמש ה-API של הארגון. הסיסמה נשמרת מוצפנת ולא מוצגת שוב — כדי להחליף, מקלידים חדשה.</p></div>
+        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('plug')}</span>חיבור לפריוריטי</h2><p>משתמש ה-API של הארגון. הסיסמה נשמרת מוצפנת ולא מוצגת שוב — כדי להחליף, מקלידים חדשה.</p></div>
         <div class="grid-form">
           <label for="c-host">כתובת השרת<input id="c-host" class="ltr" value="${esc(conn.host)}"></label>
           <label for="c-ini">קובץ הסביבה<input id="c-ini" class="ltr" value="${esc(conn.ini)}"></label>
           <label for="c-user">שם משתמש API<input id="c-user" class="ltr" value="${esc(conn.user)}" placeholder="${conn.fromServer.user ? 'מוגדר בשרת (PRIORITY_USER)' : ''}" autocomplete="off"></label>
           <label for="c-pass">סיסמת API<input id="c-pass" class="ltr" type="password" autocomplete="new-password" placeholder="${conn.hasPassword ? '•••••••• שמורה' : conn.fromServer.password ? 'מוגדרת בשרת (PRIORITY_PASSWORD)' : 'לא הוגדרה'}"></label>
         </div>
-        <div class="row-actions"><button class="btn" id="c-test">בדיקת חיבור</button><span class="status" id="c-status"></span></div>
+        <div class="row-actions"><button class="btn" id="c-test">${ui('plug')}<span>בדיקת חיבור</span></button><span class="status" id="c-status"></span></div>
+      </section>
+
+      <section class="panel" id="invoice-box">
+        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('invoice')}</span>תיבת חשבוניות</h2><p>תיבת מייל שכל תפקידה להביא חשבוניות ספק (למשל invoice.me). החשבוניות ממנה מוצעות בחלון "חשבונית ספק" ובהעברות, לפי הח.פ. משימון לא רואה אותה: אין ממנה הצעות משימה, תשובות או הודעות בבוט. תיבות המייל של העובדים לא משתנות — הן ממשיכות להציע משימות וגם להביא חשבוניות.</p></div>
+        <div id="ib-body"><p class="muted">טוען…</p></div>
       </section>
 
       <section class="panel">
-        <div class="panel-h"><h2>חברות</h2><p>כל החברות בפריוריטי. כתיבה — לאן מותר לקלוט מהבוט ומהמסך. התראות — באילו חברות שולחים "הזמנה הועברה לספק" והודעה לחותם הבא על דרישה.</p></div>
+        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('building')}</span>חברות</h2><p>כל החברות בפריוריטי. כתיבה — לאן מותר לקלוט מהבוט ומהמסך. התראות — באילו חברות שולחים "הזמנה הועברה לספק" והודעה לחותם הבא על דרישה.</p></div>
         <div class="scroll sticky-wrap" tabindex="0" role="region" aria-label="טבלת החברות"><table class="t" id="co"></table></div>
         <div class="row-actions"><button class="btn small" id="co-add">${ui('plus')}<span>חברה</span></button></div>
       </section>
 
       <section class="panel">
-        <div class="panel-h"><h2>רכש — מק"טים לבנייה</h2><p>פריט בדרישת רכש שאין לו מק"ט נשלח במייל לבניית מק"ט (דרישה לא יוצאת עם מק"ט כללי), והיוזם מקבל הודעה כשהמק"ט נבנה. בקבלת סחורה — הבוט שואל אם לשלוח. היא מקבלת גם דרישה שנשארה טיוטא כי פריוריטי דחה שורה (למשל אין תקציב בפרויקט לתת הפרק). היא גם מקבלת בבוט את הפריטים מהזמנות סופיות שאינם במחירון הספק (פריטים למחירון). ריק — הכל למנהלי המערכת, ובדרישה: רק המזוהים.</p></div>
+        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('cart')}</span>רכש — מק"טים לבנייה</h2><p>פריט בדרישת רכש שאין לו מק"ט נשלח במייל לבניית מק"ט (דרישה לא יוצאת עם מק"ט כללי), והיוזם מקבל הודעה כשהמק"ט נבנה. בקבלת סחורה — הבוט שואל אם לשלוח. היא מקבלת גם דרישה שנשארה טיוטא כי פריוריטי דחה שורה (למשל אין תקציב בפרויקט לתת הפרק). היא גם מקבלת בבוט את הפריטים מהזמנות סופיות שאינם במחירון הספק (פריטים למחירון). ריק — הכל למנהלי המערכת, ובדרישה: רק המזוהים.</p></div>
         <div class="grid-form">
           <label for="b-user">מנהלת הרכש — מתוך המשתמשים של משימון<select id="b-user">
             <option value="">— לא הוגדרה —</option>
@@ -1376,7 +1410,7 @@
 
 
       <section class="panel">
-        <div class="panel-h"><h2>תשלומים — מי עוד מקבל "שולם"</h2><p>כשתשלום יוצא, מקבלים מייל: מי שהעביר לתשלום ומנהל המחלקה שלו. כאן — מי עוד מקבל, לפי המחלקה של מי שהעביר. למשל: המזכירות מקבלת את כל ה"שולם" של מחלקת התכנון.</p></div>
+        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('users')}</span>תשלומים — מי עוד מקבל "שולם"</h2><p>כשתשלום יוצא, מקבלים מייל: מי שהעביר לתשלום ומנהל המחלקה שלו. כאן — מי עוד מקבל, לפי המחלקה של מי שהעביר. למשל: המזכירות מקבלת את כל ה"שולם" של מחלקת התכנון.</p></div>
         <ul class="plain" id="cc-list"></ul>
         <div class="grid-form">
           <label for="cc-dept">מחלקה<select id="cc-dept">${(s.departments ?? []).map((d) => `<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select></label>
@@ -1386,7 +1420,7 @@
       </section>
 
       <section class="panel">
-        <div class="panel-h"><h2>ברירות מחדל לקליטה</h2><p>מה שהמערכת ממלאת כשהמסמך לא אומר. כרגע לקריאה בלבד; יהיו ניתנות לעריכה כשקבלת הסחורה ודרישת הרכש יעברו למסך.</p></div>
+        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('sliders')}</span>ברירות מחדל לקליטה</h2><p>מה שהמערכת ממלאת כשהמסמך לא אומר. כרגע לקריאה בלבד; יהיו ניתנות לעריכה כשקבלת הסחורה ודרישת הרכש יעברו למסך.</p></div>
         <div class="scroll"><table class="t defs">
           <tr><td>תנאי תשלום</td><td>${esc(pay(s.defaults.payCode))}</td></tr>
           <tr><td>מחסן, כשלפרויקט אין</td><td class="ltr">${esc(s.defaults.warehouse)}</td></tr>
@@ -1400,16 +1434,17 @@
       </section>
 
       <div class="row-actions savebar">
-        <button class="btn pri" id="save">שמירה</button><span id="confirm"></span>
+        <button class="btn pri" id="save">${ui('save')}<span>שמירה</span></button><span id="confirm"></span>
         <span class="hint">${s.updatedAt ? `נשמר לאחרונה ${new Date(s.updatedAt).toLocaleString('he-IL')}${s.updatedBy ? ` · ${esc(s.updatedBy.name)}` : ''}` : 'עוד לא נשמר במסך — הערכים נגזרים מההגדרות הקודמות'}</span>
       </div>
 
       <section class="panel">
-        <div class="panel-h"><h2>יומן שינויים</h2></div>
-        ${log.items.length ? `<ul class="log">${log.items.map((x) => `<li><span class="num muted">${new Date(x.at).toLocaleString('he-IL')}</span> · ${esc(x.by?.name ?? '—')}: ${x.changes.map(esc).join(' · ')}</li>`).join('')}</ul>` : '<p class="muted">אין שינויים עדיין.</p>'}
+        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('history')}</span>יומן שינויים</h2></div>
+        ${log.items.length ? `<ul class="log">${log.items.map((x) => `<li><time class="num">${new Date(x.at).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })}</time><b>${esc(x.by?.name ?? '—')}</b><span>${x.changes.map(esc).join(' · ')}</span></li>`).join('')}</ul>` : '<p class="muted">אין שינויים עדיין.</p>'}
       </section>`;
 
     usagePanel($('#usage-body'));
+    invoiceBoxPanel($('#ib-body'));
 
     // 💰 "מי עוד מקבל שולם" — ‎{ [מחלקה]: [משתמשים] }‎
     const paidCc = Object.fromEntries(Object.entries(s.defaults.paidCc ?? {}).map(([d, ids]) => [d, [...ids].map(Number)]));
@@ -1417,7 +1452,7 @@
     const userName = (id) => (s.users ?? []).find((u) => u.id === Number(id))?.name ?? `משתמש ${id}`;
     function drawCc() {
       const items = Object.entries(paidCc).flatMap(([d, ids]) => ids.map((u) => ({ d, u })));
-      $('#cc-list').innerHTML = items.length ? items.map(({ d, u }) => `<li><b>${esc(deptName(d))}</b> ← ${esc(userName(u))} <button type="button" class="btn small" data-cc-del="${d}:${u}" aria-label="להסיר: ${esc(userName(u))} מ${esc(deptName(d))}">הסרה</button></li>`).join('')
+      $('#cc-list').innerHTML = items.length ? items.map(({ d, u }) => `<li class="cc-row"><b>${esc(deptName(d))}</b> ← ${esc(userName(u))} <button type="button" class="btn small icon-only" data-cc-del="${d}:${u}" aria-label="להסיר: ${esc(userName(u))} מ${esc(deptName(d))}" title="הסרה">${ui('x')}</button></li>`).join('')
         : '<li class="muted">אין — רק מי שהעביר ומנהל המחלקה שלו.</li>';
     }
     drawCc();
@@ -1438,11 +1473,12 @@
     const tg = (on, f, i) => `<button type="button" class="tg" role="switch" aria-checked="${Boolean(on)}" data-f="${f}" data-i="${i}" aria-label="${F[f]} — ${esc(companies[i].name || companies[i].code || 'חברה חדשה')}"></button>`;
     function drawCompanies() {
       const codes = companies.map((c) => c.code);
-      $('#co').innerHTML = '<tr><th>קוד</th><th>שם</th><th>ח.פ.</th><th>עותק בדיקה</th><th>סביבת בדיקה</th><th>כתיבה</th><th>התראות הזמנות</th><th>התראה לחותם</th><th></th></tr>' +
+      $('#co').innerHTML = '<tr><th>קוד</th><th>שם</th><th>ח.פ.</th><th title="החשבון שההמחאות לספקים נרשמות אליו עד שנפרעות — לסימון ״נפרעה״ בלוח התשלומים">חשבון צ׳קים לפירעון</th><th>עותק בדיקה</th><th>סביבת בדיקה</th><th>כתיבה</th><th>התראות הזמנות</th><th>התראה לחותם</th><th></th></tr>' +
         companies.map((c, i) => `<tr>
           <td><input type="text" class="ltr" data-k="code" data-i="${i}" value="${esc(c.code)}" aria-label="קוד"></td>
-          <td><input type="text" data-k="name" data-i="${i}" value="${esc(c.name)}" aria-label="שם" style="min-width:180px"></td>
+          <td><input type="text" data-k="name" data-i="${i}" value="${esc(c.name)}" aria-label="שם" class="co-name"></td>
           <td><input type="text" class="ltr num" data-k="vat" data-i="${i}" value="${esc(c.vat)}" aria-label="ח.פ."></td>
+          <td><input type="text" class="ltr num" data-k="checksAccount" data-i="${i}" value="${esc(c.checksAccount ?? '')}" aria-label="חשבון צ'קים לפירעון" placeholder="—"></td>
           <td><select data-k="sandbox" data-i="${i}" aria-label="עותק בדיקה"><option value="">—</option>${codes.filter((x) => x !== c.code).map((x) => `<option ${x === c.sandbox ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></td>
           <td>${tg(c.test, 'test', i)}</td><td>${tg(c.write, 'write', i)}</td><td>${tg(c.poNotify, 'poNotify', i)}</td><td>${tg(c.pdNotify, 'pdNotify', i)}</td>
           <td><button class="btn small" data-del="${i}" aria-label="הסרת ${esc(c.name || c.code || 'השורה')}">${ui('x')}</button></td></tr>`).join('');
@@ -1482,37 +1518,84 @@
     });
   }
 
+  // ---------------------------------------------------------------- 📎 תיבת החשבוניות (בתוך ההגדרות)
+  async function invoiceBoxPanel(root) {
+    // החזרה מ-Google: ‎?invoiceBox=<כתובת>‎ / ‎?invoiceBoxError=<הודעה>‎ — הודעה אחת, והכתובת מתנקה
+    const qs = new URLSearchParams(location.search);
+    if (qs.get('invoiceBox')) toast(`תיבת החשבוניות ${qs.get('invoiceBox')} חוברה`);
+    if (qs.get('invoiceBoxError')) toast(qs.get('invoiceBoxError'), true);
+    if (qs.has('invoiceBox') || qs.has('invoiceBoxError')) history.replaceState(null, '', location.pathname + location.hash);
+    const when = (iso) => (iso ? new Date(iso).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'עוד לא');
+    let v;
+    try { v = await api('GET', '/api/priority/invoice-box'); } catch (e) { root.innerHTML = `<p class="note warn">${esc(e.message)}</p>`; return; }
+    function draw() {
+      const rows = v.boxes.map((b) => {
+        const p = b.progress ?? {};
+        const st = b.state !== 'ok' || !b.canRead ? `<span class="pill p-bad">צריך לחבר מחדש</span>${b.error ? ` <span class="muted">${esc(b.error)}</span>` : ''}`
+          : b.scanning ? '<span class="pill">סורק…</span>' : p.failed ? `<span class="pill p-bad">הסריקה נכשלה</span> <span class="muted">${esc(p.failed)}</span>` : `<span class="pill p-ok">${ui('check')} פעילה</span>`;
+        return `<tr><td class="ltr">${esc(b.email)}</td><td>${st}</td><td>${esc(when(b.lastScanAt))}</td><td class="num">${b.invoices}</td><td>${esc(b.by)}</td>
+          <td><button type="button" class="btn small" data-ib-del="${b.id}" aria-label="ניתוק ${esc(b.email)}">${ui('x')}<span>ניתוק</span></button></td></tr>`;
+      }).join('');
+      root.innerHTML = `
+        ${v.boxes.length ? `<div class="scroll"><table class="t"><tr><th>תיבה</th><th>מצב</th><th>נסרקה לאחרונה</th><th>חשבוניות (30 יום)</th><th>חובר על ידי</th><th></th></tr>${rows}</table></div>` : '<p class="muted">לא חוברה תיבת חשבוניות.</p>'}
+        <div class="row-actions">
+          ${v.enabled ? `<a class="btn" href="/api/priority/invoice-box/connect">${ui('plus')}<span>חיבור תיבת חשבוניות מ-Google</span></a>` : '<span class="note warn">חיבור Google אינו מוגדר בשרת.</span>'}
+          ${v.boxes.length ? `<button type="button" class="btn" id="ib-scan">${ui('refresh')}<span>סריקה עכשיו</span></button>` : ''}
+        </div>
+        ${v.others.length ? `<div class="grid-form">
+          <label for="ib-mark">התיבה כבר מחוברת אצל עובד כתיבה נוספת? להפוך אותה לתיבת חשבוניות<select id="ib-mark"><option value="">— בחירה —</option>${v.others.map((o) => `<option value="${o.id}">${esc(o.email)} · ${esc(o.by)}</option>`).join('')}</select></label>
+        </div><div class="row-actions"><button type="button" class="btn small" id="ib-mark-go">${ui('check')}<span>להפוך לתיבת חשבוניות</span></button></div>` : ''}
+        <p class="hint">החיבור מבקש רק הרשאת קריאת דואר. סורקים כל 10 דקות מיילים עם קובץ מצורף (בחיבור הראשון — חודש אחורה), ונשמרות רק חשבוניות ותעודות משלוח.</p>`;
+    }
+    draw();
+    root.addEventListener('click', async (e) => {
+      const del = e.target.closest('[data-ib-del]');
+      try {
+        if (del) {
+          if (!confirm('לנתק את תיבת החשבוניות? החשבוניות שכבר נקלטו נשארות.')) return;
+          v = { ...v, ...(await api('DELETE', `/api/priority/invoice-box/${del.dataset.ibDel}`)) }; draw(); toast('נותקה');
+        } else if (e.target.closest('#ib-scan')) {
+          await api('POST', '/api/priority/invoice-box/scan', {}); toast('הסריקה התחילה — המצב יתעדכן בטעינה הבאה');
+        } else if (e.target.closest('#ib-mark-go')) {
+          const box = Number($('#ib-mark').value);
+          if (!box) return;
+          v = { ...v, ...(await api('POST', '/api/priority/invoice-box/mark', { box })) }; draw(); toast('מעכשיו — תיבת חשבוניות בלבד');
+        }
+      } catch (err) { toast(err.message, true); }
+    });
+  }
+
   // ---------------------------------------------------------------- הרשאות
   // ---------------------------------------------------------------- ✍️ סוגי אישורים (מנהלי מערכת)
   async function approvals() {
     let v = await api('GET', '/api/priority/waiting/admin');
     const when = (iso) => (iso ? new Date(iso).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'עוד לא');
-    main.innerHTML = '<div class="stack" id="aa"></div>';
+    main.innerHTML = '<div class="greet"><h1>סוגי אישורים</h1><p>אילו מסמכים מפריוריטי מופיעים ב"אישורים בפריוריטי", ומי החותמים.</p></div><div class="stack" id="aa"></div>';
     const root = $('#aa');
     function draw() {
       const ok = v.types.filter((t) => t.status === 'ok');
       const closed = v.types.filter((t) => t.status !== 'ok');
       root.innerHTML = `
         <section class="panel">
-          <div class="panel-h"><h2>סוגי אישורים</h2>
+          <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${icon('doc')}</span>מסכים עם רשימת מאשרים</h2>
             <p>כל מסך בפריוריטי שיש בו רשימת מאשרים — נמצא לבד, פעם ביום. סוג חדש מופיע לחותמים מיד ב"ממתין לאישורך"; כאן נותנים לו שם בעברית או מכבים. החותם הבא נמצא לפי אותו כלל בכל המסכים, והקישור נבנה לבד.
             נבדק לאחרונה: ${esc(when(v.discoveredAt))} · סבב אחרון: ${esc(when(v.sweptAt))}${v.errors.length ? ` · <span class="pill p-warn">${v.errors.length} קריאות נכשלו</span>` : ''}</p></div>
           ${v.types.length ? `<div class="scroll" tabindex="0" role="region" aria-label="סוגי אישורים"><table class="t">
             <thead><tr><th>שם במשימון</th><th>המסך בפריוריטי</th><th>ממתינים עכשיו</th><th>מוצג</th></tr></thead>
             <tbody>${ok.map((t) => `<tr>
-              <td><input type="text" data-name="${esc(t.screen)}" value="${esc(t.name)}" placeholder="${esc(t.suggested || 'מסמך לאישור')}" aria-label="שם בעברית ל-${esc(t.screen)}">${t.isNew ? ' <span class="pill p-brand">חדש</span>' : ''}</td>
+              <td><input type="text" class="aa-name" data-name="${esc(t.screen)}" value="${esc(t.name)}" placeholder="${esc(t.suggested || 'מסמך לאישור')}" aria-label="שם בעברית ל-${esc(t.screen)}">${t.isNew ? ' <span class="pill p-brand">חדש</span>' : ''}</td>
               <td class="ltr">${esc(t.screen)}</td><td class="num">${t.count}</td>
               <td><button type="button" class="tg" role="switch" aria-checked="${t.on}" data-on="${esc(t.screen)}" aria-label="להציג את ${esc(t.name || t.screen)}"></button></td></tr>`).join('')}
-            ${closed.map((t) => `<tr><td class="muted">—</td><td class="ltr">${esc(t.screen)}</td><td colspan="2"><span class="pill p-warn">${t.status === 'blocked' ? 'סגור למשימון' : 'תקלה'}</span>
+            ${closed.map((t) => `<tr><td class="muted">—</td><td class="ltr">${esc(t.screen)}</td><td colspan="2"><span class="pill p-warn">${ui('alert')}${t.status === 'blocked' ? 'סגור למשימון' : 'תקלה'}</span>
               <span class="hint">${t.status === 'blocked' ? 'לבקש ממנהל פריוריטי לפתוח את המסך ל-API' : esc(t.error)}</span></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">עוד לא נבדק. הבדיקה הראשונה רצה כמה דקות אחרי שהשרת עולה.</p>'}
         </section>
         <section class="panel">
-          <div class="panel-h"><h2>חותמים שלא מקושרים למשימון</h2>
+          <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('users')}</span>חותמים שלא מקושרים למשימון</h2>
             <p>יש להם מסמכים שממתינים לחתימה, אבל לא נמצא משתמש משימון עם אותו מייל או אותו שם — ולכן הם לא רואים את "ממתין לאישורך". בוחרים משתמש ושומרים.</p></div>
           ${v.unmapped.length ? `<div class="scroll"><table class="t"><thead><tr><th>משתמש בפריוריטי</th><th>השם בפריוריטי</th><th>ממתינים לו</th><th>משתמש במשימון</th><th></th></tr></thead>
             <tbody>${v.unmapped.map((u, i) => `<tr><td class="ltr">${esc(u.login)}</td><td>${esc(u.name || '—')}</td><td class="num">${u.count}</td>
               <td><select id="map-${i}" aria-label="משתמש משימון עבור ${esc(u.login)}"><option value="">— בחירה —</option>${v.users.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></td>
-              <td><button class="btn small pri" data-map="${i}">שמירה</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">כל החותמים מקושרים.</p>'}
+              <td><button class="btn small pri" data-map="${i}">${ui('check')}<span>שמירה</span></button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">כל החותמים מקושרים.</p>'}
           ${v.noSigner.length ? `<p class="hint">${v.noSigner.length} מסמכים ממתינים בלי חותם ידוע (אין רשימת מאשרים): ${v.noSigner.slice(0, 8).map((d) => esc(`${d.docno} (${d.company})`)).join(' · ')}</p>` : ''}
         </section>`;
     }
@@ -1553,11 +1636,12 @@
     let picking = -1;
 
     main.innerHTML = `
+      <div class="greet"><h1>הרשאות</h1><p>מי רואה ומה עושה במשימון פריוריטי ובבוט — לפי סוג מסמך וחברה.</p></div>
       <section class="panel">
-        <div class="panel-h"><h2>מי יכול מה בפריוריטי</h2>
+        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('shield')}</span>מי יכול מה בפריוריטי</h2>
           <p>לכל משתמש: סוגי המסמכים (כן או לא — מי שמורשה למסמך מורשה לכל מה שבו, בבוט ובמסך), והחברות שהוא שייך אליהן. מנהלי מערכת מורשים תמיד לכל דבר. תשלומים: הנהלה, כספים והנהלת חשבונות — הכל, בכל החברות; מנהל מחלקה — מה שהעובדים שלו יזמו; כל עובד — מה שיזם (בלי לסמן כאן).</p></div>
         <div class="scroll sticky-wrap" tabindex="0" role="region" aria-label="מטריצת ההרשאות"><table class="mtx" id="mtx"></table></div>
-        <div class="row-actions"><button class="btn pri" id="save" disabled>שמירה</button><span class="dirty" id="dirty"></span></div>
+        <div class="row-actions"><button class="btn pri" id="save" disabled>${ui('save')}<span>שמירה</span></button><span class="dirty" id="dirty"></span></div>
       </section>`;
 
     function draw() {
@@ -1569,7 +1653,7 @@
           ${m.docs.map((d) => {
             // 💰 מחלקת כספים — "תשלומים" תמיד, בכל החברות
             const fixed = u.admin || d.key === 'payments';   // 💰 תשלומים — לפי התפקיד והמחלקה, לא מהמטריצה (01.12.26)
-            return `<td><button type="button" class="ck" role="checkbox" aria-checked="${u.docs.includes(d.key)}" aria-label="${esc(u.name)} — ${esc(d.label)}" data-u="${i}" data-d="${d.key}" ${fixed ? 'disabled' : ''} ${d.key === 'payments' ? `title="${u.finance ? 'הנהלה ומחלקת כספים — תמיד, בכל החברות' : 'רק הנהלה ומחלקת כספים. מנהל מחלקה רואה את המחלקה שלו, עובד — את מה שיזם'}"` : ''}>✓</button></td>`;
+            return `<td><button type="button" class="ck" role="checkbox" aria-checked="${u.docs.includes(d.key)}" aria-label="${esc(u.name)} — ${esc(d.label)}" data-u="${i}" data-d="${d.key}" ${fixed ? 'disabled' : ''} ${d.key === 'payments' ? `title="${u.finance ? 'הנהלה ומחלקת כספים — תמיד, בכל החברות' : 'רק הנהלה ומחלקת כספים. מנהל מחלקה רואה את המחלקה שלו, עובד — את מה שיזם'}"` : ''}>${ui('check')}</button></td>`;
           }).join('')}
           <td><button type="button" class="cobtn" data-pick="${i}" ${u.admin ? 'disabled' : ''} aria-expanded="${picking === i}" aria-label="החברות של ${esc(u.name)}: ${u.companies === null ? 'כל החברות' : u.companies.length ? esc(u.companies.map(coName).join(', ')) : 'אף חברה'}">${u.companies === null ? '<span class="pill p-ok">כל החברות</span>' : u.companies.length ? u.companies.map((c) => `<span class="pill p-brand">${esc(coName(c))}</span>`).join('') : '<span class="pill p-warn">אף חברה</span>'}</button></td></tr>
           ${picking === i ? `<tr class="copick"><td colspan="${m.docs.length + 2}"><div class="pk"><button data-co="*" data-u="${i}" aria-pressed="${u.companies === null}">כל החברות</button>${m.companies.map((c) => `<button data-co="${esc(c.code)}" data-u="${i}" aria-pressed="${Boolean(u.companies?.includes(c.code))}">${esc(c.name)}</button>`).join('')}</div><span class="hint">חברה חדשה בפריוריטי נוספת אוטומטית רק למי שמסומן "כל החברות".</span></td></tr>` : ''}`).join('') + '</tbody>';

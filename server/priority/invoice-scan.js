@@ -66,7 +66,8 @@ async function scan(row, { name, mime, data }, by = 0) {
     throw new ScanError('לא הצלחתי לקרוא את החשבונית — להקליד את המספר', 502);
   }
   const supname = row.it.supplier.code;
-  const vat = SupplierIndex.vatOf(row.company, supname);
+  // הספק באינדקס (מהדוח היומי); חדש שעוד לא שולם השנה — שורה אחת מה-API
+  const vat = await SupplierIndex.ensure(row.company, supname);
   const scanned = digits(r.supplier_vat);
   const number = String(r.doc_number ?? '').trim().slice(0, 20);
   let duplicates = [];

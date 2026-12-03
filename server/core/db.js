@@ -2429,6 +2429,10 @@ function migrate() {
   addColumn('priority_waiting', 'head', 'TEXT');
   addColumn('payment_items', 'paid_how', "TEXT NOT NULL DEFAULT ''");
   addColumn('payment_items', 'notified', "TEXT NOT NULL DEFAULT '{}'");
+  // "שולם" לפי סכום: ‎{ kind: BT/CH, check, ambiguous, options }‎ — המחאה, ושיוך שאינו חד-משמעי (02.12.26)
+  // המחאה: 1 — נפרעה, 0 — עוד בחשבון "צ'קים לפירעון", ‎NULL‎ — לא ידוע (לא הוגדר חשבון)
+  addColumn('supplier_payments', 'cleared', 'INTEGER');
+  addColumn('payment_items', 'paid_info', "TEXT NOT NULL DEFAULT '{}'");
   // 📎 חשבונית מהמייל — מה שנקרא ממנה (‎mail-actions.js‎), לשיוך לשורה בלוח התשלומים לפי הח.פ. (‎priority/mail-invoices.js‎)
   addColumn('mail_goods_docs', 'vat', "TEXT NOT NULL DEFAULT ''");
   addColumn('mail_goods_docs', 'doc_number', "TEXT NOT NULL DEFAULT ''");
@@ -2438,6 +2442,9 @@ function migrate() {
   addColumn('mail_goods_docs', 'linked_ref', "TEXT NOT NULL DEFAULT ''");
   addColumn('mail_goods_docs', 'net', 'REAL');
   addColumn('mail_goods_docs', 'allocation', "TEXT NOT NULL DEFAULT ''");
+  // 📎 תיבת חשבוניות של משימון פריוריטי (03.12.26): ‎'invoices'‎ — משימון לא רואה אותה (‎Gmail.boxesOf‎); נסרקת רק לחשבוניות
+  //    (‎priority/invoice-inbox.js‎). ריק — תיבה נוספת רגילה
+  addColumn('mail_accounts', 'purpose', "TEXT NOT NULL DEFAULT ''");
   // 💬 מק"טים לבנייה — אסימון לדף התשובה של הרכש (‎priority/pd-parts.js‎)
   addColumn('pd_part_requests', 'token', 'TEXT');
   // 🏷️ הוספה למחירון — למי ההצעה כבר יצאה (מזהי משתמשים), כדי לשלוח למנהלת הרכש מה שיצא לאחר (באג 25.11.26)

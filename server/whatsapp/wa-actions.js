@@ -227,14 +227,6 @@ const ACTIONS = [
     enabled: true
   },
   {
-    key: 'goods_offer', icon: '📄', label: 'חשבונית במייל ← קבלת סחורה', channel: 'proactive',
-    requires: 'goods_receipt',
-    section: 'priority', feature: '📄 *חשבונית במייל* — "לבצע קבלת סחורה בפריוריטי?", עם השוואה להזמנה הפתוחה',
-    description: 'כשמגיעה במייל חשבונית ספק או תעודת משלוח (PDF או תמונה מצורפים; הזיהוי בסריקת המייל): "📄 הגיעה חשבונית מ… — לבצע עכשיו קבלת סחורה בפריוריטי?" עם קבלת סחורה 📦 · אחר כך ⏰ · לא ❌. "קבלת סחורה" — הבוט מוריד את הקובץ מ-Gmail ומתחיל את קבלת הסחורה הרגילה. רק למי שמותרת לו "קבלת סחורה לפריוריטי". נשאלת פעם אחת — לא נענתה, לא חוזרת. עד 2 ביום, ורק למי שפתח אי פעם קבלת סחורה בפריוריטי. 5 הצעות ברצף בלי תשובה — שאלה אחת: "להפסיק לשלוח לך אותן?" (להפסיק 🔕 · להמשיך 👍). מייל עם דדליין ועם חשבונית — ההצעה באה אחרי "בוצע". כל עובד יכול לכבות לעצמו בהגדרות ההתראות.',
-    examples: [],
-    enabled: true
-  },
-  {
     key: 'form_fill', icon: '📝', label: 'טופס ריק במייל — למלא', channel: 'proactive',
     section: 'docs', feature: '📝 *טופס שהגיע במייל* — הבוט ממלא ושולח לאישורך',
     description: 'טופס ריק שהגיע במייל (הקמת ספק, הצהרה, פרטי חשבון…) — **רק כשהעובד הוא הנמען הראשי, לא בהעתק**: "📝 הגיע לך טופס ריק … למלא אותו בפרטים שלנו?". "למלא" — הבוט ממלא מפרטי החברה (שם, ח.פ., כתובת, בנק — נאספים לבד מהמיילים ששלח העובד ומהידע הארגוני; "כרטיס חברה" — מה נמצא, ומנהל יכול לתקן "כרטיס חברה: …"), מפרטי העובד ומהמייל; פרט לא ידוע נשאר ריק. PDF עם שדות — ממולא בשדות; אחר — "דף מילוי" נלווה. לעובד: הקובץ, מה מולא ומאיפה, מה ריק ואיפה לחתום; לשלוח לשולח ✅ · לתקן ✏️ · ביטול 🗑️. רק אחרי "לשלוח לשולח" — תשובה באותו שרשור מהתיבה של העובד, עם הטופס. כל עובד יכול לכבות לעצמו בהגדרות ההתראות.',
@@ -343,7 +335,7 @@ const isManager = (actor) => actor?.type === 'user' && actor.role !== 'employee'
  * 🧪 פיילוט (הוחלט 09.11.26): היכולות החדשות מסבב Instinct — רק למנהלי המערכת, עד שפותחים אותן לכולם
  * ("פתח את היכולות החדשות לכולם" בבוט, או ההגדרה ‎bot_pilot‎). כך הבדיקה בבוט האמיתי לא מגיעה לעובדים.
  */
-const PILOT_KEYS = new Set(['reminders', 'sent_followup', 'day_digest', 'briefing', 'translate', 'meeting_followup', 'meeting_audio', 'mail_deadline', 'goods_offer', 'notices', 'rfq', 'form_fill', 'meet_coord']);
+const PILOT_KEYS = new Set(['reminders', 'sent_followup', 'day_digest', 'briefing', 'translate', 'meeting_followup', 'meeting_audio', 'mail_deadline', 'notices', 'rfq', 'form_fill', 'meet_coord']);
 const PILOT_ROLES = ['superadmin', 'admin'];
 const inPilot = (actor) => actor?.type === 'user' && PILOT_ROLES.includes(actor.role);
 
@@ -354,7 +346,7 @@ const instinctPilot = () => { const v = D.getSetting('instinct_users', []); retu
  * פעולות פריוריטי: מי רשאי — לפי מטריצת ההרשאות של משימון פריוריטי (‎priority-access.js‎, הוחלט 11.11.26),
  * ולא לפי "כולם / מנהלים". ההדלקה והכיבוי — כאן, כמו קודם.
  */
-const PRIORITY_DOC = { goods_receipt: 'receipt', goods_offer: 'receipt', purchase_demand: 'demand' };
+const PRIORITY_DOC = { goods_receipt: 'receipt', purchase_demand: 'demand' };
 
 function allowed(actor, key) {
   const a = byKey(key);

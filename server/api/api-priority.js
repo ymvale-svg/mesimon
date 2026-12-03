@@ -16,6 +16,8 @@
  *   • ✍️ "ממתין לאישורך" (‎priority-waiting.js‎): ‎GET /api/priority/waiting‎, ‎POST …/waiting/refresh‎, ‎GET …/waiting/:id/check‎ —
  *     כל עובד, רק מה שהוא החותם הבא בו (פריוריטי קובע — בלי מטריצת ההרשאות, הוחלט 24.11.26).
  *     מנהלי מערכת: ‎GET …/waiting/admin‎, ‎PUT …/waiting/types/:screen‎, ‎POST …/waiting/map‎.
+ *   • 📎 תיבת החשבוניות (‎invoice-inbox.js‎) — מנהלי מערכת: ‎GET /api/priority/invoice-box‎, ‎GET …/invoice-box/connect‎ (ל-Google),
+ *     ‎POST …/invoice-box/mark‎ (תיבה נוספת קיימת), ‎POST …/invoice-box/scan‎, ‎DELETE …/invoice-box/:id‎.
  */
 const Settings = require('../priority').PrioritySettings;
 const Access = require('../priority').PriorityAccess;
@@ -28,6 +30,8 @@ const PoPricelist = require('../priority').PoPricelist;
 const Payments = require('../priority').Payments;
 const ToInvoice = require('../priority').ToInvoice;
 const ToPayment = require('../priority').ToPayment;
+const InvoiceInbox = require('../priority').InvoiceInbox;
+const Gmail = require('../integrations').Gmail;
 const Priority = require('../integrations').Priority;
 const { HttpError, badRequest, forbidden, readJson, sendJson, parseUrl } = require('../core').HttpKit;
 
@@ -142,7 +146,7 @@ function register(router) {
     const sp = parseUrl(req).searchParams;
     const f = {
       bucket: sp.get('bucket') || '', type: sp.get('type') || '', company: sp.get('company') || '', project: sp.get('project') || '',
-      supplier: sp.get('supplier') || '', mine: sp.get('mine') === '1', refresh: sp.get('refresh') === '1', view: sp.get('view') || 'pending'
+      supplier: sp.get('supplier') || '', mine: sp.get('mine') === '1', noinv: sp.get('noinv') === '1', refresh: sp.get('refresh') === '1', view: sp.get('view') || 'pending'
     };
     const r = await Payments.report(actor, f);
     if (sp.get('format') !== 'xlsx') return sendJson(res, 200, r);
@@ -249,6 +253,39 @@ function register(router) {
     res.writeHead(200, { 'content-type': f.mime || 'application/octet-stream', 'content-length': f.buf.length,
       'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'cache-control': 'private, no-cache' });
     res.end(f.buf);
+  });
+
+  // ---------------------------------------------------------------- 📎 תיבת החשבוניות (מנהלי מערכת)
+  router.get('/api/priority/invoice-box', async (req, res, ctx) => {
+    adminOnly(ctx);
+    sendJson(res, 200, { enabled: Gmail.isEnabled(), ...InvoiceInbox.status() });
+  });
+
+  // ניווט (קישור), לא קריאת API — אל מסך ההסכמה של Google; החזרה — ל-‎/priority/settings‎ (‎api.js‎)
+  router.get('/api/priority/invoice-box/connect', async (req, res, ctx) => {
+    const actor = adminOnly(ctx);
+    if (!Gmail.isEnabled()) throw badRequest('חיבור Google אינו מוגדר בשרת');
+    res.writeHead(302, { location: Gmail.authorizeUrl(req, { id: actor.id }, { purpose: Gmail.INVOICES }), 'cache-control': 'no-store' });
+    res.end();
+  });
+
+  router.post('/api/priority/invoice-box/mark', async (req, res, ctx) => {
+    adminOnly(ctx);
+    const b = await readJson(req);
+    if (!InvoiceInbox.mark(b.box)) throw badRequest('התיבה לא נמצאה, או שהיא כבר תיבת חשבוניות');
+    sendJson(res, 200, InvoiceInbox.status());
+  });
+
+  router.post('/api/priority/invoice-box/scan', async (req, res, ctx) => {
+    adminOnly(ctx);
+    InvoiceInbox.tick().catch((err) => console.error('[משימון] תיבת החשבוניות:', err.message));
+    sendJson(res, 202, { ok: true });
+  });
+
+  router.delete('/api/priority/invoice-box/:id', async (req, res, ctx) => {
+    adminOnly(ctx);
+    if (!(await InvoiceInbox.disconnect(ctx.params.id))) throw new HttpError(404, 'התיבה לא נמצאה');
+    sendJson(res, 200, InvoiceInbox.status());
   });
 
   // ---------------------------------------------------------------- טור המיילים והגרירה

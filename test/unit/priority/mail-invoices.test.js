@@ -36,27 +36,41 @@ test('normVat — ספרות בלבד, 9 ספרות; קצר מדי — ריק', 
   assert.equal(SI.normVat(null), '');
 });
 
-test('syncCompany — בפעם הראשונה הכל; אחר כך רק ספקים חדשים (אחרי ה-SUP הגדול)', async (t) => {
+const Reports = require('../../../server/integrations/priority-reports');
+const WTAX3 = (rows) => `<table><tr><td>משרד שומה</td><td>עיר</td><td>שם ספק</td><td>מס. זהות/תיק</td><td>ספק</td></tr>
+${rows.map(([sup, id, name]) => `<tr><td></td><td>נשר</td><td>${name}</td><td>${id}</td><td>${sup}</td></tr>`).join('')}</table>`;
+
+test('syncCompany — מהדוח 0856 (לא נספר במכסה): בפעם הראשונה השנה והקודמת, אחר כך רק השנה', async (t) => {
   reset();
-  const asked = [];
-  t.mock.method(Priority, 'suppliersIndex', async (c, after) => {
-    asked.push(after);
-    return after ? [{ SUPNAME: '611047', SUPDES: 'חדש', COMPNUM: '515000001', SUP: 4416 }]
-      : [{ SUPNAME: '601997', SUPDES: 'דאר אלביאן', COMPNUM: '51-024267-0', SUP: 10 }, { SUPNAME: '611046', SUPDES: 'כלמוביל', COMPNUM: null, VATNUM: '510242671', SUP: 4415 }];
+  const years = [];
+  t.mock.method(Reports, 'run', async (c, name, { fields }) => {
+    assert.equal(name, 'WTAX3');
+    years.push(fields['שנה']);
+    return { html: WTAX3([['601997', '51-024267-0', 'דאר אלביאן'], ['611046', '', 'בלי ח.פ.']]) };
   });
-  assert.deepEqual(await SI.syncCompany('a160226', NOW), { company: 'a160226', added: 2, full: true });
+  const r = await SI.syncCompany('a160226', NOW);
+  assert.deepEqual({ count: r.count, years: r.years }, { count: 2, years: [2025, 2026] });
   assert.equal(SI.vatOf('a160226', '601997'), '510242670');
-  assert.equal(SI.vatOf('a160226', '611046'), '510242671', 'בלי COMPNUM — VATNUM');
-  assert.deepEqual(await SI.syncCompany('a160226', NOW), { company: 'a160226', added: 1, full: false });
-  assert.deepEqual(asked, [0, 4415]);
+  assert.equal(SI.vatOf('a160226', '611046'), '', 'בלי ח.פ. — לא נכנס');
+  await SI.syncCompany('a160226', NOW);
+  assert.deepEqual(years, ['2025', '2026', '2026']);
   assert.deepEqual(SI.byVat('510242670').map((x) => x.supname), ['601997']);
+});
+
+test('ensure — ספק שאינו בדוח: שורה אחת מה-API, ונשמר; יש — בלי פנייה', async (t) => {
+  reset();
+  const calls = [];
+  t.mock.method(Priority, 'supplierVat', async (c, s) => { calls.push(s); return { SUPNAME: s, SUPDES: 'חדש', COMPNUM: '515000001' }; });
+  assert.equal(await SI.ensure('a160226', '620001'), '515000001');
+  assert.equal(await SI.ensure('a160226', '620001'), '515000001');
+  assert.deepEqual(calls, ['620001'], 'פעם אחת בלבד');
 });
 
 test('sync — כל החברות האמיתיות, פעם ביום; חברה שנכשלה — לא עוצרת את השאר', async (t) => {
   reset();
-  t.mock.method(Priority, 'isEnabled', () => true);
+  t.mock.method(Reports, 'available', () => true);
   t.mock.method(Settings, 'companies', () => [{ code: 'a160226' }, { code: 'elad1' }, { code: 'test11', test: true }]);
-  t.mock.method(Priority, 'suppliersIndex', async (c) => { if (c === 'elad1') throw new Error('down'); return []; });
+  t.mock.method(Reports, 'run', async (c) => { if (c === 'elad1') throw new Error('down'); return { html: WTAX3([]) }; });
   const r = await SI.sync({ now: NOW });
   assert.deepEqual(r.map((x) => x.company), ['a160226', 'elad1']);
   assert.equal(r[1].error, 'down');

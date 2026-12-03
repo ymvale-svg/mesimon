@@ -235,20 +235,42 @@ const reactNow = (userId, emoji) => { void react(currentMsg.get(userId), emoji);
 const doneEmoji = (text, error = false) => (error ? '⚠️' : /^\s*✅/.test(String(text ?? '')) ? '✅' : '');
 
 
-async function markDone(messageId, chatId = null, { taskId = null, title = '', by = null, groupName = '' } = {}) {
+/**
+ * ✅ על ההודעה בקבוצה: המשימה נפתחה (אישור), או ‎reason: 'rejected'‎ — העובד סימן ✕
+ * ("בוצע / לא צריך") על ההצעה במשימון.
+ */
+async function markDone(messageId, chatId = null, { taskId = null, title = '', by = null, groupName = '', reason = 'approved' } = {}) {
   const chat = chatId ?? D.get('SELECT chat_id FROM wa_messages WHERE message_id = ?', messageId)?.chat_id;
-  const entry = { channel: 'group', chatId: chat ?? '', chatName: groupName, userId: by?.id ?? null, who: by?.name ?? '', action: 'approved', taskId };
+  const entry = { channel: 'group', chatId: chat ?? '', chatName: groupName, userId: by?.id ?? null, who: by?.name ?? '', action: reason, taskId };
+  const what = reason === 'rejected' ? `סומנה כבוצע / לא צריך${by?.name ? ` (${by.name})` : ''}: ${title}` : `אושרה ונפתחה: ${title}`;
   const ch = channel();
   if (!ch || !messageId || !chat) {
-    log({ ...entry, result: `אושרה ונפתחה: ${title}` });
+    log({ ...entry, result: what });
     return;
   }
   try {
     await WhatsApp.call(ch, 'sendReaction', { http: 'POST', body: { chatId: chat, idMessage: messageId, reaction: '✅' } });
-    log({ ...entry, result: `אושרה ונפתחה: ${title} · ✅ על ההודעה` });
+    reacted.set(messageId, '✅');
+    log({ ...entry, result: `${what} · ✅ על ההודעה` });
   } catch (err) {
     console.error('[משימון] סימון ✅ בקבוצה נכשל:', err.message);
-    log({ ...entry, status: 'error', result: `אושרה ונפתחה: ${title} · ה-✅ נכשל: ${err.message}` });
+    log({ ...entry, status: 'error', result: `${what} · ה-✅ נכשל: ${err.message}` });
+  }
+}
+
+/** "ביטול" של ✕ במשימון — ה-✅ יורד מההודעה בקבוצה */
+async function unmarkDone(messageId, chatId = null, { title = '', by = null, groupName = '' } = {}) {
+  const chat = chatId ?? D.get('SELECT chat_id FROM wa_messages WHERE message_id = ?', messageId)?.chat_id;
+  const entry = { channel: 'group', chatId: chat ?? '', chatName: groupName, userId: by?.id ?? null, who: by?.name ?? '', action: 'restored' };
+  const ch = channel();
+  if (!ch || !messageId || !chat) return;
+  try {
+    await WhatsApp.call(ch, 'sendReaction', { http: 'POST', body: { chatId: chat, idMessage: messageId, reaction: '' } });
+    reacted.delete(messageId);
+    log({ ...entry, result: `הדחייה בוטלה, ההצעה חזרה לממתינות: ${title} · ה-✅ הוסר` });
+  } catch (err) {
+    console.error('[משימון] הסרת ✅ בקבוצה נכשלה:', err.message);
+    log({ ...entry, status: 'error', result: `הדחייה בוטלה: ${title} · הסרת ה-✅ נכשלה: ${err.message}` });
   }
 }
 
@@ -648,5 +670,5 @@ function enqueueAs(userId, m) {
 const chains = new Map();
 
 module.exports = {
-  appRoot, BACKLOG_DAYS, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, CHAT_SKILL, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, usableClosure, userByPhone, WALK, workHours
+  appRoot, BACKLOG_DAYS, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, CHAT_SKILL, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, unmarkDone, usableClosure, userByPhone, WALK, workHours
 };

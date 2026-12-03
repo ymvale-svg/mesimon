@@ -15,8 +15,14 @@
  *   • **מאיזה חשבון** — חשבונות הבנק מהתשלומים האחרונים בחברה (מסך החשבונות סגור ל-API); ברירת המחדל — הבחירה האחרונה של העובד
  *     באותה חברה ולאותו סוג, ואם אין — הנפוץ.
  *   • המחאה — גם מספר ההמחאה (לא חובה), ותאריך הפירעון.
- * **"פתיחה בפריוריטי"** (‎create‎) ← טיוטת תשלום בחברה של המסמכים, בפרטים: "משימון: GR…, PC…" ← הקישור נפתח בלשונית חדשה, והעובד
- * סוגר שם לפקודה. **לא משייכים חשבוניות** — אין עדיין.
+ * **"פתיחה בפריוריטי"** (‎create‎) ← טיוטת תשלום בחברה של המסמכים ← הקישור נפתח בלשונית חדשה, והעובד סוגר שם לפקודה.
+ * **לא משייכים חשבוניות** — אין עדיין (השיוך — "סימון תשלומים לחשבונית", כשהחשבונית מגיעה). בטיוטא (הנהלת החשבונות, 03.12.26):
+ *   • **פרטים** — "העברה ל<שם הספק>" / "צ'ק ל<שם הספק>", כמו שרושמים ביד;
+ *   • **בעלים** — מי שלחץ (שם המשתמש שלו בפריוריטי), לא "API VPLANS";
+ *   • **נטו לתשלום** — הסכום הכולל, פחות **ניכוי במקור** לפי האחוז בכרטיס הספק: פריוריטי מחשבת (‎Priority.createPayment‎), והחלון
+ *     מראה כמה ניכוי וכמה נטו.
+ *   • **יש כבר חשבונית ספק על המסמך** — מסומנת ב"סימון חשבוניות לתשלום" (‎invoicePick‎), ופריוריטי מושכת ממנה את הסכום, הניכוי
+ *     וההתאמה בכרטיס — כמו כשסוגרים ביד.
  *
  *   • **לא פעמיים:** התשלום נשמר לכל שורה (‎payments_to_payment‎) ומוצג בה ("💸 העברה T12"). לחיצה שנייה — אותו תשלום.
  *     נמחק במסך — אפשר חדש.
@@ -27,6 +33,7 @@ const D = require('../core').Db;
 const Priority = require('../integrations').Priority;
 const ToInvoice = require('./to-invoice');
 const MailInvoices = require('./mail-invoices');
+const Approvals = require('./priority-approvals');
 
 const ORG = 1;
 const MAP = 'payments_to_payment';   // { ref: { company, kind, iv, ivnum, amount, at, by, final, paidAt } } — מצב פנימי (בקטלוג)
@@ -132,17 +139,41 @@ async function options(actor, ref, kind = 'bt') {
   };
 }
 
-/** הפרטים בפריוריטי: "משימון: GR…, PC…" (עד 48 תווים) */
-function detailsOf(docs) {
-  let s = 'משימון: ';
-  const names = docs.map((d) => d.docno);
-  for (let i = 0; i < names.length; i++) {
-    const next = `${s}${i ? ', ' : ''}${names[i]}`;
-    if (next.length > 44 && i) return `${s} +${names.length - i}`;
-    s = next;
+/**
+ * אילו חשבוניות לסמן ב"סימון חשבוניות לתשלום" (טהור). ‎open‎ — השורות של הספק בטיוטת התשלום (‎{ IVNUM, SUM, DETAILS, … }‎);
+ * ‎docs‎ — המסמכים שמשלמים (‎{ docno, amount, invoices }‎ — החשבוניות הידועות שלו). חשבונית (סכום חיובי) נבחרת כשהיא:
+ *   1. ידועה למסמך (נקשרה אליו בפריוריטי, "מס' חשבונית" בקבלה, או נפתחה מהלוח);
+ *   2. או מפנה אליו בפרטים ("חש. לתעודה GR26000001" — כך פריוריטי רושמת חשבונית שנמשכה מתעודה);
+ *   3. או — רק כשאין אחרת — **החשבונית היחידה** של הספק בסכום המסמך (עד ₪1).
+ * תשלומים (‎SUM‎ שלילי — העברה / המחאה קודמת) — לא.
+ */
+function invoicePick(open, docs) {
+  const inv = (open ?? []).filter((x) => Number(x.SUM) > 0 && x.IVNUM);
+  const known = new Set(docs.flatMap((d) => d.invoices ?? []).filter(Boolean));
+  const out = new Map();
+  for (const x of inv) if (known.has(x.IVNUM) || docs.some((d) => d.docno && String(x.DETAILS ?? '').includes(d.docno))) out.set(x.IVNUM, x);
+  for (const d of docs) {
+    const mine = (x) => (d.invoices ?? []).includes(x.IVNUM) || Boolean(d.docno && String(x.DETAILS ?? '').includes(d.docno));
+    if ([...out.values()].some(mine)) continue;
+    const same = inv.filter((x) => !out.has(x.IVNUM) && Math.abs(Number(x.SUM) - Number(d.amount)) <= 1);
+    if (same.length === 1) out.set(same[0].IVNUM, same[0]);
   }
-  return s;
+  return [...out.values()];
 }
+
+/** החשבוניות הידועות של שורה בלוח: שנקשרו אליה בפריוריטי, "מס' חשבונית" בקבלה, וטיוטא שנפתחה מהלוח */
+function knownInvoices(ref) {
+  const row = rowOf(ref);
+  const it = row?.it ?? {};
+  const fromRow = D.get('SELECT invoices FROM payment_items WHERE ref = ?', String(ref))?.invoices;
+  const ivs = [...(Array.isArray(it.invoices) ? it.invoices : []), ...(() => { try { return JSON.parse(fromRow ?? '[]'); } catch { return []; } })(), it.linkedInvoice];
+  const draft = ToInvoice.draftsFor([ref])[ref];
+  if (draft?.ivnum) ivs.push(draft.ivnum);
+  return [...new Set(ivs.filter(Boolean).map(String))];
+}
+
+/** הפרטים בפריוריטי — כמו שהנהלת החשבונות רושמת ביד: "העברה ל<ספק>" / "צ'ק ל<ספק>" (עד 48 תווים) */
+const detailsOf = (kind, supplier) => `${kind === 'ch' ? "צ'ק ל" : 'העברה ל'}${String(supplier ?? '').trim()}`.slice(0, 48);
 
 /**
  * יצירה: ‎{ kind, refs, amount, cashname, payDate, checknum }‎ ← טיוטת תשלום בפריוריטי. ‎{ ivnum, link, kind, existing, docs, amount }‎.
@@ -167,19 +198,29 @@ async function create(actor, ref, { kind = 'bt', refs, amount, cashname, payDate
   if (!cash) throw new ToPaymentError('מאיזה חשבון בנק?', { status: 428, need: 'cashname' });
   const pd = /^\d{4}-\d{2}-\d{2}$/.test(String(payDate ?? '')) ? payDate : today();
 
+  const owner = await Approvals.priorityLoginFor({ id: actor.id }).catch(() => null);
   let doc;
   try {
-    doc = await Priority.createPayment(row.company, kind, { supname: row.it.supplier.code, amount: total, cashname: cash, date: today(), payDate: pd, details: detailsOf(docs), checknum });
+    doc = await Priority.createPayment(row.company, kind, {
+      supname: row.it.supplier.code, amount: total, cashname: cash, date: today(), payDate: pd,
+      details: detailsOf(kind, row.it.supplier.name || row.it.supplier.code), checknum, owner: owner || '',
+      pick: (open) => invoicePick(open, docs.map((d) => ({ docno: d.docno, amount: d.amount, invoices: knownInvoices(d.ref) })))
+    });
   } catch (err) {
     throw new ToPaymentError(`פריוריטי לא פתחה את ${KINDS[kind].label === 'המחאה' ? 'ההמחאה' : 'ההעברה'}: ${err.message}`, { status: 502 });
   }
-  const rec = { company: row.company, kind, iv: doc.IV, ivnum: doc.IVNUM, amount: total, at: D.nowIso(), by: actor.id, final: false };
+  const wtax = doc.wtax ?? null;
+  const net = doc.net ?? null;
+  const marked = doc.marked ?? [];
+  // סומנה חשבונית — הסכום של פריוריטי (מהחשבונית), לא מה שהוקלד
+  const paidAmount = marked.length && doc.amount ? round2(doc.amount) : total;
+  const rec = { company: row.company, kind, iv: doc.IV, ivnum: doc.IVNUM, amount: paidAmount, wtax, net, marked, at: D.nowIso(), by: actor.id, final: false };
   const map = payments();
   for (const d of docs) map[d.ref] = rec;
   D.setSetting(MAP, map);
   remember(actor.id, row.company, kind, cash);
   console.log(`[משימון] תשלום מהלוח: ${KINDS[kind].label} ${doc.IVNUM} ₪${total} ← ${docs.map((d) => d.docno).join(', ')} (משתמש ${actor.id})`);
-  return { ivnum: doc.IVNUM, link: linkOf(rec), kind, label: KINDS[kind].label, existing: false, docs: docs.map((d) => d.docno), amount: total, sum };
+  return { ivnum: doc.IVNUM, link: linkOf(rec), kind, label: KINDS[kind].label, existing: false, docs: docs.map((d) => d.docno), amount: paidAmount, sum, wtax, net, marked };
 }
 
 /**
@@ -215,4 +256,4 @@ async function track() {
   return newlyPaid;
 }
 
-module.exports = { allowed, options, create, track, paymentsFor, siblings, detailsOf, ToPaymentError, MAP, PREF, KINDS };
+module.exports = { allowed, options, create, track, paymentsFor, siblings, detailsOf, invoicePick, ToPaymentError, MAP, PREF, KINDS };

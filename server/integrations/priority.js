@@ -21,6 +21,7 @@
  */
 
 const D = require('../core').Db;
+const Sdk = require('./priority-sdk');
 
 const DEFAULT_HOST = 'p.priority-connect.online';
 const DEFAULT_INI = 'tabb2121.ini';
@@ -1408,6 +1409,11 @@ async function payDocStatus(company, type, docno) {
  * 🗂 הספקים לאינדקס: מספר, שם, ח.פ. (‎COMPNUM‎ — "מס' חברה"; ‎VATNUM‎ כמעט תמיד ריק) והמספר הפנימי (‎SUP‎, עולה — ממוין ומסונן;
  * נבדק 01.12.26). ‎afterSup‎ — רק ספקים שנפתחו אחרי. הדוח "רשימת ספקים" (‎SUPPLIERS‎, Web SDK) — בלי ח.פ., ולכן מה-API.
  */
+/** הח.פ. של ספק אחד (שורה אחת) — לספק שאינו בדוח של אינדקס הספקים (חדש, עוד לא שולם השנה). ‎{ SUPNAME, SUPDES, COMPNUM, VATNUM }‎ או ‎null‎ */
+async function supplierVat(company, supname) {
+  return rows(await call(company, 'GET', `SUPPLIERS?$filter=${enc(`SUPNAME eq '${q(supname)}'`)}&$select=SUPNAME,SUPDES,COMPNUM,VATNUM&$top=1`)).map(strip)[0] ?? null;
+}
+
 async function suppliersIndex(company, afterSup = 0) {
   const f = Number(afterSup) > 0 ? `&$filter=${enc(`SUP gt ${Number(afterSup)}`)}` : '';
   return rows(await call(company, 'GET', `SUPPLIERS?$select=SUPNAME,SUPDES,COMPNUM,VATNUM,SUP${f}&$orderby=SUP&$top=10000`)).map(strip);
@@ -1516,15 +1522,44 @@ async function paymentBanks(company, kind) {
 }
 
 /** תשלום לספק בטיוטא. ‎checknum‎ — מספר ההמחאה (‎BOOKNUM‎). ‎{ IVNUM, IV }‎ */
-async function createPayment(company, kind, { supname, amount, cashname, date, payDate, details, checknum }) {
-  const { form } = payForm(kind);
+/**
+ * טיוטת תשלום (העברה / המחאה) בלי שיוך לחשבונית. אחרי היצירה (נבדק ב-test11, 03.12.26):
+ *   • ‎TOTPRICE‎ = הסכום ← פריוריטי מחשבת את **הניכוי במקור** לפי כרטיס הספק (‎WTAX‎) ואת **הנטו לתשלום** (‎AFTERWTAX‎) — כמו בתשלום
+ *     שמשויך לחשבונית (בלי זה: ‎TOTPRICE = 0‎, ניכוי 0). שוורץ, 30%: 1,000 ← ניכוי 300, נטו 700.
+ *   • ‎OWNERLOGIN‎ — מי שלחץ (לא "API VPLANS"); משתמש שלא קיים בחברה — נשאר משתמש ה-API, לא נכשל.
+ *   • **יש כבר חשבונית ספק** (‎pick(rows)‎ — מה לסמן מתוך "סימון חשבוניות לתשלום", ‎HFNCITEMS2_SUBFORM‎): מסמנים אותה (‎PAYFLAG = Y‎)
+ *     ← פריוריטי מושכת ממנה את הסכום, מחשבת ניכוי ונטו, ומתאימה בכרטיס (נבדק ב-test11, 03.12.26: GI26000004 ← 2,872, ניכוי 861.60,
+ *     נטו 2,010.40). לא סומן כלום — ‎TOTPRICE‎ כמו למעלה.
+ * ‎{ IVNUM, IV, wtax, net, amount, marked }‎ — ‎wtax / net‎: ‎null‎ כשהחישוב לא עבר; ‎marked‎ — החשבוניות שסומנו.
+ */
+async function createPayment(company, kind, { supname, amount, cashname, date, payDate, details, checknum, owner = '', pick = null }) {
+  const { form, type } = payForm(kind);
   const body = { SUPNAME: supname, QPRICE: Math.round(Number(amount) * 100) / 100, CASHNAME: cashname, IVDATE: `${String(date).slice(0, 10)}T00:00:00Z` };
   if (payDate) body.PAYDATE = `${String(payDate).slice(0, 10)}T00:00:00Z`;
   if (details) body.DETAILS = String(details).slice(0, 48);
   if (kind === 'ch' && checknum) body.BOOKNUM = String(checknum).slice(0, 20);
   const r = await call(company, 'POST', form, body);
   if (!r?.IVNUM) throw new PriorityError('פריוריטי לא החזירה מספר תשלום');
-  return { IVNUM: r.IVNUM, IV: Number(r.IV) || null };
+  const key = `${form}(IVNUM='${q(r.IVNUM)}',DEBIT='D',IVTYPE='${type}')`;
+  const marked = [];
+  if (typeof pick === 'function') {
+    try {
+      const open = rows(await call(company, 'GET', `${key}/HFNCITEMS2_SUBFORM?$select=IVNUM,SUM,IVBALANCE,PAYFLAG,DETAILS,FNCTRANS,KLINE`)).map(strip);
+      for (const x of pick(open) ?? []) {
+        await call(company, 'PATCH', `${key}/HFNCITEMS2_SUBFORM(FNCTRANS=${Number(x.FNCTRANS)},KLINE=${Number(x.KLINE)})`, { PAYFLAG: 'Y' });
+        marked.push(x.IVNUM);
+      }
+    } catch (err) { console.error(`[משימון] תשלום ${r.IVNUM} — סימון החשבונית לתשלום נכשל:`, err.message); }
+  }
+  let w = null;
+  try {
+    w = marked.length
+      ? await call(company, 'GET', `${key}?$select=QPRICE,TOTPRICE,WTAX,AFTERWTAX`)
+      : await call(company, 'PATCH', key, { TOTPRICE: body.QPRICE });
+  } catch (err) { console.error(`[משימון] תשלום ${r.IVNUM} — הניכוי במקור לא חושב:`, err.message); }
+  if (owner) await call(company, 'PATCH', key, { OWNERLOGIN: owner }).catch(() => null);
+  const num = (v) => (v === undefined || v === null || v === '' ? null : Number(v));
+  return { IVNUM: r.IVNUM, IV: Number(r.IV) || null, wtax: num(w?.WTAX), net: num(w?.AFTERWTAX), amount: num(w?.TOTPRICE) ?? body.QPRICE, marked };
 }
 
 /** מצב תשלום לפי המזהה הפנימי: ‎{ IVNUM, STATDES, final, date, amount }‎ או ‎null‎ (נמחק) */
@@ -1700,6 +1735,26 @@ async function ordersOfDemand(company, prdno, { project = '', since = '' } = {})
 }
 
 /** מסמכים ממסך עם סבב מאשרים (‎s‎ — מ-‎approvalScreens‎), בכל סטטוס, לפי ‎filter‎ — למשל החוזים של העובד */
+// ---------------------------------------------------------------------------
+// הדפסה רשמית — דרך ה-Web SDK (‎priority-sdk.js‎). ה-REST לא יודע להדפיס.
+// ---------------------------------------------------------------------------
+
+/** הדפסה = קריאה: מותרת לכל חברה מוכרת, כמו ‎GET‎ */
+function sdkCreds(company) {
+  if (!isEnabled()) throw new PriorityError('החיבור לפריוריטי אינו מוגדר (מסך ההגדרות של משימון פריוריטי)');
+  companyUrl(company, 'GET');
+  const c = credentials();
+  return { host: c.host || DEFAULT_HOST, ini: c.ini || DEFAULT_INI, user: c.user, password: c.password };
+}
+
+/**
+ * הזמנת רכש כפי שפריוריטי מדפיס אותה ("הדפסת הזמנת רכש", ‎WWWSHOWPORDER‎), כ-PDF — ההזמנה שהספק מקבל.
+ * @returns {Promise<Buffer>}
+ */
+function printOrder(company, ordname) {
+  return Sdk.printPdf(sdkCreds(company), { company, form: 'PORDERS', key: 'ORDNAME', docno: ordname, procedure: 'WWWSHOWPORDER' });
+}
+
 async function screenDocs(company, s, filter, top = 30) {
   return rows(await call(company, 'GET', waitQuery(s, filter, top))).map(strip);
 }
@@ -1715,9 +1770,10 @@ module.exports = {
   readDialog, createReceipt, addOrderLine, addFreeLine, setLineQty, setLineDes, setHeader, attach, deleteAttachment, setDialog, finalizeReceipt, cancelReceipt, receiptStatus, deleteLines,
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
   PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
-  createSupplierInvoice, pullToInvoice, supplierInvoice, attachToInvoice, setInvoiceAccount, lastExpenseAccount, suppliersIndex,
+  createSupplierInvoice, pullToInvoice, supplierInvoice, attachToInvoice, setInvoiceAccount, lastExpenseAccount, suppliersIndex, supplierVat,
   paymentBanks, createPayment, paymentDoc, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart,
   parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docHistory, docLink, tenantOf,
+  printOrder,
   _call: call
 };

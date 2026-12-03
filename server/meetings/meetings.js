@@ -957,30 +957,78 @@ async function requestMove(actor, { organizerId, eventId, calendarEmail, to }) {
  * אפשרות לעדכן את היומן"). ‎moveAsk‎ — מוצא את הפגישה ביומן של היום (לפי שם / אדם, אחרת הנוכחית או הבאה) ושואל;
  * ‎moveConfirm‎ — אחרי "כן": מארגן/ת — מזיזים ביומן (Google מעדכן את המשתתפים); מארגן אחר במשימון — בקשה אליו לאשר.
  */
-const MOVE_Q = /^(?:ה)?פגישה(?:\s+(?:עם|של)\s+(.+?))?\s+(?:נדחתה|נדחית|הוזזה|זזה|הועברה|הוקדמה|תזוז|תידחה)\s+(?:ל|לשעה\s+|ב)?[-–]?\s*(\d{1,2})(?:[:.](\d{2}))?|^(?:ת?זיז|להזיז|תדחה|לדחות|תעביר|להעביר)\s+(?:את\s+)?(?:ה)?פגישה(?:\s+(?:עם|של)\s+(.+?))?\s+(?:ל|לשעה\s+)[-–]?\s*(\d{1,2})(?:[:.](\d{2}))?/;
-async function moveAsk(actor, text) {
-  const t = String(text ?? '').trim().replace(/[?!.]+$/, '');
-  const m = t.length <= 120 ? t.match(MOVE_Q) : null;
+const MOVE_Q = /^(?:ה)?פגישה(?:\s+(?:עם|של)\s+(.+?))?\s+(?:נדחתה|נדחית|הוזזה|זזה|הועברה|הוקדמה|תזוז|תידחה)\s+(?:ל|לשעה\s+|ב)?[-–]?\s*(\d{1,2})(?:[:.](\d{2}))?|^(?:ת?זיז|הזז|להזיז|ת?דחה|לדחות|ת?עביר|העבר|להעביר)\s+(?:את\s+)?(?:ה)?פגישה(?:\s+(?:עם|של)\s+(.+?))?\s+(?:ל|לשעה\s+)[-–]?\s*(\d{1,2})(?:[:.](\d{2}))?/;
+/*
+ * ⏩ הזזה יחסית (סקירה 2.12.26: "דחה את הפגישה של 10 בחצי שעה" לא נתפס, וה-AI הכללי "הזיז" במילים בלבד):
+ * "בחצי שעה", "ברבע שעה", "בשעה", "בשעתיים", "ב-15 דקות"; "תקדים" / "הוקדמה" — אחורה.
+ * נבדק לפני ‎MOVE_Q‎ — שם "נדחתה ב-15" היא השעה 15:00.
+ */
+const MOVE_DUR = '(חצי\\s+שעה|רבע\\s+שעה|שעה\\s+וחצי|שעתיים|שעה|\\d{1,3}\\s*(?:דקות|דק[\'׳]?)|\\d\\s*שעות)';
+const MOVE_REL = new RegExp(`^(?:ה)?פגישה(?:\\s+(?:עם|של)\\s+(.+?))?\\s+(נדחתה|נדחית|הוזזה|זזה|הוקדמה|תידחה|תוקדם)\\s+ב[-–]?\\s*${MOVE_DUR}$`
+  + `|^(ת?זיז|הזז|להזיז|ת?דחה|לדחות|ת?קדים|הקדם|להקדים)\\s+(?:את\\s+)?(?:ה)?פגישה(?:\\s+(?:עם|של)\\s+(.+?))?\\s+ב[-–]?\\s*${MOVE_DUR}(?:\\s+(?:היום|מחר))?$`);
+
+function durMinutes(d) {
+  const t = String(d).replace(/\s+/g, ' ');
+  const fixed = { 'חצי שעה': 30, 'רבע שעה': 15, 'שעה וחצי': 90, 'שעתיים': 120, 'שעה': 60 };
+  if (fixed[t]) return fixed[t];
+  const n = Number(t.match(/\d+/)?.[0] ?? 0);
+  return /שעות/.test(t) ? n * 60 : n;
+}
+
+/** "10" / "10:30" / "השעה 10" ← הפגישה לפי השעה שלה. ‎null‎ — זה שם, לא שעה */
+function atOf(who) {
+  const m = /^(?:ה)?(?:שעה\s+)?(\d{1,2})(?:[:.](\d{2}))?$/.exec(String(who ?? '').trim());
+  return m && Number(m[1]) <= 23 ? { hh: Number(m[1]), mm: m[2] === undefined ? null : Number(m[2]) } : null;
+}
+const ilHM = (iso) => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso)).split(':').map(Number);
+const hm = (hh, mm) => `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+
+/** ‎{ who, hh, mm }‎ — לשעה; ‎{ who, delta }‎ — בכמה דקות (שלילי — להקדים). ‎null‎ — לא בקשה להזיז */
+function parseMove(t) {
+  const r = t.match(MOVE_REL);
+  if (r) {
+    const passive = r[2] !== undefined;
+    const minutes = durMinutes(passive ? r[3] : r[6]);
+    if (!minutes) return null;
+    return { who: (passive ? r[1] : r[5]) ?? '', delta: (/קד/.test(passive ? r[2] : r[4]) ? -1 : 1) * minutes };
+  }
+  const m = t.match(MOVE_Q);
   if (!m) return null;
-  const who = (m[1] ?? m[4] ?? '').replace(/\s+(?:היום|מחר)$/, '').trim();
   const hh = Number(m[2] ?? m[5]);
   const mm = Number(m[3] ?? m[6] ?? 0);
   if (hh > 23 || mm > 59) return null;
+  return { who: m[1] ?? m[4] ?? '', hh, mm };
+}
+
+async function moveAsk(actor, text) {
+  const t = String(text ?? '').trim().replace(/[?!.]+$/, '');
+  const p = t.length <= 120 ? parseMove(t) : null;
+  if (!p) return null;
+  const who = p.who.replace(/\s+(?:היום|מחר)$/, '').trim();
+  const at = atOf(who);
   const tomorrow = /(?:^|\s)מחר(?:\s|$)/.test(t);
   if (!Calendar.isConnected(actor.id)) return { text: 'כדי להזיז פגישה צריך לחבר את היומן של Google ("החשבון שלי ← חיבור Google").' };
   const today = W.todayIL();
-  const day = await Calendar.eventsForDay(actor.id, today, { fresh: true }).catch(() => ({ events: [] }));
+  // הזזה יחסית "מחר" — פגישה של מחר; שעה חדשה "מחר" — פגישה של היום שעוברת למחר (כמו קודם)
+  const relTomorrow = Boolean(p.delta) && tomorrow;
+  const day = await Calendar.eventsForDay(actor.id, relTomorrow ? W.addDays(today, 1) : today, { fresh: true }).catch(() => ({ events: [] }));
   const timed = (day.events ?? []).filter((e) => !e.allDay && e.calendarId === 'primary' && !Calendar.isStatus(e));
-  const words = who.split(/\s+/).filter((w) => w.length > 1);
+  const words = at ? [] : who.split(/\s+/).filter((w) => w.length > 1);
   const hasWho = (e) => words.length && words.every((w) => e.title.includes(w) || (e.people ?? []).some((p) => String(userByEmail(p.email)?.full_name ?? p.name ?? '').includes(w)));
+  // "הפגישה של 10" — הפגישה שמתחילה ב-10 (לא "עם 10")
+  const atHit = (e) => { const [h, m] = ilHM(e.start); return h === at.hh && (at.mm === null || m === at.mm); };
   const now = Date.now();
-  const ev = (words.length ? timed.find(hasWho) : null)
-    ?? (words.length ? null : timed.find((e) => Date.parse(e.end) > now));
-  if (!ev) return { text: words.length ? `לא מצאתי היום ביומן פגישה עם "${who}".` : 'לא מצאתי היום ביומן פגישה שעוד לא הסתיימה.' };
-  const date = tomorrow ? W.addDays(today, 1) : today;
-  const start = W.ilWallToUtc(date, hh, mm);
+  const ev = at ? timed.find(atHit) : words.length ? timed.find(hasWho) : timed.find((e) => Date.parse(e.end) > now);
+  if (!ev) {
+    if (at) return { text: `לא מצאתי ${relTomorrow ? 'מחר' : 'היום'} ביומן פגישה ב-${hm(at.hh, at.mm ?? 0)}.` };
+    return { text: words.length ? `לא מצאתי היום ביומן פגישה עם "${who}".` : 'לא מצאתי היום ביומן פגישה שעוד לא הסתיימה.' };
+  }
+  const start = p.delta ? new Date(Date.parse(ev.start) + p.delta * 60000) : W.ilWallToUtc(tomorrow ? W.addDays(today, 1) : today, p.hh, p.mm);
   const end = new Date(start.getTime() + (Date.parse(ev.end) - Date.parse(ev.start)));
-  if (start.getTime() < now) return { text: `השעה ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} כבר עברה היום. לאיזו שעה להזיז?` };
+  if (start.getTime() < now) {
+    const [h, m] = ilHM(start.toISOString());
+    return { text: `השעה ${hm(h, m)} כבר עברה היום. לאיזו שעה להזיז?` };
+  }
   const self = !ev.organizer?.email || ev.organizer.email === String(actor.email ?? '').toLowerCase();
   const organizer = self ? null : userByEmail(ev.organizer.email);
   const draft = { kind: 'calendar_move', eventId: ev.id, title: ev.title, from: { start: ev.start, end: ev.end }, to: { start: start.toISOString(), end: end.toISOString() },
