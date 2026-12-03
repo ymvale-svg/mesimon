@@ -27,7 +27,7 @@ test('העברה: יצירה ← ‎TOTPRICE‎ (ניכוי במקור ונטו)
     return json({ IVNUM: 'T11', OWNERLOGIN: 'SaritE' });
   });
   const r = await Priority.createPayment('test11', 'bt', { supname: '601308', amount: 1000, cashname: '91012742', date: '2026-12-03', details: 'העברה לשוורץ', owner: 'SaritE' });
-  assert.deepEqual(r, { IVNUM: 'T11', IV: 42, wtax: 300, net: 700 });
+  assert.deepEqual(r, { IVNUM: 'T11', IV: 42, wtax: 300, net: 700, amount: 1000, marked: [] });
   assert.equal(calls[0].method, 'POST');
   assert.match(calls[0].url, /\/test11\/QINVOICES$/);
   assert.equal(calls[0].body.DETAILS, 'העברה לשוורץ');
@@ -44,9 +44,43 @@ test('המחאה: ‎HINVOICES‎ עם ‎IVTYPE=H‎; הבעלים נכשל (מ
     return json({ IVNUM: 'T5', WTAX: 0, AFTERWTAX: 1000 });
   });
   const r = await Priority.createPayment('test11', 'ch', { supname: '600003', amount: 1000, cashname: '909090', date: '2026-12-03', owner: 'Nobody' });
-  assert.deepEqual(r, { IVNUM: 'T5', IV: 43, wtax: 0, net: 1000 });
+  assert.deepEqual(r, { IVNUM: 'T5', IV: 43, wtax: 0, net: 1000, amount: 1000, marked: [] });
   assert.match(calls[1].url, /HINVOICES\(IVNUM='T5',DEBIT='D',IVTYPE='H'\)$/);
   calls.length = 0;
   await Priority.createPayment('test11', 'ch', { supname: '600003', amount: 1000, cashname: '909090', date: '2026-12-03' });
   assert.equal(calls.filter((c) => c.body?.OWNERLOGIN).length, 0);
+});
+
+test('יש חשבונית לסמן: "סימון חשבוניות לתשלום" ← ‎PAYFLAG=Y‎ על מה ש-‎pick‎ בחר; הסכום, הניכוי והנטו — מפריוריטי, בלי ‎TOTPRICE‎', async (t) => {
+  const open = [
+    { IVNUM: 'GI26000004', SUM: 2872, IVBALANCE: 2872, PAYFLAG: 'N', DETAILS: 'חש. לתעודה GR26000001', FNCTRANS: 20, KLINE: 1 },
+    { IVNUM: 'GI26000009', SUM: 500, IVBALANCE: 500, PAYFLAG: 'N', DETAILS: '', FNCTRANS: 31, KLINE: 1 }
+  ];
+  const calls = api(t, (c) => {
+    if (c.method === 'POST') return json({ IVNUM: 'T12', IV: 44 });
+    if (c.method === 'GET' && /HFNCITEMS2_SUBFORM/.test(c.url)) return json({ value: open });
+    if (c.method === 'GET') return json({ QPRICE: 2872, TOTPRICE: 2872, WTAX: 861.6, AFTERWTAX: 2010.4 });
+    return json({});
+  });
+  const seen = [];
+  const r = await Priority.createPayment('test11', 'bt', { supname: '601308', amount: 1000, cashname: '91012742', date: '2026-12-03',
+    pick: (rows) => { seen.push(...rows.map((x) => x.IVNUM)); return rows.filter((x) => x.IVNUM === 'GI26000004'); } });
+  assert.deepEqual(seen, ['GI26000004', 'GI26000009']);
+  assert.deepEqual(r, { IVNUM: 'T12', IV: 44, wtax: 861.6, net: 2010.4, amount: 2872, marked: ['GI26000004'] });
+  const patch = calls.find((c) => c.method === 'PATCH');
+  assert.match(patch.url, /QINVOICES\(IVNUM='T12',DEBIT='D',IVTYPE='Q'\)\/HFNCITEMS2_SUBFORM\(FNCTRANS=20,KLINE=1\)$/);
+  assert.deepEqual(patch.body, { PAYFLAG: 'Y' });
+  assert.equal(calls.filter((c) => c.body?.TOTPRICE).length, 0, 'החשבונית קובעת את הסכום');
+});
+
+test('‎pick‎ לא בחר כלום — ‎TOTPRICE‎ כרגיל; קריאת הרשימה נכשלה — התשלום נוצר', async (t) => {
+  const calls = api(t, (c) => {
+    if (c.method === 'POST') return json({ IVNUM: 'T13', IV: 45 });
+    if (/HFNCITEMS2_SUBFORM/.test(c.url)) return json({ error: { message: 'boom' } }, 500);
+    return json({ TOTPRICE: 1000, WTAX: 0, AFTERWTAX: 1000 });
+  });
+  const r = await Priority.createPayment('test11', 'bt', { supname: '601308', amount: 1000, cashname: '91012742', date: '2026-12-03', pick: () => [] });
+  assert.deepEqual(r.marked, []);
+  assert.equal(r.net, 1000);
+  assert.equal(calls.filter((c) => c.body?.TOTPRICE === 1000).length, 1);
 });

@@ -153,3 +153,39 @@ test('detailsOf — "העברה ל<ספק>" / "צ\'ק ל<ספק>", עד 48 תו�
   assert.equal(T.detailsOf('ch', 'שוורץ בסנוסוף'), "צ'ק לשוורץ בסנוסוף");
   assert.ok(T.detailsOf('bt', 'א'.repeat(80)).length <= 48);
 });
+
+test('invoicePick — חשבונית ידועה למסמך, או "חש. לתעודה <המסמך>"; אחרת — היחידה בסכום המסמך; תשלומים (סכום שלילי) — לא', () => {
+  const open = [
+    { IVNUM: 'GI1', SUM: 2872, DETAILS: 'חש. לתעודה GR26000001' },
+    { IVNUM: 'GI2', SUM: 1000, DETAILS: 'ח-ן שוורץ' },
+    { IVNUM: 'GI3', SUM: 1000.4, DETAILS: '' },
+    { IVNUM: 'GI4', SUM: 640, DETAILS: '' },
+    { IVNUM: 'BT9', SUM: -640, DETAILS: 'העברה' }
+  ];
+  const ids = (docs) => T.invoicePick(open, docs).map((x) => x.IVNUM);
+  assert.deepEqual(ids([{ docno: 'GR26000001', amount: 2872, invoices: [] }]), ['GI1'], 'הפנייה בפרטים');
+  assert.deepEqual(ids([{ docno: 'PC5', amount: 9, invoices: ['GI2'] }]), ['GI2'], 'ידועה (מהלוח / מס\' חשבונית)');
+  assert.deepEqual(ids([{ docno: 'GR7', amount: 640, invoices: [] }]), ['GI4'], 'היחידה בסכום');
+  assert.deepEqual(ids([{ docno: 'GR8', amount: 1000, invoices: [] }]), [], 'שתיים בסכום — לא מנחשים');
+  assert.deepEqual(ids([{ docno: 'GR8', amount: 5, invoices: [] }]), [], 'אין התאמה — כלום');
+  assert.deepEqual(ids([{ docno: 'GR26000001', amount: 2872, invoices: [] }, { docno: 'GR7', amount: 640, invoices: [] }]), ['GI1', 'GI4'], 'כמה מסמכים');
+  assert.deepEqual(T.invoicePick([], [{ docno: '', amount: 1, invoices: [] }]), []);
+});
+
+test('create — יש חשבונית על המסמך: ‎pick‎ מקבל את החשבוניות הידועות (מהשורה ומהקבלה), והסכום — של פריוריטי', async (t) => {
+  reset();
+  item('test11:receipt:GR26000001', { amount: 2872, data: { linkedInvoice: 'GI26000004' } });
+  let picked = null;
+  const p = Fakes.priority(t, banks, { writes: { createPayment: async (c, k, args) => {
+    picked = args.pick([{ IVNUM: 'GI26000004', SUM: 2872, DETAILS: '' }, { IVNUM: 'GI26000005', SUM: 2872, DETAILS: '' }]).map((x) => x.IVNUM);
+    return { IVNUM: 'T12', IV: 44, wtax: 861.6, net: 2010.4, amount: 2872, marked: picked };
+  } } });
+  t.mock.method(Approvals, 'priorityLoginFor', async () => null);
+  const r = await T.create(actor(admin), 'test11:receipt:GR26000001', { kind: 'bt', amount: 2800, cashname: '91012742' });
+  assert.deepEqual(picked, ['GI26000004'], 'הידועה — לא האחרת באותו סכום');
+  assert.deepEqual(r.marked, ['GI26000004']);
+  assert.equal(r.amount, 2872, 'הסכום מהחשבונית, לא מה שהוקלד');
+  assert.equal(r.net, 2010.4);
+  assert.equal(D.getSetting(T.MAP, {})['test11:receipt:GR26000001'].amount, 2872);
+  assert.equal(p.wrote('createPayment').length, 1);
+});
