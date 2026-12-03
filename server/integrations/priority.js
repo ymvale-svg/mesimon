@@ -1353,7 +1353,7 @@ const payReceipts = async (company, docno = null) => rows(await call(company, 'G
 
 const payPartials = async (company, docno = null) => rows(await call(company, 'GET',
   `MED_DOCUMENTS_P?$filter=${enc(`STATDES eq '${PAY_STATUS.partial}'${oneDoc('DOCNO', docno)}`)}`
-  + `&$select=DOCNO,CURDATE,SUPNAME,CDES,ORDNAME,BOOKNUM,PROJDOCNO,PROJDES,TOTPRICE,CODE,MED_PAYCODE,USERLOGIN,OWNERLOGIN&$top=${PAY_TOP}`)).map(strip);
+  + `&$select=DOCNO,CURDATE,SUPNAME,CDES,ORDNAME,BOOKNUM,PROJDOCNO,PROJDES,DISPRICE,TOTPRICE,CODE,MED_PAYCODE,USERLOGIN,OWNERLOGIN&$top=${PAY_TOP}`)).map(strip);
 
 const payDeals = async (company) => rows(await call(company, 'GET',
   `DINVOICES?$filter=${enc(`STATDES eq '${PAY_STATUS.deal}'`)}`
@@ -1592,7 +1592,7 @@ const deleteSupplierPart = (company, supname, kline) => call(company, 'DELETE', 
 // ---------------------------------------------------------------------------
 
 /** שדות לתצוגה — נבחרים רק מה שקיים במסך */
-const WAIT_FIELDS = ['STATDES', 'NEXTSIGNUSERLOGIN', 'USERLOGIN', 'CDES', 'SUPDES', 'CUSTDES', 'PROJDES', 'DISPRICE', 'QPRICE', 'TOTPRICE',
+const WAIT_FIELDS = ['STATDES', 'NEXTSIGNUSERLOGIN', 'USERLOGIN', 'CDES', 'SUPDES', 'CUSTDES', 'PROJDES', 'PROJDOCNO', 'DISPRICE', 'QPRICE', 'TOTPRICE',
   'CURDATE', 'IVDATE', 'OWNERLOGIN', 'CODEDES', 'TYPEDES'];
 const APPROVER_FIELDS = ['USERLOGIN', 'ALTUSERLOGIN', 'UFLAG', 'UDATE'];
 /**

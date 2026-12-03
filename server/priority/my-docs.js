@@ -672,7 +672,9 @@ const SHOW_MAX = 10;
 const asOf = (at) => (at ? ` (נכון ל-${new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' }).format(new Date(at))})` : '');
 const screenLink = () => (appRoot() ? `כל הפרטים והקישור לכל מסמך: ${appRoot()}/priority` : '');
 const ago = (days) => (days >= 1 ? ` · ${days === 1 ? 'יום' : `${days} ימים`}` : ' · מהיום');
-const what = (c) => [`${c.type} *${c.docno}*`, c.party, c.project, Number.isFinite(Number(c.amount)) && c.amount ? money(c.amount) : ''].filter(Boolean).join(' · ');
+// 🏗️ בפרויקט שהוא מנהל — מי הכין (03.12.26)
+const what = (c) => [`${c.type} *${c.docno}*`, c.party, c.project, Number.isFinite(Number(c.amount)) && c.amount ? money(c.amount) : '',
+  c.viaProject ? `📁 הכין: ${c.owner || 'מישהו אחר'}` : ''].filter(Boolean).join(' · ');
 const more = (n) => (n > SHOW_MAX ? [`ועוד ${n - SHOW_MAX}…`] : []);
 
 /** "מה ממתין לאישורי?" — כחותם הבא או כמחליף. הוותיק קודם */

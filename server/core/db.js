@@ -1091,6 +1091,20 @@ CREATE TABLE IF NOT EXISTS priority_sent (
 );
 CREATE INDEX IF NOT EXISTS idx_priority_sent_owner ON priority_sent(owner_user_id, status);
 CREATE INDEX IF NOT EXISTS idx_priority_waiting_alt ON priority_waiting(alt_user_id);
+/*
+ * 🏗️ פרויקט בפריוריטי ← מחלקה במשימון (‎priority/project-depts.js‎, 03.12.26). מנהל המחלקה, וכל מנהל מעליה בעץ, רואה את מסמכי
+ * הפרויקט ב"שלחתי לאישור" ובמסך התשלומים — גם כשמישהו אחר הכין אותם. ‎name‎ — שם הפרויקט, לזיהוי מסמך שאין בו קוד פרויקט.
+ */
+CREATE TABLE IF NOT EXISTS priority_projects (
+  org_id        INTEGER NOT NULL DEFAULT 1,
+  company       TEXT    NOT NULL,
+  code          TEXT    NOT NULL,
+  name          TEXT    NOT NULL DEFAULT '',
+  department_id INTEGER REFERENCES departments(id) ON DELETE SET NULL,
+  updated_at    TEXT    NOT NULL,
+  updated_by    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  PRIMARY KEY (org_id, company, code)
+);
 /* ספק בפנייה — ‎status‎: pending / no_email / whatsapp (נייד בלי מייל) / wa_link (קיבל העובד קישור) / sent / replied / declined / failed / skipped. ‎offer‎ — מה חולץ מהתשובה */
 CREATE TABLE IF NOT EXISTS rfq_vendors (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2427,6 +2441,10 @@ function migrate() {
   addColumn('priority_waiting', 'owner_user_id', 'INTEGER');
   // 💰 טביעת האצבע של הכותרת — בסבב נקראות רק הכותרות, ומסמך שהשתנה נקרא לבד (‎priority/priority-waiting.js‎, 01.12.26)
   addColumn('priority_waiting', 'head', 'TEXT');
+  // 🏗️ קוד הפרויקט (‎PROJDOCNO‎) — מנהל הפרויקט רואה את מסמכי הפרויקט; ומי הכין, בהיסטוריה (‎priority/project-depts.js‎, 03.12.26)
+  addColumn('priority_waiting', 'project_code', "TEXT NOT NULL DEFAULT ''");
+  addColumn('priority_sent', 'project_code', "TEXT NOT NULL DEFAULT ''");
+  addColumn('priority_sent', 'owner', "TEXT NOT NULL DEFAULT ''");
   addColumn('payment_items', 'paid_how', "TEXT NOT NULL DEFAULT ''");
   addColumn('payment_items', 'notified', "TEXT NOT NULL DEFAULT '{}'");
   // "שולם" לפי סכום: ‎{ kind: BT/CH, check, ambiguous, options }‎ — המחאה, ושיוך שאינו חד-משמעי (02.12.26)
@@ -2442,6 +2460,9 @@ function migrate() {
   addColumn('mail_goods_docs', 'linked_ref', "TEXT NOT NULL DEFAULT ''");
   addColumn('mail_goods_docs', 'net', 'REAL');
   addColumn('mail_goods_docs', 'allocation', "TEXT NOT NULL DEFAULT ''");
+  // 📎 תיבת חשבוניות של משימון פריוריטי (03.12.26): ‎'invoices'‎ — משימון לא רואה אותה (‎Gmail.boxesOf‎); נסרקת רק לחשבוניות
+  //    (‎priority/invoice-inbox.js‎). ריק — תיבה נוספת רגילה
+  addColumn('mail_accounts', 'purpose', "TEXT NOT NULL DEFAULT ''");
   // 💬 מק"טים לבנייה — אסימון לדף התשובה של הרכש (‎priority/pd-parts.js‎)
   addColumn('pd_part_requests', 'token', 'TEXT');
   // 🏷️ הוספה למחירון — למי ההצעה כבר יצאה (מזהי משתמשים), כדי לשלוח למנהלת הרכש מה שיצא לאחר (באג 25.11.26)

@@ -881,7 +881,7 @@ async function pauseNoticeFor(userId) {
 
 
 // ---------------------------------------------------------------------------
-// 📬 פעולות לפי המיילים: "זכרת?" על דדליין, וחשבונית ← קבלת סחורה (‎mail-actions.js‎)
+// 📬 פעולות לפי המיילים: "זכרת?" על דדליין, שאלה שלא נענתה וטופס ריק (‎mail-actions.js‎). חשבונית — לא (03.12.26)
 // ---------------------------------------------------------------------------
 
 let mailActionsAt = 0;
@@ -889,23 +889,21 @@ let mailActionsAt = 0;
 async function mailActionAlerts() {
   if (Date.now() - mailActionsAt < 2 * 60 * 1000) return;
   mailActionsAt = Date.now();
-  const on = { deadline: WaActions.byKey('mail_deadline')?.enabled, followup: WaActions.byKey('sent_followup')?.enabled, goods: WaActions.byKey('goods_offer')?.enabled, form: WaActions.byKey('form_fill')?.enabled };
-  if (!on.deadline && !on.followup && !on.goods && !on.form) return;
+  const on = { deadline: WaActions.byKey('mail_deadline')?.enabled, followup: WaActions.byKey('sent_followup')?.enabled, form: WaActions.byKey('form_fill')?.enabled };
+  if (!on.deadline && !on.followup && !on.form) return;
   for (const u of orgUsers()) {
     if (!u.phone || !workHours(u.id)) continue;
     const prefs = D.userPrefs(u.id)?.botPrefs ?? {};
     const actor = Auth.loadActor('user', u.id);
     if (!actor) continue;
-    // 📉 מושהה (‎mail-dose.js‎) — בלי תזכורות על מיילים ובלי מעקב אחרי מיילים שנשלחו; חשבונית וטופס — כרגיל
+    // 📉 מושהה (‎mail-dose.js‎) — בלי תזכורות על מיילים ובלי מעקב אחרי מיילים שנשלחו; טופס — כרגיל
     const mailOn = !MailDose.paused(u.id);
     const allow = {
       deadline: Boolean(mailOn && on.deadline && prefs.mailDeadline !== false && WaActions.allowed(actor, 'mail_deadline')),
-      // 📦 רק מי שפתח אי פעם קבלת סחורה בפריוריטי (11.11.26)
-      goods: Boolean(on.goods && prefs.goodsOffer !== false && WaActions.allowed(actor, 'goods_offer') && WaActions.allowed(actor, 'goods_receipt') && GoodsReceipt.everOpened(u.id)),
       form: Boolean(on.form && prefs.formOffer !== false && WaActions.allowed(actor, 'form_fill') && Gmail.canSend(u.id)),
       followup: Boolean(mailOn && on.followup && prefs.sentFollowup !== false && WaActions.allowed(actor, 'sent_followup') && Gmail.canSend(u.id))
     };
-    if (!allow.deadline && !allow.goods && !allow.form && !allow.followup) continue;
+    if (!allow.deadline && !allow.form && !allow.followup) continue;
     // 📤 פעם ביום — המיילים ששלחת ולא נענו
     if (allow.followup) await SentFollowup.scan(u.id).catch((err) => console.error('[משימון] סריקת שאלות שלא נענו נכשלה:', err.message));
     // באמצע שיחה מול הבוט — לא קוטעים; השאלה מחכה לסבב הבא
@@ -950,31 +948,6 @@ async function mailActionAlerts() {
 }
 
 
-/** "קבלת סחורה" על חשבונית מהמייל — הקובץ יורד מ-Gmail ונכנס לקבלת הסחורה כאילו נשלח לבוט */
-function startGoodsFromMail(user, goodsId) {
-  const ref = currentMsg.get(user.id);
-  setImmediate(async () => {
-    const row = D.get('SELECT * FROM mail_goods_docs WHERE id = ? AND user_id = ?', goodsId, user.id);
-    const u = D.get('SELECT id, full_name, phone FROM users WHERE id = ?', user.id);
-    if (!row || !u?.phone) return;
-    const chatId = `${u.phone}@c.us`;
-    try {
-      const file = await MailActions.goodsFile(row);
-      // אחרי התשובה הנוכחית (אותו תור לכל עובד) — בדיוק כמו קובץ שנשלח עם "קבלת סחורה"
-      // לא דרך ‎dispatch‎: מחוץ לשעות הוא דוחה לתור שנשמר במסד, והקובץ (‎buf‎) לא נשמר שם
-      // 🧐 על "קבלת סחורה" עד שקבלת הסחורה עונה; אחר כך יורד
-      enqueueAs(u.id, { text: 'קבלת סחורה', kind: 'documentMessage', file, id: `mail-goods-${row.id}` })?.then(() => react(ref, ''));
-    } catch (err) {
-      void react(ref, '⚠️');
-      console.error('[משימון] הורדת חשבונית מהמייל נכשלה:', err.message);
-      log({ channel: 'summary', chatId, userId: u.id, who: u.full_name, action: 'goods_offer', status: 'error', result: `הורדה מ-Gmail: ${err.message}`.slice(0, 300) });
-      // 🚨 לא חוזרת לתור — אחרת נשאלת שוב ושוב (11.11.26)
-      D.run("UPDATE mail_goods_docs SET status = 'error', decided_at = ? WHERE id = ?", D.nowIso(), row.id);
-      await sendText(chatId, `לא הצלחתי להוריד את ${row.filename} מהמייל 😕 אפשר להעביר לי את הקובץ ישירות, ואתחיל קבלת סחורה.`).catch(() => {});
-    }
-  });
-}
-
 /**
  * ✉️ מייל מוכן לאישור (‎plain_mail‎, מהסקירה הלילית — "לענות לה במייל דרך משימון"): "כן" שולח אותו מתיבת
  * ה-Gmail של העובד, בהמשך לשרשור כשיש, בחתימה שלו — בלי משימת מעקב (זו תשובה, לא פנייה שמחכה לתשובה).
@@ -999,5 +972,5 @@ async function sendPlainMail(actor, d, { dry = false } = {}) {
 
 module.exports = {
   sendPlainMail,
-  splitNames, businessCommand, checkUnread, closeAlerted, pauseNoticeFor, closureDecision, confirmPending, contactOf, createFromDraft, draftEmail, findRecipients, mailActionAlerts, mailAlertFor, mailAlerts, parseThreadAdd, replyOffer, MAIL_WALK_BTN, isMailWalkStart, mailWalkIntro, mailWalkAt, mailWalkEnd, resolveCc, solveText, startGoodsFromMail, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON
+  splitNames, businessCommand, checkUnread, closeAlerted, pauseNoticeFor, closureDecision, confirmPending, contactOf, createFromDraft, draftEmail, findRecipients, mailActionAlerts, mailAlertFor, mailAlerts, parseThreadAdd, replyOffer, MAIL_WALK_BTN, isMailWalkStart, mailWalkIntro, mailWalkAt, mailWalkEnd, resolveCc, solveText, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON
 };

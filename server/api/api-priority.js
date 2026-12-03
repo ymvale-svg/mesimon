@@ -17,11 +17,16 @@
  *   • ✍️ "ממתין לאישורך" (‎priority-waiting.js‎): ‎GET /api/priority/waiting‎, ‎POST …/waiting/refresh‎, ‎GET …/waiting/:id/check‎ —
  *     כל עובד, רק מה שהוא החותם הבא בו (פריוריטי קובע — בלי מטריצת ההרשאות, הוחלט 24.11.26).
  *     מנהלי מערכת: ‎GET …/waiting/admin‎, ‎PUT …/waiting/types/:screen‎, ‎POST …/waiting/map‎.
+ *   • 🏗️ פרויקטים ומנהלים (‎project-depts.js‎) — מנהלי מערכת: ‎GET /api/priority/projects‎, ‎PUT /api/priority/projects‎
+ *     (‎{ company, code, name, departmentId }‎) — פרויקט בפריוריטי ← מחלקה; מנהל המחלקה ומי שמעליו רואים את מסמכי הפרויקט.
+ *   • 📎 תיבת החשבוניות (‎invoice-inbox.js‎) — מנהלי מערכת: ‎GET /api/priority/invoice-box‎, ‎GET …/invoice-box/connect‎ (ל-Google),
+ *     ‎POST …/invoice-box/mark‎ (תיבה נוספת קיימת), ‎POST …/invoice-box/scan‎, ‎DELETE …/invoice-box/:id‎.
  */
 const Settings = require('../priority').PrioritySettings;
 const Access = require('../priority').PriorityAccess;
 const Docs = require('../priority').PriorityDocs;
 const Waiting = require('../priority').PriorityWaiting;
+const Projects = require('../priority').ProjectDepts;
 const Desk = require('../priority').PriorityDesk;
 const Usage = require('../priority').PriorityUsage;
 const PdParts = require('../priority').PdParts;
@@ -31,6 +36,8 @@ const ToInvoice = require('../priority').ToInvoice;
 const ToPayment = require('../priority').ToPayment;
 const MailInvoices = require('../priority').MailInvoices;
 const Closing = require('../priority').InvoiceClosing;
+const InvoiceInbox = require('../priority').InvoiceInbox;
+const Gmail = require('../integrations').Gmail;
 const Priority = require('../integrations').Priority;
 const { HttpError, badRequest, forbidden, readJson, sendJson, parseUrl } = require('../core').HttpKit;
 
@@ -137,6 +144,19 @@ function register(router) {
     const changes = asBad(() => Access.save(b?.rows));
     Settings.note(Settings.DEFAULT_ORG, who(actor), changes);
     sendJson(res, 200, { ...Access.matrix(), companies: Settings.companies().filter((c) => !c.test), changes });
+  });
+
+  // ---------------------------------------------------------------- 🏗️ פרויקטים ומנהלים
+  router.get('/api/priority/projects', async (req, res, ctx) => {
+    adminOnly(ctx);
+    sendJson(res, 200, await Projects.adminView());
+  });
+  router.put('/api/priority/projects', async (req, res, ctx) => {
+    const actor = adminOnly(ctx);
+    const b = await readJson(req);
+    const r = await docs(() => Projects.set(actor, b ?? {}));
+    Settings.note(Settings.DEFAULT_ORG, who(actor), [`פרויקט ${r.code} (${r.company}): ${r.departmentId ? `מחלקה — ${r.managers.join(', ') || 'בלי מנהל'}` : 'הוסר השיוך'}`]);
+    sendJson(res, 200, r);
   });
 
   // ---------------------------------------------------------------- 💰 תשלומים ל-15
@@ -270,6 +290,39 @@ function register(router) {
     res.end(f.buf);
   });
 
+  // ---------------------------------------------------------------- 📎 תיבת החשבוניות (מנהלי מערכת)
+  router.get('/api/priority/invoice-box', async (req, res, ctx) => {
+    adminOnly(ctx);
+    sendJson(res, 200, { enabled: Gmail.isEnabled(), ...InvoiceInbox.status() });
+  });
+
+  // ניווט (קישור), לא קריאת API — אל מסך ההסכמה של Google; החזרה — ל-‎/priority/settings‎ (‎api.js‎)
+  router.get('/api/priority/invoice-box/connect', async (req, res, ctx) => {
+    const actor = adminOnly(ctx);
+    if (!Gmail.isEnabled()) throw badRequest('חיבור Google אינו מוגדר בשרת');
+    res.writeHead(302, { location: Gmail.authorizeUrl(req, { id: actor.id }, { purpose: Gmail.INVOICES }), 'cache-control': 'no-store' });
+    res.end();
+  });
+
+  router.post('/api/priority/invoice-box/mark', async (req, res, ctx) => {
+    adminOnly(ctx);
+    const b = await readJson(req);
+    if (!InvoiceInbox.mark(b.box)) throw badRequest('התיבה לא נמצאה, או שהיא כבר תיבת חשבוניות');
+    sendJson(res, 200, InvoiceInbox.status());
+  });
+
+  router.post('/api/priority/invoice-box/scan', async (req, res, ctx) => {
+    adminOnly(ctx);
+    InvoiceInbox.tick().catch((err) => console.error('[משימון] תיבת החשבוניות:', err.message));
+    sendJson(res, 202, { ok: true });
+  });
+
+  router.delete('/api/priority/invoice-box/:id', async (req, res, ctx) => {
+    adminOnly(ctx);
+    if (!(await InvoiceInbox.disconnect(ctx.params.id))) throw new HttpError(404, 'התיבה לא נמצאה');
+    sendJson(res, 200, InvoiceInbox.status());
+  });
+
   // ---------------------------------------------------------------- טור המיילים והגרירה
   router.get('/api/priority/inbox', async (req, res, ctx) => {
     const actor = userOnly(ctx);
@@ -380,6 +433,11 @@ function register(router) {
   router.get('/api/priority/waiting/admin', async (req, res, ctx) => {
     adminOnly(ctx);
     sendJson(res, 200, await Waiting.adminView());
+  });
+  // 🔄 מנהלי מערכת: "בדוק עכשיו" — כל המסכים מחדש, וסבב (מסך שנפתח בפריוריטי נכנס מיד, 03.12.26)
+  router.post('/api/priority/waiting/recheck', async (req, res, ctx) => {
+    adminOnly(ctx);
+    sendJson(res, 200, await docs(() => Waiting.recheck()));
   });
   router.get('/api/priority/waiting/:id/check', async (req, res, ctx) => {
     const actor = userOnly(ctx);

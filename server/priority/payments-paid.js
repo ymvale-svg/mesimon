@@ -37,6 +37,7 @@ const LEDGER_RECHECK_DAYS = 7;
 const near = (a, b) => Math.abs(a - b) <= TOL;
 // "שולם" לפי סכום, למסמך שעוד בלי חשבונית — חצי שקל לכאן או לכאן (הוחלט 02.12.26)
 const GUESS_TOL = 0.5;
+const VAT = 0.18;   // מע"מ מ-1.1.2025 — רק כשאין לחשבון החלקי סכום לפני מע"מ
 const nearG = (a, b) => Math.abs(Number(a) - Number(b)) <= GUESS_TOL;
 // תשלום עד 3 ימים לפני תאריך המסמך עוד נחשב (תשלום מקדים)
 const GUESS_EARLY_DAYS = 3;
@@ -148,11 +149,13 @@ function guessPaid({ items, payments }) {
     for (const it of its) {
       if (!(Number(it.amount) > 0)) continue;
       const g = groups.find((x) => nearG(x.amount, it.amount));
-      if (g) g.items.push(it); else groups.push({ amount: Number(it.amount), items: [it] });
+      if (g) g.items.push(it); else groups.push({ amount: Number(it.amount), beforeVat: Number(it.beforeVat) || 0, items: [it] });
     }
     for (const g of groups) {
       const from = addDays(String(g.items[0].date || '0000-01-01').slice(0, 10), -GUESS_EARLY_DAYS);
-      const cands = pays.filter((p) => !used.has(p.ref) && p.date >= from && (nearG(p.gross, g.amount) || nearG(p.net, g.amount)));
+      const hits = (p, a) => a > 0 && (nearG(p.gross, a) || nearG(p.net, a));
+      const exVat = (p) => !hits(p, g.amount) && hits(p, g.beforeVat);   // שולם בלי מע"מ
+      const cands = pays.filter((p) => !used.has(p.ref) && p.date >= from && (hits(p, g.amount) || hits(p, g.beforeVat)));
       if (!cands.length) continue;
       const pairs = [];
       for (const it of g.items) {
@@ -160,7 +163,7 @@ function guessPaid({ items, payments }) {
         if (!p) continue;
         used.add(p.ref);
         pairs.push([it.ref, p.ref]);
-        paid.set(it.ref, { date: p.date, ref: p.ref, kind: p.kind || '', check_no: p.check_no || '', cleared: p.cleared ?? null, ambiguous: false, options: [] });
+        paid.set(it.ref, { date: p.date, ref: p.ref, kind: p.kind || '', check_no: p.check_no || '', cleared: p.cleared ?? null, ambiguous: false, options: [], ...(exVat(p) ? { exVat: true } : {}) });
       }
       if (cands.length !== g.items.length) {
         const options = cands.map((c) => c.ref);
@@ -320,7 +323,9 @@ async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) 
       //    תשלום שנפתח מהלוח (‎board‎) — ודאי, לא נוגעים
       if (r.stage === 'open' && !gis.length && r.paid_how !== 'board' && r.paid_how !== 'manual') {
         const amount = Number(r.type === 'receipt' ? data.amount ?? r.amount : data.total ?? r.amount) || 0;
-        open3.push({ row: r, item: { ref: r.ref, supplier: data.supplier?.code ?? '', amount, date: String(data.date || today).slice(0, 10) } });
+        // חשבון חלקי משולם לא פעם בלי מע"מ (עד חשבונית המס) — גם הסכום שלפני המע"מ (דוחובני, 03.12.26). שורה ישנה בלי השדה — לפי 18%
+        const beforeVat = r.type === 'partial' && amount > 0 ? Number(data.beforeVat) || Math.round((amount / (1 + VAT)) * 100) / 100 : 0;
+        open3.push({ row: r, item: { ref: r.ref, supplier: data.supplier?.code ?? '', amount, beforeVat, date: String(data.date || today).slice(0, 10) } });
       }
     }
     // 3. "שולם" לפי סכום (‎guessPaid‎): התשלומים שלא נקשרו לחשבונית — מהדוח "תשלומים לספקים" (העברות והמחאות) ומההעברות /
@@ -340,7 +345,7 @@ async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) 
     for (const { row: r } of open3) {
       const p = g.paid.get(r.ref);
       if (p) {
-        const info = JSON.stringify({ kind: p.kind, check: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, ambiguous: p.ambiguous, options: p.options });
+        const info = JSON.stringify({ kind: p.kind, check: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, ambiguous: p.ambiguous, options: p.options, ...(p.exVat ? { exVat: true } : {}) });
         D.run("UPDATE payment_items SET paid_at = ?, payment_ref = ?, paid_how = 'guess', paid_info = ? WHERE ref = ?", p.date, p.ref, info, r.ref);
         // "שולם" לעובד — כשהשיוך חד-משמעי (לא חד-משמעי — קודם הנהלת החשבונות)
         if (!p.ambiguous && (r.paid_how !== 'guess' || r.payment_ref !== p.ref)) newlyPaid.push(r.ref);

@@ -784,6 +784,19 @@ router.get('/api/auth/google/callback', async (req, res, ctx) => {
     const back = (key, value) => redirectTo(res, `/?${key}=${encodeURIComponent(value)}`);
     const entry = Gmail.consumeStateFull(params.get('state'));
     const userId = entry?.userId ?? null;
+    // 📎 תיבת חשבוניות — חוזרים למסך ההגדרות של משימון פריוריטי, לא למשימון
+    if (entry?.purpose === Gmail.INVOICES) {
+      const toPriority = (key, value) => redirectTo(res, `/priority/settings?${key}=${encodeURIComponent(value)}#invoice-box`);
+      if (params.get('error')) return toPriority('invoiceBoxError', 'החיבור בוטל');
+      if (!userId || !ctx.actor || ctx.actor.type !== 'user' || ctx.actor.id !== userId) return toPriority('invoiceBoxError', 'הבקשה פגה או אינה תקינה. נסו לחבר שוב.');
+      try {
+        const r = await Gmail.connect(userId, params.get('code'), req, { add: true, purpose: Gmail.INVOICES });
+        return toPriority('invoiceBox', r.email);
+      } catch (err) {
+        console.error('[משימון] חיבור תיבת החשבוניות נכשל:', err.message);
+        return toPriority('invoiceBoxError', err.message);
+      }
+    }
     if (params.get('error')) return back('gmailError', 'החיבור בוטל');
     if (!userId || !ctx.actor || ctx.actor.type !== 'user' || ctx.actor.id !== userId) return back('gmailError', 'הבקשה פגה או אינה תקינה. נסו לחבר שוב.');
     try {
