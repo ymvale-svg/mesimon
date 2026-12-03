@@ -630,10 +630,49 @@ test('📎 PDF עם "תתקן את המסמך…", וה-AI בכל זאת ענה 
   assert.equal(toInstinct(wa).length, 0, 'לא על הקובץ — לא לאינסטינקט');
   await say(u.phone, 'תתקן את המסמך לתאריך-30.09.2026', pdf);
   await settle();
+  // 🔒 אבטחה #238 — שואלים קודם, בכפתורים
+  assert.equal(toInstinct(wa).length, 0, 'לא יוצא לפני אישור');
+  assert.match(wa.texts().at(-1), /לשלוח את הקובץ לאינסטינקט\?/);
+  assert.deepEqual(wa.buttons(), ['כן ✅', 'לא ❌']);
+  await say(u.phone, 'כן ✅');
+  await settle();
   const out = toInstinct(wa);
   assert.equal(out.length, 1);
   assert.equal(out[0].body.urlFile, 'https://x/loan.pdf');
   assert.match(out[0].body.caption, /30\.09\.2026/);
+  assert.ok(toUser(wa, u).some((c) => c.body?.message === '📤 נשלח לאינסטינקט'));
+});
+
+// 🔒 אבטחה #238: "תעביר את זה" / "תשלח אותו" אחרי קובץ — משפט רגיל, לא בקשה על הקובץ: לא יוצא לאינסטינקט ולא נשאל עליו
+test('📎 קובץ, ואחריו "תעביר את זה" / "תשלח אותו לדני" (ה-AI: "אחר") — הקובץ לא יוצא לאינסטינקט', async (t) => {
+  const wa = setup(t);
+  ai(t, { intent: 'other' });
+  t.mock.method(Speech, 'download', async () => ({ buf: Buffer.alloc(20000, 1), mime: 'application/pdf' }));
+  const u = person();
+  const pdf = { kind: 'documentMessage', file: { url: 'https://x/c.pdf', mime: 'application/pdf', name: 'c.PDF' } };
+  for (const text of ['תעביר את זה', 'תשלח אותו לדני', 'הבקשה הזאת דחופה']) {
+    await say(u.phone, '', pdf);
+    await say(u.phone, text);
+    await settle();
+  }
+  assert.equal(toInstinct(wa).length, 0);
+  assert.doesNotMatch(wa.texts().join('\n'), /לשלוח את הקובץ לאינסטינקט/);
+});
+
+test('📎 "תעביר את הקובץ הזה" (ה-AI: "אחר") — שואלים קודם; "לא" — הקובץ לא יוצא', async (t) => {
+  const wa = setup(t);
+  ai(t, { intent: 'other' });
+  t.mock.method(Speech, 'download', async () => ({ buf: Buffer.alloc(20000, 1), mime: 'application/pdf' }));
+  const u = person();
+  await say(u.phone, '', { kind: 'documentMessage', file: { url: 'https://x/d.pdf', mime: 'application/pdf', name: 'd.PDF' } });
+  await say(u.phone, 'תעביר את הקובץ הזה');
+  await settle();
+  assert.match(wa.texts().at(-1), /לשלוח את הקובץ לאינסטינקט\?/);
+  wa.clear();
+  await say(u.phone, 'לא ❌');
+  await settle();
+  assert.equal(toInstinct(wa).length, 0);
+  assert.deepEqual(wa.reactions(), ['👌'], '"בסדר, הקובץ לא נשלח" — כמו בשאר הבוט: 👌 על ההודעה');
 });
 
 test('התשובה של אינסטינקט נגמרת בשאלה ("להכין כך?") — "כן, אבל על העמוד השני" חוזר אליו בציטוט, גם כשה-AI לא מזהה', async (t) => {
@@ -644,13 +683,44 @@ test('התשובה של אינסטינקט נגמרת בשאלה ("להכין כ
   await say(u.phone, 'אינסטינקט, תתקן במסמך את התאריך');
   await settle();
   await fromInstinct('אוכל להכין עותק עם התאריך המבוקש. להכין כך?', outIdOf(u), { id: 'ask-1' });
+  const fwd = toUser(wa, u).at(-1).id; // ההודעה שהעובד קיבל — עליה הוא עונה בציטוט
   wa.clear();
-  await say(u.phone, "כן, אבל אל תרשום את זה על העמ' הראשון אלא על העמ' השני");
+  await say(u.phone, "כן, אבל אל תרשום את זה על העמ' הראשון אלא על העמ' השני\n(בתגובה ל: \"אוכל להכין עותק עם התאריך המבוקש. להכין כך?\")", { replyTo: { id: fwd, button: false } });
   await settle();
   const back = toInstinct(wa);
   assert.equal(back.length, 1);
   assert.match(back[0].body.message, /העמ' השני/);
   assert.equal(back[0].body.quotedMessageId, 'ask-1');
+  assert.ok(toUser(wa, u).some((c) => c.body?.message === '📤 נשלח לאינסטינקט'), 'העובד יודע שזה נשלח');
+});
+
+// 🔒 אבטחה #238: הודעה ארוכה בלי ציטוט, בעשר הדקות שאחרי שאלה של אינסטינקט — לא יוצאת אליו מעצמה
+test('אינסטינקט שאל, והעובד כותב הודעה ארוכה בלי ציטוט ("תפתח משימה לדני…") — להבנת הבקשה, לא לאינסטינקט', async (t) => {
+  const wa = setup(t);
+  const u = person();
+  ai(t, { intent: 'other' });
+  await say(u.phone, 'אינסטינקט, תתקן במסמך את התאריך');
+  await settle();
+  await fromInstinct('אוכל להכין עותק עם התאריך המבוקש. להכין כך?', outIdOf(u), { id: 'ask-4' });
+  wa.clear();
+  for (const text of ['תפתח משימה לדני לבדוק את החוזה עם הספק', 'מה עם הדוח של הלקוח מאתמול בבוקר']) {
+    await say(u.phone, text);
+    await settle();
+  }
+  assert.equal(toInstinct(wa).length, 0);
+});
+
+test('אינסטינקט שאל, והעובד מצטט הודעה אחרת (לא של אינסטינקט) — הודעה ארוכה לא יוצאת אליו', async (t) => {
+  const wa = setup(t);
+  const u = person();
+  ai(t, { intent: 'other' });
+  await say(u.phone, 'אינסטינקט, תתקן במסמך את התאריך');
+  await settle();
+  await fromInstinct('להכין כך?', outIdOf(u), { id: 'ask-5' });
+  wa.clear();
+  await say(u.phone, 'כן, אבל רק אחרי שתבדוק את הסכום מול ההזמנה', { replyTo: { id: 'some-other-msg', button: false } });
+  await settle();
+  assert.equal(toInstinct(wa).length, 0);
 });
 
 test('אינסטינקט שאל ("מה לברר אצל אייל?"), והעובד שולח רשימת משימות / תזכורת — לבוט, לא לאינסטינקט', async (t) => {
@@ -754,4 +824,28 @@ test('"תבדוק ברשת" — מי שאינסטינקט לא פתוח לו: ל
   await say(u.phone, 'תבדוק ברשת');
   await settle();
   assert.equal(toInstinct(wa).length, 0);
+});
+
+// 🔒 אבטחה #238: פנייה לספקים — החיפוש דרך אינסטינקט וההעברה אליו ("לא הסתדרנו לבד") רק למי שאינסטינקט פתוח לו
+test('פנייה לספקים — עובד שאינסטינקט לא פתוח לו: בלי חיפוש דרך אינסטינקט ובלי העברה אליו; עובד בפיילוט — כן', async (t) => {
+  const wa = setup(t);
+  const Proactive = require('../../../server/whatsapp/wa-proactive');
+  const Rfq = require('../../../server/priority/rfq');
+  let ask;
+  t.mock.method(Rfq, 'prepare', async (userId, id, opts) => { ask = opts.ask; return { handoff: 'צריך הצעת מחיר: גנרטור', text: 'לא מצאתי ספקים' }; });
+  const emp = person('employee', false);
+  const empActor = { type: 'user', id: emp.id, role: 'employee', name: emp.full_name };
+  assert.equal(Proactive.rfqHandoff(empActor, 'צריך הצעת מחיר: גנרטור', null), false);
+  Proactive.rfqPrepare(empActor, 1);
+  await settle();
+  assert.equal(ask, null, 'בלי חיפוש דרך אינסטינקט');
+  assert.equal(toInstinct(wa).length, 0);
+  assert.equal(D.get('SELECT COUNT(*) AS n FROM instinct_requests WHERE user_id = ?', emp.id).n, 0);
+
+  const pilot = person();
+  const pilotActor = { type: 'user', id: pilot.id, role: 'admin', name: pilot.full_name };
+  Proactive.rfqPrepare(pilotActor, 2);
+  await settle();
+  assert.equal(typeof ask, 'function', 'בפיילוט — גם דרך אינסטינקט');
+  assert.equal(D.get("SELECT COUNT(*) AS n FROM instinct_requests WHERE user_id = ? AND kind = 'request'", pilot.id).n, 1, 'בפיילוט — לא הסתדרנו לבד: לאינסטינקט');
 });
