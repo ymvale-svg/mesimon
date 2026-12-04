@@ -338,6 +338,8 @@ async function nagAction(actor, key, { action, email } = {}) {
   if (action === 'email') {
     const e = String(email ?? '').trim().toLowerCase();
     if (!validEmail(e)) throw new ClosingError(`כתובת מייל לא תקינה: "${e}"`, { status: 400 });
+    // רק ספק שיש לו שורה ברשימה — המפתח מגיע מהדפדפן, וכרטיס ספק אחר בפריוריטי לא נוגעים בו
+    if (!groups(paidRows()).has(k)) throw new ClosingError('הספק לא נמצא ברשימה — לרענן את המסך', { status: 404 });
     const [company, supname] = [k.slice(0, k.indexOf(':')), k.slice(k.indexOf(':') + 1)];
     let warning = '';
     try { await Priority.setSupplierEmail(company, supname, e); }

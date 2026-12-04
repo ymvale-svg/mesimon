@@ -214,6 +214,17 @@ test('nagAction "להוסיף מייל" — פריוריטי סירבה (חבר�
   assert.equal(sent[0].to, 'a@b.co.il');
 });
 
+test('nagAction "להוסיף מייל" — רק לספק שברשימת סגירת החשבוניות; כרטיס ספק אחר בפריוריטי לא משתנה', async (t) => {
+  reset();
+  item(`${CO}:receipt:GR1`, { paidHow: 'board', paidAt: '2026-12-15' });
+  const pr = Fakes.priority(t, { supplierContact: async () => ({ email: '' }) });
+  for (const key of [`${CO}:999999`, `${CO}:601308') /x`, `other:601308`, '']) {
+    await assert.rejects(C.nagAction(actor(admin), key, { action: 'email', email: 'a@b.co.il' }), (e) => e.status === 404, key);
+  }
+  assert.equal(pr.wrote('setSupplierEmail').length, 0);
+  assert.equal((await C.nagAction(actor(admin), `${CO}:601308`, { action: 'email', email: 'a@b.co.il' })).saved, 'priority');
+});
+
 test('"בוקר טוב — סגירת חשבוניות" — בוטל: אין סיכום, אין הגדרה', () => {
   assert.equal(C.digest, undefined);
   assert.equal('closingDigest' in Settings.DEFAULTS, false);
