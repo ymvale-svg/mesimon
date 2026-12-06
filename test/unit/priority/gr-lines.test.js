@@ -31,11 +31,11 @@ test('פעם ראשונה — 300 האחרונות; אחר כך, כשישן — 
 });
 
 test('השורות עם מק"ט (בלי 000), והקידוד הכללי מאותן שורות — בלי קריאה נוספת', async (t) => {
-  D.setSetting('gr_lines:b', { at: new Date().toISOString(), last: 5, docs: [
+  const fake = Fakes.priority(t, {});
+  D.setSetting('gr_lines:b', { at: new Date().toISOString(), last: 5, proj: true, docs: [
     { DOC: 5, DOCNO: 'GR5', lines: [line('000', 'כללי', '101', '98-10'), line('C-30', 'בטון')] },
     { DOC: 4, DOCNO: 'GR4', lines: [line('000', 'כללי', '101', '98-10'), line('000', 'אחר', '30', '30-10')] }
   ] });
-  const fake = Fakes.priority(t, {});
   assert.deepEqual((await GrLines.recent('b')).map((l) => l.PARTNAME), ['C-30']);
   assert.deepEqual(await GrLines.generalCoding('b'), { chapter: '101', chapterDes: 'שלד', topic: '98-10', topicDes: 'בטון' });
   assert.deepEqual(fake.writes, []);
@@ -51,4 +51,20 @@ test('תקלה בקריאה החדשה — הקריאה הישנה, כדי שק�
   t.mock.method(console, 'error', () => {});
   assert.deepEqual((await GrLines.recent('c')).map((l) => l.PARTNAME), ['OLD']);
   assert.deepEqual(await GrLines.generalCoding('c'), { chapter: '101', topic: '98-10' });
+});
+
+test('📍 תתי הפרקים של פרויקט — מהשורות של הקבלות שלו, הנפוץ קודם; אינדקס ישן בלי הפרויקט — נקרא פעם אחת מחדש', async (t) => {
+  D.setSetting('gr_lines:d', { at: new Date().toISOString(), last: 3, docs: [{ DOC: 3, DOCNO: 'GR3', lines: [line('C-30', 'בטון')] }] });
+  const calls = [];
+  Fakes.priority(t, { receiptLines: async (c, opts) => { calls.push(opts); return [
+    { DOC: 7, DOCNO: 'GR7', PROJDOCNO: 'PR1', lines: [line('C-30', 'בטון', 'P1'), line('M-1', 'מלט', 'P1'), line('000', 'הובלה', '101', '98-10')] },
+    { DOC: 6, DOCNO: 'GR6', PROJDOCNO: 'PR1', lines: [line('C-30', 'בטון', 'S0')] },
+    { DOC: 5, DOCNO: 'GR5', PROJDOCNO: 'PR9', lines: [line('X-1', 'צנרת', '200', '200-07')] }
+  ]; } });
+  assert.deepEqual(await GrLines.projectChapters('d', 'PR1'), [
+    { chapter: 'P1', chapterDes: 'שלד', n: 2 }, { chapter: '101', chapterDes: 'שלד', n: 1 }, { chapter: 'S0', chapterDes: 'שלד', n: 1 }]);
+  assert.deepEqual(calls, [{ top: 300 }], 'האינדקס הישן (בלי פרויקט) — נקרא מחדש, פעם אחת');
+  assert.deepEqual((await GrLines.projectChapters('d', 'PR9')).map((x) => x.chapter), ['200']);
+  assert.deepEqual(await GrLines.projectChapters('d', 'PR5'), [], 'בלי קבלות — ריק');
+  assert.equal(calls.length, 1);
 });

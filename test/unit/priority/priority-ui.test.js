@@ -174,11 +174,13 @@ test('תשלומים — המועד: בלי "באיחור" / "לא שולם" מ�
   assert.doesNotMatch(dayCell, /באיחור|לא שולם/);
   assert.doesNotMatch(pay, /<span class="pill p-bad">באיחור<\/span>/);
   assert.match(dayCell, /r\.canConfirm \? `<button type="button" class="pay-date num" data-ref=/);
-  assert.match(dayCell, /'נדחה' : 'הוקדם'/);
-  // החלונית: מה-15 הקרוב, חצי שנה; חזרה למקור; ‎POST /move‎
-  assert.match(pay, /for \(let m = from; m <= last; m = addRun\(m, 1\)\)/);
+  assert.match(dayCell, /'נדחה' : 'הוקדם'\} מ-\$\{dm\(i\.movedFrom\)\}/);
+  assert.match(dayCell, /i\.moved\?\.by/);
+  // החלונית: מה-15 הקודם ועד חצי שנה; חזרה למקור; ‎POST /move‎ (‎movePayDay‎ — מי העביר ומתי, לכולם)
+  assert.match(pay, /for \(let m = from; m <= last; m = run15\(m, 1\)\)/);
+  assert.doesNotMatch(pay, /class="pay-move small"/, 'במקום הרשימה הנפתחת — לחיצה על התאריך');
   assert.match(pay, /חזרה למועד המקורי/);
-  assert.match(pay, /api\('POST', '\/api\/priority\/payments\/move', \{ ref: b\.dataset\.ref, month: m\.dataset\.m \}\)/);
+  assert.match(pay, /api\('POST', '\/api\/priority\/payments\/move', \{ ref: b\.dataset\.ref, to: m\.dataset\.m \}\)/);
   // שיוך לתשלום — לכספים, גם "שיוך אחר" ל"נראה ששולם"
   assert.match(pay, /class="btn small ghost pay-link"/);
   assert.match(pay, /'שיוך אחר' : 'שיוך לתשלום'/);
@@ -292,7 +294,7 @@ test('🎨 מחירונים (02.12.26): שם הפריט הוא תווית לתי
 test('🎨 הגדרות (02.12.26): כותרת למסך, אייקון לכל אזור, אייקונים בכפתורים, הסרה באייקון עם שם, ויומן מתי · מי · מה', () => {
   const st = js.slice(js.indexOf('  async function settings() {'), js.indexOf('// ---------------------------------------------------------------- הרשאות'));
   assert.match(st, /<h1>הגדרות פריוריטי<\/h1>/);
-  assert.equal((st.match(/<h2 class="sec-h"><span class="sec-ic">\$\{ui\('/g) ?? []).length, 8, 'אייקון לכל אחד משמונת האזורים (📎 תיבת החשבוניות — 03.12.26)');
+  assert.equal((st.match(/<h2 class="sec-h"><span class="sec-ic">\$\{ui\('/g) ?? []).length, 9, 'אייקון לכל אחד מתשעת האזורים (03.12.26 — נוספו 📎 תיבת החשבוניות ו"סגירת חשבוניות — תזכורות לספקים")');
   for (const k of ['chart', 'plug', 'building', 'cart', 'users', 'sliders', 'history', 'save']) assert.match(js, new RegExp(`^    ${k}: '`, 'm'), k);
   assert.match(st, /id="c-test">\$\{ui\('plug'\)\}<span>בדיקת חיבור<\/span>/);
   assert.match(st, /id="save">\$\{ui\('save'\)\}<span>שמירה<\/span>/);
@@ -318,4 +320,9 @@ test('🎨 הרשאות, סוגי אישורים ומסך העבודה (02.12.26
   assert.match(ws, /\$\{ui\('ext'\)\}<span>פתיחה בחלון<\/span>/);
   assert.match(ws, /class="ctx-note ctx-hint"/, 'ההסבר — לא גלולה ירוקה של "תקין"');
   assert.match(js, /play: '<path d="M17 4v16L4 12z"\/>'/, 'מימין לשמאל — קדימה פונה שמאלה');
+});
+
+test('"בדוק עכשיו" בלשונית סוגי אישורים (03.12.26) — גילוי מחדש וסבב, למנהלים', () => {
+  assert.match(js, /id="wt-recheck">\$\{ui\('refresh'\)\}<span>בדוק עכשיו<\/span>/);
+  assert.match(js, /api\('POST', '\/api\/priority\/waiting\/recheck'\)/);
 });

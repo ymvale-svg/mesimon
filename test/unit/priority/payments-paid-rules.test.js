@@ -166,15 +166,10 @@ test('"שולם" לפי סכום (חד-משמעי) — הודעת "שולם" ל�
   D.setSetting(Notify.FROM_KEY, null);
 });
 
-test('הסינון "שולם וטרם יצאה חשבונית ספק" (לכספים): לפי סכום, מהלוח, ביד — בלי חשבונית', () => {
+test('הסינון "שולם וטרם יצאה חשבונית ספק" — בוטל (03.12.26): זה הלשונית "סגירת חשבוניות"', () => {
   const base = { type: 'receipt', company: 'a', project: { code: '' }, supplier: { name: 'x', code: 'x' } };
-  const items = [
-    { ...base, ref: '1', paidHow: 'guess', invoices: [] }, { ...base, ref: '2', paidHow: 'board', invoices: [] },
-    { ...base, ref: '3', paidHow: 'manual', invoices: [] }, { ...base, ref: '4', paidHow: 'manual', invoices: ['GI1'] },
-    { ...base, ref: '5', paidHow: 'recon', invoices: ['GI2'] }, { ...base, ref: '6', paidHow: '', invoices: [] }
-  ];
-  assert.deepEqual(Payments.filterItems(items, { noinv: true }).map((i) => i.ref), ['1', '2', '3']);
-  assert.equal(Payments.filterItems(items, {}).length, 6);
+  const items = [{ ...base, ref: '1', paidHow: 'guess', invoices: [] }, { ...base, ref: '6', paidHow: '', invoices: [] }];
+  assert.equal(Payments.filterItems(items, { noinv: true }).length, 2);
 });
 
 test('"המחאה נפרעה": ‎ACCNOTRECON_CURR‎ על החשבון שבהגדרות — המחאה שעוד בו טרם נפרעה; בלי חשבון — לא ידוע', async (t) => {
@@ -251,33 +246,4 @@ test('🔗 שיוך רטרואקטיבי: הוראת תשלום (השורה) ←
   D.run("UPDATE payment_items SET last_seen = ?", new Date().toISOString());
   const rep = await Payments.report(act(fin), { today: TODAY });
   assert.deepEqual(rep.items.map((i) => i.docno), ['GR61']);
-});
-
-test('📅 להזיז את מועד התשלום בחודש (לא את היום): נדחה / הוקדם, לא לפני ה-15 הקרוב, חזרה למקור; "לא שולם ב-15" לפי המועד החדש; רק כספים (06.12.26)', async () => {
-  D.run('DELETE FROM payment_items');
-  Payments._reset();
-  const fin = user({ role: 'admin' });
-  const someone = user({ full_name: 'עובד' });
-  const act = (u) => ({ type: 'user', id: u.id, role: u.role, name: u.full_name });
-  row('a160226:receipt:GR70', { data: { amount: 500, payDay: '2026-12-15' }, owners: [someone.id] });
-  D.run("UPDATE payment_items SET last_seen = ?", new Date().toISOString());
-  assert.throws(() => Payments.movePay(act(someone), 'a160226:receipt:GR70', '2027-01-15'), (e) => e.status === 403);
-  assert.throws(() => Payments.movePay(act(fin), 'a160226:receipt:GR70', '2027-01-10', { today: TODAY }), (e) => e.status === 400, 'רק ה-15');
-  assert.throws(() => Payments.movePay(act(fin), 'a160226:receipt:GR70', '2026-11-15', { today: TODAY }), (e) => e.status === 400, 'לא לפני ה-15 הקרוב');
-  assert.deepEqual(Payments.movePay(act(fin), 'a160226:receipt:GR70', '2027-02-15', { today: TODAY }), { ref: 'a160226:receipt:GR70', payDay: '2027-02-15' });
-  const r = await Payments.report(act(fin), { today: TODAY });
-  const i = r.items.find((x) => x.docno === 'GR70');
-  assert.equal(i.payDay, '2027-02-15');
-  assert.equal(i.payDayOrig, '2026-12-15');
-  assert.equal(i.bucket, '2027-02-15');
-  // "לא שולם ב-15" — לפי המועד החדש: לא בדצמבר, כן בפברואר
-  assert.equal(D.all("SELECT ref FROM payment_items WHERE COALESCE(NULLIF(pay_month, ''), pay_day) = '2026-12-15'").length, 0);
-  assert.equal(D.all("SELECT ref FROM payment_items WHERE COALESCE(NULLIF(pay_month, ''), pay_day) = '2027-02-15'").length, 1);
-  // חזרה למקור
-  Payments.movePay(act(fin), 'a160226:receipt:GR70', '', { today: TODAY });
-  assert.equal(D.get("SELECT pay_month FROM payment_items WHERE ref = 'a160226:receipt:GR70'").pay_month, '');
-  Payments.movePay(act(fin), 'a160226:receipt:GR70', '2026-12-15', { today: TODAY });
-  assert.equal(D.get("SELECT pay_month FROM payment_items WHERE ref = 'a160226:receipt:GR70'").pay_month, '', 'המועד המקורי — בלי הזזה');
-  const src = require('fs').readFileSync(require.resolve('../../../server/priority/payments-notify.js'), 'utf8');
-  assert.match(src, /COALESCE\(NULLIF\(pay_month, ''\), pay_day\) = \?/);
 });

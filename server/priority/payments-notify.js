@@ -6,6 +6,7 @@
  *   • **לא שולם ב-15** — רק למי שהעביר לתשלום. **פעם בחודש, ב-18** (ואם אינו יום עבודה — יום העבודה הבא; הוחלט 01.12.26),
  *     פעם אחת לכל מסמך ולכל מועד. לא על חשבונות הסבה. תשלום עד ה-17 (3 ימים אחרי המועד) — סגור, בלי הודעה.
  *   • **שיוך לא חד-משמעי** (‎ambiguous‎) — להנהלת החשבונות: כמה תשלומים באותו סכום לאותו ספק, והשיוך שמוצע לפי התאריך.
+ *     **לא נשלח יותר במייל (ישיבה 03.12.26 — "ההתראה הזאת מיותרת"):** מוצג ב"סגירת חשבוניות" (‎invoice-closing.js‎) ובסיכום הבוקר.
  * רק על מה שקרה מהיום שבו ההודעות הופעלו (‎payments_notify_from‎) — לא מציפים על תשלומים ישנים.
  * "שולם" לפי סכום (עוד בלי חשבונית, ‎guess‎) — נשלח כמו "שולם" (הוחלט 02.12.26: מוצג לעובד כשולם); לא חד-משמעי — לא.
  */
@@ -123,12 +124,11 @@ async function unpaid({ today }) {
   const run = `${String(today).slice(0, 8)}15`;
   if (run < notifyFrom()) return 0;
   let sent = 0;
-  // מועד שהוזז ביד (‎pay_month‎) גובר על המועד מהתנאי
-  const rows = D.all("SELECT * FROM payment_items WHERE org_id = ? AND stage = 'open' AND COALESCE(NULLIF(pay_month, ''), pay_day) = ? AND paid_how NOT IN ('guess', 'board')", ORG, run);
+  const rows = D.all("SELECT * FROM payment_items WHERE org_id = ? AND stage = 'open' AND pay_day = ? AND paid_how NOT IN ('guess', 'board')", ORG, run);
   for (const row of rows) {
     const n = json(row.notified, {});
     if (n.unpaid === run) continue;
-    const d = { ...json(row.data, {}), payDay: run };
+    const d = json(row.data, {});
     n.unpaid = run;
     if (!isConversion(d) && (d.owners ?? []).length) { await send(d.owners, message('unpaid', d, row)); sent += 1; }
     mark(row.ref, n);
@@ -174,4 +174,4 @@ async function ambiguous(list = []) {
   return sent;
 }
 
-module.exports = { paid, unpaid, ambiguous, checkDay, paidRecipients, isConversion, message, financeUsers, FROM_KEY };
+module.exports = { paid, unpaid, ambiguous, send, checkDay, paidRecipients, isConversion, message, financeUsers, FROM_KEY };

@@ -319,6 +319,16 @@ async function supplierContact(company, supname) {
   return v;
 }
 
+/**
+ * ✉️ מייל לחשבוניות בכרטיס הספק (‎EMAIL‎) — מ"סגירת חשבוניות", כשאין מייל לתזכורת (ישיבה 03.12.26: "תיקון המייל של הספק מתקן את זה
+ * בכרטיס בפריוריטי"). כתיבה — רק לחברה שב-‎PRIORITY_COMPANIES‎. נבדק ב-test11 (03.12.26): ‎PATCH SUPPLIERS('…') { EMAIL }‎ נשמר בכרטיס,
+ * ‎supplierContact‎ קורא אותו מיד; ריק ← ‎null‎ (כמו כרטיס בלי מייל).
+ */
+async function setSupplierEmail(company, supname, email) {
+  await call(company, 'PATCH', `SUPPLIERS('${q(supname)}')`, { EMAIL: String(email ?? '').trim() });
+  contactCache.delete(`${company}|${supname}`);
+}
+
 /** 🏬 כתובת המחסן (כתובת האתר / האספקה) — מכרטיס המחסן, כל שדות הכתובת לפי השם. ריק — אין */
 async function warehouseAddress(company, code) {
   if (!code) return '';
@@ -334,6 +344,9 @@ async function warehouseAddress(company, code) {
  * ‎[{ chapter, chapterDes, topics: [{ topic, topicDes }] }]‎ · ‎[]‎ — לפרויקט אין · ‎null‎ — הטבלה לא נמצאה בפריוריטי.
  */
 const chapterForm = new Map();
+/** שם הטבלה שנמצאה — כדי לשמור אותה במסד (‎priority-lists.js‎) ולא לחפש שוב אחרי הפעלה מחדש (החיפוש — עד 40 טבלאות) */
+const chapterFormOf = (company) => chapterForm.get(company);
+const setChapterForm = (company, form) => { if (form !== undefined) chapterForm.set(company, form); };
 async function projectSubforms(company) {
   const c = credentials();
   const res = await fetch(`${companyUrl(company, 'GET')}$metadata`, {
@@ -524,8 +537,8 @@ async function supplierHistory(company, supname, top = 30) {
 async function receiptLines(company, { afterDoc = null, top = 300 } = {}) {
   const f = `STATDES ne 'מבוטלת'${afterDoc ? ` and DOC gt ${Number(afterDoc) || 0}` : ''}`;
   const grs = rows(await call(company, 'GET',
-    `DOCUMENTS_P?$filter=${enc(f)}&$select=DOC,DOCNO&$orderby=DOC%20desc&$top=${top}&$expand=TRANSORDER_P_SUBFORM($select=${LINE_SEL})`));
-  return grs.map((g) => ({ DOC: Number(g.DOC) || 0, DOCNO: g.DOCNO, lines: (g.TRANSORDER_P_SUBFORM ?? []).map(strip) }));
+    `DOCUMENTS_P?$filter=${enc(f)}&$select=DOC,DOCNO,PROJDOCNO&$orderby=DOC%20desc&$top=${top}&$expand=TRANSORDER_P_SUBFORM($select=${LINE_SEL})`));
+  return grs.map((g) => ({ DOC: Number(g.DOC) || 0, DOCNO: g.DOCNO, PROJDOCNO: g.PROJDOCNO || null, lines: (g.TRANSORDER_P_SUBFORM ?? []).map(strip) }));
 }
 
 async function recentLines(company, top = 300) {
@@ -675,9 +688,9 @@ const isCodingError = (err) => /תת פרק|משאב/.test(String(err?.message ?
  * בלי המבוטלים. נשמר לשעה. אם המסך אינו זמין — מהפרויקטים שבהזמנות ובקבלות.
  */
 const projectCache = new Map();
-async function projects(company) {
+async function projects(company, { force = false } = {}) {
   const hit = projectCache.get(company);
-  if (hit && Date.now() - hit.at < 3600000) return hit.list;
+  if (!force && hit && Date.now() - hit.at < 3600000) return hit.list;
   let list = [];
   try {
     // ‎BUD_WARHSNAME‎ — המחסן של הפרויקט; לשם נקלטת הסחורה
@@ -1569,6 +1582,16 @@ async function paymentDoc(company, kind, iv) {
   return r ? { IVNUM: r.IVNUM, STATDES: r.STATDES ?? '', final: r.FINAL === 'Y', date: String(r.PAYDATE || r.IVDATE || '').slice(0, 10), amount: Number(r.QPRICE) || 0 } : null;
 }
 
+/**
+ * מה שהספק צריך לדעת על תשלום (לפי המספר שלו, ‎BT…‎ / ‎CH…‎): ‎{ booknum, cashname, cashdes }‎ או ‎null‎. ‎BOOKNUM‎ — האסמכתא של התשלום:
+ * בהעברה — אסמכתת ההעברה, בהמחאה — מספר ההמחאה. ‎CASHDES‎ — החשבון שממנו שולם.
+ */
+async function paymentRefInfo(company, kind, ivnum) {
+  const { form } = payForm(kind);
+  const r = rows(await call(company, 'GET', `${form}?$filter=${enc(`IVNUM eq '${q(ivnum)}'`)}&$select=IVNUM,BOOKNUM,CASHNAME,CASHDES&$top=1`))[0];
+  return r ? { booknum: r.BOOKNUM ?? '', cashname: r.CASHNAME ?? '', cashdes: r.CASHDES ?? '' } : null;
+}
+
 /** פריט ל"מוצרים לספק". מחזיר ‎{ KLINE }‎ — המפתח למחיקה */
 async function addSupplierPart(company, supname, part) {
   const r = await call(company, 'POST', `SUPPLIERS('${q(supname)}')/SUPPART_SUBFORM`, { PARTNAME: part });
@@ -1582,7 +1605,7 @@ const deleteSupplierPart = (company, supname, kline) => call(company, 'DELETE', 
 // ---------------------------------------------------------------------------
 
 /** שדות לתצוגה — נבחרים רק מה שקיים במסך */
-const WAIT_FIELDS = ['STATDES', 'NEXTSIGNUSERLOGIN', 'USERLOGIN', 'CDES', 'SUPDES', 'CUSTDES', 'PROJDES', 'DISPRICE', 'QPRICE', 'TOTPRICE',
+const WAIT_FIELDS = ['STATDES', 'NEXTSIGNUSERLOGIN', 'USERLOGIN', 'CDES', 'SUPDES', 'CUSTDES', 'PROJDES', 'PROJDOCNO', 'DISPRICE', 'QPRICE', 'TOTPRICE',
   'CURDATE', 'IVDATE', 'OWNERLOGIN', 'CODEDES', 'TYPEDES'];
 const APPROVER_FIELDS = ['USERLOGIN', 'ALTUSERLOGIN', 'UFLAG', 'UDATE'];
 /**
@@ -1763,7 +1786,7 @@ module.exports = {
   connection, onUsage, _rowsIn: rowsIn, _entityOf: entityOf,
   newParts, rankParts,
   myDemands, ordersOfDemand, projectOrders, screenDocs,
-  suppliersByWords, ordersByProject, supplierContact, warehouseAddress, projectChapters,
+  suppliersByWords, ordersByProject, supplierContact, setSupplierEmail, warehouseAddress, projectChapters, chapterFormOf, setChapterForm,
   COMPANIES, DEFAULT_HOST, DEFAULT_INI, configure, syncCompanies, ping, isEnabled, allowed, companyOf, isTest, resolveCompany, companiesByName, PriorityError,
   GENERAL, NO_VAT_CODE, TAX_CODES, PAY_TERMS, DEFAULT_PAY, payTerm, payLabel, payFromText, dueDate, projectWarehouses, warehouses, warehouseExists, defaultWarehouse, supplierHistory, recentLines, partByCode, findPartsByText, searchParts, generalCoding, warehouseOf, findSuppliers, supplierByCode, findReceiptByBooknum, getOrder, openOrders, findPartExact, lastSubchapter, projects, matchProjects, readReceipt,
   receiptLines, finalOrders, ordersSince, ordersByName, orderForNotice, demandInitiator, demandForNotice, projectManager, priorityUser,
@@ -1771,7 +1794,7 @@ module.exports = {
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
   PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
   createSupplierInvoice, pullToInvoice, supplierInvoice, attachToInvoice, setInvoiceAccount, lastExpenseAccount, suppliersIndex, supplierVat,
-  paymentBanks, createPayment, paymentDoc, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
+  paymentBanks, createPayment, paymentDoc, paymentRefInfo, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart,
   parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docHistory, docLink, tenantOf,
   printOrder,
