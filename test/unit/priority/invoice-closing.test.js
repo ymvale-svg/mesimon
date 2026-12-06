@@ -73,31 +73,47 @@ test('nagStart — ה-25 הראשון לפחות שבוע אחרי התשלום'
   assert.equal(C.nagStart(''), '');
 });
 
-test('nagMessage — תאריך, סכום, פרויקט, האסמכתא של הספק, מאיזה חשבון שולם, וחתימה עם שם החברה; בלי מספר התשלום שלנו', () => {
+test('nagMessage — תאריך, סכום, פרויקט, אסמכתת ההעברה, מאיזה חשבון שולם, וחתימה עם שם החברה; בלי מספר התשלום שלנו', () => {
   const it = { company: CO, type: 'receipt', booknum: '4417', supplier: { code: '1', name: 'שוורץ' }, paidAt: '2026-12-15', amount: 4720,
-    project: { name: 'אלעד סנטר' }, paymentRef: 'BT26000414', payKind: 'BT', bank: 'בנק לאומי 123456 (101)' };
+    project: { name: 'אלעד סנטר' }, paymentRef: 'BT26000414', payKind: 'BT', transferRef: '88123', bank: 'בנק לאומי 123456 (101)' };
   const m = C.nagMessage([it], { mailbox: 'invoice@example.co.il' });
   assert.match(m.subject, /טרם התקבלה חשבונית מס/);
   assert.match(m.text, /15\.12\.2026/);
   assert.match(m.text, /4,720\.00/);
   assert.match(m.text, /אלעד סנטר/);
-  assert.match(m.text, /האסמכתא שלכם: תעודת משלוח 4417/);
+  assert.match(m.text, /אסמכתת ההעברה: 88123/);
   assert.match(m.text, /שולם מחשבון: בנק לאומי 123456/);
-  assert.doesNotMatch(m.text, /BT26000414/);
+  assert.doesNotMatch(m.text, /BT26000414|4417|תעודת משלוח/, 'בלי מספר התשלום שלנו ובלי האסמכתא של הספק');
   assert.match(m.text, /invoice@example\.co\.il/);
   assert.match(m.text, /הנהלת החשבונות\n\S/, 'שם החברה בחתימה');
-  assert.equal(C.supplierRef({ type: 'deal', booknum: 'Q7' }), 'חשבונית עסקה Q7');
-  assert.equal(C.supplierRef({ type: 'receipt', booknum: '' }), '');
-  assert.match(C.nagMessage([it, { ...it, booknum: '4418' }], { count: 2 }).subject, /^תזכורת 3:/);
+  assert.match(C.nagMessage([{ ...it, payKind: 'CH', transferRef: '31578' }]).text, /מס' ההמחאה: 31578/);
+  assert.doesNotMatch(C.nagMessage([{ ...it, transferRef: '' }]).text, /אסמכתת ההעברה/, 'אין אסמכתא — אין שורה');
+  assert.match(C.nagMessage([it, { ...it, transferRef: '88124' }], { count: 2 }).subject, /^תזכורת 3:/);
 });
 
-test('sendNag — מאיזה חשבון שולם: התיאור של חשבון הבנק מפריוריטי (תשלום מהלוח)', async (t) => {
+test('sendNag — אסמכתת ההעברה ומאיזה חשבון שולם: מה-BT בפריוריטי, לפי המספר שלו', async (t) => {
   reset();
-  item(`${CO}:receipt:GR1`, { paidHow: 'board', paidAt: '2026-12-15', booknum: '4417' });
+  item(`${CO}:receipt:GR1`, { paidHow: 'board', paidAt: '2026-12-15' });
   D.setSetting('payments_to_payment', { [`${CO}:receipt:GR1`]: { company: CO, kind: 'bt', ivnum: 'BT1', cashname: '101', final: true } });
   const sent = smtp(t);
-  Fakes.priority(t, { supplierContact: async () => ({ email: 'a@b.co.il' }), paymentBanks: async () => [{ cashname: '101', des: 'בנק לאומי 123456' }] });
+  const asked = [];
+  Fakes.priority(t, { supplierContact: async () => ({ email: 'a@b.co.il' }),
+    paymentRefInfo: async (co, kind, ivnum) => { asked.push([kind, ivnum]); return { booknum: '88123', cashname: '101', cashdes: 'בנק לאומי 123456' }; } });
   await C.nagAction(actor(admin), `${CO}:601308`, { action: 'send' });
+  assert.deepEqual(asked, [['bt', 'BT1']]);
+  assert.match(sent[0].text, /אסמכתת ההעברה: 88123/);
+  assert.match(sent[0].text, /שולם מחשבון: בנק לאומי 123456 \(101\)/);
+});
+
+test('sendNag — התשלום לא נמצא בפריוריטי: בלי אסמכתא, והחשבון לפי הקוד שנשמר מהלוח', async (t) => {
+  reset();
+  item(`${CO}:receipt:GR1`, { paidHow: 'board', paidAt: '2026-12-15' });
+  D.setSetting('payments_to_payment', { [`${CO}:receipt:GR1`]: { company: CO, kind: 'bt', ivnum: 'BT1', cashname: '101', final: true } });
+  const sent = smtp(t);
+  Fakes.priority(t, { supplierContact: async () => ({ email: 'a@b.co.il' }), paymentRefInfo: async () => null,
+    paymentBanks: async () => [{ cashname: '101', des: 'בנק לאומי 123456' }] });
+  await C.nagAction(actor(admin), `${CO}:601308`, { action: 'send' });
+  assert.doesNotMatch(sent[0].text, /אסמכתת ההעברה/);
   assert.match(sent[0].text, /שולם מחשבון: בנק לאומי 123456 \(101\)/);
 });
 
