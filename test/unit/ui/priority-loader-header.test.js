@@ -39,3 +39,16 @@ test('סינון הפרויקטים — לשוניות, חברות לפי כמו
   assert.match(js, /data-pmore="1">\+ \$\{empty\.length\} בלי פרויקטים/);
   for (const sel of ['.pf-tab[aria-pressed="true"]', '.pf-chip[aria-pressed="true"]', '.pf-search', '.pf-more']) assert.ok(css.includes(sel), sel);
 });
+
+test('פריטים למחירון — כרטיס הזמנה, סינון וסריקה לאחור מעוצבים', () => {
+  // כרטיס: אריח סמל, מספר ההזמנה כתג, פרטים כצ'יפים, מחיר עם מטבע, תחתית נפרדת
+  for (const cls of ['class="pl-head"', 'class="pl-tile"', 'class="pl-meta"', 'class="pl-money"', 'class="pl-cur"', 'class="pl-foot"', 'class="pl-hint"']) assert.ok(js.includes(cls), cls);
+  // הסינון והסריקה — שדות עם תווית מעל, מצב הסריקה כגלולה עם נקודה
+  assert.match(js, /class="pl-filters" role="search"/);
+  assert.match(js, /<span class="fld-in date"><input type="date" id="plf-from"/);
+  assert.match(js, /<span class="fld-in date"><input type="date" id="pl-since"/);
+  assert.match(js, /class="pl-bf \$\{!bf\.ran \? 'idle'/);
+  // מה שהקוד של המסך קורא — לא השתנה
+  for (const id of ['id="plf-n"', 'id="plf-sup"', 'id="plf-mine"', 'id="pl-bf-line"', 'class="pl-n cnt num"', 'class="pl-list"', 'pl-pick', 'pl-price']) assert.ok(js.includes(id), id);
+  for (const sel of ['.pl-offer .pl-pick:checked::after', '.pl-money:focus-within', '.pl-bf.run i', '.fld-in select']) assert.ok(css.includes(sel), sel);
+});

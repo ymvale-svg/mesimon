@@ -794,19 +794,22 @@
     const b = await api('GET', '/api/priority/pricelist');
     const bf = b.backfill ?? {};
     const card = (o) => {
-      const head = `<div class="panel-h"><h2 class="pl-h"><span class="wt-ic">${icon('order')}</span><span>${esc(o.supplier)} <span class="pl-ord ltr-inline">${esc(o.ordname)}</span></span></h2>
-        <p>${esc([o.poDate ? `הזמנה מ-${plDate(o.poDate)}` : fmtAt(o.createdAt), o.project, o.companyName].filter(Boolean).join(' · '))}${o.source === 'backfill' ? ' · <span class="pill p-mute">מהסריקה לאחור</span>' : ''}${o.busy ? ` · <span class="pill p-warn">בטיפול אצל ${esc(o.handler)}</span>` : ''}</p></div>`;
+      // כרטיס ההזמנה — לפי Approval Queue של karaui ו-Receipt של ShadcnSpace ב-21st.dev: אריח סמל, מספר ההזמנה כתג, ופרטים כצ'יפים עם סמלים
+      const meta = [[ui('calendar'), o.poDate ? `הזמנה מ-${plDate(o.poDate)}` : fmtAt(o.createdAt)], [ui('home'), o.project], [ui('building'), o.companyName]].filter(([, t]) => t);
+      const head = `<div class="pl-head"><span class="pl-tile" aria-hidden="true">${icon('order')}</span><div class="pl-head-t">
+        <h2 class="pl-h"><span class="pl-sup">${esc(o.supplier)}</span><span class="pl-ord ltr">${esc(o.ordname)}</span></h2>
+        <div class="pl-meta">${meta.map(([ic, t]) => `<span class="pl-m">${ic}${esc(t)}</span>`).join('')}${o.source === 'backfill' ? `<span class="pl-m tag">${ui('history')}מהסריקה לאחור</span>` : ''}${o.busy ? `<span class="pill p-warn">בטיפול אצל ${esc(o.handler)}</span>` : ''}</div></div></div>`;
       const rows = o.items.map((it) => `<tr>
           <td><input type="checkbox" class="pl-pick" id="pl-${o.id}-${it.n}" data-n="${it.n}" ${it.pick ? 'checked' : ''}></td>
           <td><label class="pl-item" for="pl-${o.id}-${it.n}"><span class="sr-only">להוסיף: </span>${esc(it.des)}<span class="pl-part ltr">${esc(it.part)}</span></label></td>
-          <td class="muted pl-unit">${esc(it.unit || '')}</td>
-          <td class="pl-pr"><input class="cell-in num pl-price" data-n="${it.n}" inputmode="decimal" value="${esc(it.price)}" aria-label="מחיר: ${esc(it.des)}"><span class="pl-unit-in muted small">${it.unit ? ` / ${esc(it.unit)}` : ''}</span>${it.prices > 1 ? `<div class="pl-multi small">${ui('alert')} בהזמנה ב-${it.prices} מחירים</div>` : ''}</td>
+          <td class="pl-unit">${it.unit ? `<span class="pl-u">${esc(it.unit)}</span>` : ''}</td>
+          <td class="pl-pr"><span class="pl-money"><input class="cell-in num pl-price" data-n="${it.n}" inputmode="decimal" value="${esc(it.price)}" aria-label="מחיר: ${esc(it.des)}"><span class="pl-cur" aria-hidden="true">${esc(o.currency)}</span></span><span class="pl-unit-in muted small">${it.unit ? ` / ${esc(it.unit)}` : ''}</span>${it.prices > 1 ? `<div class="pl-multi small">${ui('alert')} בהזמנה ב-${it.prices} מחירים</div>` : ''}</td>
         </tr>`).join('');
       return `<section class="panel pl-offer" data-id="${o.id}" data-date="${esc(o.poDate || String(o.createdAt || '').slice(0, 10))}" data-sup="${esc(o.supplier)}" data-owner="${esc(o.owner)}">${head}
         <div class="scroll"><table class="t"><tr><th scope="col"><span class="sr-only">לבחור</span></th><th scope="col">פריט</th><th scope="col" class="pl-unit">יחידה</th><th scope="col">מחיר נטו (${esc(o.currency)})</th></tr>${rows}</table></div>
-        <div class="grid-form"><label>מחירון<select class="pl-list">${o.lists.map((l) => `<option value="${esc(plKey(l))}" ${plKey(l) === plKey(o.list) ? 'selected' : ''}>${esc(listName(l))}</option>`).join('')}</select></label></div>
-        <p class="muted small">המחיר — אחרי הנחת השורה. הפריטים שנבחרו ייכנסו למחירון וגם ל"מוצרים לספק".</p>
-        <div class="row-actions"><button class="btn pri pl-write" ${o.busy ? 'disabled' : ''}>${ui('plus')}<span>להוסיף למחירון</span><span class="pl-n cnt num">${o.items.filter((it) => it.pick).length}/${o.items.length}</span></button><button class="btn pl-decline" ${o.busy ? 'disabled' : ''}>${ui('x')}<span>לא להוסיף</span></button><span class="pl-confirm" role="status"></span></div>
+        <div class="pl-foot"><div class="grid-form"><label>מחירון<select class="pl-list">${o.lists.map((l) => `<option value="${esc(plKey(l))}" ${plKey(l) === plKey(o.list) ? 'selected' : ''}>${esc(listName(l))}</option>`).join('')}</select></label></div>
+        <p class="pl-hint">${ui('alert')}המחיר — אחרי הנחת השורה. הפריטים שנבחרו ייכנסו למחירון וגם ל"מוצרים לספק".</p>
+        <div class="row-actions"><button class="btn pri pl-write" ${o.busy ? 'disabled' : ''}>${ui('plus')}<span>להוסיף למחירון</span><span class="pl-n cnt num">${o.items.filter((it) => it.pick).length}/${o.items.length}</span></button><button class="btn pl-decline" ${o.busy ? 'disabled' : ''}>${ui('x')}<span>לא להוסיף</span></button><span class="pl-confirm" role="status"></span></div></div>
       </section>`;
     };
     const recent = b.recent.map((o) => {
@@ -823,14 +826,14 @@
     main.innerHTML = `
       <div class="greet"><h1>פריטים למחירון</h1><p>פריטים מהזמנות רכש סופיות שאינם במחירון של הספק (מחירון הפרויקט של ההזמנה או הכללי). פריט שכבר במחירון — לא מוצע. מה שלא טופל נשאר כאן, ומייל בבוקר מזכיר כמה מחכים.</p></div>
       ${b.enabled ? '' : '<p class="note">הפעולה "הוספה למחירון ספק מהזמנה" כבויה בהגדרות הבוט — הצעות חדשות לא נוצרות עד שמפעילים אותה.</p>'}
-      <section class="panel pl-back"><div class="panel-h"><h2>סריקה לאחור</h2><p>ההזמנות הסופיות ש${esc(b.buyer || 'מנהלת הרכש')} הפיקה מהתאריך, שיש בהן פריטים שאינם במחירון של הספק. הן מופיעות כאן (בלי הודעה בבוט לכל הזמנה).</p></div>
-        <div class="row-actions"><label>מתאריך <input type="date" id="pl-since" value="${esc(bf.since || '2026-10-01')}" ${bf.running && !bf.error ? 'disabled' : ''}></label>
+      <section class="panel pl-back"><div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('history')}</span>סריקה לאחור</h2><p>ההזמנות הסופיות ש${esc(b.buyer || 'מנהלת הרכש')} הפיקה מהתאריך, שיש בהן פריטים שאינם במחירון של הספק. הן מופיעות כאן (בלי הודעה בבוט לכל הזמנה).</p></div>
+        <div class="row-actions"><label class="fld">מתאריך<span class="fld-in date"><input type="date" id="pl-since" value="${esc(bf.since || '2026-10-01')}" ${bf.running && !bf.error ? 'disabled' : ''}></span></label>
         <button class="btn" id="pl-backfill" ${bf.running && !bf.error ? 'disabled' : ''}>${ui('refresh')}<span>לסרוק</span></button>
-        <span class="muted small" role="status" id="pl-bf-line">${bfLine}</span></div></section>
-      ${b.open.length ? `<div class="row-actions pl-filters" role="search"><label>מתאריך הזמנה <input type="date" id="plf-from" value="${esc(plFilter.from)}"></label>
-        <label>ספק <select id="plf-sup"><option value="">כל הספקים</option>${sups.map((x) => `<option ${x === plFilter.supplier ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
-        ${bf.owner ? `<label class="chk"><input type="checkbox" id="plf-mine" ${plFilter.mine ? 'checked' : ''}> רק ההזמנות של ${esc(bf.ownerName || bf.owner)}</label>` : ''}
-        <span class="muted small" id="plf-n" role="status"></span></div>` : ''}
+        <span class="pl-bf ${!bf.ran ? 'idle' : bf.error ? 'err' : bf.running ? 'run' : 'ok'}" role="status" id="pl-bf-line"><i aria-hidden="true"></i>${bfLine}</span></div></section>
+      ${b.open.length ? `<div class="pl-filters" role="search"><span class="pl-f-lbl">${ui('sliders')}סינון</span><label class="fld">מתאריך הזמנה<span class="fld-in date"><input type="date" id="plf-from" value="${esc(plFilter.from)}"></span></label>
+        <label class="fld">ספק<span class="fld-in">${ui('cart')}<select id="plf-sup"><option value="">כל הספקים</option>${sups.map((x) => `<option ${x === plFilter.supplier ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></span></label>
+        ${bf.owner ? `<label class="chk pl-mine"><input type="checkbox" id="plf-mine" ${plFilter.mine ? 'checked' : ''}> רק ההזמנות של ${esc(bf.ownerName || bf.owner)}</label>` : ''}
+        <span class="pl-count" id="plf-n" role="status"></span></div>` : ''}
       ${b.open.map(card).join('') || '<p class="note">אין כרגע פריטים שמחכים למחירון.</p>'}
       ${b.noListSuppliers?.length ? `<section class="panel"><div class="panel-h"><h2>ספקים בלי מחירון</h2><p>"לפתוח מחירון" — נפתח לספק מחירון כללי בפריוריטי, וההזמנות שלו נבדקות שוב ומופיעות למעלה.</p></div>
         <div class="scroll"><table class="t pl-nolist" id="pl-nolist">${b.noListSuppliers.map((g) => `<tr data-company="${esc(g.company)}" data-sup="${esc(g.supname)}">
