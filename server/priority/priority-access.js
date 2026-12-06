@@ -94,10 +94,9 @@ function seesAllPayments(user) {
  */
 function teamOf(userId) {
   const ids = new Set();
-  // גם מי שבתיק העובד שלו "מנהל מחלקה" — המחלקה שלו (כמו בשאר משימון, ‎permissions.js‎), גם כשבמחלקה רשום מנהל אחר (גולן, 03.12.26)
-  const me = D.get("SELECT role, department_id FROM users WHERE id = ? AND status = 'active'", Number(userId) || 0);
-  const own = me?.role === 'manager' && me.department_id ? [{ id: me.department_id }] : [];
-  for (const d of [...D.all('SELECT id FROM departments WHERE manager_user_id = ?', Number(userId) || 0), ...own]) {
+  // רק המחלקות שבהן הוא רשום כמנהל (מסך המחלקות), וכל מה שמתחתן. **לא** המחלקה מתיק העובד (06.12.26 — מנהל אתר חיפה,
+  //    "מנהל מחלקה" בתיק ושייך בו למחלקה גבוהה, ראה את כל החברה. גולן רשום כמנהל של "ביצוע")
+  for (const d of D.all('SELECT id FROM departments WHERE manager_user_id = ?', Number(userId) || 0)) {
     const sub = D.departmentSubtree(d.id);
     if (!sub.length) continue;
     for (const u of D.all(`SELECT id FROM users WHERE role <> 'vendor' AND department_id IN (${sub.map(() => '?').join(',')})`, ...sub)) ids.add(u.id);

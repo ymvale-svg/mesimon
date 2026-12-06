@@ -67,10 +67,12 @@ async function syncCompany(company, now = D.nowIso()) {
   const from = iso(Date.parse(now) - DAYS * DAY);
   const { html } = await Reports.run(company, 'SUPPAYMENT2', { fields: { 'מתאריך': from, 'עד תאריך': iso(now), "מס' ספק": '*' } });
   const list = parse(html);
+  // 🔒 "משויך לחשבונית ספק" — סטטוס סופי, נשמר גם כשהשורות נכתבות מחדש
+  const invoiced = new Set(D.all('SELECT ref FROM supplier_payments WHERE company = ? AND invoiced = 1', company).map((x) => x.ref));
   D.run('DELETE FROM supplier_payments WHERE company = ? AND pay_date >= ?', company, from);
   for (const p of list) {
-    D.run(`INSERT OR REPLACE INTO supplier_payments (company, ref, supname, kind, check_no, gross, wtax, net, pay_date, updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?)`, company, p.ref, p.supname, p.kind, p.check_no, p.gross, p.wtax, p.net, p.pay_date, now);
+    D.run(`INSERT OR REPLACE INTO supplier_payments (company, ref, supname, kind, check_no, gross, wtax, net, pay_date, updated_at, invoiced)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`, company, p.ref, p.supname, p.kind, p.check_no, p.gross, p.wtax, p.net, p.pay_date, now, invoiced.has(p.ref) ? 1 : 0);
   }
   const account = Settings.companies().find((c) => c.code === company)?.checksAccount || '';
   let open = null;

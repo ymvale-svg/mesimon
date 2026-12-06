@@ -2450,6 +2450,8 @@ function migrate() {
   // "שולם" לפי סכום: ‎{ kind: BT/CH, check, ambiguous, options }‎ — המחאה, ושיוך שאינו חד-משמעי (02.12.26)
   // המחאה: 1 — נפרעה, 0 — עוד בחשבון "צ'קים לפירעון", ‎NULL‎ — לא ידוע (לא הוגדר חשבון)
   addColumn('supplier_payments', 'cleared', 'INTEGER');
+  // 🔒 1 — התשלום משויך לחשבונית ספק (מהדוח "העברות בנקאיות" / ההתאמה בכרטיס): סטטוס סופי, לא מוצע לשיוך ביד (06.12.26)
+  addColumn('supplier_payments', 'invoiced', 'INTEGER NOT NULL DEFAULT 0');
   addColumn('payment_items', 'paid_info', "TEXT NOT NULL DEFAULT '{}'");
   // 📎 חשבונית מהמייל — מה שנקרא ממנה (‎mail-actions.js‎), לשיוך לשורה בלוח התשלומים לפי הח.פ. (‎priority/mail-invoices.js‎)
   addColumn('mail_goods_docs', 'vat', "TEXT NOT NULL DEFAULT ''");
