@@ -663,9 +663,15 @@ test('מק"טים לבנייה: כל הפריטים לא בקטלוג — רק "
   const { say } = H.chat(t, u);
   await toItems(say);
   await say('5 קוב בטון');
-  await say('אף אחד ❌');
-  const r = await say(BTN.done);
+  let r = await say('אף אחד ❌');
+  // אין מה לפתוח בפריוריטי — בלי "סיום" בסיכום (06.12.26)
+  assert.doesNotMatch(r.text, /הדרישה נפתחת בפריוריטי/);
+  assert.match(r.text, /אין מה לפתוח עכשיו בפריוריטי/);
   H.assertButtons(r.buttons, ['לחכות לרכש ⏳', BTN.cancel]);
+  r = await say(BTN.done);                      // "סיום" שהוקלד — אותה בחירה
+  H.assertButtons(r.buttons, ['לחכות לרכש ⏳', BTN.cancel]);
+  r = await say('לחכות לרכש ⏳');
+  assert.match(r.text, /הדרישה נשמרה ומחכה לרכש/);
 });
 
 test('מק"טים לבנייה — זיהוי: רק מק"ט חדש (שלא היה בבקשה), פעיל ובשם דומה', async (t) => {
@@ -1166,7 +1172,7 @@ function partsAi(t, { adds = [{ description: 'שק מלט', qty: 10, unit: 'שק
   });
 }
 
-test('📍 לאיזה חלק בפרויקט? — תתי הפרקים כפי שהם (גם חניון); השורות על תת הפרק והמשאב שמתחתיו; הבחירה נשמרת', async (t) => {
+test('📍 לאיזה חלק בפרויקט? — אחרי המק"ט (06.12.26); תתי הפרקים כפי שהם (גם חניון); השורות על תת הפרק והמשאב שמתחתיו; הבחירה נשמרת', async (t) => {
   H.at(t);
   H.companies(t, 'test11');
   const u = buyerWorker();
@@ -1176,20 +1182,22 @@ test('📍 לאיזה חלק בפרויקט? — תתי הפרקים כפי שה
 
   let r = await say('דרישת רכש');
   r = await say('אלעד 49 צפון');
+  assert.doesNotMatch(r.text, /לאיזה חלק/, 'קודם המק"ט');
+  assert.match(r.text, /איזו דרישה\?/);
+  r = await say('אתרי');
+  assert.match(r.text, /מה צריך\?/);
+  r = await say('10 שקי מלט');
   assert.match(r.text, /לאיזה חלק בפרויקט\?/);
   assert.doesNotMatch(r.text, /לאיזה בניין/);
   assert.match(r.text, /• מבנה A \(210\)\n• מבנה B \(220\)\n• חניון משותף \(230\)/);
   assert.match(r.text, /שורה לחלק אחר — "שורה 3 — חניון"/);
   H.assertButtons(r.buttons, ['מבנה A', 'מבנה B', 'חניון משותף']);
   r = await say('חניון משותף');
-  assert.match(r.text, /איזו דרישה\?/);
-  r = await say('אתרי');
+  // 🧾 שני משאבים מתחת לתת הפרק (חלק בכרטיס הפרויקט, עם משאבים משלו) — העובד בוחר, וההצעה של הבוט ראשונה
   assert.match(r.text, /📍 חלק בפרויקט: \*חניון משותף\* \(230\)/);
-  r = await say('10 שקי מלט');
-  // 🧾 שני משאבים מתחת לתת הפרק — העובד בוחר, וההצעה של הבוט (שלד) ראשונה
   assert.match(r.text, /לאיזה משאב\?\* — \*שק מלט\* \(M-1\) · חניון משותף/);
-  assert.match(r.text, /• שלד \(230-20\) ← ההצעה שלי/);
-  H.assertButtons(r.buttons, ['שלד', 'בטון']);
+  assert.match(r.text, /← ההצעה שלי/);
+  assert.equal(r.buttons.length, 2);
   r = await say('שלד');
   assert.match(r.text, /✅ M-1 שק מלט · חניון משותף \/ שלד/);
   await say(BTN.done);
@@ -1199,13 +1207,14 @@ test('📍 לאיזה חלק בפרויקט? — תתי הפרקים כפי שה
   r = await say('דרישת רכש');
   assert.match(r.text, /לאיזה פרויקט\?/);
   r = await say('אלעד 49 צפון');
+  assert.match(r.text, /מה צריך\?/);
+  r = await say('10 שקי מלט');
   assert.match(r.text, /לאיזה חלק בפרויקט\?/);
   assert.match(r.text, /• חניון משותף \(230\) ← הבחירה האחרונה שלך/);
   H.assertButtons(r.buttons, ['חניון משותף', 'מבנה A', 'מבנה B']);
+  // המשאב שנבחר לשק מלט בפרויקט — נזכר (באותו שם, בתת הפרק החדש), בלי שאלה
   r = await say('מבנה A');
   assert.match(r.text, /📍 חלק בפרויקט: \*מבנה A\* \(210\)/);
-  // המשאב שנבחר לשק מלט בפרויקט — נזכר (באותו שם, בתת הפרק החדש), בלי שאלה
-  r = await say('10 שקי מלט');
   assert.doesNotMatch(r.text, /לאיזה משאב/);
   assert.match(r.text, /✅ M-1 שק מלט · מבנה A \/ שלד/);
 });
@@ -1259,7 +1268,7 @@ test('📍 "שורה 2 — חניון": שורה אחת לחלק אחר, ושא�
   // "שורה 1 — 20" — עדיין כמות, לא חלק
 });
 
-test('🧾 הסדר: פרויקט מהבקשה ("לנהריה") ← תת פרק ← מק"ט ← משאב: יותר מ-3 משאבים — שם המשאב בשפה חופשית', async (t) => {
+test('🧾 הסדר (06.12.26): פרויקט מהבקשה ("לנהריה") ← מק"ט ← תת פרק ← משאב: יותר מ-3 משאבים — שם המשאב בשפה חופשית', async (t) => {
   H.at(t);
   H.companies(t, 'test11');
   const u = buyerWorker();
@@ -1272,15 +1281,17 @@ test('🧾 הסדר: פרויקט מהבקשה ("לנהריה") ← תת פרק 
   const { say } = H.chat(t, u);
   let r = await say('דרישת רכש לנהריה');
   assert.doesNotMatch(r.text, /לאיזה פרויקט/, 'הפרויקט — מהבקשה');
-  assert.match(r.text, /לאיזה חלק בפרויקט\?/);
-  r = await say('מבנה 1');
   assert.match(r.text, /מה צריך\?/);
   assert.match(r.text, /פרויקט: \*נהריה מגרש 12\* \(PR2\)/);
   r = await say('10 שקי מלט');
+  assert.match(r.text, /לאיזה חלק בפרויקט\?/);
+  r = await say(BTN.done);                      // סיום לפני שבחר חלק — לא נשלח
+  assert.match(r.text, /לאיזה חלק בפרויקט\?/);
+  r = await say('מבנה 1');
   assert.match(r.text, /לאיזה משאב\?/);
   assert.match(r.text, /• אינסטלציה \(310-40\)/);
   assert.match(r.text, /או כתבו את שם המשאב/);
-  H.assertButtons(r.buttons, ['שלד', 'בטון', 'חשמל']);
+  assert.equal(r.buttons.length, 3);
   r = await say(BTN.done);                      // סיום לפני שבחר — לא נשלח
   assert.match(r.text, /לאיזה משאב\?/);
   r = await say('גגות');
@@ -1310,8 +1321,11 @@ test('📋 הרשימות — פעם אחת מפריוריטי; פרויקט א�
   // תת פרק חדש בפריוריטי
   box.parts = PARTS;
   t.mock.timers.tick(61000);
+  await say('אתרי');
+  r = await say('10 שקי מלט');
+  assert.match(r.text, /לאיזה חלק בפרויקט\?/);
   r = await say('חניון משותף');
-  assert.match(r.text, /איזו דרישה\?|📍 חלק בפרויקט: \*חניון משותף\* \(230\)/);
+  assert.match(r.text, /📍 חלק בפרויקט: \*חניון משותף\* \(230\)/);
   assert.equal(box.cn, 2);
   await say(BTN.cancel);
   // פרויקט חדש בפריוריטי
@@ -1323,7 +1337,7 @@ test('📋 הרשימות — פעם אחת מפריוריטי; פרויקט א�
   assert.equal(box.pn, 2);
 });
 
-test('📋 אין תתי פרקים בכרטיס הפרויקט — האזורים מ"רשימת מרכזי רווח" (תת פרק = אזור בפרויקט), והמשאב — של המקצוע של הפריט', async (t) => {
+test('📋 אין תתי פרקים בכרטיס הפרויקט — האזורים מ"רשימת מרכזי רווח" (תת פרק = אזור בפרויקט); המשאב — מכרטיס הפריט, בלי שאלה (06.12.26)', async (t) => {
   H.at(t);
   H.companies(t, 'test11');
   const u = buyerWorker();
@@ -1353,6 +1367,8 @@ test('📋 אין תתי פרקים בכרטיס הפרויקט — האזורי
   const { say } = H.chat(t, u);
   await say('דרישת רכש');
   let r = await say('אלעד 49 צפון');
+  assert.doesNotMatch(r.text, /לאיזה אזור/, 'קודם המק"ט');
+  r = await say('10 שקי מלט');
   assert.match(r.text, /לאיזה אזור בפרויקט\?\* \(תת פרק\)/);
   assert.doesNotMatch(r.text, /• מבנה C/, '10 אזורים — לא כל הרשימה');
   assert.match(r.text, /כתבו את שם האזור במילים שלכם/);
@@ -1362,22 +1378,16 @@ test('📋 אין תתי פרקים בכרטיס הפרויקט — האזורי
   H.assertButtons(r.buttons, ['חניון משותף', 'חניון למבנה']);
   r = await say('חניון משותף');
   assert.match(r.text, /📍 אזור בפרויקט: \*חניון משותף\* \(P1\)/);
-  r = await say('10 שקי מלט');
-  // המשאבים של המקצוע של הפריט (שק מלט בקטלוג — 20-10), המשאב שבקטלוג — ראשון
-  assert.match(r.text, /לאיזה משאב\?\* — \*שק מלט\* \(M-1\) · חניון משותף/);
-  H.assertButtons(r.buttons, ['בטון', 'תבניות']);
-  r = await say('תבניות');
-  assert.match(r.text, /✅ M-1 שק מלט · חניון משותף \/ תבניות/);
-  await say(BTN.done);
-  assert.deepEqual(pr.wrote('addDemandLine')[0].args[2], { part: 'M-1', qty: 10, chapter: 'P1', topic: '20-30' });
-  // בפעם הבאה — האזור האחרון בפרויקט הוא הכפתור הראשון, והמשאב של שק מלט נזכר
-  await say('דרישת רכש');
-  r = await say('אלעד 49 צפון');
-  assert.equal(r.buttons[0], 'חניון משותף');
-  r = await say('מבנה A');
-  r = await say('10 שקי מלט');
+  // המשאב — מכרטיס הפריט (שק מלט בקטלוג — 20-10), בלי שאלה; רק תת הפרק משתנה
   assert.doesNotMatch(r.text, /לאיזה משאב/);
-  assert.match(r.text, /✅ M-1 שק מלט · מבנה A \/ תבניות/);
+  assert.match(r.text, /✅ M-1 שק מלט · חניון משותף \/ /);
+  await say(BTN.done);
+  assert.deepEqual(pr.wrote('addDemandLine')[0].args[2], { part: 'M-1', qty: 10, chapter: 'P1', topic: '20-10' });
+  // בפעם הבאה — האזור האחרון בפרויקט הוא הכפתור הראשון
+  await say('דרישת רכש');
+  await say('אלעד 49 צפון');
+  r = await say('10 שקי מלט');
+  assert.equal(r.buttons[0], 'חניון משותף');
 });
 
 test('📍 פרויקט שלא עובד לפי אזורים (בקבלות שלו — "200 בדק"): בלי שאלה, תת הפרק שלו; פרויקט חדש — הקידוד של הפריט', async (t) => {
@@ -1926,7 +1936,7 @@ test('פריוריטי חוסם קריאות (מגבלת שימוש) — העו�
   assert.doesNotMatch(r.text, /משהו השתבש/);
 });
 
-test('🧾 פריט בלי מק"ט — לא שואלים "לאיזה משאב?": המשאב מגיע עם המק"ט, והפריט נשלח ישר לרכש', async (t) => {
+test('🧾 פריט בלי מק"ט — לא שואלים על תת פרק ולא על משאב: נשלח ישר לרכש לבניית מק"ט (06.12.26)', async (t) => {
   H.at(t);
   H.companies(t, 'test11');
   const u = buyerWorker();
@@ -1942,12 +1952,12 @@ test('🧾 פריט בלי מק"ט — לא שואלים "לאיזה משאב?":
   const { say } = H.chat(t, u);
   await say('דרישת רכש');
   let r = await say('אלעד 49 צפון');
-  r = await say('מבנה A');
+  assert.match(r.text, /מה צריך\?/);
   r = await say('משאבת ניקוז 0.5 כ"ס');
-  assert.doesNotMatch(r.text, /לאיזה משאב/);
+  assert.doesNotMatch(r.text, /לאיזה משאב|לאיזה חלק|לאיזה אזור/);
   assert.match(r.text, /📨 נשלח ל\*רותי רכש\* \(רכש\) לבניית מק"ט: משאבת ניקוז/);
   assert.equal(sent.length, 1);
-  H.assertButtons(r.buttons, [BTN.done, BTN.cancel]);
+  H.assertButtons(r.buttons, ['לחכות לרכש ⏳', BTN.cancel]);
   assert.deepEqual(pr.writes, []);
 });
 
@@ -1997,9 +2007,14 @@ test('📍 הקבלות של הפרויקט על תת פרק של מקצוע ("0
   partsAi(t);
   const { say } = H.chat(t, u);
   await say('דרישת רכש');
-  const r = await say('נהריה מגרש 12');
+  let r = await say('נהריה מגרש 12');
   assert.doesNotMatch(r.text, /כמו בקבלות של הפרויקט/);
+  r = await say('10 שקי מלט');
   assert.match(r.text, /לאיזה אזור בפרויקט\?/);
   assert.match(r.text, /ביסוס/);
   assert.match(r.text, /חניון משותף/);
+  // המשאב — מכרטיס הפריט, בלי שאלה
+  r = await say('ביסוס');
+  assert.doesNotMatch(r.text, /לאיזה משאב/);
+  assert.match(r.text, /✅ M-1 שק מלט · ביסוס \/ /);
 });
