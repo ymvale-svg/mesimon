@@ -1080,9 +1080,12 @@ test('📎 מפרט כקובץ: צילום בשאלה "תיאור מדויק" �
   assert.match(r.text, /נפתחה ועברה \*לאישור\*/);
   assert.equal(sent.length, 1);
   assert.match(sent[0].text, /1\. פטיש — 2 יח' · .* · 📎 מפרט מצורף/);
-  assert.equal(sent[0].attachments.length, 1);
-  assert.match(sent[0].attachments[0].fileName, /^מפרט 1 — פטיש\.jpg$/);
-  assert.equal(sent[0].attachments[0].buf.toString(), 'fake image spec.jpg');
+  // מצורפים: האקסל של הפריטים לבנייה (#400, 06.12.26) והמפרט
+  assert.equal(sent[0].attachments.length, 2);
+  assert.match(sent[0].attachments[0].fileName, /^מק"טים לבנייה .*\.xlsx$/);
+  const specFile = sent[0].attachments.find((f) => /^מפרט/.test(f.fileName));
+  assert.match(specFile.fileName, /^מפרט 1 — פטיש\.jpg$/);
+  assert.equal(specFile.buf.toString(), 'fake image spec.jpg');
   // הדרישה יצאה רק עם המזוהים — המפרט שייך לפריט שמחכה לרכש, ולכן לא נספח שלה
   assert.equal(pr.wrote('attachDemand').filter((w) => /מפרט/.test(w.args[2].description)).length, 0);
   const rec = D.get('SELECT missing FROM pd_part_requests WHERE user_id = ?', u.id);
