@@ -24,12 +24,25 @@
     .ok { color: var(--ok); font-weight: 600; }
     .err { color: var(--bad); }
     ul.answers { margin: 8px 0 0; padding-inline-start: 18px; font-size: .92rem; }
+    /* טוען — טבעת מסתובבת (כמו במשימון פריוריטי, לפי Loader של Kokonut UI ב-21st.dev) */
+    .loader { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 48px 0; color: var(--brand); }
+    .loader-ring { position: relative; width: 64px; height: 64px; animation: ld-breathe 4s cubic-bezier(.4, 0, .6, 1) infinite; }
+    .loader-ring i { position: absolute; inset: 0; border-radius: 50%; }
+    .loader-ring i:nth-child(1) { background: conic-gradient(from 0deg, transparent 0deg, currentColor 90deg, transparent 180deg); -webkit-mask: radial-gradient(circle, transparent 35%, #000 37%, #000 39%, transparent 41%); mask: radial-gradient(circle, transparent 35%, #000 37%, #000 39%, transparent 41%); opacity: .8; animation: ld-spin 3s linear infinite; }
+    .loader-ring i:nth-child(2) { background: conic-gradient(from 0deg, transparent 0deg, currentColor 120deg, color-mix(in srgb, currentColor 50%, transparent) 240deg, transparent 360deg); -webkit-mask: radial-gradient(circle, transparent 42%, #000 44%, #000 48%, transparent 50%); mask: radial-gradient(circle, transparent 42%, #000 44%, #000 48%, transparent 50%); opacity: .9; animation: ld-spin 2.5s cubic-bezier(.4, 0, .6, 1) infinite; }
+    .loader-ring i:nth-child(3) { background: conic-gradient(from 180deg, transparent 0deg, currentColor 45deg, transparent 90deg); -webkit-mask: radial-gradient(circle, transparent 52%, #000 54%, #000 56%, transparent 58%); mask: radial-gradient(circle, transparent 52%, #000 54%, #000 56%, transparent 58%); opacity: .35; animation: ld-spin 4s cubic-bezier(.4, 0, .6, 1) infinite reverse; }
+    .loader-ring i:nth-child(4) { background: conic-gradient(from 270deg, transparent 0deg, currentColor 20deg, transparent 40deg); -webkit-mask: radial-gradient(circle, transparent 61%, #000 62%, #000 63%, transparent 64%); mask: radial-gradient(circle, transparent 61%, #000 62%, #000 63%, transparent 64%); opacity: .5; animation: ld-spin 3.5s linear infinite; }
+    .loader-t { color: var(--muted); font-size: 14px; animation: ld-fade 3s cubic-bezier(.4, 0, .6, 1) infinite; }
+    @keyframes ld-spin { to { transform: rotate(360deg); } }
+    @keyframes ld-breathe { 50% { transform: scale(1.03); } }
+    @keyframes ld-fade { 50% { opacity: .6; } }
+    @media (prefers-reduced-motion: reduce) { .loader-ring, .loader-t { animation: none; } .loader-ring i { animation-duration: 6s; } }
   </style>
 </head>
 <body>
 <main>
   <h1>🆕 מק"טים לבנייה</h1>
-  <p id="head" class="muted">טוען…</p>
+  <div id="head" class="muted"><div class="loader" role="status" aria-live="polite"><span class="loader-ring" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span class="loader-t">טוען…</span></div></div>
   <div id="items"></div>
 </main>
 <script>
