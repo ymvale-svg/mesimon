@@ -170,6 +170,33 @@ function storeGroupMessage(b) {
 }
 
 
+/*
+ * 🔌 הודעות שנכתבו בזמן ניתוק לא מבוצעות (‎staleIncoming‎) — וזה נכון: לא פועלים באיחור על בקשה ישנה. אבל עד 6.12.26 העובד
+ * לא קיבל שום סימן, וחשב שהבוט קרא (סקירה 6.12.26: 4 הודעות בלי תשובה). עכשיו — הודעה אחת לכל עובד לכל חיבור מחדש,
+ * עם השעה של ההודעה הראשונה שלא טופלה. בשעות הפעילות של הבוט — מיד; מחוץ להן — לתור (‎wa_outbox‎).
+ */
+const staleNoticed = new Map(); // ‎userId‎ → ‎wa_bot_linked_at‎ שעליו כבר הודענו
+const nonTextAnswered = new Map(); // ‎userId‎ → מתי ענינו על הודעה שאינה טקסט (סרטון…)
+const NON_TEXT_QUIET_MS = 2 * 60 * 1000;
+function noteStaleMissed(u, chatId, ts) {
+  if (!u?.id) return;
+  const linked = String(D.getSetting('wa_bot_linked_at', '') ?? '');
+  if (staleNoticed.get(u.id) === linked) return;
+  staleNoticed.set(u.id, linked);
+  const at = new Date(Number(ts) * 1000 || Date.now());
+  const fmt = (o) => new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', ...o }).format(at);
+  const hhmm = fmt({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const when = localDate(at).date === localDate().date ? hhmm : `${fmt({ day: 'numeric', month: 'numeric' })} ב-${hhmm}`;
+  const text = `🔌 היה ניתוק קצר, וההודעות ששלחת מ-${when} לא טופלו — אם עדיין צריך, כתבו שוב 🙏`;
+  const entry = { channel: 'private', chatId, userId: u.id, who: u.full_name ?? '', text: '', action: 'stale', status: 'ok', result: 'הודעה לעובד על ניתוק', reply: text };
+  if (inHours()) {
+    void sendText(chatId, text).then(() => log(entry)).catch((err) => console.error('[משימון] הודעת ניתוק לעובד נכשלה:', err.message));
+  } else {
+    D.run('INSERT INTO wa_outbox (user_id, chat_id, text, task_id, action, created_at) VALUES (?,?,?,?,?,?)', u.id, chatId, text, null, 'stale', D.nowIso());
+    log({ ...entry, result: 'הודעה לעובד על ניתוק — לתור (מחוץ לשעות)' });
+  }
+}
+
 /**
  * התראה אחת מהתור של Green API, בהמתנה ארוכה (long polling): הבקשה נשארת
  * פתוחה עד ‎timeout‎ שניות וחוזרת ברגע שמגיעה הודעה — כך הודעה פרטית נענית
@@ -189,7 +216,10 @@ async function receiveOne(ch, timeout = LISTEN_TIMEOUT) {
       storeGroupMessage(b);
     } else if (b.typeWebhook === 'incomingMessageReceived' && chatId.endsWith('@c.us') && staleIncoming(b.timestamp)) {
       // 🔌 נכתבה כשהבוט היה מנותק — לא עונים באיחור (06.12.26: חיבור מחדש הוציא גל הודעות)
-      log({ channel: 'private', chatId, userId: userByPhone(chatId.replace(/@c\.us$/, ''))?.id ?? null, who: b.senderData?.senderName ?? '', text: textOf(b.messageData ?? {}).slice(0, 300), action: 'stale', status: 'skipped', result: 'הודעה ישנה (נכתבה כשהבוט היה מנותק) — לא נענתה' });
+      const staleUser = userByPhone(chatId.replace(/@c\.us$/, ''));
+      log({ channel: 'private', chatId, userId: staleUser?.id ?? null, who: b.senderData?.senderName ?? '', text: textOf(b.messageData ?? {}).slice(0, 300), action: 'stale', status: 'skipped', result: 'הודעה ישנה (נכתבה כשהבוט היה מנותק) — לא נענתה' });
+      // … אבל העובד יודע: הודעה אחת, לא אחת לכל הודעה (סקירה 6.12.26)
+      noteStaleMissed(staleUser, chatId, b.timestamp);
     } else if (b.typeWebhook === 'incomingMessageReceived' && chatId.endsWith('@c.us')) {
       const m = b.messageData ?? {};
       // מסמך (PDF) מגיע עם שם הקובץ בכיתוב — זה לא טקסט שהעובד כתב
@@ -1523,8 +1553,13 @@ async function handleDirectAs(msg) {
     return;
   }
   if (!text) {
-    log({ ...base, text: `[${msg.kind || 'הודעה ללא טקסט'}]`, action: 'other', status: 'unclear', result: 'לא טקסט' });
-    await sendText(msg.chatId, 'כתבו לי בטקסט 🙏');
+    // 🎬 סרטון — הבוט לא יודע לפתוח; כמה ברצף — תשובה אחת (סקירה 6.12.26: שני סרטונים, שתי תשובות כלליות)
+    const reply = /video/i.test(msg.kind ?? '') ? 'אני לא יכול לפתוח סרטון 🎬 — כתבו או הקליטו מה צריך.' : 'כתבו לי בטקסט 🙏';
+    const again = Date.now() - (nonTextAnswered.get(user.id) ?? 0) < NON_TEXT_QUIET_MS;
+    log({ ...base, text: `[${msg.kind || 'הודעה ללא טקסט'}]`, action: 'other', status: 'unclear', result: 'לא טקסט', reply: again ? '' : reply });
+    if (again) return;
+    nonTextAnswered.set(user.id, Date.now());
+    await sendText(msg.chatId, reply);
     return;
   }
 
