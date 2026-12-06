@@ -2469,6 +2469,11 @@ function migrate() {
   addColumn('pd_part_requests', 'token', 'TEXT');
   // 🏷️ הוספה למחירון — למי ההצעה כבר יצאה (מזהי משתמשים), כדי לשלוח למנהלת הרכש מה שיצא לאחר (באג 25.11.26)
   addColumn('po_pricelist_offers', 'sent_to', "TEXT NOT NULL DEFAULT '[]'");
+  // 🏷️ סריקה לאחור ומייל בוקר (06.12.26): מי הפיקה את ההזמנה (‎OWNERLOGIN‎), תאריך ההזמנה, ומאיפה ההצעה (‎live‎ / ‎backfill‎ —
+  //    מהסריקה לאחור: לא נשלחת בבוט, רק במסך ובמייל הבוקר)
+  addColumn('po_pricelist_offers', 'owner', 'TEXT');
+  addColumn('po_pricelist_offers', 'po_date', 'TEXT');
+  addColumn('po_pricelist_offers', 'source', "TEXT NOT NULL DEFAULT 'live'");
   // 🛒 פנייה לספקים — הדמיה / קובץ שנשלחו עם הבקשה, מצורפים למייל לספקים (‎priority/rfq.js‎, 22.11.26)
   addColumn('rfq', 'file', 'TEXT');
   // 🎙 הקלטת פגישה ארוכה מוואטסאפ — הועלתה ל-Timeless, והתמליל משם (‎meetings/meeting-audio.js‎, 18.11.26)

@@ -106,16 +106,59 @@ function save({ apiUrl, instanceId, apiToken, phone }) {
 const remove = () => D.run('DELETE FROM wa_bot WHERE id = 1');
 
 
-const setState = (state) => D.run('UPDATE wa_bot SET state = ?, checked_at = ? WHERE id = 1', state, D.nowIso());
+/*
+ * 🔌 חיבור מחדש — בלי גל הודעות (הוחלט 06.12.26, ישראל: "אם מחברים אותו הוא לא מוציא הודעות רטרואקטיבית, רק קדימה").
+ * כשהטלפון של הבוט לא מקושר, Green API מקבל כל ‎sendMessage‎ (ומחזיר מזהה, כאילו נשלחה) ושומר אותה בתור — וברגע
+ * שמחברים מחדש הכול יוצא בבת אחת, ווואטסאפ עלול לחסום את המספר. לכן:
+ *   • לא מקושר (‎NOT_LINKED‎) — לא שולחים בכלל (‎sendText‎ / ‎sendButtons‎ נכשלים), והסבב היזום לא רץ.
+ *   • ברגע החיבור מחדש — מנקים את התור של Green API (‎clearMessagesQueue‎) ואת ‎wa_outbox‎ (מה שנדחה לשעות העבודה).
+ *   • הודעה נכנסת ישנה (‎STALE_INCOMING_MS‎) — לא נענית: מה שכתבו לבוט כשהיה מנותק לא מקבל תשובה באיחור.
+ */
+const NOT_LINKED = new Set(['notAuthorized', 'blocked', 'sleepMode', 'starting', 'yellowCard']);
+const STALE_INCOMING_MS = 10 * 60 * 1000;
+const NOT_LINKED_ERROR = 'הבוט לא מחובר לוואטסאפ — ההודעה לא נשלחה (ולא נשמרה לשליחה בחיבור)';
+const isLinked = () => !NOT_LINKED.has(botRow()?.state ?? 'unknown');
+
+/** החיבור חזר — מה שהצטבר בזמן הניתוק לא יוצא */
+function onRelink() {
+  const now = D.nowIso();
+  D.setSetting('wa_bot_linked_at', now);
+  const dropped = D.run('DELETE FROM wa_outbox WHERE created_at <= ?', now).changes;
+  console.log(`[משימון] בוט הוואטסאפ חובר מחדש — התור נוקה${dropped ? ` (${dropped} הודעות שנדחו לא יישלחו)` : ''}`);
+  const ch = channel();
+  if (ch) {
+    void Promise.resolve().then(() => WhatsApp.call(ch, 'clearMessagesQueue'))
+      .catch((err) => console.error('[משימון] ניקוי תור ההודעות של הבוט נכשל:', err.message));
+  }
+}
+
+function setState(state) {
+  const prev = botRow()?.state ?? 'unknown';
+  D.run('UPDATE wa_bot SET state = ?, checked_at = ? WHERE id = 1', state, D.nowIso());
+  if (state === 'authorized' && prev !== 'authorized') onRelink();
+}
+
+/** הודעה נכנסת שנכתבה לפני יותר מ-‎STALE_INCOMING_MS‎ (בזמן ניתוק) — לא עונים עליה. ‎ts‎ — שניות, כמו ב-Green API */
+const staleIncoming = (ts, now = Date.now()) => Boolean(ts) && now - Number(ts) * 1000 > STALE_INCOMING_MS;
+
+/** מצב החיבור מ-Green API, בשקט: תקלת רשת לא משנה את המצב (גם השליחה תיכשל אז — ולא תיכנס לתור) */
+async function refreshState(ch = channel()) {
+  if (!ch) return;
+  try {
+    const state = (await WhatsApp.call(ch, 'getStateInstance'))?.stateInstance;
+    if (state) setState(state);
+  } catch { /* נשאר המצב האחרון */ }
+}
 
 
-async function checkState() {
+/** ‎configure: false‎ — בדיקה בלבד (הבדיקה התקופתית של הסבב), בלי להגדיר מחדש את ה-Instance */
+async function checkState({ configure = true } = {}) {
   const ch = channel();
   if (!ch) return { state: 'not_configured' };
   try {
     const state = (await WhatsApp.call(ch, 'getStateInstance'))?.stateInstance ?? 'unknown';
     setState(state);
-    if (state === 'authorized') {
+    if (state === 'authorized' && configure) {
       // הודעות נכנסות, ו-👁 סטטוס של מה שהבוט שלח (נמסרה / נקראה — ‎wa-reads.js‎). בלי ההודעות היוצאות עצמן — הבוט יודע מה כתב
       await WhatsApp.call(ch, 'setSettings', { http: 'POST', body: { incomingWebhook: 'yes', outgoingWebhook: 'yes', outgoingMessageWebhook: 'no', outgoingAPIMessageWebhook: 'no' } })
         .catch((err) => console.error('[משימון] הגדרת בוט הוואטסאפ נכשלה:', err.message));
@@ -143,6 +186,7 @@ async function qr() {
 async function sendText(chatId, message, q = null) {
   const ch = channel();
   if (!ch) return null;
+  if (!isLinked()) throw new Error(NOT_LINKED_ERROR);
   const sent = await WhatsApp.call(ch, 'sendMessage', { http: 'POST', body: { chatId, message } });
   if (q && sent?.idMessage) {
     const u = userByPhone(String(chatId).replace(/@c\.us$/, ''));
@@ -166,6 +210,7 @@ let buttonsOffUntil = 0;
 async function sendButtons(chatId, message, buttons, q = null) {
   const ch = channel();
   if (!ch) return null;
+  if (!isLinked()) throw new Error(NOT_LINKED_ERROR);
   if (!buttons?.length) return sendText(chatId, message);
   // הכפתורים כבויים (נכשלו לאחרונה) — הטקסט, והאפשרויות כשורות, כדי שלא יאבדו
   if (Date.now() < buttonsOffUntil) return sendText(chatId, `${message}\n\n${buttons.slice(0, 3).map((b) => `▫️ ${b}`).join('\n')}`);
@@ -670,5 +715,5 @@ function enqueueAs(userId, m) {
 const chains = new Map();
 
 module.exports = {
-  appRoot, BACKLOG_DAYS, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, CHAT_SKILL, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, unmarkDone, usableClosure, userByPhone, WALK, workHours
+  appRoot, BACKLOG_DAYS, isLinked, NOT_LINKED, refreshState, staleIncoming, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, CHAT_SKILL, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, unmarkDone, usableClosure, userByPhone, WALK, workHours
 };

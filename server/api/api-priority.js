@@ -95,6 +95,20 @@ function register(router) {
     sendJson(res, 200, await docs(() => PoPricelist.forScreen(actor.id)));
   });
 
+  // 🔙 סריקה לאחור — ההזמנות של מנהלת הרכש מתאריך ‎{ since }‎ (06.12.26)
+  router.post('/api/priority/pricelist/backfill', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    sendJson(res, 200, await docs(() => PoPricelist.startBackfill(actor.id, { since: b?.since })));
+  });
+
+  // 📒 פתיחת מחירון לספק בלי מחירון ‎{ company, supname }‎ (06.12.26)
+  router.post('/api/priority/pricelist/open-list', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    sendJson(res, 200, await docs(() => PoPricelist.openList(actor.id, { company: b?.company, supname: b?.supname })));
+  });
+
   router.post('/api/priority/pricelist/:id', async (req, res, ctx) => {
     const actor = userOnly(ctx);
     const b = await readJson(req);

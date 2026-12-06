@@ -48,7 +48,7 @@ function claude(t, responder = () => ({})) {
 const WRITES = ['createReceipt', 'addOrderLine', 'addFreeLine', 'setLineQty', 'setLineDes', 'setHeader', 'attach', 'deleteAttachment',
   'setDialog', 'finalizeReceipt', 'cancelReceipt', 'deleteLines', 'createDemand', 'addDemandLine', 'setDemand', 'submitDemand',
   'cancelDemand', 'setDemandDialog', 'attachDemand', 'appendDemandDialog', 'setDemandLine', 'deleteDemandLine', 'reopenDemand',
-  'addPriceListItem', 'deletePriceListItem', 'addSupplierPart', 'deleteSupplierPart', 'createSupplierInvoice', 'pullToInvoice', 'attachToInvoice', 'setInvoiceAccount', 'createPayment', 'setInvoiceAllocation', 'linkInvoicePayment', 'setSupplierEmail'];
+  'addPriceListItem', 'deletePriceListItem', 'openPriceList', 'addSupplierPart', 'deleteSupplierPart', 'createSupplierInvoice', 'pullToInvoice', 'attachToInvoice', 'setInvoiceAccount', 'createPayment', 'setInvoiceAllocation', 'linkInvoicePayment', 'setSupplierEmail'];
 
 /**
  * פריוריטי: ‎reads‎ — מימושים לקריאות; ‎writes‎ — מימושים לכתיבות (ברירת מחדל: נרשם ומחזיר ‎{}‎).
@@ -67,7 +67,7 @@ function priority(t, reads = {}, { writes = {}, enabled = true } = {}) {
     else if (WRITES.includes(name)) {
       t.mock.method(Priority, name, async (...a) => { log.push({ name, args: a }); return writes[name] ? writes[name](...a) : {}; });
     } else if (['allowed', 'companyOf', 'isTest', 'resolveCompany', 'companiesByName', 'payTerm', 'payLabel', 'payFromText', 'dueDate',
-      'nextSigner', 'rankParts', 'isNoApproversError', 'isCodingError', 'isLimitError', 'matchProjects', 'parseApprovalScreens', 'isBlockedScreen', 'docLink', 'tenantOf', 'chapterFormOf', 'setChapterForm'].includes(name)) {
+      'nextSigner', 'rankParts', 'priceListNames', 'isNoApproversError', 'isCodingError', 'isLimitError', 'matchProjects', 'parseApprovalScreens', 'isBlockedScreen', 'docLink', 'tenantOf', 'chapterFormOf', 'setChapterForm'].includes(name)) {
       continue; // עזרים טהורים — האמיתיים
     } else {
       t.mock.method(Priority, name, async () => { throw new Error(`פריוריטי.${name} לא זויף בבדיקה`); });

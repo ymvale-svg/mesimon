@@ -1328,6 +1328,45 @@ async function addPriceListItem(company, list, { part, price, quant = 1 }) {
 const deletePriceListItem = (company, list, { PART, QUANT = 1 }) =>
   call(company, 'DELETE', `${priceListKey(list.name, list.date)}/SPARTPRICE_SUBFORM(QUANT=${Number(QUANT)},PART=${Number(PART)})`);
 
+/**
+ * 🏷️ פתיחת מחירון לספק (מהמסך "פריטים למחירון", הוחלט 06.12.26 — עד אז רק הודענו). מחירון כללי, בלי פרויקטים, מהיום.
+ * נבדק ב-test11 (06.12.26): פריוריטי **לא** ממספר מחירון לבד ("חסר קוד מחירון ספק"). ‎SUPPLNAME‎ — עד 8 תווים, ‎SUPPLDES‎ — עד 16.
+ * הקוד: קוד הספק (כמו ‎0004‎ / ‎0004-1‎ ב-a160226); תפוס או ארוך מ-8 — ‎-1‎, ‎-2‎… על 8 התווים האחרונים שנכנסים.
+ * מחזיר ‎{ name, date }‎ — המפתח של המחירון.
+ */
+const PL_NAME_MAX = 8;
+const PL_DES_MAX = 16;
+function priceListNames(supname, taken) {
+  const code = String(supname ?? '').trim();
+  const out = [];
+  if (code && code.length <= PL_NAME_MAX) out.push(code);
+  for (let i = 1; i <= 9; i++) {
+    const tail = `-${i}`;
+    const base = (code.length + tail.length <= PL_NAME_MAX ? code : code.slice(-(PL_NAME_MAX - tail.length))).trim();
+    out.push(`${base}${tail}`);
+  }
+  return out.filter((n) => n && !taken.has(n));
+}
+async function openPriceList(company, { supname, des = '', code = '' }) {
+  const today = `${new Date().toISOString().slice(0, 10)}T00:00:00Z`;
+  const taken = new Set(rows(await call(company, 'GET', 'SUPPRICELIST?$select=SUPPLNAME&$top=5000')).map((l) => l.SUPPLNAME));
+  const name = priceListNames(supname, taken)[0];
+  if (!name) throw new PriorityError(`אין קוד פנוי למחירון של ${supname}`);
+  const body = { SUPPLNAME: name, SUPNAME: supname, SUPPLDATE: today, ...(des ? { SUPPLDES: String(des).trim().slice(0, PL_DES_MAX) } : {}), ...(code ? { CODE: code } : {}) };
+  const r = await call(company, 'POST', 'SUPPRICELIST', body);
+  return { name: r?.SUPPLNAME ?? name, date: r?.SUPPLDATE ?? today };
+}
+
+/**
+ * 🏷️ סריקה לאחור (06.12.26): הזמנות בסטטוס סופי מתאריך, של משתמש אחד בפריוריטי (‎OWNERLOGIN‎ — מי שהפיקה את ההזמנה).
+ * ‎[{ ORDNAME, CURVERSION, CURDATE }]‎ — הישנה קודם.
+ */
+async function ordersOfOwner(company, { since, owner, statuses, top = 1000 }) {
+  const st = (statuses ?? []).length ? ` and (${statuses.map((x) => `STATDES eq '${q(x)}'`).join(' or ')})` : '';
+  const f = `CURDATE ge ${String(since).slice(0, 10)}T00:00:00Z and OWNERLOGIN eq '${q(owner)}'${st}`;
+  return rows(await call(company, 'GET', `PORDERS?$filter=${enc(f)}&$select=ORDNAME,CURVERSION,CURDATE,SUPNAME&$orderby=CURDATE&$top=${top}`));
+}
+
 /** המק"טים ב"מוצרים לספק" */
 async function supplierParts(company, supname) {
   return rows(await call(company, 'GET', `SUPPLIERS('${q(supname)}')/SUPPART_SUBFORM?$select=PARTNAME,KLINE&$top=2000`));
@@ -1795,7 +1834,7 @@ module.exports = {
   PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
   createSupplierInvoice, pullToInvoice, supplierInvoice, attachToInvoice, setInvoiceAccount, lastExpenseAccount, suppliersIndex, supplierVat,
   paymentBanks, createPayment, paymentDoc, paymentRefInfo, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
-  supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart,
+  supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart, openPriceList, ordersOfOwner, priceListNames,
   parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docHistory, docLink, tenantOf,
   printOrder,
   _call: call

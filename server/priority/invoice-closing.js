@@ -10,7 +10,7 @@
  *     (המספר והתאריך), **חשבונית מהמייל** של אותו ח.פ. שמתאימה (‎MailInvoices‎ — כפתור בשורה שפותח את חלון "חשבונית ספק" מלא),
  *     טיוטא שכבר נפתחה, ומצב התזכורת לספק. בלי שום פנייה לפריוריטי. אין פאנל "הצעות סגירה" — ההצעה בשורה.
  *   • **תזכורת לספק** (‎nagRound‎): תשלום שעד ה-25 לחודש (‎invoiceNag.day‎) אין לו חשבונית — מייל לספק: התאריך, הסכום, הפרויקט,
- *     **אסמכתת ההעברה** (מה-BT בפריוריטי; בהמחאה — מספר ההמחאה), **מאיזה חשבון שולם**, וחתימה עם שם החברה
+ *     **מס' ההמחאה** (בהמחאה; בהעברה — בלי מספר אסמכתא), **מאיזה חשבון שולם**, וחתימה עם שם החברה
  *     (כפי שצריך להופיע בחשבונית). **מתיבת האינבויס** (‎mailbox‎), ואם אינה מחוברת — מתיבת העובד שבהגדרה עם "השב" לאינבויס, ואחרת
  *     משרת הדואר. **כל יומיים** (‎everyDays‎), בימי עבודה, עד שהחשבונית מגיעה (נקשרה / נפתחה טיוטא / הגיעה במייל) — ואז מפסיקים לבד.
  *     מייל אחד לספק, באותו שרשור. אחרי ‎maxTimes‎ — "לטפל ביד". **כבוי עד שמנהל המערכת מפעיל.** "לשלוח" מהשורה — גם כשכבוי.
@@ -193,13 +193,14 @@ function senderOf(cfg = config()) {
 }
 
 const KIND_LABEL = { BT: 'העברה בנקאית', CH: 'המחאה' };
-/** האסמכתא של התשלום שלנו (03.12.26, תוקן 06.12.26): בהעברה — אסמכתת ההעברה מה-BT, בהמחאה — מספר ההמחאה. ‎sendNag‎ ממלא */
-const payRefLabel = (it) => (it.payKind === 'CH' ? "מס' ההמחאה" : 'אסמכתת ההעברה');
-const payRef = (it) => it.transferRef || '';
+/**
+ * מספר ההמחאה — רק בהמחאה (‎CH‎). בהעברה (‎BT‎) — בלי מספר אסמכתא (06.12.26: עד שיתברר באיזה שדה היא; ‎BOOKNUM‎ ריק ב-BT). ‎sendNag‎ ממלא
+ */
+const chequeNum = (it) => (it.payKind === 'CH' ? it.chequeNum || '' : '');
 
 /**
- * המייל לספק — כל התשלומים שלו באותה חברה שעוד אין להם חשבונית: תאריך, סכום, פרויקט, אסמכתת ההעברה, ומאיזה חשבון שולם (‎transferRef‎,
- * ‎bank‎ — מהתשלום בפריוריטי, ‎sendNag‎ ממלא). בלי מספר התשלום שלנו — לספק הוא לא אומר כלום. חתימה: הנהלת החשבונות + שם החברה.
+ * המייל לספק — כל התשלומים שלו באותה חברה שעוד אין להם חשבונית: תאריך, סכום, פרויקט, מס' ההמחאה (בהמחאה), ומאיזה חשבון שולם
+ * (‎bank‎ — מהתשלום בפריוריטי, ‎sendNag‎ ממלא). בהעברה — בלי מספר אסמכתא. בלי מספר התשלום שלנו — לספק הוא לא אומר כלום. חתימה: הנהלת החשבונות + שם החברה.
  */
 function nagMessage(list, { count = 0, mailbox = '' } = {}) {
   const it0 = list[0];
@@ -207,9 +208,10 @@ function nagMessage(list, { count = 0, mailbox = '' } = {}) {
   const total = list.reduce((s, it) => s + (Number(it.amount) || 0), 0);
   const subject = `${count ? `תזכורת ${count + 1}: ` : ''}טרם התקבלה חשבונית מס על תשלום — ${company}`;
   const facts = (it) => [['תאריך', dmy(it.paidAt) || '—'], ['סכום', money(it.amount)], ['פרויקט', it.project?.name || ''],
-    [payRefLabel(it), payRef(it)], ['שולם מחשבון', it.bank || '']].filter(([, v]) => v);
-  const head = ['תאריך', 'סכום', 'פרויקט', list.every((it) => it.payKind === 'CH') ? "מס' ההמחאה" : 'אסמכתא', 'שולם מחשבון'];
-  const rowsOf = list.map((it) => [dmy(it.paidAt) || '—', money(it.amount), it.project?.name || '', payRef(it), it.bank || '']);
+    ["מס' ההמחאה", chequeNum(it)], ['שולם מחשבון', it.bank || '']].filter(([, v]) => v);
+  const cheques = list.some((it) => chequeNum(it));
+  const head = ['תאריך', 'סכום', 'פרויקט', ...(cheques ? ["מס' ההמחאה"] : []), 'שולם מחשבון'];
+  const rowsOf = list.map((it) => [dmy(it.paidAt) || '—', money(it.amount), it.project?.name || '', ...(cheques ? [chequeNum(it)] : []), it.bank || '']);
   const where = mailbox ? `נא לשלוח את חשבונית המס לכתובת ${mailbox} (אפשר בתשובה למייל הזה).` : 'נא לשלוח את חשבונית המס בתשובה למייל הזה.';
   const intro = list.length === 1 ? 'בוצע אליכם תשלום, וטרם התקבלה בגינו חשבונית מס:'
     : `בוצעו אליכם ${list.length} תשלומים, בסך ${money(total)}, וטרם התקבלה בגינם חשבונית מס:`;
@@ -232,7 +234,7 @@ function nagMessage(list, { count = 0, mailbox = '' } = {}) {
 }
 
 /**
- * מהתשלום בפריוריטי (לפי המספר שלו): אסמכתת ההעברה / מספר ההמחאה, ומאיזה חשבון שולם. אין מספר או לא נמצא — החשבון לפי הקוד
+ * מהתשלום בפריוריטי (לפי המספר שלו): מספר ההמחאה (רק בהמחאה), ומאיזה חשבון שולם. אין מספר או לא נמצא — החשבון לפי הקוד
  * שנשמר בפתיחה מהלוח (‎cashname‎ ← התיאור מהתשלומים האחרונים).
  */
 async function withPayDocs(list) {
@@ -248,7 +250,7 @@ async function withPayDocs(list) {
       if (!cache.has(k)) cache.set(k, await Priority.paymentBanks(it.company, kind).catch(() => []));
       des = cache.get(k).find((x) => x.cashname === cashname)?.des ?? '';
     }
-    out.push({ ...it, transferRef: doc?.booknum || '', bank: cashname ? (des ? `${des} (${cashname})` : cashname) : '' });
+    out.push({ ...it, chequeNum: kind === 'ch' ? doc?.booknum || '' : '', bank: cashname ? (des ? `${des} (${cashname})` : cashname) : '' });
   }
   return out;
 }

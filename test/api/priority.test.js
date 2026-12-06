@@ -193,9 +193,13 @@ test('🏷️ פריטים למחירון: עובד — 403 ו-me.pricelist רי
   assert.equal(me.json.pricelist, null);
   assert.equal((await as(emp)('GET', '/api/priority/pricelist')).status, 403);
   assert.equal((await as(emp)('POST', '/api/priority/pricelist/1', { action: 'decline' })).status, 403);
+  assert.equal((await as(emp)('POST', '/api/priority/pricelist/backfill', { since: '2026-10-01' })).status, 403);
+  assert.equal((await as(emp)('POST', '/api/priority/pricelist/open-list', { company: 'x', supname: 'y' })).status, 403);
   const a = await as(admin)('GET', '/api/priority/pricelist');
   assert.equal(a.status, 200, a.text);
   assert.ok(Array.isArray(a.json.open) && Array.isArray(a.json.recent));
+  assert.ok(Array.isArray(a.json.noListSuppliers) && a.json.backfill && a.json.backfill.since);
+  assert.equal((await as(admin)('POST', '/api/priority/pricelist/backfill', { since: 'אתמול' })).status, 400);
   assert.equal((await as(admin)('POST', '/api/priority/pricelist/999999', { action: 'decline' })).status, 404);
   // העובד נבחר כ"מנהלת הרכש" במסך ההגדרות — מקבל את פריטים למחירון
   const s = await as(admin)('PUT', '/api/priority/settings', { defaults: { buyerUserId: empId } });
