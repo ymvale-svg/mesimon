@@ -1041,6 +1041,21 @@ test('המייל לרכש: פותחים מק"ט חדש — אין צורך לע�
   } finally { D.setSetting('public_url', ''); }
 });
 
+test('📊 המייל לרכש: אקסל מצורף מימין לשמאל — תיאור ויחידת מידה (דרישת רכש וקבלת סחורה)', () => {
+  const u = buyerWorker();
+  const list = [{ n: 1, description: 'בטון ב-30', qty: 5, unit: 'קוב' }, { n: 2, description: 'פטיש 500 גר\'', qty: 3 }];
+  for (const source of ['demand', 'receipt']) {
+    const m = Parts._mailOf(u, { company: 'test11' }, list, { name: 'שקמה', email: 'x@example.com' }, { source });
+    const xl = m.attachments.find((f) => /\.xlsx$/.test(f.fileName));
+    assert.ok(xl, `אקסל מצורף (${source})`);
+    assert.equal(xl.mime, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    const raw = xl.buf.toString('utf8');
+    assert.match(raw, /rightToLeft="1"/);
+    const cells = [...raw.matchAll(/<t xml:space="preserve">([^<]*)<\/t>/g)].map((x) => x[1]);
+    assert.deepEqual(cells, ['תיאור', 'יחידת מידה', 'בטון ב-30', 'קוב', 'פטיש 500 גר&apos;', "יח'".replace("'", '&apos;')]);
+  }
+});
+
 // ---------------------------------------------------------------------------
 // 📎 מפרט כקובץ בשאלה "תיאור מדויק" (18.11.26)
 // ---------------------------------------------------------------------------
