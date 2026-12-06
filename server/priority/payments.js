@@ -408,8 +408,8 @@ const _reset = () => { cache = null; loading = null; paidRanAt = 0; };
 function hasMine(userId) {
   const id = Number(userId);
   if (!id) return false;
-  // רק מה שהוא העביר — מנהל רואה לפי הפרויקטים, לא לפי העובדים (06.12.26)
-  const ids = [id];
+  // מנהל מחלקה — גם מה שהעובדים שלו העבירו
+  const ids = [id, ...Access.teamOf(id)];
   // 🏗️ מנהל פרויקט — גם מה שבפרויקטים שלו (03.12.26)
   const proj = Projects.of(id);
   if (cache) return cache.items.some((i) => i.owners?.some((o) => ids.includes(o)) || proj.has(i.company, i.project?.code, i.project?.name));
@@ -535,13 +535,13 @@ function fromStage(view, today) {
 }
 
 /**
- * הדוח. ‎all‎ — הנהלה ומחלקת כספים (כל החברות; לא נקבע במטריצה — 01.12.26). ‎team‎ — מנהל פרויקט: מה שהוא יזם, ומה שבפרויקטים
- * שלו (מסך "🏗️ פרויקטים"; לא לפי העובדים במחלקה — 06.12.26).
+ * הדוח. ‎all‎ — הנהלה ומחלקת כספים (כל החברות; לא נקבע במטריצה — 01.12.26). ‎team‎ — מנהל מחלקה: מה שהוא והעובדים שלו יזמו.
  * ‎mine‎ — כל עובד אחר: מה שהוא יזם. בכולם אפשר "רק מה שיזמתי".
  * ‎f‎: ‎{ bucket, type, company, project, supplier, mine, refresh }‎.
  */
 async function report(actor, f = {}) {
   const all = Access.can(actor, 'payments');
+  const team = all ? new Set() : Access.teamOf(actor.id);   // מנהל מחלקה — מה שהעובדים שלו יזמו
   const data = await load({ force: Boolean(f.refresh) });
   const mine = mineOf(actor);
   // 🏗️ מנהל פרויקט — כל השורות של הפרויקטים שלו, גם כשמישהו אחר יזם (03.12.26)
@@ -567,9 +567,7 @@ async function report(actor, f = {}) {
       return { ...x, bucket: bucketOf(x.payDay, run), mine: mine.is(x), inProject: proj.has(x.company, x.project?.code, x.project?.name),
         initiatorName: x.initiatorName || x.initiator };
     });
-    // 🏗️ לא הנהלה / כספים: מה שיזמתי, ומה שבפרויקטים שלי (המחלקות שאני מנהל בעץ, ומתחתן). **לא** לפי העובדים במחלקה (06.12.26:
-    //    מנהל הפרויקט של חיפה ראה את כל החברה — "מנהל מחלקה רואה מה שהעובדים שלו יזמו" לא קשור לפרויקט)
-    return all ? xs.filter((it) => allowedCos.includes(it.company)) : xs.filter((it) => it.mine || it.inProject);
+    return all ? xs.filter((it) => allowedCos.includes(it.company)) : xs.filter((it) => it.mine || it.inProject || it.owners?.some((o) => team.has(o)));
   };
   // כמה בכל תצוגה — לכפתורים "ממתין לתשלום / בחשבונית / שולם"
   const views = closer ? VIEWS : VIEWS.filter((v) => v !== 'closing');
@@ -596,7 +594,7 @@ async function report(actor, f = {}) {
   if (view === 'closing') { /* מהתשלום הישן לחדש — כבר מסודר */ } else if (view === 'paid') shown.sort((a, b) => (b.paidAt || '').localeCompare(a.paidAt || '') || a.docno.localeCompare(b.docno));
   else shown.sort((a, b) => (a.payDay || '9999').localeCompare(b.payDay || '9999') || a.supplier.name.localeCompare(b.supplier.name, 'he') || a.docno.localeCompare(b.docno));
   return {
-    scope: all ? 'all' : proj.size ? 'team' : 'mine', view, viewCounts, today: f.today ?? todayIL(), run, runs, bucket,
+    scope: all ? 'all' : team.size || proj.size ? 'team' : 'mine', view, viewCounts, today: f.today ?? todayIL(), run, runs, bucket,
     at: new Date(data.at).toISOString(), refreshing: refreshing(), types: TYPES, facets, byBucket, totals: totals(shown), items: shown,
     errors: all ? data.errors : [],
     // 🧾 "לחשבונית ספק" — רק לכספים ולמנהל המערכת; ליד כל שורה שאפשר, והטיוטא שכבר נוצרה (‎to-invoice.js‎)
