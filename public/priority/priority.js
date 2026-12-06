@@ -10,6 +10,11 @@
   const $ = (sel, root = document) => root.querySelector(sel);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const main = $('#main');
+  /** שם המשתמש בכותרת — גלולה עם עיגול ראשי תיבות (לפי Button with username של Origin UI ב-21st.dev). */
+  const initials = (name) => String(name ?? '').trim().split(/\s+/).slice(0, 2).map((w) => w[0] ?? '').join('');
+  const userChip = (name) => `<span class="user-chip"><span class="user-av" aria-hidden="true">${esc(initials(name))}</span><span class="user-n">${esc(name)}</span></span>`;
+  /** אלמנט "טוען" גרפי (טבעת מסתובבת + כיתוב). small — בתוך פאנל. */
+  const loading = (small = false) => `<div class="loader${small ? ' sm' : ''}" role="status" aria-live="polite"><span class="loader-ring" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span class="loader-t">טוען…</span></div>`;
 
   async function api(method, url, body) {
     const opts = { method, credentials: 'same-origin', headers: {} };
@@ -70,6 +75,7 @@
     chart: '<path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/>',
     plug: '<path d="M9 2v6M15 2v6"/><path d="M6 8h12v4a6 6 0 0 1-12 0z"/><path d="M12 18v4"/>',
     building: '<rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 7h2M13 7h2M9 11h2M13 11h2M9 15h2M13 15h2M10 21v-3h4v3"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
     cart: '<path d="M3 4h2l2.4 11.2a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 8H6.2"/><circle cx="9" cy="20" r="1.3"/><circle cx="17" cy="20" r="1.3"/>',
     users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/>',
     sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
@@ -122,7 +128,7 @@
     if (me.admin) tabs.push(['/priority/settings', 'הגדרות', 'settings', ui('settings')], ['/priority/access', 'הרשאות', 'access', ui('shield')], ['/priority/approvals', 'סוגי אישורים', 'approvals', icon('doc')], ['/priority/projects', 'פרויקטים', 'projects', ui('building')]);
     $('#tabs').innerHTML = tabs.map(([href, label, key, ic]) => `<a href="${href}" data-nav ${r === key ? 'aria-current="page"' : ''}>${ic}<span>${label}</span></a>`).join('');
     $('#tabs').querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    $('#who').innerHTML = `${me.connected ? '' : '<span class="pill p-warn">החיבור לפריוריטי לא הוגדר</span>'} ${esc(me.name)} · <a href="/" class="back-link">משימון</a>`;
+    $('#who').innerHTML = `${me.connected ? '' : '<span class="pill p-warn">החיבור לפריוריטי לא הוגדר</span>'} ${userChip(me.name)}<a href="/" class="back-btn" title="חזרה למשימון"><span class="back-btn-ar" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span><span class="back-btn-t"><img src="/icons/icon-192.png" alt="" width="18" height="18">משימון</span></a>`;
   }
 
   async function render() {
@@ -138,7 +144,7 @@
     const view = docRoute ? () => workspace(docRoute) : ROUTES[r] ?? home;
     if ((view === settings || view === access || view === approvals || view === projects) && !me.admin) { main.innerHTML = '<div class="note">רק מנהלי מערכת נכנסים למסך הזה.</div>'; return; }
     main.classList.remove('wide', 'full');
-    main.innerHTML = '<p class="muted pad">טוען…</p>';
+    main.innerHTML = loading();
     try { await view(); } catch (e) { main.innerHTML = `<div class="note">${esc(e.message)}</div>`; }
   }
 
@@ -931,7 +937,7 @@
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(payFilter)) if (v && !(k === 'view' && v === 'pending')) q.set(k, v === true ? '1' : v);
     if (refresh) q.set('refresh', '1');
-    if (!main.querySelector('.pay')) main.innerHTML = '<p class="muted pad">טוען…</p>';
+    if (!main.querySelector('.pay')) main.innerHTML = loading();
     const r = await api('GET', `/api/priority/payments?${q}`);
     if (payFilter.bucket === 'next') payFilter.bucket = r.bucket;
     const company = (c) => me.companies.find((x) => x.code === c)?.name ?? c;
@@ -1668,7 +1674,7 @@
       ${s.testLock ? `<p class="note warn">${ui('alert')} סביבת בדיקות: אף חברה אינה פתוחה לכתיבה, מה שלא יישמר כאן.</p>` : ''}
       <section class="panel" id="usage">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('chart')}</span>צריכת טרנזקציות</h2><p>המונה של החודש — מתאפס ב-1 לחודש. קריאה = כל שורה שחוזרת מפריוריטי (כולל תתי-מסכים), כתיבה = פעולה. לפי הספירה של משימון — הקובע הוא דוח "ספירת טרנזקציות API" של פריוריטי. ב-${esc(s.defaults.alertPct ?? 85)}% מהמכסה, וב-100%, מנהלי המערכת מקבלים התראה.</p></div>
-        <div id="usage-body"><p class="muted">טוען…</p></div>
+        <div id="usage-body">${loading(true)}</div>
         <div class="grid-form">
           <label for="q-read">מכסת קריאות לחודש<input id="q-read" class="ltr num" inputmode="numeric" value="${esc(Number(s.defaults.readQuota ?? 2000000).toLocaleString('en-US'))}"></label>
           <label for="q-write">מכסת כתיבות לחודש<input id="q-write" class="ltr num" inputmode="numeric" value="${esc(Number(s.defaults.writeQuota ?? 50000).toLocaleString('en-US'))}"></label>
@@ -1690,7 +1696,7 @@
 
       <section class="panel" id="invoice-box">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('invoice')}</span>תיבת חשבוניות</h2><p>תיבת מייל שכל תפקידה להביא חשבוניות ספק (למשל invoice.me). החשבוניות ממנה מוצעות בחלון "חשבונית ספק" ובהעברות, לפי הח.פ. משימון לא רואה אותה: אין ממנה הצעות משימה, תשובות או הודעות בבוט. תיבות המייל של העובדים לא משתנות — הן ממשיכות להציע משימות וגם להביא חשבוניות.</p></div>
-        <div id="ib-body"><p class="muted">טוען…</p></div>
+        <div id="ib-body">${loading(true)}</div>
       </section>
 
       <section class="panel">
@@ -1958,7 +1964,7 @@
   // פרויקט בפריוריטי ← מחלקה בעץ המחלקות. מנהל המחלקה, וכל מנהל מעליו, רואה את מסמכי הפרויקט ב"שלחתי לאישור" ובתשלומים
   async function projects() {
     let v = await api('GET', '/api/priority/projects');
-    let f = 'all', q = '';
+    let f = 'all', q = '', showEmpty = false;
     main.innerHTML = `<div class="greet"><h1>פרויקטים ומנהלים</h1><p>לכל פרויקט בפריוריטי — המחלקה שלו במשימון. מנהל המחלקה, וכל מנהל מעליו בעץ, רואה את מסמכי הפרויקט
       ב"שלחתי לאישור" ובמסך התשלומים — גם כשמישהו אחר הכין אותם. "ממתין לאישורי" לא משתנה. את המחלקות ואת המנהלים מגדירים במסך המחלקות של משימון.</p></div>
       <section class="panel" id="pj-box"><div id="pj-f"></div><div id="pj"></div></section>`;
@@ -1972,13 +1978,24 @@
     }
     function drawFilters() {
       const none = v.projects.filter((p) => !p.departmentId).length;
-      const chip = (k, label, n) => `<button class="chip" data-pf="${esc(k)}" aria-pressed="${f === k}">${label} <b class="num">${n}</b></button>`;
-      $('#pj-f').innerHTML = `<div class="chips" role="group" aria-label="סינון">${chip('all', 'הכל', v.projects.length)}${chip('none', `${ui('alert')} לא משויכים`, none)}${v.companies.length > 1 ? v.companies.map((c) => chip(c.code, esc(c.name), v.projects.filter((p) => p.company === c.code).length)).join('') : ''}
-        <input type="search" id="pj-q" value="${esc(q)}" placeholder="חיפוש: 207, מבואות, חיפה…" aria-label="חיפוש פרויקט"></div>
+      const count = (code) => v.projects.filter((p) => p.company === code).length;
+      // סינון — לשוניות עם מונה (Tabs with Count Badge של coss) וחברות כצ'יפים עם מונה (Role Filter Chips של Cnippet), מ-21st.dev
+      const tab = (k, label, n, cls = '') => `<button class="pf-tab${cls}" data-pf="${esc(k)}" aria-pressed="${f === k}">${label}<span class="pf-n num">${n}</span></button>`;
+      const comps = v.companies.length > 1 ? v.companies.map((c) => ({ ...c, n: count(c.code) })).sort((a, b) => b.n - a.n || String(a.name).localeCompare(String(b.name), 'he')) : [];
+      const full = comps.filter((c) => c.n || c.code === f), empty = comps.filter((c) => !c.n && c.code !== f);
+      const cchip = (c) => `<button class="pf-chip${c.n ? '' : ' zero'}" data-pf="${esc(c.code)}" aria-pressed="${f === c.code}"><span class="pf-chip-t">${esc(c.name)}</span><span class="pf-n num">${c.n}</span></button>`;
+      $('#pj-f').innerHTML = `<div class="pf-bar">
+          <div class="pf-tabs" role="group" aria-label="סינון">${tab('all', 'הכל', v.projects.length)}${tab('none', `${ui('alert')}לא משויכים`, none, none ? ' warn' : '')}</div>
+          <label class="pf-search">${ui('search')}<input type="search" id="pj-q" value="${esc(q)}" placeholder="חיפוש: 207, מבואות, חיפה…" aria-label="חיפוש פרויקט"></label>
+          <span class="pf-res muted" id="pj-n" aria-live="polite"></span>
+        </div>
+        ${comps.length ? `<div class="pf-chips" role="group" aria-label="סינון לפי חברה"><span class="pf-lbl">${ui('building')}חברה</span>${full.map(cchip).join('')}
+          ${empty.length ? (showEmpty ? empty.map(cchip).join('') + '<button class="pf-more" data-pmore="0">הסתרה</button>' : `<button class="pf-more" data-pmore="1">+ ${empty.length} בלי פרויקטים</button>`) : ''}</div>` : ''}
         ${v.errors.length ? `<p class="note warn">${ui('alert')} רשימת הפרויקטים לא נקראה מפריוריטי: ${esc(v.errors.map((e) => e.company).join(', '))}</p>` : ''}`;
     }
     function draw() {
       const list = shown();
+      const n = $('#pj-n'); if (n) n.textContent = `${list.length} מתוך ${v.projects.length}`;
       $('#pj').innerHTML = list.length ? `<div class="scroll" tabindex="0" role="region" aria-label="פרויקטים"><table class="t">
         <thead><tr><th>פרויקט בפריוריטי</th><th>חברה</th><th>מחלקה במשימון</th><th>רואים את המסמכים</th><th>ממתינים עכשיו</th></tr></thead>
         <tbody>${list.map((p) => {
@@ -2012,6 +2029,8 @@
     box.addEventListener('click', (e) => {
       const c = e.target.closest('[data-pf]');
       if (c) { f = c.dataset.pf; drawFilters(); draw(); return; }
+      const m = e.target.closest('[data-pmore]');
+      if (m) { showEmpty = m.dataset.pmore === '1'; drawFilters(); draw(); return; }
       const s2 = e.target.closest('[data-sug]');
       if (s2) save(Number(s2.dataset.sug), v.projects[Number(s2.dataset.sug)].suggested);
     });
