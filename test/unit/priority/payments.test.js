@@ -321,7 +321,7 @@ test('מי שהעביר לתשלום — רואה את שלו בלי הרשאה,
   D.setSetting('priority_user_map', {});
 });
 
-test('מי רואה מה: עובד — שלו; מנהל מחלקה — שלו ושל העובדים במחלקות שלו (גם תת-מחלקה); הנהלה — הכל', async (t) => {
+test('מי רואה מה: עובד — שלו; מנהל מחלקה בלי פרויקטים — רק שלו (לא לפי העובדים, 06.12.26); הנהלה וכספים — הכל', async (t) => {
   reset();
   const now = new Date().toISOString();
   const dept = (name, parent = null) => {
@@ -346,8 +346,7 @@ test('מי רואה מה: עובד — שלו; מנהל מחלקה — שלו ו
   const docs = async (u, f = {}) => { const r = await Payments.report(actor(u), { today: TODAY, ...f }); return [r.scope, r.items.map((i) => i.docno).sort()]; };
   assert.deepEqual(await docs(w1), ['mine', ['GR91']]);
   assert.deepEqual(await docs(out), ['mine', ['GR93']]);
-  assert.deepEqual(await docs(boss), ['team', ['GR90', 'GR91', 'GR92']], 'מנהל — גם תת-המחלקה');
-  assert.deepEqual(await docs(boss, { mine: true }), ['team', ['GR90']], 'רק מה שיזמתי');
+  assert.deepEqual(await docs(boss), ['mine', ['GR90']], 'מנהל — לא מה שהעובדים שלו יזמו (רק לפי הפרויקטים)');
   assert.deepEqual(await docs(exec), ['all', ['GR90', 'GR91', 'GR92', 'GR93', 'GR94']], 'הנהלה — הכל');
   assert.equal(Access.of(exec).docs.includes('payments'), true);
   const fin = user({ role: 'employee', department_id: dept('כספים-בדיקה') });
@@ -357,7 +356,7 @@ test('מי רואה מה: עובד — שלו; מנהל מחלקה — שלו ו
   D.run("UPDATE payment_items SET stage = 'paid', paid_at = ?, payment_ref = 'BT1' WHERE docno IN ('GR92', 'GR93')", TODAY);
   assert.deepEqual(await docs(w2, { view: 'paid' }), ['mine', ['GR92']]);
   assert.deepEqual(await docs(w1, { view: 'paid' }), ['mine', []], 'עובד — לא רואה ששולם לעובד אחר');
-  assert.deepEqual(await docs(boss, { view: 'paid' }), ['team', ['GR92']], 'מנהל — רק המחלקה שלו');
+  assert.deepEqual(await docs(boss, { view: 'paid' }), ['mine', []], 'מנהל — לא של העובדים');
   assert.deepEqual(await docs(fin, { view: 'paid' }), ['all', ['GR92', 'GR93']]);
   D.run("UPDATE payment_items SET stage = 'open', paid_at = '', payment_ref = '' WHERE docno IN ('GR92', 'GR93')");
   Payments._reset();
@@ -365,13 +364,11 @@ test('מי רואה מה: עובד — שלו; מנהל מחלקה — שלו ו
   assert.equal(Payments.hasMine(boss.id), true);
   D.run("UPDATE payment_items SET stage = 'invoiced' WHERE docno = 'GR90'");
   Payments._reset();
-  assert.equal(Payments.hasMine(boss.id), true, 'מהמסד — עדיין יש של העובדים');
-  D.run("UPDATE payment_items SET stage = 'invoiced' WHERE docno IN ('GR91', 'GR92')");
-  assert.equal(Payments.hasMine(boss.id), false);
+  assert.equal(Payments.hasMine(boss.id), false, 'של העובדים — לא נחשב');
   D.setSetting('priority_user_map', {});
 });
 
-test('מנהל מחלקה לפי תיק העובד (רמת גישה "מנהל מחלקה" + המחלקה שלו) — רואה את המחלקה ותתי-המחלקות, גם כשבמחלקה רשום מנהל אחר (גולן, 03.12.26)', async (t) => {
+test('מנהל מחלקה לפי תיק העובד (רמת גישה "מנהל מחלקה" + המחלקה שלו) — לא רואה את מה שהעובדים יזמו; רק פרויקטים (06.12.26 — מנהל חיפה ראה את כל החברה)', async (t) => {
   reset();
   const now = new Date().toISOString();
   const dept = (name, parent = null) => {
@@ -393,9 +390,8 @@ test('מנהל מחלקה לפי תיק העובד (רמת גישה "מנהל מ
   const g = (no, who) => gr(no, { USERLOGIN: who, OWNERLOGIN: who });
   fake(t, { a160226: { receipt: [g('GR70', 'TengizG'), g('GR71', 'Out')] } });
   const r = await Payments.report(actor(golan), { today: TODAY });
-  assert.equal(r.scope, 'team');
-  assert.deepEqual(r.items.map((i) => i.docno), ['GR70'], 'מנהל הפרויקט שמתחתיו — כן; מחלקה אחרת — לא');
-  assert.equal(Payments.hasMine(golan.id), true, 'קישור "תשלומים" בתפריט');
+  assert.deepEqual([r.scope, r.items], ['mine', []], 'מה שמנהל הפרויקט שמתחתיו יזם — לא (בלי פרויקט משויך)');
+  assert.equal(Payments.hasMine(golan.id), false);
   const e = await Payments.report(actor(plainEmp), { today: TODAY });
   assert.deepEqual([e.scope, e.items], ['mine', []], 'עובד רגיל באותה מחלקה — רק שלו');
   D.setSetting('priority_user_map', {});
