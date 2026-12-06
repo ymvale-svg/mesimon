@@ -1381,8 +1381,8 @@
           <span class="pay-link-a num">₪${shekel(p.gross)}${p.match ? ' <span class="pill p-ok">תואם</span>' : ''}</span>
           <span class="pay-link-m"><span class="ltr-inline">${esc(p.ref)}</span> · ${dm(p.date)} · <span class="pay-how">${kindL(p)}</span></span>
           ${p.takenBy.length ? `<span class="pay-link-t">כבר משויך ל-<span class="ltr-inline">${esc(p.takenBy.join(', '))}</span></span>` : ''}</button></li>`).join('')}</ul>`
-        : '<p class="muted">אין תשלומים לספק הזה בחצי השנה האחרונה.</p>';
-      const { pop, close } = popAt(b, `<div class="pay-pop-h">שיוך לתשלום שיצא · ₪${shekel(o.amount)}</div><div class="muted small">${esc(o.supplier.name || o.supplier.code || '')} · <span class="ltr-inline">${esc(o.docno)}</span></div>${list}`, 'שיוך לתשלום');
+        : '<p class="muted">אין לספק הזה תשלום שעוד לא משויך לחשבונית ספק (חצי השנה האחרונה).</p>';
+      const { pop, close } = popAt(b, `<div class="pay-pop-h">שיוך לתשלום שיצא · ₪${shekel(o.amount)}</div><div class="muted small">${esc(o.supplier.name || o.supplier.code || '')} · <span class="ltr-inline">${esc(o.docno)}</span> · רק תשלומים שעוד לא משויכים לחשבונית ספק</div>${list}`, 'שיוך לתשלום');
       pop.addEventListener('click', (ev) => {
         const x = ev.target.closest('.pay-link-o');
         if (!x) return;

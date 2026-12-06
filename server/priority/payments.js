@@ -660,7 +660,8 @@ const httpErr = (status, message) => Object.assign(new Error(message), { status 
 
 /**
  * 🔗 שיוך רטרואקטיבי — הוראת תשלום (השורה בלוח) ← העברה / המחאה שכבר יצאה (06.12.26: "אפשרות לתקן העברות"). ‎linkOptions‎ —
- * התשלומים של הספק בחצי השנה האחרונה (‎supplier_payments‎), הקרובים בסכום קודם, ולכל אחד — לאיזו שורה כבר שויך. ‎linkPayment‎ —
+ * התשלומים של הספק בחצי השנה האחרונה (‎supplier_payments‎) **שעוד לא משויכים לחשבונית ספק**, הקרובים בסכום קודם, ולכל אחד —
+ * לאיזו שורה כבר שויך ביד / לפי סכום. ‎linkPayment‎ —
  * השורה "שולם" (‎paid_how = manual‎, כמו "שולם" ביד) באותו תשלום ובתאריך שלו; גובר על "נראה ששולם". אותו תשלום לכמה שורות — מותר
  * (העברה אחת לכמה מסמכים). מי: כספים ומנהל המערכת.
  */
@@ -670,6 +671,9 @@ function linkRow(actor, ref) {
   if (!row) throw httpErr(404, 'השורה לא נמצאה — לרענן את הלוח');
   return row;
 }
+/** התשלומים שסגרו חשבונית ספק לפי השורות בלוח (‎recon‎ / ‎amount‎) */
+const closedRefs = (company) => new Set(D.all("SELECT payment_ref FROM payment_items WHERE org_id = ? AND company = ? AND paid_how IN ('recon', 'amount') AND payment_ref <> ''", ORG, company)
+  .flatMap((x) => x.payment_ref.split(', ')));
 function linkOptions(actor, ref) {
   const row = linkRow(actor, ref);
   const d = json(row.data, {});
@@ -679,7 +683,10 @@ function linkOptions(actor, ref) {
   for (const x of D.all("SELECT ref, docno, payment_ref FROM payment_items WHERE org_id = ? AND company = ? AND payment_ref <> '' AND ref <> ?", ORG, row.company, row.ref)) {
     for (const p of x.payment_ref.split(', ')) { if (!by.has(p)) by.set(p, []); by.get(p).push(x.docno); }
   }
-  const payments = D.all('SELECT ref, kind, check_no, gross, net, pay_date FROM supplier_payments WHERE company = ? AND supname = ?', row.company, sup)
+  // 🔒 רק מה שעוד לא משויך לחשבונית ספק (06.12.26): משויך — סטטוס סופי, לא מוצע ואי אפשר לתקן
+  const closed = closedRefs(row.company);
+  const payments = D.all('SELECT ref, kind, check_no, gross, net, pay_date FROM supplier_payments WHERE company = ? AND supname = ? AND invoiced = 0', row.company, sup)
+    .filter((p) => !closed.has(p.ref))
     .map((p) => ({ ref: p.ref, kind: p.kind, checkNo: p.check_no, gross: p.gross, net: p.net, date: p.pay_date, match: Math.abs(p.gross - amount) <= SupplierPayments.TOL || Math.abs(p.net - amount) <= SupplierPayments.TOL, takenBy: by.get(p.ref) ?? [] }))
     .sort((a, b) => Number(b.match) - Number(a.match) || Math.abs(a.gross - amount) - Math.abs(b.gross - amount) || b.date.localeCompare(a.date))
     .slice(0, 30);
@@ -690,6 +697,7 @@ async function linkPayment(actor, ref, paymentRef) {
   const d = json(row.data, {});
   const p = D.get('SELECT * FROM supplier_payments WHERE company = ? AND ref = ? AND supname = ?', row.company, String(paymentRef ?? ''), d.supplier?.code ?? '');
   if (!p) throw httpErr(404, 'התשלום לא נמצא אצל הספק הזה');
+  if (p.invoiced || closedRefs(row.company).has(p.ref)) throw httpErr(409, 'התשלום כבר משויך לחשבונית ספק — סטטוס סופי');
   if (!['open', 'gone', 'invoiced'].includes(row.stage) && row.paid_how !== 'manual') throw httpErr(409, 'השורה כבר שולמה בפריוריטי — לרענן את הלוח');
   const info = JSON.stringify({ kind: p.kind, check: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, linked: true });
   const was = row.stage;
