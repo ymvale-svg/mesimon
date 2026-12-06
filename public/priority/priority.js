@@ -10,6 +10,11 @@
   const $ = (sel, root = document) => root.querySelector(sel);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const main = $('#main');
+  /** שם המשתמש בכותרת — גלולה עם עיגול ראשי תיבות (לפי Button with username של Origin UI ב-21st.dev). */
+  const initials = (name) => String(name ?? '').trim().split(/\s+/).slice(0, 2).map((w) => w[0] ?? '').join('');
+  const userChip = (name) => `<span class="user-chip"><span class="user-av" aria-hidden="true">${esc(initials(name))}</span><span class="user-n">${esc(name)}</span></span>`;
+  /** אלמנט "טוען" גרפי (טבעת מסתובבת + כיתוב). small — בתוך פאנל. */
+  const loading = (small = false) => `<div class="loader${small ? ' sm' : ''}" role="status" aria-live="polite"><span class="loader-ring" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span class="loader-t">טוען…</span></div>`;
 
   async function api(method, url, body) {
     const opts = { method, credentials: 'same-origin', headers: {} };
@@ -70,6 +75,7 @@
     chart: '<path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/>',
     plug: '<path d="M9 2v6M15 2v6"/><path d="M6 8h12v4a6 6 0 0 1-12 0z"/><path d="M12 18v4"/>',
     building: '<rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 7h2M13 7h2M9 11h2M13 11h2M9 15h2M13 15h2M10 21v-3h4v3"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
     cart: '<path d="M3 4h2l2.4 11.2a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 8H6.2"/><circle cx="9" cy="20" r="1.3"/><circle cx="17" cy="20" r="1.3"/>',
     users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/>',
     sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
@@ -104,6 +110,7 @@
   // ---------------------------------------------------------------- ניווט
   const ROUTES = { '': home, settings, access, pricelist, payments, approvals, projects };
   const routeOf = () => location.pathname.replace(/^\/priority\/?/, '').split('/')[0];
+  const subOf = () => location.pathname.replace(/^\/priority\/?/, '').split('/')[1] ?? '';
   function go(path) { history.pushState(null, '', path); render(); }
   document.addEventListener('click', (e) => {
     const a = e.target.closest('a[data-nav]');
@@ -119,10 +126,12 @@
       ? [['/priority', 'בית', '', ui('home')], ['/priority/payments', 'תשלומים', 'payments', icon('payments')]]
       : [['/priority', 'בית', '', ui('home')], ['/priority/payments', 'התשלומים שלי', 'payments', icon('payments')]];
     if (me.pricelist !== null && me.pricelist !== undefined) tabs.push(['/priority/pricelist', 'מחירונים', 'pricelist', icon('pricelist')]);
-    if (me.admin) tabs.push(['/priority/settings', 'הגדרות', 'settings', ui('settings')], ['/priority/access', 'הרשאות', 'access', ui('shield')], ['/priority/approvals', 'סוגי אישורים', 'approvals', icon('doc')], ['/priority/projects', 'פרויקטים', 'projects', ui('building')]);
-    $('#tabs').innerHTML = tabs.map(([href, label, key, ic]) => `<a href="${href}" data-nav ${r === key ? 'aria-current="page"' : ''}>${ic}<span>${label}</span></a>`).join('');
+    // הרשאות, סוגי אישורים ופרויקטים — בתוך "הגדרות" (בכרטסת שלה, 06.12.26)
+    if (me.admin) tabs.push(['/priority/settings', 'הגדרות', 'settings', ui('settings')]);
+    const tabKey = SETTINGS_ROUTES.has(r) ? 'settings' : r;
+    $('#tabs').innerHTML = tabs.map(([href, label, key, ic]) => `<a href="${href}" data-nav ${tabKey === key ? 'aria-current="page"' : ''}>${ic}<span>${label}</span></a>`).join('');
     $('#tabs').querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    $('#who').innerHTML = `${me.connected ? '' : '<span class="pill p-warn">החיבור לפריוריטי לא הוגדר</span>'} ${esc(me.name)} · <a href="/" class="back-link">משימון</a>`;
+    $('#who').innerHTML = `${me.connected ? '' : '<span class="pill p-warn">החיבור לפריוריטי לא הוגדר</span>'} ${userChip(me.name)}<a href="/" class="back-btn" title="חזרה למשימון"><span class="back-btn-ar" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span><span class="back-btn-t"><img src="/icons/icon-192.png" alt="" width="18" height="18">משימון</span></a>`;
   }
 
   async function render() {
@@ -137,10 +146,56 @@
     const docRoute = me.docs.find((d) => d.key === r && !d.report);
     const view = docRoute ? () => workspace(docRoute) : ROUTES[r] ?? home;
     if ((view === settings || view === access || view === approvals || view === projects) && !me.admin) { main.innerHTML = '<div class="note">רק מנהלי מערכת נכנסים למסך הזה.</div>'; return; }
-    main.classList.remove('wide', 'full');
-    main.innerHTML = '<p class="muted pad">טוען…</p>';
-    try { await view(); } catch (e) { main.innerHTML = `<div class="note">${esc(e.message)}</div>`; }
+    main.classList.remove('wide', 'full'); main.classList.remove('wide-set');
+    main.innerHTML = loading();
+    if (SETTINGS_ROUTES.has(r)) { settingsShell(r); $('#set-body').innerHTML = loading(); }
+    try { await view(); } catch (e) { pane().innerHTML = `<div class="note">${esc(e.message)}</div>`; }
+    if (r === 'settings') showSetting(subOf());
   }
+
+  // ---------------------------------------------------------------- ⚙️ הגדרות: כרטסת קבועה מימין (06.12.26)
+  // לפי Settings sidebar מ-21st.dev: קבוצות, סמל לכל פריט, הפריט הפתוח מודגש. ההגדרות עצמן — במסך אחד (שמירה אחת),
+  // והכרטסת מראה רק את החלק שנבחר. הרשאות, סוגי אישורים ופרויקטים — מסכים משלהם, באותה מסגרת.
+  const SETTINGS_ROUTES = new Set(['settings', 'access', 'approvals', 'projects']);
+  const SETTINGS_NAV = [
+    ['פריוריטי', [['usage', 'צריכת טרנזקציות', 'chart'], ['connection', 'חיבור לפריוריטי', 'plug'], ['companies', 'חברות', 'building'], ['defaults', 'ברירות מחדל לקליטה', 'sliders']]],
+    ['רכש ותשלומים', [['purchase', 'רכש — מק"טים לבנייה', 'cart'], ['paid', 'תשלומים — מי מקבל "שולם"', 'users'], ['closing', 'סגירת חשבוניות', 'mail'], ['invoice-box', 'תיבת חשבוניות', 'invoice']]],
+    ['גישה ואישורים', [['/access', 'הרשאות', 'shield'], ['/approvals', 'סוגי אישורים', 'check'], ['/projects', 'פרויקטים ומנהלים', 'home']]],
+    ['מעקב', [['log', 'יומן שינויים', 'history']]],
+  ];
+  const pane = () => $('#set-body') ?? main;
+  const setHref = (k) => (k.startsWith('/') ? `/priority${k}` : `/priority/settings/${k}`);
+  function settingsShell(r) {
+    main.classList.add('wide-set');
+    main.innerHTML = `<div class="set-shell"><nav class="set-rail" aria-label="הגדרות">
+        <div class="set-rail-h">${ui('settings')}<span>הגדרות</span></div>
+        ${SETTINGS_NAV.map(([g, items]) => `<div class="set-grp"><div class="set-grp-h">${g}</div>${items.map(([k, label, ic]) => `<a href="${setHref(k)}" data-set-nav="${k}" class="set-item">${ui(ic)}<span>${label}</span></a>`).join('')}</div>`).join('')}
+      </nav><div class="set-body" id="set-body"></div></div>`;
+    markSetting(r === 'settings' ? (subOf() || 'usage') : `/${r}`);
+  }
+  function markSetting(k) {
+    for (const a of main.querySelectorAll('[data-set-nav]')) {
+      if (a.dataset.setNav === k) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    }
+    main.querySelector('.set-item[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+  /** במסך ההגדרות — מראה רק את החלק שנבחר (השאר נשאר בדף, כדי ש"שמירה" תשמור הכול). */
+  function showSetting(k) {
+    const secs = [...main.querySelectorAll('[data-set]')];
+    if (!secs.length) return;
+    const key = secs.some((x) => x.dataset.set === k) ? k : secs[0].dataset.set;
+    for (const x of secs) x.hidden = x.dataset.set !== key;
+    markSetting(key);
+  }
+  main.addEventListener('click', (e) => {
+    const a = e.target.closest('[data-set-nav]');
+    if (!a || e.metaKey || e.ctrlKey) return;
+    e.preventDefault();
+    const k = a.dataset.setNav;
+    // בתוך מסך ההגדרות — בלי לטעון מחדש (שינויים שלא נשמרו נשארים)
+    if (!k.startsWith('/') && routeOf() === 'settings') { history.pushState(null, '', setHref(k)); showSetting(k); $('#set-body').scrollTo?.(0, 0); window.scrollTo(0, 0); return; }
+    go(setHref(k));
+  });
 
   // ---------------------------------------------------------------- בית
   async function home() {
@@ -788,19 +843,22 @@
     const b = await api('GET', '/api/priority/pricelist');
     const bf = b.backfill ?? {};
     const card = (o) => {
-      const head = `<div class="panel-h"><h2 class="pl-h"><span class="wt-ic">${icon('order')}</span><span>${esc(o.supplier)} <span class="pl-ord ltr-inline">${esc(o.ordname)}</span></span></h2>
-        <p>${esc([o.poDate ? `הזמנה מ-${plDate(o.poDate)}` : fmtAt(o.createdAt), o.project, o.companyName].filter(Boolean).join(' · '))}${o.source === 'backfill' ? ' · <span class="pill p-mute">מהסריקה לאחור</span>' : ''}${o.busy ? ` · <span class="pill p-warn">בטיפול אצל ${esc(o.handler)}</span>` : ''}</p></div>`;
+      // כרטיס ההזמנה — לפי Approval Queue של karaui ו-Receipt של ShadcnSpace ב-21st.dev: אריח סמל, מספר ההזמנה כתג, ופרטים כצ'יפים עם סמלים
+      const meta = [[ui('calendar'), o.poDate ? `הזמנה מ-${plDate(o.poDate)}` : fmtAt(o.createdAt)], [ui('home'), o.project], [ui('building'), o.companyName]].filter(([, t]) => t);
+      const head = `<div class="pl-head"><span class="pl-tile" aria-hidden="true">${icon('order')}</span><div class="pl-head-t">
+        <h2 class="pl-h"><span class="pl-sup">${esc(o.supplier)}</span><span class="pl-ord ltr">${esc(o.ordname)}</span></h2>
+        <div class="pl-meta">${meta.map(([ic, t]) => `<span class="pl-m">${ic}${esc(t)}</span>`).join('')}${o.source === 'backfill' ? `<span class="pl-m tag">${ui('history')}מהסריקה לאחור</span>` : ''}${o.busy ? `<span class="pill p-warn">בטיפול אצל ${esc(o.handler)}</span>` : ''}</div></div></div>`;
       const rows = o.items.map((it) => `<tr>
           <td><input type="checkbox" class="pl-pick" id="pl-${o.id}-${it.n}" data-n="${it.n}" ${it.pick ? 'checked' : ''}></td>
           <td><label class="pl-item" for="pl-${o.id}-${it.n}"><span class="sr-only">להוסיף: </span>${esc(it.des)}<span class="pl-part ltr">${esc(it.part)}</span></label></td>
-          <td class="muted pl-unit">${esc(it.unit || '')}</td>
-          <td class="pl-pr"><input class="cell-in num pl-price" data-n="${it.n}" inputmode="decimal" value="${esc(it.price)}" aria-label="מחיר: ${esc(it.des)}"><span class="pl-unit-in muted small">${it.unit ? ` / ${esc(it.unit)}` : ''}</span>${it.prices > 1 ? `<div class="pl-multi small">${ui('alert')} בהזמנה ב-${it.prices} מחירים</div>` : ''}</td>
+          <td class="pl-unit">${it.unit ? `<span class="pl-u">${esc(it.unit)}</span>` : ''}</td>
+          <td class="pl-pr"><span class="pl-money"><input class="cell-in num pl-price" data-n="${it.n}" inputmode="decimal" value="${esc(it.price)}" aria-label="מחיר: ${esc(it.des)}"><span class="pl-cur" aria-hidden="true">${esc(o.currency)}</span></span><span class="pl-unit-in muted small">${it.unit ? ` / ${esc(it.unit)}` : ''}</span>${it.prices > 1 ? `<div class="pl-multi small">${ui('alert')} בהזמנה ב-${it.prices} מחירים</div>` : ''}</td>
         </tr>`).join('');
       return `<section class="panel pl-offer" data-id="${o.id}" data-date="${esc(o.poDate || String(o.createdAt || '').slice(0, 10))}" data-sup="${esc(o.supplier)}" data-owner="${esc(o.owner)}">${head}
         <div class="scroll"><table class="t"><tr><th scope="col"><span class="sr-only">לבחור</span></th><th scope="col">פריט</th><th scope="col" class="pl-unit">יחידה</th><th scope="col">מחיר נטו (${esc(o.currency)})</th></tr>${rows}</table></div>
-        <div class="grid-form"><label>מחירון<select class="pl-list">${o.lists.map((l) => `<option value="${esc(plKey(l))}" ${plKey(l) === plKey(o.list) ? 'selected' : ''}>${esc(listName(l))}</option>`).join('')}</select></label></div>
-        <p class="muted small">המחיר — אחרי הנחת השורה. הפריטים שנבחרו ייכנסו למחירון וגם ל"מוצרים לספק".</p>
-        <div class="row-actions"><button class="btn pri pl-write" ${o.busy ? 'disabled' : ''}>${ui('plus')}<span>להוסיף למחירון</span><span class="pl-n cnt num">${o.items.filter((it) => it.pick).length}/${o.items.length}</span></button><button class="btn pl-decline" ${o.busy ? 'disabled' : ''}>${ui('x')}<span>לא להוסיף</span></button><span class="pl-confirm" role="status"></span></div>
+        <div class="pl-foot"><div class="grid-form"><label>מחירון<select class="pl-list">${o.lists.map((l) => `<option value="${esc(plKey(l))}" ${plKey(l) === plKey(o.list) ? 'selected' : ''}>${esc(listName(l))}</option>`).join('')}</select></label></div>
+        <p class="pl-hint">${ui('alert')}המחיר — אחרי הנחת השורה. הפריטים שנבחרו ייכנסו למחירון וגם ל"מוצרים לספק".</p>
+        <div class="row-actions"><button class="btn pri pl-write" ${o.busy ? 'disabled' : ''}>${ui('plus')}<span>להוסיף למחירון</span><span class="pl-n cnt num">${o.items.filter((it) => it.pick).length}/${o.items.length}</span></button><button class="btn pl-decline" ${o.busy ? 'disabled' : ''}>${ui('x')}<span>לא להוסיף</span></button><span class="pl-confirm" role="status"></span></div></div>
       </section>`;
     };
     const recent = b.recent.map((o) => {
@@ -817,14 +875,14 @@
     main.innerHTML = `
       <div class="greet"><h1>פריטים למחירון</h1><p>פריטים מהזמנות רכש סופיות שאינם במחירון של הספק (מחירון הפרויקט של ההזמנה או הכללי). פריט שכבר במחירון — לא מוצע. מה שלא טופל נשאר כאן, ומייל בבוקר מזכיר כמה מחכים.</p></div>
       ${b.enabled ? '' : '<p class="note">הפעולה "הוספה למחירון ספק מהזמנה" כבויה בהגדרות הבוט — הצעות חדשות לא נוצרות עד שמפעילים אותה.</p>'}
-      <section class="panel pl-back"><div class="panel-h"><h2>סריקה לאחור</h2><p>ההזמנות הסופיות ש${esc(b.buyer || 'מנהלת הרכש')} הפיקה מהתאריך, שיש בהן פריטים שאינם במחירון של הספק. הן מופיעות כאן (בלי הודעה בבוט לכל הזמנה).</p></div>
-        <div class="row-actions"><label>מתאריך <input type="date" id="pl-since" value="${esc(bf.since || '2026-10-01')}" ${bf.running && !bf.error ? 'disabled' : ''}></label>
+      <section class="panel pl-back"><div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('history')}</span>סריקה לאחור</h2><p>ההזמנות הסופיות ש${esc(b.buyer || 'מנהלת הרכש')} הפיקה מהתאריך, שיש בהן פריטים שאינם במחירון של הספק. הן מופיעות כאן (בלי הודעה בבוט לכל הזמנה).</p></div>
+        <div class="row-actions"><label class="fld">מתאריך<span class="fld-in date"><input type="date" id="pl-since" value="${esc(bf.since || '2026-10-01')}" ${bf.running && !bf.error ? 'disabled' : ''}></span></label>
         <button class="btn" id="pl-backfill" ${bf.running && !bf.error ? 'disabled' : ''}>${ui('refresh')}<span>לסרוק</span></button>
-        <span class="muted small" role="status" id="pl-bf-line">${bfLine}</span></div></section>
-      ${b.open.length ? `<div class="row-actions pl-filters" role="search"><label>מתאריך הזמנה <input type="date" id="plf-from" value="${esc(plFilter.from)}"></label>
-        <label>ספק <select id="plf-sup"><option value="">כל הספקים</option>${sups.map((x) => `<option ${x === plFilter.supplier ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
-        ${bf.owner ? `<label class="chk"><input type="checkbox" id="plf-mine" ${plFilter.mine ? 'checked' : ''}> רק ההזמנות של ${esc(bf.ownerName || bf.owner)}</label>` : ''}
-        <span class="muted small" id="plf-n" role="status"></span></div>` : ''}
+        <span class="pl-bf ${!bf.ran ? 'idle' : bf.error ? 'err' : bf.running ? 'run' : 'ok'}" role="status" id="pl-bf-line"><i aria-hidden="true"></i>${bfLine}</span></div></section>
+      ${b.open.length ? `<div class="pl-filters" role="search"><span class="pl-f-lbl">${ui('sliders')}סינון</span><label class="fld">מתאריך הזמנה<span class="fld-in date"><input type="date" id="plf-from" value="${esc(plFilter.from)}"></span></label>
+        <label class="fld">ספק<span class="fld-in">${ui('cart')}<select id="plf-sup"><option value="">כל הספקים</option>${sups.map((x) => `<option ${x === plFilter.supplier ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></span></label>
+        ${bf.owner ? `<label class="chk pl-mine"><input type="checkbox" id="plf-mine" ${plFilter.mine ? 'checked' : ''}> רק ההזמנות של ${esc(bf.ownerName || bf.owner)}</label>` : ''}
+        <span class="pl-count" id="plf-n" role="status"></span></div>` : ''}
       ${b.open.map(card).join('') || '<p class="note">אין כרגע פריטים שמחכים למחירון.</p>'}
       ${b.noListSuppliers?.length ? `<section class="panel"><div class="panel-h"><h2>ספקים בלי מחירון</h2><p>"לפתוח מחירון" — נפתח לספק מחירון כללי בפריוריטי, וההזמנות שלו נבדקות שוב ומופיעות למעלה.</p></div>
         <div class="scroll"><table class="t pl-nolist" id="pl-nolist">${b.noListSuppliers.map((g) => `<tr data-company="${esc(g.company)}" data-sup="${esc(g.supname)}">
@@ -931,7 +989,7 @@
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(payFilter)) if (v && !(k === 'view' && v === 'pending')) q.set(k, v === true ? '1' : v);
     if (refresh) q.set('refresh', '1');
-    if (!main.querySelector('.pay')) main.innerHTML = '<p class="muted pad">טוען…</p>';
+    if (!main.querySelector('.pay')) main.innerHTML = loading();
     const r = await api('GET', `/api/priority/payments?${q}`);
     if (payFilter.bucket === 'next') payFilter.bucket = r.bucket;
     const company = (c) => me.companies.find((x) => x.code === c)?.name ?? c;
@@ -1663,12 +1721,12 @@
     const pay = (code) => s.payTerms.find((p) => p.code === code)?.name ?? code;
     const conn = s.connection;
 
-    main.innerHTML = `
-      <div class="greet"><h1>הגדרות פריוריטי</h1><p>החיבור, החברות, מי מקבל מה, ומכסות הטרנזקציות. השינויים נשמרים בכפתור "שמירה" שבתחתית.</p></div>
+    pane().innerHTML = `
+      <div class="greet"><h1>הגדרות פריוריטי</h1><p>השינויים נשמרים בכפתור "שמירה" שבתחתית — גם כשעוברים בין החלקים בכרטסת.</p></div>
       ${s.testLock ? `<p class="note warn">${ui('alert')} סביבת בדיקות: אף חברה אינה פתוחה לכתיבה, מה שלא יישמר כאן.</p>` : ''}
-      <section class="panel" id="usage">
+      <section class="panel" id="usage" data-set="usage">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('chart')}</span>צריכת טרנזקציות</h2><p>המונה של החודש — מתאפס ב-1 לחודש. קריאה = כל שורה שחוזרת מפריוריטי (כולל תתי-מסכים), כתיבה = פעולה. לפי הספירה של משימון — הקובע הוא דוח "ספירת טרנזקציות API" של פריוריטי. ב-${esc(s.defaults.alertPct ?? 85)}% מהמכסה, וב-100%, מנהלי המערכת מקבלים התראה.</p></div>
-        <div id="usage-body"><p class="muted">טוען…</p></div>
+        <div id="usage-body">${loading(true)}</div>
         <div class="grid-form">
           <label for="q-read">מכסת קריאות לחודש<input id="q-read" class="ltr num" inputmode="numeric" value="${esc(Number(s.defaults.readQuota ?? 2000000).toLocaleString('en-US'))}"></label>
           <label for="q-write">מכסת כתיבות לחודש<input id="q-write" class="ltr num" inputmode="numeric" value="${esc(Number(s.defaults.writeQuota ?? 50000).toLocaleString('en-US'))}"></label>
@@ -1677,7 +1735,7 @@
         <p class="hint">המכסות — מהחוזה עם פריוריטי. נשמרות בכפתור "שמירה" שבתחתית המסך.</p>
       </section>
 
-      <section class="panel">
+      <section class="panel" data-set="connection">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('plug')}</span>חיבור לפריוריטי</h2><p>משתמש ה-API של הארגון. הסיסמה נשמרת מוצפנת ולא מוצגת שוב — כדי להחליף, מקלידים חדשה.</p></div>
         <div class="grid-form">
           <label for="c-host">כתובת השרת<input id="c-host" class="ltr" value="${esc(conn.host)}"></label>
@@ -1688,18 +1746,18 @@
         <div class="row-actions"><button class="btn" id="c-test">${ui('plug')}<span>בדיקת חיבור</span></button><span class="status" id="c-status"></span></div>
       </section>
 
-      <section class="panel" id="invoice-box">
+      <section class="panel" id="invoice-box" data-set="invoice-box">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('invoice')}</span>תיבת חשבוניות</h2><p>תיבת מייל שכל תפקידה להביא חשבוניות ספק (למשל invoice.me). החשבוניות ממנה מוצעות בחלון "חשבונית ספק" ובהעברות, לפי הח.פ. משימון לא רואה אותה: אין ממנה הצעות משימה, תשובות או הודעות בבוט. תיבות המייל של העובדים לא משתנות — הן ממשיכות להציע משימות וגם להביא חשבוניות.</p></div>
-        <div id="ib-body"><p class="muted">טוען…</p></div>
+        <div id="ib-body">${loading(true)}</div>
       </section>
 
-      <section class="panel">
+      <section class="panel" data-set="companies">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('building')}</span>חברות</h2><p>כל החברות בפריוריטי. כתיבה — לאן מותר לקלוט מהבוט ומהמסך. התראות — באילו חברות שולחים "הזמנה הועברה לספק" והודעה לחותם הבא על דרישה.</p></div>
         <div class="scroll sticky-wrap" tabindex="0" role="region" aria-label="טבלת החברות"><table class="t" id="co"></table></div>
         <div class="row-actions"><button class="btn small" id="co-add">${ui('plus')}<span>חברה</span></button></div>
       </section>
 
-      <section class="panel">
+      <section class="panel" data-set="purchase">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('cart')}</span>רכש — מק"טים לבנייה</h2><p>פריט בדרישת רכש שאין לו מק"ט נשלח במייל לבניית מק"ט (דרישה לא יוצאת עם מק"ט כללי), והיוזם מקבל הודעה כשהמק"ט נבנה. בקבלת סחורה — הבוט שואל אם לשלוח. היא מקבלת גם דרישה שנשארה טיוטא כי פריוריטי דחה שורה (למשל אין תקציב בפרויקט לתת הפרק). היא גם מקבלת בבוט את הפריטים מהזמנות סופיות שאינם במחירון הספק (פריטים למחירון). ריק — הכל למנהלי המערכת, ובדרישה: רק המזוהים.</p></div>
         <div class="grid-form">
           <label for="b-user">מנהלת הרכש — מתוך המשתמשים של משימון<select id="b-user">
@@ -1711,7 +1769,7 @@
       </section>
 
 
-      <section class="panel">
+      <section class="panel" data-set="paid">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('users')}</span>תשלומים — מי עוד מקבל "שולם"</h2><p>כשתשלום יוצא, מקבלים מייל: מי שהעביר לתשלום ומנהל המחלקה שלו. כאן — מי עוד מקבל, לפי המחלקה של מי שהעביר. למשל: המזכירות מקבלת את כל ה"שולם" של מחלקת התכנון.</p></div>
         <ul class="plain" id="cc-list"></ul>
         <div class="grid-form">
@@ -1721,7 +1779,7 @@
         <div class="row-actions"><button class="btn small" id="cc-add" type="button">${ui('plus')}<span>הוספה</span></button></div>
       </section>
 
-      <section class="panel">
+      <section class="panel" data-set="closing">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('mail')}</span>סגירת חשבוניות — תזכורות לספקים</h2><p>ספק ששולם לו (העברה או המחאה) ולא שלח חשבונית מס: מהיום שנקבע בחודש — מייל "טרם התקבלה חשבונית מס" עם התאריך, הסכום, הפרויקט והאסמכתא, ובקשה לשלוח לאינבויס. חוזר כל כמה ימים, בימי עבודה, עד שהחשבונית מגיעה לאינבויס (או נפתחת לה חשבונית ספק). נשלח מתיבת האינבויס אם היא מחוברת למשימון; אחרת — מהשולח שנבחר, והתשובה לאינבויס. <b>מייל החוצה, לספקים</b> — כבוי עד שמסמנים.</p></div>
         <div class="grid-form">
           <label class="pay-mine"><span><input type="checkbox" id="n-on" ${s.defaults.invoiceNag?.enabled ? 'checked' : ''}> לשלוח תזכורות לספקים</span></label>
@@ -1734,7 +1792,7 @@
         </div>
       </section>
 
-      <section class="panel">
+      <section class="panel" data-set="defaults">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('sliders')}</span>ברירות מחדל לקליטה</h2><p>מה שהמערכת ממלאת כשהמסמך לא אומר. כרגע לקריאה בלבד; יהיו ניתנות לעריכה כשקבלת הסחורה ודרישת הרכש יעברו למסך.</p></div>
         <div class="scroll"><table class="t defs">
           <tr><td>תנאי תשלום</td><td>${esc(pay(s.defaults.payCode))}</td></tr>
@@ -1753,7 +1811,7 @@
         <span class="hint">${s.updatedAt ? `נשמר לאחרונה ${new Date(s.updatedAt).toLocaleString('he-IL')}${s.updatedBy ? ` · ${esc(s.updatedBy.name)}` : ''}` : 'עוד לא נשמר במסך — הערכים נגזרים מההגדרות הקודמות'}</span>
       </div>
 
-      <section class="panel">
+      <section class="panel" data-set="log">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('history')}</span>יומן שינויים</h2></div>
         ${log.items.length ? `<ul class="log">${log.items.map((x) => `<li><time class="num">${new Date(x.at).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })}</time><b>${esc(x.by?.name ?? '—')}</b><span>${x.changes.map(esc).join(' · ')}</span></li>`).join('')}</ul>` : '<p class="muted">אין שינויים עדיין.</p>'}
       </section>`;
@@ -1887,7 +1945,7 @@
   async function approvals() {
     let v = await api('GET', '/api/priority/waiting/admin');
     const when = (iso) => (iso ? new Date(iso).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'עוד לא');
-    main.innerHTML = '<div class="greet"><h1>סוגי אישורים</h1><p>אילו מסמכים מפריוריטי מופיעים ב"אישורים בפריוריטי", ומי החותמים.</p></div><div class="stack" id="aa"></div>';
+    pane().innerHTML = '<div class="greet"><h1>סוגי אישורים</h1><p>אילו מסמכים מפריוריטי מופיעים ב"אישורים בפריוריטי", ומי החותמים.</p></div><div class="stack" id="aa"></div>';
     const root = $('#aa');
     function draw() {
       const ok = v.types.filter((t) => t.status === 'ok');
@@ -1958,8 +2016,8 @@
   // פרויקט בפריוריטי ← מחלקה בעץ המחלקות. מנהל המחלקה, וכל מנהל מעליו, רואה את מסמכי הפרויקט ב"שלחתי לאישור" ובתשלומים
   async function projects() {
     let v = await api('GET', '/api/priority/projects');
-    let f = 'all', q = '';
-    main.innerHTML = `<div class="greet"><h1>פרויקטים ומנהלים</h1><p>לכל פרויקט בפריוריטי — המחלקה שלו במשימון. מנהל המחלקה, וכל מנהל מעליו בעץ, רואה את מסמכי הפרויקט
+    let f = 'all', q = '', showEmpty = false;
+    pane().innerHTML = `<div class="greet"><h1>פרויקטים ומנהלים</h1><p>לכל פרויקט בפריוריטי — המחלקה שלו במשימון. מנהל המחלקה, וכל מנהל מעליו בעץ, רואה את מסמכי הפרויקט
       ב"שלחתי לאישור" ובמסך התשלומים — גם כשמישהו אחר הכין אותם. "ממתין לאישורי" לא משתנה. את המחלקות ואת המנהלים מגדירים במסך המחלקות של משימון.</p></div>
       <section class="panel" id="pj-box"><div id="pj-f"></div><div id="pj"></div></section>`;
     const box = $('#pj-box');
@@ -1972,13 +2030,24 @@
     }
     function drawFilters() {
       const none = v.projects.filter((p) => !p.departmentId).length;
-      const chip = (k, label, n) => `<button class="chip" data-pf="${esc(k)}" aria-pressed="${f === k}">${label} <b class="num">${n}</b></button>`;
-      $('#pj-f').innerHTML = `<div class="chips" role="group" aria-label="סינון">${chip('all', 'הכל', v.projects.length)}${chip('none', `${ui('alert')} לא משויכים`, none)}${v.companies.length > 1 ? v.companies.map((c) => chip(c.code, esc(c.name), v.projects.filter((p) => p.company === c.code).length)).join('') : ''}
-        <input type="search" id="pj-q" value="${esc(q)}" placeholder="חיפוש: 207, מבואות, חיפה…" aria-label="חיפוש פרויקט"></div>
+      const count = (code) => v.projects.filter((p) => p.company === code).length;
+      // סינון — לשוניות עם מונה (Tabs with Count Badge של coss) וחברות כצ'יפים עם מונה (Role Filter Chips של Cnippet), מ-21st.dev
+      const tab = (k, label, n, cls = '') => `<button class="pf-tab${cls}" data-pf="${esc(k)}" aria-pressed="${f === k}">${label}<span class="pf-n num">${n}</span></button>`;
+      const comps = v.companies.length > 1 ? v.companies.map((c) => ({ ...c, n: count(c.code) })).sort((a, b) => b.n - a.n || String(a.name).localeCompare(String(b.name), 'he')) : [];
+      const full = comps.filter((c) => c.n || c.code === f), empty = comps.filter((c) => !c.n && c.code !== f);
+      const cchip = (c) => `<button class="pf-chip${c.n ? '' : ' zero'}" data-pf="${esc(c.code)}" aria-pressed="${f === c.code}"><span class="pf-chip-t">${esc(c.name)}</span><span class="pf-n num">${c.n}</span></button>`;
+      $('#pj-f').innerHTML = `<div class="pf-bar">
+          <div class="pf-tabs" role="group" aria-label="סינון">${tab('all', 'הכל', v.projects.length)}${tab('none', `${ui('alert')}לא משויכים`, none, none ? ' warn' : '')}</div>
+          <label class="pf-search">${ui('search')}<input type="search" id="pj-q" value="${esc(q)}" placeholder="חיפוש: 207, מבואות, חיפה…" aria-label="חיפוש פרויקט"></label>
+          <span class="pf-res muted" id="pj-n" aria-live="polite"></span>
+        </div>
+        ${comps.length ? `<div class="pf-chips" role="group" aria-label="סינון לפי חברה"><span class="pf-lbl">${ui('building')}חברה</span>${full.map(cchip).join('')}
+          ${empty.length ? (showEmpty ? empty.map(cchip).join('') + '<button class="pf-more" data-pmore="0">הסתרה</button>' : `<button class="pf-more" data-pmore="1">+ ${empty.length} בלי פרויקטים</button>`) : ''}</div>` : ''}
         ${v.errors.length ? `<p class="note warn">${ui('alert')} רשימת הפרויקטים לא נקראה מפריוריטי: ${esc(v.errors.map((e) => e.company).join(', '))}</p>` : ''}`;
     }
     function draw() {
       const list = shown();
+      const n = $('#pj-n'); if (n) n.textContent = `${list.length} מתוך ${v.projects.length}`;
       $('#pj').innerHTML = list.length ? `<div class="scroll" tabindex="0" role="region" aria-label="פרויקטים"><table class="t">
         <thead><tr><th>פרויקט בפריוריטי</th><th>חברה</th><th>מחלקה במשימון</th><th>רואים את המסמכים</th><th>ממתינים עכשיו</th></tr></thead>
         <tbody>${list.map((p) => {
@@ -2012,6 +2081,8 @@
     box.addEventListener('click', (e) => {
       const c = e.target.closest('[data-pf]');
       if (c) { f = c.dataset.pf; drawFilters(); draw(); return; }
+      const m = e.target.closest('[data-pmore]');
+      if (m) { showEmpty = m.dataset.pmore === '1'; drawFilters(); draw(); return; }
       const s2 = e.target.closest('[data-sug]');
       if (s2) save(Number(s2.dataset.sug), v.projects[Number(s2.dataset.sug)].suggested);
     });
@@ -2028,7 +2099,7 @@
     const dirty = new Set();
     let picking = -1;
 
-    main.innerHTML = `
+    pane().innerHTML = `
       <div class="greet"><h1>הרשאות</h1><p>מי רואה ומה עושה במשימון פריוריטי ובבוט — לפי סוג מסמך וחברה.</p></div>
       <section class="panel">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('shield')}</span>מי יכול מה בפריוריטי</h2>
