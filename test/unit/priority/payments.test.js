@@ -169,7 +169,7 @@ test('סינון, מועדים וסכומים: לכל מועד מספר ושקל
   assert.equal(r.items[0].docno, 'GR31', 'מסודר לפי מועד');
 });
 
-test('"טרם שולם" (‎bucket = unpaid‎, 03.12.26): כל מה שלא נמצא לו תשלום, בלי קשר למועד; שולם (גם לפי סכום) — לא', async (t) => {
+test('"טרם שולם" (‎bucket = unpaid‎, עודכן 06.12.26): רק מה שהמועד שלו עבר ולא נמצא לו תשלום; עתידי, חסר תנאי ושולם (גם לפי סכום) — לא', async (t) => {
   reset();
   fake(t, { a160226: { receipt: [gr('GR40'), gr('GR41', { CURDATE: '2026-09-01T00:00:00Z' }), gr('GR42', { CURDATE: '2026-09-01T00:00:00Z' }), gr('GR43', { MED_MXPAYCODE: null })] } });
   const admin = user({ role: 'admin' });
@@ -177,9 +177,9 @@ test('"טרם שולם" (‎bucket = unpaid‎, 03.12.26): כל מה שלא נמ
   D.run("UPDATE payment_items SET paid_at = '2026-11-15', payment_ref = 'BT9', paid_how = 'guess' WHERE docno = 'GR42'");
   const r = await Payments.report(actor(admin), { today: TODAY, bucket: 'unpaid' });
   assert.equal(r.bucket, 'unpaid');
-  assert.deepEqual(r.items.map((i) => i.docno).sort(), ['GR40', 'GR41', 'GR43'], 'עתידי, באיחור וחסר תנאי — כולם; ששולם — לא');
-  assert.equal(r.byBucket.unpaid.count, 3);
-  assert.equal(r.byBucket.unpaid.ils, 3540);
+  assert.deepEqual(r.items.map((i) => i.docno), ['GR41'], 'רק באיחור; עתידי (GR40), חסר תנאי (GR43) וששולם (GR42) — לא');
+  assert.equal(r.byBucket.unpaid.count, 1);
+  assert.equal(r.byBucket.unpaid.ils, 1180);
 });
 
 // ---------------------------------------------------------------- מעקב — מוכן לשלב 2

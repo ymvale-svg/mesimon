@@ -46,3 +46,23 @@ test('syncCompany — "משויך לחשבונית ספק" (‎invoiced‎) נש
   await SP.syncCompany('a160226', '2026-12-02T10:00:00Z');
   assert.deepEqual(D.all("SELECT ref, invoiced FROM supplier_payments ORDER BY ref").map((x) => [x.ref, x.invoiced]), [['BT26000360', 0], ['CH26000130', 1]]);
 });
+
+test('📅 החלון — מתחילת 2026 (06.12.26): הדוח נקרא מ-01.01.26; קריאה ישנה (חצי שנה) — נקראת מחדש מיד, בלי לחכות ליום הבא', async (t) => {
+  assert.equal(SP.windowFrom('2026-12-06T10:00:00Z'), '2026-01-01');
+  assert.equal(SP.windowFrom('2026-03-01T10:00:00Z'), '2025-09-02', 'חצי שנה אחורה — כשהיא מוקדמת יותר');
+  D.run('DELETE FROM supplier_payments');
+  const Reports = require('../../../server/integrations/priority-reports');
+  const runs = [];
+  t.mock.method(Reports, 'run', async (c, name, o) => { runs.push([c, name, o.fields['מתאריך']]); return { html: HTML, empty: false }; });
+  t.mock.method(Reports, 'available', () => true);
+  const Settings = require('../../../server/priority/priority-settings');
+  t.mock.method(Settings, 'companies', () => [{ code: 'a160226', checksAccount: '' }]);
+  // נקרא היום, אבל מחצי שנה אחורה (לפני השינוי) — נקרא שוב
+  D.setSetting(SP.STATE, { a160226: '2026-12-06T08:00:00Z' });
+  await SP.sync({ now: '2026-12-06T10:00:00Z' });
+  assert.deepEqual(runs, [['a160226', 'SUPPAYMENT2', '2026-01-01']]);
+  assert.equal(D.getSetting(SP.STATE, {}).from.a160226, '2026-01-01');
+  // עכשיו מכוסה — לא שוב באותו יום
+  await SP.sync({ now: '2026-12-06T11:00:00Z' });
+  assert.equal(runs.length, 1);
+});

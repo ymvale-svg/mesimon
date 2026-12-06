@@ -748,11 +748,15 @@ th[aria-sort="ascending"] .pay-sort span, th[aria-sort="descending"] .pay-sort s
 .pay-stats > div { background: var(--surface-2, var(--surface)); border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; display: grid; gap: 2px; }
 .pay-stats span { color: var(--mute); font-size: 12.5px; }
 .pay-stats b { font-size: 19px; }
+.pay-stats.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.pay-prop .pay-acts { margin-top: 6px; }
 .pay-close-t tr.drop-over td { background: color-mix(in srgb, var(--prio) 16%, transparent) !important; }
 .pay-close-t tr.drop-over { outline: 2px dashed var(--prio); outline-offset: -2px; }
 @media (max-width: 760px) {
   .pay-stats { grid-template-columns: 1fr 1fr; }
   .pay-stats > div:last-child { grid-column: 1 / -1; }
+  .pay-stats.four { grid-template-columns: 1fr 1fr; }
+  .pay-stats.four > div:last-child { grid-column: auto; }
   table.t.pay-close-t td[data-label="חברה"], table.t.pay-close-t td[data-label="חשבונית במייל"], table.t.pay-close-t td[data-label="תזכורת לספק"], table.t.pay-close-t td.pay-inv { flex-basis: 100%; }
   table.t.pay-close-t td[data-label="חשבונית במייל"]:has(.muted), table.t.pay-close-t td[data-label="תזכורת לספק"]:has(> .muted:only-child) { display: none; }
   table.t.pay-close-t .btn { min-height: 44px; }
