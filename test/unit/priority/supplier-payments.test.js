@@ -37,3 +37,12 @@ test('matching — לפי הסכום הכולל או הסכום לתשלום, ס
   assert.deepEqual(SP.matching('a160226', '601003', 4722.1), []);
   assert.deepEqual(SP.matching('a160226', '600101', 0), []);
 });
+
+test('syncCompany — "משויך לחשבונית ספק" (‎invoiced‎) נשמר כשהדוח נקרא מחדש (סטטוס סופי, 06.12.26)', async (t) => {
+  D.run('DELETE FROM supplier_payments');
+  t.mock.method(require('../../../server/integrations/priority-reports'), 'run', async () => ({ html: HTML, empty: false }));
+  await SP.syncCompany('a160226', '2026-12-01T10:00:00Z');
+  D.run("UPDATE supplier_payments SET invoiced = 1 WHERE ref = 'CH26000130'");
+  await SP.syncCompany('a160226', '2026-12-02T10:00:00Z');
+  assert.deepEqual(D.all("SELECT ref, invoiced FROM supplier_payments ORDER BY ref").map((x) => [x.ref, x.invoiced]), [['BT26000360', 0], ['CH26000130', 1]]);
+});

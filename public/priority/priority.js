@@ -1046,9 +1046,8 @@
     //    לחיצה ← להזיז את התשלום לחודש אחר (נדחה / הוקדם; רק החודש, היום תמיד ה-15)
     const dayCell = (i) => {
       const day = i.payDay ? dm(i.payDay) : '<span class="pill p-warn">חסר</span>';
-      // הועבר ל-15 אחר (‎movePayDay‎): מאיפה, מי ומתי — לכולם
-      const was = i.movedFrom ? `<div class="small pay-moved" title="הכספים העבירו את השורה — לתצוגה בלבד, לא בפריוריטי">${i.payDay > i.movedFrom ? 'נדחה' : 'הוקדם'} מ-${dm(i.movedFrom)}${i.moved?.by ? ` · ${esc(i.moved.by)}` : ''}${i.moved?.at ? ` · ${dm(i.moved.at)}` : ''}</div>` : '';
-      return r.canConfirm ? `<button type="button" class="pay-date num" data-ref="${esc(i.ref)}" data-day="${esc(i.payDay || '')}" data-orig="${esc(i.movedFrom || '')}" aria-haspopup="true" title="להזיז לחודש אחר">${day}${ui('chevD')}</button>${was}` : `${day}${was}`;
+      // הועבר ל-15 אחר — רק התאריך החדש, בלי שורה מתחת (06.12.26: מיותר); המועד המקורי — רק בחלונית ("חזרה למועד המקורי")
+      return r.canConfirm ? `<button type="button" class="pay-date num" data-ref="${esc(i.ref)}" data-day="${esc(i.payDay || '')}" data-orig="${esc(i.movedFrom || '')}" aria-haspopup="true" title="להזיז לחודש אחר">${day}${ui('chevD')}</button>` : day;
     };
     // העמודה הראשונה: ממתין — המועד (ו"נראה ששולם"); בחשבונית — החשבונית; שולם — מתי ובמה
     const firstCol = { pending: 'מועד', invoiced: 'בחשבונית', paid: 'שולם', closing: 'שולם' }[r.view];
@@ -1500,8 +1499,8 @@
           <span class="pay-link-a num">₪${shekel(p.gross)}${p.match ? ' <span class="pill p-ok">תואם</span>' : ''}</span>
           <span class="pay-link-m"><span class="ltr-inline">${esc(p.ref)}</span> · ${dm(p.date)} · <span class="pay-how">${kindL(p)}</span></span>
           ${p.takenBy.length ? `<span class="pay-link-t">כבר משויך ל-<span class="ltr-inline">${esc(p.takenBy.join(', '))}</span></span>` : ''}</button></li>`).join('')}</ul>`
-        : '<p class="muted">אין תשלומים לספק הזה בחצי השנה האחרונה.</p>';
-      const { pop, close } = popAt(b, `<div class="pay-pop-h">שיוך לתשלום שיצא · ₪${shekel(o.amount)}</div><div class="muted small">${esc(o.supplier.name || o.supplier.code || '')} · <span class="ltr-inline">${esc(o.docno)}</span></div>${list}`, 'שיוך לתשלום');
+        : '<p class="muted">אין לספק הזה תשלום שעוד לא משויך לחשבונית ספק (חצי השנה האחרונה).</p>';
+      const { pop, close } = popAt(b, `<div class="pay-pop-h">שיוך לתשלום שיצא · ₪${shekel(o.amount)}</div><div class="muted small">${esc(o.supplier.name || o.supplier.code || '')} · <span class="ltr-inline">${esc(o.docno)}</span> · רק תשלומים שעוד לא משויכים לחשבונית ספק</div>${list}`, 'שיוך לתשלום');
       pop.addEventListener('click', (ev) => {
         const x = ev.target.closest('.pay-link-o');
         if (!x) return;

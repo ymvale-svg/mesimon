@@ -228,8 +228,16 @@ test('🔗 שיוך רטרואקטיבי: הוראת תשלום (השורה) ←
   sp('BT9', 1180, '2026-10-12', { sup: 'OTHER' });
   const act = (u) => ({ type: 'user', id: u.id, role: u.role, name: u.full_name });
   assert.throws(() => Payments.linkOptions(act(someone), 'a160226:receipt:GR60'), (e) => e.status === 403);
+  // 🔒 משויך לחשבונית ספק — סטטוס סופי: לא מוצע, ואי אפשר לשייך אליו (06.12.26)
+  sp('BT4', 1180, '2026-10-13');
+  D.run("UPDATE supplier_payments SET invoiced = 1 WHERE ref = 'BT4'");
+  sp('BT5', 1180, '2026-10-13');
+  row('a160226:receipt:GR62', { stage: 'paid', data: { amount: 1180 } });
+  D.run("UPDATE payment_items SET paid_how = 'recon', payment_ref = 'BT5' WHERE ref = 'a160226:receipt:GR62'");
   const o = Payments.linkOptions(act(fin), 'a160226:receipt:GR60');
-  assert.deepEqual(o.payments.map((x) => [x.ref, x.match]), [['BT2', true], ['CH3', true], ['BT1', false]], 'רק של הספק, התואמים קודם');
+  assert.deepEqual(o.payments.map((x) => [x.ref, x.match]), [['BT2', true], ['CH3', true], ['BT1', false]], 'רק של הספק, רק מה שלא בחשבונית ספק, התואמים קודם');
+  await assert.rejects(() => Payments.linkPayment(act(fin), 'a160226:receipt:GR60', 'BT4'), (e) => e.status === 409);
+  await assert.rejects(() => Payments.linkPayment(act(fin), 'a160226:receipt:GR60', 'BT5'), (e) => e.status === 409);
   assert.deepEqual(o.payments.find((x) => x.ref === 'BT1').takenBy, ['GR61']);
   await assert.rejects(() => Payments.linkPayment(act(fin), 'a160226:receipt:GR60', 'BT9'), (e) => e.status === 404, 'תשלום של ספק אחר');
   const r = await Payments.linkPayment(act(fin), 'a160226:receipt:GR60', 'CH3');
