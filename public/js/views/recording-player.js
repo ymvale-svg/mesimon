@@ -91,7 +91,7 @@ const RecordingPlayer = (() => {
     });
 
     // --- ציר דוברים ותמליל (נטענים ברקע)
-    const speakersBox = el('div.rp-speakers', {}, [el('div.mute-sm', { text: 'טוען תמליל…' })]);
+    const speakersBox = el('div.rp-speakers', {}, [el('div.mute-sm', {}, [el('span.spinner-sm'), ' טוען תמליל…'])]);
     const transcriptList = el('div.rp-lines');
     const search = el('input', { type: 'search', placeholder: 'חיפוש בתמליל…', 'aria-label': 'חיפוש בתמליל' });
     const hits = el('span.mute-sm.rp-hits');
