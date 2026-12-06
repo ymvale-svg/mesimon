@@ -68,3 +68,11 @@ test('הגדרות — לשונית אחת, וכרטסת קבועה מימין �
   assert.equal((js.match(/pane\(\)\.innerHTML = /g) ?? []).length >= 4, true);
   for (const sel of ['.set-rail { position: sticky;', '.set-item[aria-current="page"]', '.set-body [data-set][hidden]']) assert.ok(css.includes(sel), sel);
 });
+
+test('parts.html (קישור הרכש) — גם בו "טוען" גרפי', () => {
+  const parts = fs.readFileSync(path.join(PUB, '..', 'parts.html'), 'utf8');
+  assert.doesNotMatch(parts, /<p id="head" class="muted">טוען…<\/p>/);
+  assert.match(parts, /<div id="head"[^>]*><div class="loader"[\s\S]*class="loader-ring"/);
+  assert.ok(parts.includes('@keyframes ld-spin'));
+  assert.ok(parts.includes('prefers-reduced-motion: reduce) { .loader-ring'));
+});
