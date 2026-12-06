@@ -314,7 +314,8 @@ test('💡 הצעות סגירה (06.12.26): תשלום באותו סכום (‎
   reset();
   item(`${CO}:receipt:GR20`, { paidHow: 'guess', paidAt: '2026-03-10', paymentRef: 'CH26000020', info: { kind: 'CH', ambiguous: false } });
   item(`${CO}:receipt:GR21`, { paidHow: 'guess', paidAt: '2026-03-11', paymentRef: 'BT26000021', info: { ambiguous: true }, data: { linkedInvoice: 'GI5' } });  // מקושר לחשבונית — לא
-  item(`${CO}:receipt:GR22`);                                                                                                  // טרם שולם
+  item(`${CO}:receipt:GR22`, { payDay: '2026-11-15' });                                                                      // טרם שולם (המועד עבר)
+  item(`${CO}:receipt:GR23`);                                                                                                  // מועד עתידי — לא ב"טרם שולם"
   Fakes.priority(t, {});
   const c = await Payments.report(actor(admin), { view: 'closing', today: '2026-12-03' });
   assert.deepEqual(c.items.map((i) => [i.docno, i.proposal, i.payKind]), [['GR20', true, 'CH']]);
