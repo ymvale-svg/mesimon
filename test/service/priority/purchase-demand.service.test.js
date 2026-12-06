@@ -1433,15 +1433,15 @@ test('📍 פרויקט שלא עובד לפי אזורים (בקבלות שלו
   assert.doesNotMatch(r.text, /לאיזה אזור/);
   assert.match(r.text, /📍 תת פרק: \*בדק\* \(200\) — כמו בקבלות של הפרויקט/);
   r = await say('10 שקי מלט');
-  assert.match(r.text, /לאיזה משאב\?/, 'המשאבים של "200 בדק"');
-  H.assertButtons(r.buttons, ['אינסטלציה', 'חשמל']);
-  r = await say('חשמל');
+  // 200 — אזור, לא מקצוע: המשאב מכרטיס הפריט, בלי שאלה (06.12.26)
+  assert.doesNotMatch(r.text, /לאיזה משאב/);
+  assert.match(r.text, /✅ M-1 שק מלט · בדק \/ /);
   // לשנות — "תת פרק …"
   r = await say('תת פרק כללי');
   assert.match(r.text, /📍 תת פרק: \*כללי\* \(101\)/);
   await say('תת פרק בדק');
   await say(BTN.done);
-  assert.deepEqual(pr.wrote('addDemandLine')[0].args[2], { part: 'M-1', qty: 10, chapter: '200', topic: '200-10' });
+  assert.deepEqual(pr.wrote('addDemandLine')[0].args[2], { part: 'M-1', qty: 10, chapter: '200', topic: '20-10' });
 
   // פרויקט בלי קבלות (חדש) — בלי שאלה, והשורה על הקידוד של הפריט, כמו קודם
   await say('דרישת רכש');

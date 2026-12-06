@@ -171,7 +171,7 @@ async function options(actor, ref) {
   return {
     supplier: { code: sup.code, name: sup.name ?? '' }, company: row.company,
     receipts: rows.map((r) => ({ ...r, checked: pre.has(r.ref) })),
-    mails: mails.map((m) => ({ ...m, file: `/api/priority/payments/mail-invoice/${m.id}/file` })),
+    mails: mails.map((m) => ({ ...m, file: `/api/priority/payments/mail-invoice/${m.id}/file?ref=${encodeURIComponent(row.ref)}` })),
     mailId: best?.id ?? null,
     booknum: best?.number || '', suggest: row.it.booknum ?? '', date: best?.date || '', allocation: best?.allocation || '',
     details: detailsOf(sup.name || sup.code),
@@ -356,7 +356,7 @@ function suggestions() {
       const pays = paymentsOf(docs).filter((p) => p.final);
       if (!docs.length || !pays.length) continue;
       out.push({ ref: docs[0].ref, company: row.company, supplier: { code: row.it.supplier.code, name: row.it.supplier.name ?? '' },
-        invoice: { id: m.id, number: m.number, total: m.total, date: m.date, file: `/api/priority/payments/mail-invoice/${m.id}/file` },
+        invoice: { id: m.id, number: m.number, total: m.total, date: m.date, file: `/api/priority/payments/mail-invoice/${m.id}/file?ref=${encodeURIComponent(docs[0].ref)}` },
         docs: docs.map((d) => ({ ref: d.ref, type: d.type, docno: d.docno, amount: d.amount })), payments: pays.map((p) => p.ivnum) });
     }
   }
@@ -402,4 +402,17 @@ async function returnToInitiator(actor, ref, note = '') {
   return { to };
 }
 
-module.exports = { allowed, supports, options, create, scan, verifyAllocation, suggestions, dealLink, waiting, draftsFor, siblings, paymentsOf, linkableOf, returnToInitiator, detailsOf, twinsOf, ToInvoiceError, MAP, ALLOCATION_FROM };
+/**
+ * הקובץ של חשבונית מהמייל — רק לשורה שנפתחה בלוח: אותו ח.פ. כמו הספק של השורה, ולא חשבונית שכבר שויכה לקבלה אחרת.
+ * כך אי אפשר לפתוח לפי מזהה בלבד קבצים מתיבות הדואר של עובדים אחרים. ‎null‎ — לא מתאימה.
+ */
+async function mailFile(actor, ref, id) {
+  if (!allowed(actor)) throw new ToInvoiceError('רק מחלקת כספים ומנהל המערכת', { status: 403 });
+  const row = rowOf(ref);
+  if (!row?.it?.supplier?.code) throw new ToInvoiceError('השורה לא נמצאה בלוח התשלומים — לרענן את הלוח', { status: 404 });
+  // גם שורה ששולמה (סגירת חשבוניות, ‎invoice-closing.js‎) — הבדיקה היא הספק (ח.פ.), לא השלב
+  const m = MailInvoices.forRow(id, row.company, row.it.supplier.code, [row.ref, ...siblings(row).map((r) => r.ref)]);
+  return m ? MailInvoices.file(m.id) : null;
+}
+
+module.exports = { allowed, supports, options, create, mailFile, scan, verifyAllocation, suggestions, dealLink, waiting, draftsFor, siblings, paymentsOf, linkableOf, returnToInitiator, detailsOf, twinsOf, ToInvoiceError, MAP, ALLOCATION_FROM };

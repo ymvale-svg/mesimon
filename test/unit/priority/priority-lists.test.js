@@ -189,3 +189,19 @@ test('הדוח "רשימת מרכזי רווח" לא זמין — null (בלי �
   t.mock.method(console, 'error', () => {});
   assert.equal(await Lists.coding('test11'), null);
 });
+
+test('📍 areasOf (06.12.26): קוד באות, תת פרק של שלוש ספרות ומעלה (100, 200 בדק, 1000) וכללי — אזורים; ספרה או שתיים — מקצוע', () => {
+  const T = (topic, des) => ({ topic, topicDes: des });
+  const coding = [
+    { chapter: '06', chapterDes: 'נגרות אומן ומסגרות פלדה', topics: [T('06-10', 'קבלן דלתות פנים')] },
+    { chapter: '20', chapterDes: 'שלד', topics: [T('20-10', 'בטון')] },
+    { chapter: '200', chapterDes: 'בדק', topics: [T('200-07', 'אינסטלציה')] },
+    { chapter: '1000', chapterDes: 'הנהלה וכלליות (חטיבת הביצוע)', topics: [] },
+    { chapter: '150', chapterDes: 'מטה', topics: [T('150-40', 'כיבוד')] },
+    { chapter: 'B1', chapterDes: 'ביסוס', topics: [] },
+    { chapter: 'P1', chapterDes: 'חניון משותף', topics: [] }
+  ];
+  const got = require('../../../server/priority/priority-lists').areasOf(coding);
+  assert.deepEqual(got.map((a) => a.chapter), ['200', '1000', '150', 'B1', 'P1']);
+  assert.ok(got.every((a) => a.topics.length === 0), 'המשאב — מכרטיס הפריט');
+});

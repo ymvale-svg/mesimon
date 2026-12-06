@@ -467,9 +467,10 @@ function listText(r, vendors) {
 /** החיפוש והטיוטה — ברקע (חיפוש ברשת לוקח זמן). מחזיר את הודעת האישור */
 async function prepare(userId, id, { ask = null } = {}) {
   const r = rfqById(id);
+  // 🔒 אבטחה #238: לאינסטינקט — רק כשהעובד ביקש חיפוש ברשת. "מהספקים שלי" ולא נמצא — ממשיכים לבד לרשת, בלי אינסטינקט
+  const webAsked = !['mine', 'named'].includes(r.item.source);
   let vendors = await findVendors(userId, r.item, r.item.source, { ask });
-  // "מהספקים שלי" ולא נמצא — לא חוזרים לעובד: ממשיכים לבד לרשת (ולאינסטינקט)
-  if (!vendors.length && ['mine', 'named'].includes(r.item.source)) vendors = await findVendors(userId, { ...r.item, vendors: [] }, 'web', { ask });
+  if (!vendors.length && !webAsked) vendors = await findVendors(userId, { ...r.item, vendors: [] }, 'web', { ask: null });
   D.run('DELETE FROM rfq_vendors WHERE rfq_id = ?', id);
   for (const v of vendors) {
     D.run('INSERT INTO rfq_vendors (rfq_id, name, email, phone, source, source_url, reason, status) VALUES (?,?,?,?,?,?,?,?)',
@@ -477,8 +478,10 @@ async function prepare(userId, id, { ask = null } = {}) {
   }
   if (!vendors.length) {
     D.run("UPDATE rfq SET status = 'cancelled' WHERE id = ?", id);
-    // ‎handoff‎ — הבקשה עוברת לאינסטינקט (כשהוא פעיל), והתשובה שלו מגיעה לעובד; ‎text‎ — רק כשאין לאן להעביר
-    return { handoff: handoffText(id), text: `לא מצאתי ספקים ל*${r.item.item}* עם מייל או וואטסאפ. אפשר לנסח אחרת, או לתת לי שמות.`, result: 'לא נמצאו ספקים' };
+    // ‎handoff‎ — הבקשה עוברת לאינסטינקט (כשהוא פעיל, ורק כשביקשו חיפוש ברשת), והתשובה שלו מגיעה לעובד; ‎text‎ — כשאין לאן להעביר
+    return webAsked
+      ? { handoff: handoffText(id), text: `לא מצאתי ספקים ל*${r.item.item}* עם מייל או וואטסאפ. אפשר לנסח אחרת, או לתת לי שמות.`, result: 'לא נמצאו ספקים' }
+      : { handoff: null, text: `לא מצאתי ספקים ל*${r.item.item}* עם מייל או וואטסאפ. אפשר לנסח אחרת, לתת לי שמות, או לכתוב *תמצא ברשת*.`, result: 'לא נמצאו ספקים (מהספקים שלי)' };
   }
   const deadline = defaultDeadline(userId);
   const draft = await composeMail(r.item, authorOf(userId), deadline);

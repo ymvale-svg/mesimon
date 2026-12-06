@@ -123,7 +123,7 @@ function mailHits(list) {
     const it = list.find((x) => x.ref === first.ref);
     // חשבונית ישנה מהתשלום בהרבה — כנראה של משהו אחר (חשבונית מס מגיעה אחרי התשלום, או קצת לפני)
     if (it?.paidAt && m.date && daysBetween(m.date, it.paidAt) > 60) continue;
-    for (const ref of m.refs) out[ref] ??= { id: m.id, number: m.number, total: m.total, date: m.date, file: `/api/priority/payments/mail-invoice/${m.id}/file` };
+    for (const ref of m.refs) out[ref] ??= { id: m.id, number: m.number, total: m.total, date: m.date, file: `/api/priority/payments/mail-invoice/${m.id}/file?ref=${encodeURIComponent(ref)}` };
   }
   return out;
 }
@@ -366,6 +366,8 @@ async function nagAction(actor, key, { action, email } = {}) {
   if (action === 'email') {
     const e = String(email ?? '').trim().toLowerCase();
     if (!validEmail(e)) throw new ClosingError(`כתובת מייל לא תקינה: "${e}"`, { status: 400 });
+    // רק ספק שיש לו שורה ברשימה — המפתח מגיע מהדפדפן, וכרטיס ספק אחר בפריוריטי לא נוגעים בו
+    if (!groups(paidRows()).has(k)) throw new ClosingError('הספק לא נמצא ברשימה — לרענן את המסך', { status: 404 });
     const [company, supname] = [k.slice(0, k.indexOf(':')), k.slice(k.indexOf(':') + 1)];
     let warning = '';
     try { await Priority.setSupplierEmail(company, supname, e); }

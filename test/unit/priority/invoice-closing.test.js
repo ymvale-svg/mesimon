@@ -246,6 +246,17 @@ test('nagAction "להוסיף מייל" — פריוריטי סירבה (חבר�
   assert.equal(sent[0].to, 'a@b.co.il');
 });
 
+test('nagAction "להוסיף מייל" — רק לספק שברשימת סגירת החשבוניות; כרטיס ספק אחר בפריוריטי לא משתנה', async (t) => {
+  reset();
+  item(`${CO}:receipt:GR1`, { paidHow: 'board', paidAt: '2026-12-15' });
+  const pr = Fakes.priority(t, { supplierContact: async () => ({ email: '' }) });
+  for (const key of [`${CO}:999999`, `${CO}:601308') /x`, `other:601308`, '']) {
+    await assert.rejects(C.nagAction(actor(admin), key, { action: 'email', email: 'a@b.co.il' }), (e) => e.status === 404, key);
+  }
+  assert.equal(pr.wrote('setSupplierEmail').length, 0);
+  assert.equal((await C.nagAction(actor(admin), `${CO}:601308`, { action: 'email', email: 'a@b.co.il' })).saved, 'priority');
+});
+
 test('"בוקר טוב — סגירת חשבוניות" — בוטל: אין סיכום, אין הגדרה', () => {
   assert.equal(C.digest, undefined);
   assert.equal('closingDigest' in Settings.DEFAULTS, false);
@@ -326,4 +337,20 @@ test('💡 הצעות סגירה (06.12.26): תשלום באותו סכום (‎
   const after = await Payments.report(actor(admin), { view: 'closing', today: '2026-12-03' });
   assert.deepEqual(after.items.map((i) => [i.docno, Boolean(i.proposal), i.paymentRef, i.paidAt]), [['GR20', false, 'CH26000020', '2026-03-10']]);
   assert.equal(C.proposalRows().length, 0);
+});
+
+test('סגירת חשבוניות — הקישור לחשבונית מהמייל כולל את השורה, והקובץ נפתח גם לשורה ששולמה ("שולם" ביד); ספק אחר — לא', async (t) => {
+  reset();
+  const ToInvoice = require('../../../server/priority/to-invoice');
+  const MI = require('../../../server/priority/mail-invoices');
+  D.run('INSERT OR REPLACE INTO priority_suppliers (company, supname, des, vat, sup, updated_at) VALUES (?,?,?,?,?,?)', CO, '601308', 'שוורץ', '510242670', 1, D.nowIso());
+  item(`${CO}:receipt:GR1`, { stage: 'paid', paidHow: 'manual', paidAt: '2026-12-15', amount: 1180 });
+  item(`${CO}:receipt:GR2`, { paidHow: 'board', paidAt: '2026-12-15', amount: 500, sup: '777' });
+  mail({ vat: '51-024267-0', number: '7001', total: 1180, date: '2026-12-20' });
+  const hit = C.rows(null, '2026-12-27').find((x) => x.docno === 'GR1').mailInvoice;
+  assert.equal(hit.file, `/api/priority/payments/mail-invoice/${hit.id}/file?ref=${encodeURIComponent(`${CO}:receipt:GR1`)}`);
+  t.mock.method(MI, 'file', async (id) => ({ id, buf: Buffer.from('x'), name: 'inv.pdf' }));
+  assert.equal((await ToInvoice.mailFile(actor(admin), `${CO}:receipt:GR1`, hit.id)).id, hit.id);
+  assert.equal(await ToInvoice.mailFile(actor(admin), `${CO}:receipt:GR2`, hit.id), null, 'שורה של ספק אחר — לא מגישים');
+  await assert.rejects(() => ToInvoice.mailFile(actor(plain), `${CO}:receipt:GR1`, hit.id), (e) => e.status === 403);
 });

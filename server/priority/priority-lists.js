@@ -96,8 +96,10 @@ async function projectsFromReport(company) {
  * "B1 / 02-60 לוח קלקר", "1000 / 02-72 קרש עץ"). האזורים: קוד שמתחיל באות ואין מתחתיו משאבים, ותתי הפרקים הכלליים.
  * שמות האזורים בפריוריטי עוד מתעדכנים — הרשימה מתעדכנת פעם ביום.
  */
+// 📍 אזור: קוד באות (P1, B1, A150), תת פרק של שלוש ספרות ומעלה (100, 150, 200 בדק, 1000 — אזור, לא מקצוע; 06.12.26), או "כללי".
+// מקצוע — ספרה או שתיים ("06 נגרות", "20 שלד")
 function areasOf(coding) {
-  return (coding ?? []).filter((c) => (/^[A-Za-z]/.test(c.chapter) && !(c.topics ?? []).length) || /כללי/.test(c.chapterDes ?? ''))
+  return (coding ?? []).filter((c) => (/^[A-Za-z]/.test(c.chapter) && !(c.topics ?? []).length) || /^\d{3,}$/.test(c.chapter) || /כללי/.test(c.chapterDes ?? ''))
     .map((c) => ({ chapter: c.chapter, chapterDes: c.chapterDes, topics: [] }));
 }
 /** האזורים שמתאימים לטקסט ("חניון" ← "חניון משותף", "חניון למבנה") */
@@ -190,7 +192,8 @@ module.exports = {
     if (from === 'card') return { mode: 'ask', list, used: [], from };
     if (!list.length) return { mode: 'none', list: [], used: [], from, none };
     const hist = await GrLines.projectChapters(company, project);
-    const area = (ch) => list.find((a) => a.chapter === ch && !/כללי/.test(a.chapterDes ?? ''));
+    // אזורים בשימוש — באות בלבד ("200 בדק" לבד — פרויקט בלי אזורים: תת פרק קבוע, למטה)
+    const area = (ch) => list.find((a) => a.chapter === ch && /^[A-Za-z]/.test(a.chapter) && !/כללי/.test(a.chapterDes ?? ''));
     const used = hist.filter((h) => area(h.chapter)).map((h) => h.chapter);
     if (used.length) return { mode: 'ask', list: [...used.map(area), ...list.filter((a) => !used.includes(a.chapter))], used, from };
     // 🔨 תת פרק של מקצוע ("06 נגרות אומן", "20 שלד" — קוד של ספרה או שתיים) בקבלות — הקידוד הישן לפי מקצוע, לא סימן
@@ -200,8 +203,10 @@ module.exports = {
     if (general.length) {
       const coding = module.exports.cachedCoding(company) ?? [];
       const top = general[0];
-      const fixed = coding.find((c) => c.chapter === top.chapter) ?? { chapter: top.chapter, chapterDes: top.chapterDes ?? '', topics: [] };
-      return { mode: 'fixed', fixed, list: coding.length ? coding : [fixed], used: [], from };
+      // המשאב — מכרטיס הפריט (06.12.26), לכן בלי המשאבים של תת הפרק
+      const c = coding.find((x) => x.chapter === top.chapter);
+      const fixed = { chapter: top.chapter, chapterDes: c?.chapterDes ?? top.chapterDes ?? '', topics: [] };
+      return { mode: 'fixed', fixed, list: list.some((a) => a.chapter === fixed.chapter) ? list : [fixed, ...list], used: [], from };
     }
     return { mode: 'none', list, used: [], from };
   },
