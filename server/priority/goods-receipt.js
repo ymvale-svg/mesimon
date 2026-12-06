@@ -1010,6 +1010,35 @@ async function understandReply(s, text) {
   return ai.reply(shown, text);
 }
 
+/*
+ * ✍️ כמות שהעובד כתב בשלב השורות — בלי AI (סקירה 6.12.26: "קפה עלית 8", "8", "כמות 8" נענו שש פעמים "20 או 2?").
+ * המספר שהעובד כתב גובר על האפשרויות שהבוט הציע:
+ *   • מספר לבד / "כמות 8" — לשורה הפתוחה (לא ברורה, עם כמה אפשרויות) — הראשונה, שעליה הבוט שואל;
+ *   • "<שם פריט> <מספר>" — לשורה היחידה שכל מילות השם מופיעות בתיאור שלה.
+ * ‎null‎ — לא כזו (ממשיכים ל-AI כרגיל).
+ */
+const QTY_ONLY = /^(?:ה?כמות\s*(?:היא|הנכונה|:)?\s*)?(\d+(?:\.\d+)?)$/;
+const NAME_QTY = /^(.+?)\s+(?:ה?כמות\s*:?\s*)?(\d+(?:\.\d+)?)\s*(?:יח['׳]?|יחידות)?$/;
+const nameWords = (x) => String(x ?? '').replace(/["'׳״()\-,.:]/g, ' ').split(/\s+/).filter((w) => w.length > 1);
+
+function typedQty(s, text) {
+  const t = String(text ?? '').trim();
+  const only = QTY_ONLY.exec(t);
+  if (only) {
+    const open = s.lines.find((l) => l.unclear && (l.options?.length ?? 0) > 1);
+    return open ? { updates: [{ line: open.n, qty: Number(only[1]) }], note: 'כמות שהמקבל כתב' } : null;
+  }
+  const m = NAME_QTY.exec(t);
+  if (!m || /\d/.test(m[1]) || /^(?:שורה|שורות|בשורה)(?:\s|$)/.test(m[1])) return null;
+  const words = nameWords(m[1]);
+  if (!words.length) return null;
+  const hits = s.lines.filter((l) => {
+    const des = nameWords(l.description);
+    return words.every((w) => des.some((d) => d === w || d.includes(w)));
+  });
+  return hits.length === 1 ? { updates: [{ line: hits[0].n, qty: Number(m[2]) }], note: 'כמות שהמקבל כתב' } : null;
+}
+
 function applyUpdates(s, out) {
   const changed = [];
   for (const u of out.updates ?? []) {
@@ -2407,6 +2436,9 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
         if (l) l.order = null;
         return askLines(s);
       }
+      // ✍️ "8" / "כמות 8" על השורה הפתוחה, "קפה עלית 8" — הכמות שהעובד כתב, בלי AI
+      const typed = typedQty(s, t);
+      if (typed && applyUpdates(s, typed).length) return askLines(s);
       // "שורה 2 כמות 100" — עריכה ישירה מהמסך (או מוקלדת): בלי AI, אותו מסלול
       const exact = LineCmd.parse(t);
       const out = (exact && LineCmd.asReceiptReply(exact)) || await understandReply(s, t);
