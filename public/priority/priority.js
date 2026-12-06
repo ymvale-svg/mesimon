@@ -979,13 +979,88 @@
   const kpiShown = new Map();   // הסכום האחרון שהוצג בכל אריח — הספירה מתחילה ממנו
 
   let payPoll = null;
+  let payViews = null;   // הלשוניות והמספרים מהטעינה האחרונה של הלוח — גם ללשונית "מוכנות להעברה"
+
+  /**
+   * 🏦 "מוכנות להעברה" (06.12.26): הטיוטות שהוכנו מהלוח (כפתור "העברה" / "המחאה" בשורה) ועוד לא נסגרו. טיוטא לא נרשמת בכרטסת.
+   * ביום שבו ההעברה יוצאת — מסמנים ("סמן הכל") ← "הפיכה לפקודה": נסגרות בפריוריטי בתאריך שנבחר (לא עתידי — פריוריטי מסרבת).
+   */
+  async function transfers(refresh = false) {
+    if (!main.querySelector('.pay')) main.innerHTML = loading();
+    if (!payViews) await api('GET', '/api/priority/payments').then((r) => { payViews = { labels: { pending: 'ממתין לתשלום', invoiced: 'בחשבונית', paid: 'שולם', ...(r.viewCounts && 'closing' in r.viewCounts ? { closing: 'סגירת חשבוניות' } : {}), transfers: 'מוכנות להעברה' }, counts: { ...r.viewCounts, transfers: r.transfers ?? 0 } }; }).catch(() => {});
+    let t;
+    try { t = await api('GET', `/api/priority/payments/transfers${refresh ? '?refresh=1' : ''}`); } catch (err) { main.innerHTML = `<div class="note">${esc(err.message)}</div>`; return; }
+    if (payViews) payViews.counts.transfers = t.items.length;
+    const labels = payViews?.labels ?? { pending: 'ממתין לתשלום', transfers: 'מוכנות להעברה' };
+    const views = Object.entries(labels).map(([k, label]) => `<button type="button" role="radio" class="seg-o pay-v" data-v="${k}" aria-checked="${k === 'transfers'}" tabindex="${k === 'transfers' ? 0 : -1}"><span>${esc(label)}</span><span class="seg-n num">${payViews?.counts?.[k] ?? 0}</span></button>`).join('');
+    const money = (v) => (v === null || v === undefined ? '<span class="muted">—</span>' : `₪${shekel(v)}`);
+    const bankCell = (x) => (x.bank ? `<span class="ltr-inline">${esc(x.bank.bank)}-${esc(x.bank.branch)}-${esc(x.bank.account)}</span>${x.bank.bankName ? `<div class="muted small">${esc(x.bank.bankName)}</div>` : ''}`
+      : `<span class="muted small">${x.bankKnown ? 'אין חשבון בנק בכרטיס הספק' : 'עוד לא נקרא מכרטיס הספק'}</span>`);
+    const rows = t.items.map((x) => `<tr class="${x.error ? 'pay-unpaid' : ''}" data-key="${esc(x.key)}">
+        <td><input type="checkbox" class="tr-pick" aria-label="לסמן — ${esc(x.supplier.name || x.supplier.code)}" ${x.writable ? '' : 'disabled title="החברה אינה פתוחה לכתיבה ממשימון"'}></td>
+        <td data-label="חברה">${esc(x.companyName)}</td>
+        <td data-label="ספק"><b>${esc(x.supplier.name || x.supplier.code)}</b><div class="muted small">${esc(x.details)}</div></td>
+        <td data-label="מסמכים" class="ltr-inline">${esc(x.docs.map((d) => d.docno).join(', '))}</td>
+        <td class="num" data-label="לפני מע״מ">${money(x.beforeVat)}</td>
+        <td class="num" data-label="כולל מע״מ">${money(x.total)}</td>
+        <td class="num" data-label="ניכוי במקור">${money(x.wtax)}</td>
+        <td class="num" data-label="נטו לתשלום"><b>${money(x.net)}</b></td>
+        <td data-label="בנק · סניף · חשבון">${bankCell(x)}</td>
+        <td data-label="טיוטא"><a class="btn small prio" href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.kindLabel)} · <span class="ltr-inline">${esc(x.ivnum)}</span> ${ui('ext')}</a><div class="muted small">${esc(x.by)}${x.at ? ` · ${dm(x.at.slice(0, 10))}` : ''}</div>${x.error ? `<div class="small tr-err">${esc(x.error)}</div>` : ''}</td>
+      </tr>`).join('');
+    main.innerHTML = `<div class="pay">
+      <div class="chain-h pay-head"><div><h1>מוכנות להעברה</h1><p class="muted">העברות והמחאות שהוכנו מהלוח (כפתור "העברה" / "המחאה" בשורה) — טיוטות בפריוריטי, שעוד לא נרשמו בכרטסת. ביום שבו ההעברה יוצאת: מסמנים ← "הפיכה לפקודה".</p></div>
+        <div class="row-actions"><button class="btn tr-refresh" type="button" title="הסכומים והניכוי מהטיוטות, וחשבונות הבנק מכרטיסי הספקים">${ui('refresh')}<span>רענון מפריוריטי</span></button><a class="btn" download href="/api/priority/payments/transfers?format=xlsx" title="ספק, לפני ואחרי מע״מ, ניכוי, נטו, בנק, סניף, חשבון">${ui('download')}<span>ייצוא לאקסל</span></a></div></div>
+      <div class="pay-bar"><div class="seg pay-views" role="radiogroup" aria-label="סטטוס">${views}</div></div>
+      <section class="panel"><div class="panel-h"><h2>${t.items.length} ${t.items.length === 1 ? 'העברה' : 'העברות'} · נטו ₪${shekel(t.totals.net)}</h2><p>כולל מע״מ ₪${shekel(t.totals.total)} · ניכוי במקור ₪${shekel(t.totals.wtax)}</p></div>
+        ${rows ? `<div class="scroll"><table class="t pay-t"><thead><tr><th scope="col"><input type="checkbox" class="tr-all" aria-label="לסמן הכל"></th><th scope="col">חברה</th><th scope="col">ספק · פרטים</th><th scope="col">מסמכים</th><th scope="col">לפני מע״מ</th><th scope="col">כולל מע״מ</th><th scope="col">ניכוי במקור</th><th scope="col">נטו לתשלום</th><th scope="col">בנק · סניף · חשבון</th><th scope="col">טיוטא</th></tr></thead><tbody>${rows}</tbody></table></div>
+        <div class="row-actions tr-go"><label>תאריך ההעברה <input type="date" class="tr-date" value="${esc(t.today)}" max="${esc(t.today)}"></label>
+          <button type="button" class="btn pri tr-close" disabled>${ui('check')}<span>הפיכה לפקודה</span></button>
+          <span class="muted small">${t.canClose ? 'נסגרות בפריוריטי ונרשמות בכרטסת בתאריך הזה. תאריך עתידי — פריוריטי לא מאפשרת.' : 'הסגירה מכאן לא זמינה כרגע — אפשר לסגור במסך בפריוריטי.'}</span></div>`
+        : '<p class="muted">אין כרגע העברות מוכנות. מכינים העברה מהלשונית "ממתין לתשלום" — כפתור "העברה" או "המחאה" בשורה.</p>'}
+      </section></div>`;
+    const picks = () => [...main.querySelectorAll('.tr-pick:checked')].map((c) => c.closest('tr').dataset.key);
+    const sync = () => {
+      const n = picks().length;
+      const b = main.querySelector('.tr-close');
+      if (b) { b.disabled = !n || !t.canClose; b.querySelector('span').textContent = n ? `הפיכה לפקודה (${n})` : 'הפיכה לפקודה'; }
+    };
+    main.querySelector('.tr-all')?.addEventListener('change', (e) => { main.querySelectorAll('.tr-pick:not(:disabled)').forEach((c) => { c.checked = e.target.checked; }); sync(); });
+    main.querySelectorAll('.tr-pick').forEach((c) => c.addEventListener('change', sync));
+    main.querySelector('.pay-views').addEventListener('click', (e) => {
+      const c = e.target.closest('.pay-v');
+      if (!c || c.dataset.v === 'transfers') return;
+      payFilter.view = c.dataset.v;
+      payments();
+    });
+    main.querySelector('.tr-refresh').addEventListener('click', (e) => { e.currentTarget.disabled = true; transfers(true).catch((err) => toast(err.message, true)); });
+    main.querySelector('.tr-close')?.addEventListener('click', async (e) => {
+      const keys = picks();
+      const date = main.querySelector('.tr-date').value || t.today;
+      const sel = t.items.filter((x) => keys.includes(x.key));
+      const net = sel.reduce((a, x) => a + (Number(x.net) || 0), 0);
+      if (!keys.length || !confirm(`לסגור ${keys.length === 1 ? 'תשלום אחד' : `${keys.length} תשלומים`} בפריוריטי (נטו ₪${shekel(net)}) בתאריך ${dm(date)}?\nהם יירשמו בכרטסת כשולמו בתאריך הזה.`)) return;
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.querySelector('span').textContent = 'סוגר בפריוריטי…';
+      try {
+        const res = await api('POST', '/api/priority/payments/transfers/close', { keys, date });
+        toast(res.failed ? `נסגרו ${res.closed}, נכשלו ${res.failed} — הסיבה ליד כל שורה` : `נסגרו ${res.closed} ${res.closed === 1 ? 'תשלום' : 'תשלומים'} בפריוריטי ✅`, Boolean(res.failed));
+      } catch (err) {
+        toast(err.message, true);
+      }
+      payViews = null;
+      transfers();
+    });
+  }
   // ‎?view=closing‎ — קישור ישיר ללשונית סגירת חשבוניות
   const urlView = new URLSearchParams(location.search).get('view');
-  if (['pending', 'invoiced', 'paid', 'closing'].includes(urlView)) payFilter.view = urlView;
+  if (['pending', 'invoiced', 'paid', 'closing', 'transfers'].includes(urlView)) payFilter.view = urlView;
   // ה-15 שלפני / אחרי (‎n‎ חודשים)
   const run15 = (d, n) => { const x = new Date(`${d.slice(0, 7)}-15T12:00:00Z`); x.setUTCMonth(x.getUTCMonth() + n); return x.toISOString().slice(0, 10); };
   async function payments(refresh = false) {
     main.classList.add('full');   // לכל רוחב המסך — הטבלה בלי גלילה לרוחב
+    if (payFilter.view === 'transfers') return transfers(refresh);
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(payFilter)) if (v && !(k === 'view' && v === 'pending')) q.set(k, v === true ? '1' : v);
     if (refresh) q.set('refresh', '1');
@@ -1019,9 +1094,10 @@
     const opt = (v, label, cur) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(label)}</option>`;
     // 💰 שלב 2: ממתין לתשלום · בחשבונית (יצא מהרשימה של פריוריטי, עוד לא שולם) · שולם (120 הימים האחרונים)
     // 🔗 סגירת חשבוניות — רק לכספים (שולם ועוד בלי חשבונית ספק; תזכורות לספק)
-    const VIEW_LABEL = { pending: 'ממתין לתשלום', invoiced: 'בחשבונית', paid: 'שולם', ...(r.viewCounts && 'closing' in r.viewCounts ? { closing: 'סגירת חשבוניות' } : {}) };
+    const VIEW_LABEL = { pending: 'ממתין לתשלום', invoiced: 'בחשבונית', paid: 'שולם', ...(r.viewCounts && 'closing' in r.viewCounts ? { closing: 'סגירת חשבוניות' } : {}), ...(r.transfers !== null && r.transfers !== undefined ? { transfers: 'מוכנות להעברה' } : {}) };
+    payViews = { labels: VIEW_LABEL, counts: { ...r.viewCounts, transfers: r.transfers ?? 0 } };
     const segBtn = (cls, attr, k, on, label, n, icon = '') => `<button type="button" role="radio" class="seg-o ${cls}" ${attr}="${k}" aria-checked="${on}" tabindex="${on ? 0 : -1}">${icon ? ui(icon) : ''}<span>${label}</span><span class="seg-n num">${n}</span></button>`;
-    const views = Object.entries(VIEW_LABEL).map(([k, label]) => segBtn('pay-v', 'data-v', k, r.view === k, esc(label), r.viewCounts?.[k] ?? 0)).join('');
+    const views = Object.entries(VIEW_LABEL).map(([k, label]) => segBtn('pay-v', 'data-v', k, r.view === k, esc(label), payViews.counts[k] ?? 0)).join('');
     // שולם (ירוק, עם התאריך) או לא שולם (פס אדום בצד) — לכל שורה. תשלום באותו סכום לאותו ספק (עד ₪2) — שולם, בירוק (02.12.26)
     const isPaid = (i) => r.view === 'paid' || Boolean(i.paidAt);
     // המחאה: המספר, ונפרעה / טרם נפרעה (לפי "צ'קים לפירעון")

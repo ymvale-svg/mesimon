@@ -254,6 +254,30 @@ test('ייצוא לאקסל — גיליון "הכל" וגיליון לכל חב
   assert.match(text, /לפי חברה/);
 });
 
+test('💵 אקסל (06.12.26): לפני מע"מ, כולל מע"מ, ניכוי במקור, נטו לתשלום, בנק / סניף / חשבון מכרטיס הספק, ופרטים', async (t) => {
+  reset();
+  const Cards = require('../../../server/priority/supplier-cards');
+  D.setSetting(Cards.KEY, { 'a160226:601709': { wtax: 5, wtaxUntil: '', banks: [{ bank: '12', bankName: 'הפועלים', branch: '736', account: '595558', main: true }], at: D.nowIso() } });
+  t.after(() => D.setSetting(Cards.KEY, {}));
+  fake(t, { a160226: { receipt: [gr('GR80'), gr('GR81', { TRANSORDER_P_SUBFORM: [{ KLINE: 1, QPRICE: 600, IVNUM: null }, { KLINE: 2, QPRICE: 400, IVNUM: 'GI1' }] })], deal: [deal('TI82', { SUPNAME: '9', DISPRICE: 1600 })] } });
+  const r = await Payments.report(actor(user({ role: 'admin' })), { today: TODAY, bucket: '' });
+  const byDoc = Object.fromEntries(r.items.map((i) => [i.docno, i]));
+  assert.equal(byDoc.GR80.beforeVat, 1000);
+  assert.equal(byDoc.GR81.beforeVat, 600, 'קבלה שחויבה בחלקה — רק מה שעוד פתוח');
+  assert.equal(byDoc.TI82.beforeVat, 1600);
+  const m = Payments.moneyOf(byDoc.GR80, { today: TODAY });
+  assert.deepEqual([m.beforeVat, m.total, m.wtax, m.net, m.wtaxFrom], [1000, 1180, 50, 1130, 'card'], 'ניכוי 5% מהסכום לפני מע"מ');
+  assert.deepEqual(m.bank, { bank: '12', bankName: 'הפועלים', branch: '736', account: '595558', main: true });
+  const noCard = Payments.moneyOf(byDoc.TI82, { today: TODAY });
+  assert.deepEqual([noCard.wtax, noCard.net, noCard.bank, noCard.card], [null, null, null, false]);
+  const fromDraft = Payments.moneyOf(byDoc.GR80, { today: TODAY, made: { wtax: 59, net: 1121 }, alone: true });
+  assert.deepEqual([fromDraft.wtax, fromDraft.net, fromDraft.wtaxFrom], [59, 1121, 'draft']);
+  const old = Payments.moneyOf({ ...byDoc.GR80, beforeVat: undefined }, { today: TODAY });
+  assert.deepEqual([old.beforeVat, old.vatGuess], [1000, true], 'מסמך שנשמר לפני השדה — חלקי 1.18');
+  const text = Payments.toXlsx(r).toString('utf8');
+  for (const s of ['ניכוי במקור', 'נטו לתשלום', 'סניף', '595558', '1130.00', 'העברה לאפקון', 'כרטיס הספק עוד לא נקרא']) assert.ok(text.includes(s), s);
+});
+
 test('"תשלומים" הוא דוח — אי אפשר להעלות אליו מסמך', () => {
   const u = user({ role: 'admin' });
   assert.throws(() => Docs.upload(u, { doc: 'payments', filename: 'x.pdf', mime: 'application/pdf', data: 'JVBERg==' }), /סוג מסמך לא מוכר/);

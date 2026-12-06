@@ -29,6 +29,7 @@ const ToInvoice = require('./to-invoice');
 const ToPayment = require('./to-payment');
 const SupplierIndex = require('./supplier-index');
 const SupplierPayments = require('./supplier-payments');
+const SupplierCards = require('./supplier-cards');
 const Closing = require('./invoice-closing');
 const Ports = require('../core').Ports;
 
@@ -111,10 +112,12 @@ function fromReceipt(r, company) {
   const open = lines.filter((l) => !l.IVNUM);
   if (lines.length && !open.length) return null;
   let amount = num(r.TOTPRICE);
+  let beforeVat = num(r.DISPRICE);
   if (billed.length) {
     const net = open.reduce((s, l) => s + num(l.QPRICE), 0) * (1 - num(r.PERCENT) / 100);
     const vatRate = num(r.DISPRICE) ? num(r.VAT) / num(r.DISPRICE) : 0;
     amount = round2(net * (1 + vatRate));
+    beforeVat = round2(net);
   }
   const date = isoDay(r.CURDATE);
   const due = Priority.dueDate(r.MED_MXPAYCODE, date);
@@ -122,7 +125,7 @@ function fromReceipt(r, company) {
     // ‎linkedInvoice‎ — "מס' חשבונית" בקבלה (‎IVBOODNUM‎): קישור לחשבונית **שכבר קיימת בפריוריטי** (נבדק 01.12.26 — ערך שאינו
     // חשבונית קיימת נדחה). לכפתור "חשבונית ספק" — פותחים אותה ולא יוצרים חדשה (‎to-invoice.js‎)
     ...base(company, 'receipt', r.DOCNO, r), linkedInvoice: String(r.IVBOODNUM ?? '').trim(), date, payCode: r.MED_MXPAYCODE ?? '', terms: r.MED_MXPAYCODE ? Priority.payLabel(r.MED_MXPAYCODE) : '',
-    due, payDay: payDay(due), amount, total: num(r.TOTPRICE),
+    due, payDay: payDay(due), amount, total: num(r.TOTPRICE), beforeVat,
     invoices: [...new Set(billed.map((l) => l.IVNUM))], partialInvoiced: billed.length > 0,
     initiator: r.USERLOGIN ?? '', people: logins(r.USERLOGIN, r.OWNERLOGIN)
   };
@@ -145,7 +148,7 @@ function fromDeal(r, company) {
   const due = isoDay(r.PAYDATE);
   return {
     ...base(company, 'deal', r.IVNUM, r), date: isoDay(r.IVDATE), payCode: '', terms: '', due, payDay: payDay(due),
-    amount: num(r.TOTPRICE), total: num(r.TOTPRICE), initiator: r.OWNERLOGIN ?? '', people: logins(r.OWNERLOGIN)
+    amount: num(r.TOTPRICE), total: num(r.TOTPRICE), beforeVat: num(r.DISPRICE), initiator: r.OWNERLOGIN ?? '', people: logins(r.OWNERLOGIN)
   };
 }
 
@@ -376,7 +379,13 @@ function fromDb() {
 function reload() {
   if (!loading) {
     // הרשימה מוצגת מיד; "שולם" (כרטיסי הספקים — כבד יותר) רץ אחריה, ברקע
-    loading = refreshNow().then((r) => { cache = r; void stage2(); return r; }).finally(() => { loading = null; });
+    loading = refreshNow().then((r) => {
+      cache = r;
+      void stage2();
+      // 🏦 כרטיסי הספקים (בנק, ניכוי במקור) לאקסל — ברקע, רק מה שחסר או ישן
+      void SupplierCards.fill(r.items.filter((i) => i.stage === undefined || i.stage === 'open').map((i) => ({ company: i.company, sup: i.supplier?.code })));
+      return r;
+    }).finally(() => { loading = null; });
     loading.catch((err) => console.error('[משימון] תשלומים — רענון:', err.message));
   }
   return loading;
@@ -604,6 +613,8 @@ async function report(actor, f = {}) {
         // חשבון עסקה — קישור למסך שלו. "הצעות סגירה" — בוטל (03.12.26): ההצעה בשורה של סגירת חשבוניות
         deals: Object.fromEntries(shown.filter((i) => i.type === 'deal').map((i) => [i.ref, ToInvoice.dealLink(i.company, i.docno)])) } : null,
     // 💸 "תשלום" — העברה בנקאית / המחאה לפני החשבונית, לכל סוגי השורות; והתשלום שכבר נפתח (‎to-payment.js‎)
+    // 🏦 "מוכנות להעברה" — כמה טיוטות הוכנו מהלוח ועוד לא נסגרו (הלשונית — ‎transfer-batch.js‎)
+    transfers: ToPayment.allowed(actor) ? new Set(Object.values(ToPayment.made()).filter((d) => !d.final && d.iv).map((d) => `${d.company}:${d.kind}:${d.iv}`)).size : null,
     toPayment: ToPayment.allowed(actor) && view === 'pending' ? { kinds: ToPayment.KINDS, made: ToPayment.paymentsFor(shown.map((i) => i.ref)) } : null,
     // ✅ "שולם" ביד / להחזיר — לכספים ולמנהל המערכת; 📅 להעביר שורה ל-15 אחר — גם
     canConfirm: ToInvoice.allowed(actor),
@@ -721,8 +732,35 @@ async function linkPayment(actor, ref, paymentRef) {
 const dmy = (d) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}` : '');
 const typeLabel = (k) => TYPES.find((t) => t.key === k)?.label ?? k;
 
-const HEAD = ['מועד התשלום', 'סוג', 'חברה', 'ספק', 'מספר', 'אסמכתא', 'תאריך', 'תנאי תשלום', 'סכום', 'מטבע', 'פרויקט', 'יוזם', 'הערה', 'תשלום'];
-const WIDTHS = [13, 13, 22, 28, 14, 12, 11, 12, 13, 7, 26, 16, 34, 30];
+const HEAD = ['מועד התשלום', 'סוג', 'חברה', 'ספק', 'מספר', 'אסמכתא', 'תאריך', 'תנאי תשלום', 'לפני מע"מ', 'כולל מע"מ', 'ניכוי במקור', 'נטו לתשלום', 'מטבע',
+  'בנק', 'סניף', 'חשבון', 'פרטים', 'פרויקט', 'יוזם', 'הערה', 'תשלום'];
+const WIDTHS = [13, 13, 22, 28, 14, 12, 11, 12, 13, 13, 12, 13, 7, 14, 8, 12, 30, 26, 16, 34, 30];
+const VAT = 0.18;
+
+/**
+ * 💵 הכסף של שורה לאקסל (06.12.26 — "לפני מע"מ, כולל מע"מ, ניכוי במקור, נטו לתשלום, ופרטי חשבון הבנק"):
+ *   • **לפני מע"מ** — מהמסמך (‎beforeVat‎); מסמך שנשמר לפני שהשדה נוסף — כולל המע"מ חלקי 1.18 (‎vatGuess‎).
+ *   • **ניכוי במקור** — כשהוכנה העברה למסמך הזה לבדו: מה שפריוריטי חישבה בטיוטא. אחרת — האחוז בכרטיס הספק (בתוקף), מהסכום לפני
+ *     מע"מ (‎wtaxFrom‎: ‎draft‎ / ‎card‎ / ''‎).
+ *   • **נטו** — כולל מע"מ פחות הניכוי. **בנק / סניף / חשבון** — חשבון ברירת המחדל בכרטיס הספק (‎SupplierCards‎, השמור).
+ * ‎made‎ — התשלום שהוכן לשורה (‎payments_to_payment‎), ו-‎alone‎ — הוא משלם רק אותה.
+ */
+function moneyOf(i, { made = null, alone = false, today = todayIL() } = {}) {
+  const total = round2(num(i.amount));
+  const known = i.beforeVat !== undefined && i.beforeVat !== null && i.beforeVat !== '';
+  const beforeVat = known ? round2(num(i.beforeVat)) : i.currency === ILS ? round2(total / (1 + VAT)) : null;
+  const card = SupplierCards.get(i.company, i.supplier?.code);
+  const bank = SupplierCards.mainBank(card);
+  let wtax = null;
+  let wtaxFrom = '';
+  if (made && alone && made.wtax !== null && made.wtax !== undefined) { wtax = round2(made.wtax); wtaxFrom = 'draft'; }
+  else if (card && card.wtax > 0 && (!card.wtaxUntil || card.wtaxUntil >= today) && beforeVat !== null) { wtax = round2(beforeVat * card.wtax / 100); wtaxFrom = 'card'; }
+  else if (card) { wtax = 0; wtaxFrom = 'card'; }
+  return { beforeVat, vatGuess: !known && beforeVat !== null, total, wtax, net: wtax === null ? null : round2(total - wtax), wtaxFrom, wtaxPercent: card?.wtax ?? null, bank, card: Boolean(card) };
+}
+
+const fix = (v) => (v === null || v === undefined ? '' : Number(v).toFixed(2));
+
 /** עמודת "תשלום": שולם / נראה ששולם / בחשבונית / ממתין */
 function payText(i) {
   if (i.paidHow === 'guess') return `שולם ${dmy(i.paidAt)} (${i.paymentRef}) — לפי סכום, עוד בלי חשבונית ספק${i.ambiguous ? ' — שיוך לבדיקה' : ''}`;
@@ -736,19 +774,38 @@ function payText(i) {
  */
 function toXlsx(r) {
   const company = (c) => Settings.companies().find((x) => x.code === c)?.name ?? c;
-  const row = (i) => [dmy(i.payDay) || 'חסר תנאי תשלום', typeLabel(i.type), company(i.company), i.supplier.name || i.supplier.code, i.docno, i.booknum,
-    dmy(i.date), i.terms, i.amount.toFixed(2), i.currency, i.project.name, i.initiatorName,
-    i.partialInvoiced ? `רק מה שעוד לא בחשבונית (${i.invoices.join(', ')})` : i.contract ? `חוזה ${i.contract}` : '', payText(i)];
-  const money = (t) => [t.ils.toFixed(2), ILS, Object.entries(t.other).map(([c, v]) => `+ ${v.toFixed(2)} ${c}`).join(' ')];
+  const made = ToPayment.made();
+  const count = {};
+  for (const d of Object.values(made)) { const k = `${d.company}:${d.kind}:${d.iv}`; count[k] = (count[k] ?? 0) + 1; }
+  const moneyRow = (i) => { const d = made[i.ref]; return moneyOf(i, { made: d, alone: Boolean(d) && count[`${d.company}:${d.kind}:${d.iv}`] === 1 }); };
+  const note = (i, m) => [
+    i.partialInvoiced ? `רק מה שעוד לא בחשבונית (${i.invoices.join(', ')})` : i.contract ? `חוזה ${i.contract}` : '',
+    m.vatGuess ? 'לפני מע"מ — מחושב (18%)' : '',
+    m.wtaxFrom === 'card' && m.wtax ? `ניכוי ${m.wtaxPercent}% לפי כרטיס הספק` : m.wtaxFrom === 'draft' ? 'ניכוי — מהטיוטא בפריוריטי' : '',
+    !m.card ? 'כרטיס הספק עוד לא נקרא' : !m.bank ? 'אין חשבון בנק בכרטיס הספק' : ''
+  ].filter(Boolean).join(' · ');
+  const row = (i) => {
+    const m = moneyRow(i);
+    return [dmy(i.payDay) || 'חסר תנאי תשלום', typeLabel(i.type), company(i.company), i.supplier.name || i.supplier.code, i.docno, i.booknum,
+      dmy(i.date), i.terms, fix(m.beforeVat), fix(m.total), fix(m.wtax), fix(m.net), i.currency,
+      m.bank ? `${m.bank.bank}${m.bank.bankName ? ` ${m.bank.bankName}` : ''}` : '', m.bank?.branch ?? '', m.bank?.account ?? '',
+      ToPayment.detailsOf('bt', i.supplier.name || i.supplier.code), i.project.name, i.initiatorName, note(i, m), payText(i)];
+  };
+  const totalRow = (label, n, items) => {
+    const t = totals(items).all;
+    const ils = items.filter((i) => i.currency === ILS).map(moneyRow);
+    const sum = (k) => (ils.some((m) => m[k] === null) ? '' : round2(ils.reduce((a, m) => a + (m[k] ?? 0), 0)).toFixed(2));
+    return [label, '', '', `${n} מסמכים`, '', '', '', '', sum('beforeVat'), t.ils.toFixed(2), sum('wtax'), sum('net'),
+      [ILS, ...Object.entries(t.other).map(([c, v]) => `+ ${v.toFixed(2)} ${c}`)].join(' ')];
+  };
   const sheet = (name, items, extra = []) => {
-    const t = totals(items);
-    const rows = [HEAD, ...items.map(row), [], ['סה"כ', '', '', `${t.all.count} מסמכים`, '', '', '', '', ...money(t.all)]];
+    const rows = [HEAD, ...items.map(row), [], totalRow('סה"כ', items.length, items)];
     const bold = [rows.length - 1];
     for (const e of extra) { rows.push(e); bold.push(rows.length - 1); }
     return { name, rows, widths: WIDTHS, bold };
   };
   const cos = totals(r.items).companies;
-  const perCompany = cos.length > 1 ? cos.map((c) => ['', '', company(c.company), `${c.count} מסמכים`, '', '', '', '', ...money(c)]) : [];
+  const perCompany = cos.length > 1 ? cos.map((c) => { const xs = r.items.filter((i) => i.company === c.company); const t = totalRow('', xs.length, xs); t[2] = company(c.company); return t; }) : [];
   return Xlsx.buildBook([
     sheet('הכל', r.items, perCompany.length ? [[], ['לפי חברה'], ...perCompany] : []),
     ...(cos.length > 1 ? cos.map((c) => sheet(company(c.company), r.items.filter((i) => i.company === c.company))) : [])
@@ -758,7 +815,7 @@ function toXlsx(r) {
 module.exports = {
   TYPES, STAGES, SOURCES, RESOLVERS,
   payDay, addRuns, nextRun, bucketOf, todayIL,
-  dueToday, fromReceipt, fromPartial, fromDeal, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx,
+  dueToday, fromReceipt, fromPartial, fromDeal, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx, moneyOf,
   attachOwners, hasMine, start, reload, stage2, VIEWS, confirmPaid, movePayDay, MOVED, linkOptions, linkPayment,
   _reset
 };

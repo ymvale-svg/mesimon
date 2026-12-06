@@ -1406,7 +1406,7 @@ const payPartials = async (company, docno = null) => rows(await call(company, 'G
 
 const payDeals = async (company) => rows(await call(company, 'GET',
   `DINVOICES?$filter=${enc(`STATDES eq '${PAY_STATUS.deal}'`)}`
-  + `&$select=IVNUM,IVDATE,SUPNAME,SUPDES,BOOKNUM,PROJDOCNO,PROJDES,TOTPRICE,CODE,PAYDATE,OWNERLOGIN&$top=${PAY_TOP}`)).map(strip);
+  + `&$select=IVNUM,IVDATE,SUPNAME,SUPDES,BOOKNUM,PROJDOCNO,PROJDES,DISPRICE,TOTPRICE,CODE,PAYDATE,OWNERLOGIN&$top=${PAY_TOP}`)).map(strip);
 
 /*
  * שלב 2 — "שולם" (‎payments-paid.js‎; "אפיון — מעקב אישורים ותשלומים.md" סעיף 5, נבדק 24.11.26):
@@ -1629,6 +1629,32 @@ async function paymentDoc(company, kind, iv) {
 }
 
 /**
+ * 🏦 טיוטת תשלום שהוכנה מהלוח — לרשימת "מוכנות להעברה" (06.12.26): הסכום, הניכוי במקור, הנטו, וחשבון הבנק של הספק שפריוריטי
+ * שתלה בתשלום (‎BANKCODE / BRANCH / PAYACCOUNT‎ — מחשבון ברירת המחדל בכרטיס; ריק כשאין בכרטיס). ‎null‎ — נמחקה במסך.
+ */
+async function paymentDraft(company, kind, iv) {
+  const { form } = payForm(kind);
+  const r = rows(await call(company, 'GET', `${form}?$filter=${enc(`IV eq ${Number(iv)}`)}&$select=IVNUM,FINAL,STATDES,IVDATE,PAYDATE,QPRICE,TOTPRICE,WTAX,AFTERWTAX,CASHNAME,CASHDES,DETAILS,BANKCODE,BRANCH,PAYACCOUNT&$top=1`))[0];
+  if (!r) return null;
+  const n = (v) => (v === undefined || v === null || v === '' ? null : Number(v));
+  return {
+    IVNUM: r.IVNUM, final: r.FINAL === 'Y', status: r.STATDES ?? '', date: String(r.IVDATE ?? '').slice(0, 10), payDate: String(r.PAYDATE ?? '').slice(0, 10),
+    amount: n(r.TOTPRICE) || n(r.QPRICE), wtax: n(r.WTAX), net: n(r.AFTERWTAX), cashname: r.CASHNAME ?? '', cashdes: r.CASHDES ?? '', details: r.DETAILS ?? '',
+    bank: { code: r.BANKCODE ?? '', branch: r.BRANCH ?? '', account: r.PAYACCOUNT ?? '' }
+  };
+}
+
+/**
+ * תאריך התשלום בטיוטא, לפני הסגירה לפקודה (‎IVDATE‎ + ‎PAYDATE‎). נבדק ב-test11 (06.12.26): **פריוריטי לא סוגרת העברה בתאריך עתידי**
+ * ("חורג מהתאריך המקסימלי לרישום פקודות יומן" — ‎TransMaxDays‎) — לכן סוגרים ביום שבו ההעברה יוצאת, בתאריך של אותו יום.
+ */
+async function setPaymentDate(company, kind, ivnum, date) {
+  const { form, type } = payForm(kind);
+  const d = `${String(date).slice(0, 10)}T00:00:00Z`;
+  await call(company, 'PATCH', `${form}(IVNUM='${q(ivnum)}',DEBIT='D',IVTYPE='${type}')`, { IVDATE: d, PAYDATE: d });
+}
+
+/**
  * מה שהספק צריך לדעת על תשלום (לפי המספר שלו, ‎BT…‎ / ‎CH…‎): ‎{ booknum, cashname, cashdes }‎ או ‎null‎. ‎BOOKNUM‎ — האסמכתא של התשלום:
  * בהעברה — אסמכתת ההעברה, בהמחאה — מספר ההמחאה. ‎CASHDES‎ — החשבון שממנו שולם.
  */
@@ -1840,7 +1866,7 @@ module.exports = {
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
   PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
   createSupplierInvoice, pullToInvoice, supplierInvoice, attachToInvoice, setInvoiceAccount, lastExpenseAccount, suppliersIndex, supplierVat,
-  paymentBanks, createPayment, paymentDoc, paymentRefInfo, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
+  paymentBanks, createPayment, paymentDoc, paymentDraft, setPaymentDate, paymentRefInfo, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart, openPriceList, ordersOfOwner, priceListNames,
   parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docHistory, docLink, tenantOf,
   printOrder,

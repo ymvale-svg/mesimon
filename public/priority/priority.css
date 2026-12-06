@@ -908,3 +908,8 @@ th[aria-sort="ascending"] .pay-sort span, th[aria-sort="descending"] .pay-sort s
   .set-item { white-space: nowrap; min-height: 34px; }
   .set-item[aria-current="page"]::before { display: none; }
 }
+
+/* 🏦 מוכנות להעברה — שורת הסגירה מתחת לטבלה */
+.tr-go { margin-top: 12px; align-items: center; flex-wrap: wrap; gap: 10px; }
+.tr-go label { display: inline-flex; align-items: center; gap: 6px; }
+.tr-err { color: var(--bad, #b42318); }

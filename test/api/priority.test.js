@@ -144,6 +144,18 @@ test('💰 תשלומים ל-15: עובד — רק שלו ובלי פרטים ט
   assert.equal((await srv.api('GET', '/api/priority/payments')).status, 401);
 });
 
+test('🏦 מוכנות להעברה: עובד — 403; מנהל — רשימה ואקסל; הפיכה לפקודה בלי סימון — 400', async () => {
+  assert.equal((await as(emp)('GET', '/api/priority/payments/transfers')).status, 403);
+  const a = await as(admin)('GET', '/api/priority/payments/transfers');
+  assert.equal(a.status, 200, a.text);
+  assert.ok(Array.isArray(a.json.items));
+  const x = await srv.api('GET', '/api/priority/payments/transfers?format=xlsx', { cookie: admin });
+  assert.equal(x.status, 200);
+  assert.match(x.headers.get('content-type'), /spreadsheetml/);
+  assert.equal((await as(admin)('POST', '/api/priority/payments/transfers/close', { keys: [] })).status, 400);
+  assert.equal((await as(emp)('POST', '/api/priority/payments/transfers/close', { keys: ['x'] })).status, 403);
+});
+
 test('מסך השרשרת הוסר (24.11.26) — אין נקודת קצה', async () => {
   assert.notEqual((await as(admin)('GET', '/api/priority/chain')).status, 200);
 });

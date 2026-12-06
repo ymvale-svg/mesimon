@@ -12,6 +12,7 @@
  *   • ‎GET /api/priority/pricelist‎, ‎POST /api/priority/pricelist/:id‎ — 🏷️ פריטים למחירון: רק מי שברשימה "רכש — מחירונים" ומנהלי מערכת.
  *   • ‎GET /api/priority/payments‎ — 💰 תשלומים ל-15: הנהלה ומחלקת כספים — הכל; מנהל מחלקה — המחלקה שלו; עובד — מה שיזם.
  *     ‎?format=xlsx‎ — אותו סינון, כקובץ אקסל. ‎?view=closing‎ — 🔗 סגירת חשבוניות (כספים): שולם ועוד בלי חשבונית ספק.
+ *   • ‎GET /api/priority/payments/transfers‎ — 🏦 מוכנות להעברה (כספים): הטיוטות, אקסל; ‎POST …/transfers/close‎ — הפיכה לפקודה.
  *   • ‎POST /api/priority/payments/move‎ — 📅 להעביר שורה ל-15 אחר (כספים). ‎POST …/payments/closing/nag‎ — תזכורת לספק: לשלוח / להפסיק / מייל.
  *   • טור המיילים והגרירה (‎priority-docs.js‎): ‎/api/priority/inbox‎, ‎/api/priority/docs‎ — כל עובד, רק שלו.
  *   • ✍️ "ממתין לאישורך" (‎priority-waiting.js‎): ‎GET /api/priority/waiting‎, ‎POST …/waiting/refresh‎, ‎GET …/waiting/:id/check‎ —
@@ -34,6 +35,7 @@ const PoPricelist = require('../priority').PoPricelist;
 const Payments = require('../priority').Payments;
 const ToInvoice = require('../priority').ToInvoice;
 const ToPayment = require('../priority').ToPayment;
+const TransferBatch = require('../priority').TransferBatch;
 const MailInvoices = require('../priority').MailInvoices;
 const Closing = require('../priority').InvoiceClosing;
 const InvoiceInbox = require('../priority').InvoiceInbox;
@@ -287,6 +289,38 @@ function register(router) {
     } catch (err) {
       if (!(err instanceof ToPayment.ToPaymentError)) throw err;
       sendJson(res, err.status ?? 400, { error: err.message, need: err.need ?? null });
+    }
+  });
+
+  // 🏦 "מוכנות להעברה" (כספים): הטיוטות שהוכנו מהלוח; ‎?refresh=1‎ — מפריוריטי; ‎?format=xlsx‎ — אקסל; ‎POST …/close { keys, date }‎ — הפיכה לפקודה
+  router.get('/api/priority/payments/transfers', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const sp = parseUrl(req).searchParams;
+    let r;
+    try {
+      r = sp.get('refresh') === '1' ? await TransferBatch.refresh(actor) : TransferBatch.list(actor);
+    } catch (err) {
+      if (!(err instanceof TransferBatch.BatchError)) throw err;
+      return sendJson(res, err.status ?? 400, { error: err.message });
+    }
+    if (sp.get('format') !== 'xlsx') return sendJson(res, 200, r);
+    const buf = TransferBatch.toXlsx(r);
+    res.writeHead(200, {
+      'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'content-length': buf.length,
+      'content-disposition': `attachment; filename="transfers-${r.today}.xlsx"; filename*=UTF-8''${encodeURIComponent(`מוכנות להעברה ${r.today}.xlsx`)}`,
+      'cache-control': 'private, no-cache'
+    });
+    res.end(buf);
+  });
+  router.post('/api/priority/payments/transfers/close', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, await TransferBatch.close(actor, b?.keys, { date: b?.date }));
+    } catch (err) {
+      if (!(err instanceof TransferBatch.BatchError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message });
     }
   });
 
