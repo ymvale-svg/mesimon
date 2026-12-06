@@ -1199,6 +1199,36 @@ test('"כן, לסגור" על GR ישן שעדיין טיוטא — הבוט ש�
   assert.deepEqual(pr.wrote('finalizeReceipt').map((w) => w.args), [['test11', 'GR26000337']]);
 });
 
+// 🔒 סריקת אבטחה 01.12.26: מספרי GR רצים בנפרד בכל חברה. "כן, לסגור" על שאלה ישנה חיפש את המספר בכל החברות הפתוחות
+// לכתיבה ולקח את הראשונה שנמצאה — טיוטא באותו מספר בחברה אחרת הייתה נסגרת במקומה. עכשיו: רק בחברה של השאלה, ושמה בשאלה.
+test('"כן, לסגור" על GR ישן — נבדק ונסגר רק בחברה שעליה נשאלה השאלה, גם כשבחברה אחרת יש טיוטא באותו מספר', async (t) => {
+  H.companies(t, 'raba,test11');
+  const u = H.worker();
+  const pr = priority(t, { reads: { receiptStatus: async () => 'טיוטא' } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  const Q = require('../../../server/whatsapp/wa-questions');
+  Q.record(u.id, 'OLDGR2', { owner: 'goods_receipt', draft: { doc: 'GR26000338', company: 'test11' } });
+  let r = await say(BTN.confirmFinal, { press: 'OLDGR2' });
+  assert.match(r.text, /GR26000338\* עדיין טיוטא/);
+  assert.match(r.text, /סביבת בדיקה/, 'שם החברה מופיע בשאלה');
+  r = await say(BTN.confirmFinal);
+  assert.deepEqual(pr.wrote('finalizeReceipt').map((w) => w.args), [['test11', 'GR26000338']]);
+});
+
+test('"כן, לסגור" על GR ישן משאלה בלי חברה (לפני התיקון) — לא נסגר כשהמספר קיים ביותר מחברה אחת', async (t) => {
+  H.companies(t, 'raba,test11');
+  const u = H.worker();
+  const pr = priority(t, { reads: { receiptStatus: async () => 'טיוטא' } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  const Q = require('../../../server/whatsapp/wa-questions');
+  Q.record(u.id, 'OLDGR3', { owner: 'goods_receipt', draft: { doc: 'GR26000339' } });
+  const r = await say(BTN.confirmFinal, { press: 'OLDGR3' });
+  assert.doesNotMatch(r.text, /להפוך אותה לסופית/);
+  assert.equal(pr.wrote('finalizeReceipt').length, 0);
+});
+
 test('באג (סקירה 2.12): שם פרויקט לבד בשלב הנספחים ("נהריה") — הפרויקט משתנה, ולא "שלחו נספח"', async (t) => {
   H.companies(t, 'test11');
   const u = H.worker();
