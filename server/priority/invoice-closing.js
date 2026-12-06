@@ -10,7 +10,7 @@
  *     (המספר והתאריך), **חשבונית מהמייל** של אותו ח.פ. שמתאימה (‎MailInvoices‎ — כפתור בשורה שפותח את חלון "חשבונית ספק" מלא),
  *     טיוטא שכבר נפתחה, ומצב התזכורת לספק. בלי שום פנייה לפריוריטי. אין פאנל "הצעות סגירה" — ההצעה בשורה.
  *   • **תזכורת לספק** (‎nagRound‎): תשלום שעד ה-25 לחודש (‎invoiceNag.day‎) אין לו חשבונית — מייל לספק: התאריך, הסכום, הפרויקט,
- *     **האסמכתא שלו** (המסמך האחרון שיש בידינו — תעודת משלוח / הצעת מחיר / חשבונית עסקה), **מאיזה חשבון שולם**, וחתימה עם שם החברה
+ *     **אסמכתת ההעברה** (מה-BT בפריוריטי; בהמחאה — מספר ההמחאה), **מאיזה חשבון שולם**, וחתימה עם שם החברה
  *     (כפי שצריך להופיע בחשבונית). **מתיבת האינבויס** (‎mailbox‎), ואם אינה מחוברת — מתיבת העובד שבהגדרה עם "השב" לאינבויס, ואחרת
  *     משרת הדואר. **כל יומיים** (‎everyDays‎), בימי עבודה, עד שהחשבונית מגיעה (נקשרה / נפתחה טיוטא / הגיעה במייל) — ואז מפסיקים לבד.
  *     מייל אחד לספק, באותו שרשור. אחרי ‎maxTimes‎ — "לטפל ביד". **כבוי עד שמנהל המערכת מפעיל.** "לשלוח" מהשורה — גם כשכבוי.
@@ -193,16 +193,13 @@ function senderOf(cfg = config()) {
 }
 
 const KIND_LABEL = { BT: 'העברה בנקאית', CH: 'המחאה' };
-/**
- * "האסמכתא שלכם" — המסמך האחרון של הספק שיש בידינו (03.12.26): תעודת משלוח / הצעת מחיר / חשבונית עסקה, עם הסוג והמספר. המספר —
- * האסמכתא שנרשמה על המסמך (‎booknum‎); הסוג — לפי המסמך אצלנו (הנחה — לבדוק מול הנהלת החשבונות).
- */
-const REF_LABEL = { receipt: 'תעודת משלוח', partial: 'הצעת מחיר', deal: 'חשבונית עסקה' };
-const supplierRef = (it) => (it.booknum ? `${REF_LABEL[it.type] ?? 'אסמכתא'} ${it.booknum}` : '');
+/** האסמכתא של התשלום שלנו (03.12.26, תוקן 06.12.26): בהעברה — אסמכתת ההעברה מה-BT, בהמחאה — מספר ההמחאה. ‎sendNag‎ ממלא */
+const payRefLabel = (it) => (it.payKind === 'CH' ? "מס' ההמחאה" : 'אסמכתת ההעברה');
+const payRef = (it) => it.transferRef || '';
 
 /**
- * המייל לספק — כל התשלומים שלו באותה חברה שעוד אין להם חשבונית: תאריך, סכום, פרויקט, האסמכתא שלו, ומאיזה חשבון שולם (‎bank‎ —
- * התיאור מפריוריטי, ‎sendNag‎ ממלא). בלי מספר התשלום שלנו — לספק הוא לא אומר כלום. חתימה: הנהלת החשבונות + שם החברה.
+ * המייל לספק — כל התשלומים שלו באותה חברה שעוד אין להם חשבונית: תאריך, סכום, פרויקט, אסמכתת ההעברה, ומאיזה חשבון שולם (‎transferRef‎,
+ * ‎bank‎ — מהתשלום בפריוריטי, ‎sendNag‎ ממלא). בלי מספר התשלום שלנו — לספק הוא לא אומר כלום. חתימה: הנהלת החשבונות + שם החברה.
  */
 function nagMessage(list, { count = 0, mailbox = '' } = {}) {
   const it0 = list[0];
@@ -210,9 +207,9 @@ function nagMessage(list, { count = 0, mailbox = '' } = {}) {
   const total = list.reduce((s, it) => s + (Number(it.amount) || 0), 0);
   const subject = `${count ? `תזכורת ${count + 1}: ` : ''}טרם התקבלה חשבונית מס על תשלום — ${company}`;
   const facts = (it) => [['תאריך', dmy(it.paidAt) || '—'], ['סכום', money(it.amount)], ['פרויקט', it.project?.name || ''],
-    ['האסמכתא שלכם', supplierRef(it)], ['שולם מחשבון', it.bank || '']].filter(([, v]) => v);
-  const head = ['תאריך', 'סכום', 'פרויקט', 'האסמכתא שלכם', 'שולם מחשבון'];
-  const rowsOf = list.map((it) => [dmy(it.paidAt) || '—', money(it.amount), it.project?.name || '', supplierRef(it), it.bank || '']);
+    [payRefLabel(it), payRef(it)], ['שולם מחשבון', it.bank || '']].filter(([, v]) => v);
+  const head = ['תאריך', 'סכום', 'פרויקט', list.every((it) => it.payKind === 'CH') ? "מס' ההמחאה" : 'אסמכתא', 'שולם מחשבון'];
+  const rowsOf = list.map((it) => [dmy(it.paidAt) || '—', money(it.amount), it.project?.name || '', payRef(it), it.bank || '']);
   const where = mailbox ? `נא לשלוח את חשבונית המס לכתובת ${mailbox} (אפשר בתשובה למייל הזה).` : 'נא לשלוח את חשבונית המס בתשובה למייל הזה.';
   const intro = list.length === 1 ? 'בוצע אליכם תשלום, וטרם התקבלה בגינו חשבונית מס:'
     : `בוצעו אליכם ${list.length} תשלומים, בסך ${money(total)}, וטרם התקבלה בגינם חשבונית מס:`;
@@ -234,17 +231,24 @@ function nagMessage(list, { count = 0, mailbox = '' } = {}) {
   return { subject, html, text };
 }
 
-/** מאיזה חשבון שולם — התיאור של חשבון הבנק בפריוריטי (תשלום שנפתח מהלוח); לא נמצא — הקוד */
-async function withBanks(list) {
+/**
+ * מהתשלום בפריוריטי (לפי המספר שלו): אסמכתת ההעברה / מספר ההמחאה, ומאיזה חשבון שולם. אין מספר או לא נמצא — החשבון לפי הקוד
+ * שנשמר בפתיחה מהלוח (‎cashname‎ ← התיאור מהתשלומים האחרונים).
+ */
+async function withPayDocs(list) {
   const cache = new Map();
   const out = [];
   for (const it of list) {
-    if (!it.cashname) { out.push(it); continue; }
     const kind = it.payKind === 'CH' ? 'ch' : 'bt';
-    const k = `${it.company}:${kind}`;
-    if (!cache.has(k)) cache.set(k, await Priority.paymentBanks(it.company, kind).catch(() => []));
-    const b = cache.get(k).find((x) => x.cashname === it.cashname);
-    out.push({ ...it, bank: b?.des ? `${b.des} (${it.cashname})` : it.cashname });
+    const doc = it.paymentRef ? await Priority.paymentRefInfo(it.company, kind, it.paymentRef).catch(() => null) : null;
+    const cashname = doc?.cashname || it.cashname || '';
+    let des = doc?.cashdes || '';
+    if (!des && cashname) {
+      const k = `${it.company}:${kind}`;
+      if (!cache.has(k)) cache.set(k, await Priority.paymentBanks(it.company, kind).catch(() => []));
+      des = cache.get(k).find((x) => x.cashname === cashname)?.des ?? '';
+    }
+    out.push({ ...it, transferRef: doc?.booknum || '', bank: cashname ? (des ? `${des} (${cashname})` : cashname) : '' });
   }
   return out;
 }
@@ -264,7 +268,7 @@ async function sendNag(key, list, { by = null, day = todayIL() } = {}) {
   if (!to) { saveState(key, { ...s, missing: true }); return { sent: false, error: 'אין מייל בכרטיס הספק — "להוסיף מייל" בשורה' }; }
   const from = senderOf(cfg);
   if (!from) return { sent: false, error: 'אין מאיפה לשלוח: תיבת האינבויס לא מחוברת למשימון, ואין שרת דואר' };
-  const m = nagMessage(await withBanks(list), { count: s.count ?? 0, mailbox: cfg.mailbox });
+  const m = nagMessage(await withPayDocs(list), { count: s.count ?? 0, mailbox: cfg.mailbox });
   const msg = { to, toName: list[0].supplier.name || '', subject: m.subject, html: m.html, text: m.text,
     ...(cfg.mailbox && from.via !== 'mailbox' ? { replyTo: cfg.mailbox, replyToName: 'הנהלת החשבונות' } : {}) };
   let threadId = s.threadId ?? null;
@@ -359,4 +363,4 @@ async function nagAction(actor, key, { action, email } = {}) {
   return { key: k, sent: true, count: r.count };
 }
 
-module.exports = { rows, paidRows, nagInfo, nagStart, nagMessage, nagRound, nagAction, senderOf, supplierRef, allowed, ClosingError, NAG };
+module.exports = { rows, paidRows, nagInfo, nagStart, nagMessage, nagRound, nagAction, senderOf, allowed, ClosingError, NAG };
