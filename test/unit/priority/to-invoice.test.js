@@ -357,6 +357,7 @@ test('suggestions — מסמך ששולם + חשבונית מהמייל של א�
   assert.equal(s[0].invoice.number, 'INV-80');
   assert.deepEqual(s[0].docs.map((d) => d.docno), ['GR80']);
   assert.deepEqual(s[0].payments, ['BT26000800']);
+  assert.equal(s[0].invoice.file, `/api/priority/payments/mail-invoice/${s[0].invoice.id}/file?ref=${encodeURIComponent(s[0].docs[0].ref)}`, 'הקובץ נפתח רק עם השורה (‎mailFile‎)');
   D.run("UPDATE payment_items SET paid_how = '', payment_ref = '' WHERE ref = 'test11:receipt:GR80'");
   assert.deepEqual(T.suggestions(), [], 'בלי תשלום — זה המסלול הרגיל, לא סגירה');
 });
