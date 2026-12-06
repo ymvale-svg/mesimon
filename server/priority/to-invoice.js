@@ -164,7 +164,8 @@ async function options(actor, ref) {
   // חשבון ההוצאה מהפעם הקודמת של הספק — כמה שורות מפריוריטי, רק בלחיצה; לא זמין — בלי הצעה
   const expense = await Priority.lastExpenseAccount(row.company, sup.code).catch(() => null);
   // התשלומים של הספק (העברות והמחאות, מהדוח היומי) — לפי הסכום שבוחרים בחלון
-  const since = new Date(Date.now() - 180 * 86400000).toISOString().slice(0, 10);
+  // מתחילת החלון של הדוח (מתחילת 2026 — ‎SupplierPayments.windowFrom‎)
+  const since = SupplierPayments.windowFrom();
   const payments = D.all('SELECT ref, kind, check_no, gross, net, wtax, pay_date FROM supplier_payments WHERE company = ? AND supname = ? AND pay_date >= ? ORDER BY pay_date DESC LIMIT 40',
     row.company, sup.code, since);
   return {

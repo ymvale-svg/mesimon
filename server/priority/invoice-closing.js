@@ -6,7 +6,8 @@
  * תשלום שיצא ואין עליו חשבונית ספק. **בלי כפילות** — כל מסמך במסך אחד: עד שהתשלום ודאי — בלוח ("נראה ששולם" נשאר שם עד "שולם");
  * תשלום ודאי בלי חשבונית — כאן.
  *
- *   • **מה בו** (‎rows‎): תשלום שנפתח מהלוח ונסגר בפריוריטי (‎board‎), או "שולם" ביד (‎manual‎) — ואין חשבונית ספק. לכל שורה: התשלום
+ *   • **מה בו** (‎rows‎): תשלום שנפתח מהלוח ונסגר בפריוריטי (‎board‎), או "שולם" ביד (‎manual‎) — ואין חשבונית ספק.
+ *     **ועוד הצעות** (06.12.26): שורה שנמצא לה תשלום באותו סכום (‎guess‎, מההעברות וההמחאות מתחילת 2026) — "שולם ✅" לאשר. לכל שורה: התשלום
  *     (המספר והתאריך), **חשבונית מהמייל** של אותו ח.פ. שמתאימה (‎MailInvoices‎ — כפתור בשורה שפותח את חלון "חשבונית ספק" מלא),
  *     טיוטא שכבר נפתחה, ומצב התזכורת לספק. בלי שום פנייה לפריוריטי. אין פאנל "הצעות סגירה" — ההצעה בשורה.
  *   • **תזכורת לספק** (‎nagRound‎): תשלום שעד ה-25 לחודש (‎invoiceNag.day‎) אין לו חשבונית — מייל לספק: התאריך, הסכום, הפרויקט,
@@ -83,6 +84,26 @@ function paidRows(companies = null) {
     });
 }
 
+/**
+ * 💡 הצעות סגירה (06.12.26 — "טרם שולם" מוצלב מול ההעברות וההמחאות מתחילת 2026): שורה בלוח שנמצא לה תשלום באותו סכום (‎guess‎) ואין
+ * לה חשבונית ספק. בלוח היא כבר "שולם" (ירוקה, לא ב"טרם שולם"); כאן — **הצעה**: "שולם ✅" מאשר (‎confirmPaid‎ ← ‎manual‎, ונשארת כאן
+ * עד החשבונית), "שיוך אחר" — לתקן. בלי תזכורת לספק עד האישור.
+ */
+function proposalRows(companies = null) {
+  const drafts = D.getSetting(INV_MAP, {}) ?? {};
+  return D.all("SELECT * FROM payment_items WHERE org_id = ? AND stage = 'open' AND paid_how = 'guess' AND payment_ref <> ''", ORG)
+    .map((r) => ({ r, it: json(r.data, null) }))
+    .filter(({ r, it }) => it?.ref && it.supplier?.code && !it.linkedInvoice && !json(r.invoices, []).length && (!companies || companies.includes(r.company)))
+    .map(({ r, it }) => {
+      const info = json(r.paid_info, {});
+      return {
+        ...it, ref: r.ref, stage: r.stage, paidAt: r.paid_at || '', paymentRef: r.payment_ref, paidHow: 'guess', proposal: true,
+        ambiguous: Boolean(info.ambiguous), exVat: Boolean(info.exVat), payKind: info.kind || (/^CH/i.test(r.payment_ref) ? 'CH' : /^BT/i.test(r.payment_ref) ? 'BT' : ''), cashname: '',
+        draft: drafts[r.ref] ? { ivnum: drafts[r.ref].ivnum, link: Priority.docLink(r.company, 'PINVOICES', drafts[r.ref].ivnum) } : null
+      };
+    });
+}
+
 const groupKey = (it) => `${it.company}:${it.supplier.code}`;
 function groups(rows) {
   const m = new Map();
@@ -139,15 +160,16 @@ function nagView(key, due, cfg, today) {
 }
 
 /**
- * השורות למסך "סגירת חשבוניות", מסודרות מהתשלום הישן לחדש. ‎{ items, nag }‎ — ‎nag‎: ההגדרות (פעיל, מאיזו תיבה, מתי).
+ * השורות למסך "סגירת חשבוניות", מסודרות מהתשלום הישן לחדש: תשלום ודאי בלי חשבונית, ו**הצעות** (‎proposal‎ — תשלום באותו סכום,
+ * לאישור). ‎nag‎ — מצב התזכורת לספק (רק על תשלום ודאי).
  */
 function rows(companies = null, today = todayIL()) {
   const cfg = config();
-  const all = paidRows(companies);
+  const all = [...paidRows(companies), ...proposalRows(companies)];
   const items = [];
   for (const [key, list] of groups(all)) {
     const hits = mailHits(list);
-    const due = list.filter((it) => !hits[it.ref] && !it.draft);
+    const due = list.filter((it) => !hits[it.ref] && !it.draft && !it.proposal);
     const nag = nagView(key, due, cfg, today);
     for (const it of list) {
       items.push({ ...it, days: it.paidAt ? Math.max(0, daysBetween(it.paidAt, today)) : null, mailInvoice: hits[it.ref] ?? null, nag: { ...nag, on: due.includes(it) } });
@@ -365,4 +387,4 @@ async function nagAction(actor, key, { action, email } = {}) {
   return { key: k, sent: true, count: r.count };
 }
 
-module.exports = { rows, paidRows, nagInfo, nagStart, nagMessage, nagRound, nagAction, senderOf, allowed, ClosingError, NAG };
+module.exports = { rows, paidRows, proposalRows, nagInfo, nagStart, nagMessage, nagRound, nagAction, senderOf, allowed, ClosingError, NAG };
