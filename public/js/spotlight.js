@@ -63,7 +63,7 @@ const Spotlight = (() => {
       const node = findNow(a);
       const now = Date.now();
       if (node || now - start > timeout) return node;
-      calmSince = document.querySelector('.spinner') ? null : calmSince ?? now;
+      calmSince = document.querySelector('.loader') ? null : calmSince ?? now;
       if (calmSince && now - calmSince > 1000 && now - start > 1400) return null;
       await sleep(120);
     }
@@ -257,7 +257,7 @@ const Spotlight = (() => {
     const cam = el('div.wn-spot-cam', {}, [ring]);
     const label = el('span.wn-spot-label');
     const note = el('div.wn-spot-note', { 'aria-live': 'polite' });
-    const loader = el('div.wn-spot-load', { 'aria-hidden': 'true' }, [el('div.spinner'), el('span', { text: 'טוען את המסך שלך…' })]);
+    const loader = el('div.wn-spot-load', { 'aria-hidden': 'true' }, [UI.loaderRing(), el('span', { text: 'טוען את המסך שלך…' })]);
     const view = el('div.wn-spot-view', {}, [cam, loader, note]);
     const node = el('div.wn-spot', { role: 'img' }, [
       el('div.wn-shot-bar', {}, [el('i'), el('i'), el('i'), label]),
