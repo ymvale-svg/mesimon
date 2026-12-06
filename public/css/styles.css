@@ -3251,6 +3251,7 @@ button.txt-open:hover { color: var(--brand-ink); text-decoration: underline; }
 .wa-stat span { font-size: var(--fs-sm); color: var(--text-soft); }
 .wa-stat-link { cursor: pointer; }
 .rv-reply { margin-top: 4px; white-space: pre-wrap; }
+.rv-more { margin-top: 2px; padding-inline: 6px; }
 .rv-h { margin: 4px 0 8px; font-size: 14px; }
 .rv-text { white-space: pre-wrap; line-height: 1.65; margin-top: 6px; }
 .rv-example { margin-top: 6px; padding: 6px 10px; border-inline-start: 3px solid var(--border-strong); background: var(--surface-2); border-radius: 6px; font-size: 13px; white-space: pre-wrap; }

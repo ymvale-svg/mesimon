@@ -1948,6 +1948,24 @@ const AdminView = (() => {
       };
       more.addEventListener('click', () => load().catch(UI.error));
 
+      // תשובה ארוכה מקוצרת — "הצג הכל" פותח את ההודעה כולה (ולא את המשימה של השורה)
+      const REPLY_SHORT = 220;
+      function replyCell(reply) {
+        const box = el('div.mute-sm.rv-reply', { text: `🤖 ${reply}` });
+        if (reply.length <= REPLY_SHORT) return box;
+        const short = `🤖 ${reply.slice(0, REPLY_SHORT)}…`;
+        box.textContent = short;
+        const toggle = el('button.btn.btn-ghost.btn-sm.rv-more', { type: 'button', text: 'הצג הכל ⬇️' });
+        toggle.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const open = toggle.dataset.open !== '1';
+          toggle.dataset.open = open ? '1' : '';
+          box.textContent = open ? `🤖 ${reply}` : short;
+          toggle.textContent = open ? 'הצג פחות ⬆️' : 'הצג הכל ⬇️';
+        });
+        return el('div', {}, [box, toggle]);
+      }
+
       function logRow(e) {
         const [statusLabel, statusClass] = WA_STATUS[e.status] ?? [e.status, ''];
         return el('tr', { onclick: e.taskId ? () => TaskCardView.open(e.taskId) : null, style: { cursor: e.taskId ? 'pointer' : 'default' } }, [
@@ -1958,7 +1976,7 @@ const AdminView = (() => {
             e.forwarded ? el('span.ai-chip', { text: '↪ הועברה', style: { marginInlineEnd: '6px' } }) : null,
             e.text || '—',
             // מה הבוט ענה — כך רואים ביומן אם התשובה התאימה לבקשה
-            e.reply ? el('div.mute-sm.rv-reply', { title: e.reply, text: `🤖 ${e.reply.length > 220 ? `${e.reply.slice(0, 220)}…` : e.reply}` }) : null
+            e.reply ? replyCell(e.reply) : null
           ]),
           el('td', {}, [actionLabel(e.action), ' ', el(`span.ai-chip${statusClass ? `.${statusClass}` : ''}`, { text: statusLabel })]),
           el('td.wrap', {}, [e.result, e.taskId ? el('span.mute-sm', { text: ` · #${e.taskId}` }) : null])
