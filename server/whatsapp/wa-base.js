@@ -418,7 +418,7 @@ function log(entry) {
       D.nowIso(), entry.channel, entry.chatId ?? '', String(entry.chatName ?? '').slice(0, 200), entry.userId ?? null,
       String(entry.who ?? '').slice(0, 120), String(entry.text ?? '').slice(0, 1000), entry.action ?? '',
       String(entry.result ?? '').slice(0, 1000), entry.status ?? 'ok', entry.taskId ?? null,
-      String(entry.reply ?? '').slice(0, 2000), entry.forwarded ? 1 : 0
+      String(entry.reply ?? '').slice(0, 4096), entry.forwarded ? 1 : 0
     );
   } catch (err) {
     console.error('[משימון] יומן הבוט:', err.message);

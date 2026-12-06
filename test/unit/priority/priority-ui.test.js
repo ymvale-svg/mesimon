@@ -174,8 +174,9 @@ test('תשלומים — המועד: בלי "באיחור" / "לא שולם" מ�
   assert.doesNotMatch(dayCell, /באיחור|לא שולם/);
   assert.doesNotMatch(pay, /<span class="pill p-bad">באיחור<\/span>/);
   assert.match(dayCell, /r\.canConfirm \? `<button type="button" class="pay-date num" data-ref=/);
-  assert.match(dayCell, /'נדחה' : 'הוקדם'\} מ-\$\{dm\(i\.movedFrom\)\}/);
-  assert.match(dayCell, /i\.moved\?\.by/);
+  // בלי "נדחה / הוקדם מ-…" מתחת לתאריך (06.12.26) — המקורי רק בחלונית
+  assert.doesNotMatch(dayCell, /נדחה|הוקדם|pay-moved/);
+  assert.match(dayCell, /data-orig="\$\{esc\(i\.movedFrom \|\| ''\)\}"/);
   // החלונית: מה-15 הקודם ועד חצי שנה; חזרה למקור; ‎POST /move‎ (‎movePayDay‎ — מי העביר ומתי, לכולם)
   assert.match(pay, /for \(let m = from; m <= last; m = run15\(m, 1\)\)/);
   assert.doesNotMatch(pay, /class="pay-move small"/, 'במקום הרשימה הנפתחת — לחיצה על התאריך');
