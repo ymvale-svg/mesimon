@@ -1925,3 +1925,28 @@ test('פריוריטי חוסם קריאות (מגבלת שימוש) — העו�
   assert.match(r.text, /בעוד כמה דקות/);
   assert.doesNotMatch(r.text, /משהו השתבש/);
 });
+
+test('🧾 פריט בלי מק"ט — לא שואלים "לאיזה משאב?": המשאב מגיע עם המק"ט, והפריט נשלח ישר לרכש', async (t) => {
+  H.at(t);
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  Prefs.remember(u.id, { company: 'test11', project: { code: 'PR1', des: 'אלעד 49 צפון' }, warehouse: 'W1' });
+  Prefs.set(u.id, 'test11', 'demandCode', '01');
+  const pr = priority(t, { projectChapters: async () => PARTS, searchParts: async () => [] });
+  const sent = buyer(t);
+  H.claude(t, {
+    edit: () => ({ action: 'add', adds: [{ description: 'משאבת ניקוז 0.5 כ"ס', qty: 1, unit: "יח'", note: '' }], updates: [], removes: [], question: '' }),
+    match: (input) => ({ results: input.items.map((it) => ({ line: it.line, kind: 'none', codes: [], chapter: '210', topic: '210-20', why: 'אין בקטלוג' })) }),
+    detail: (input) => ({ results: input.items.map((x) => ({ line: x.line, specific: true, question: '' })) })
+  });
+  const { say } = H.chat(t, u);
+  await say('דרישת רכש');
+  let r = await say('אלעד 49 צפון');
+  r = await say('מבנה A');
+  r = await say('משאבת ניקוז 0.5 כ"ס');
+  assert.doesNotMatch(r.text, /לאיזה משאב/);
+  assert.match(r.text, /📨 נשלח ל\*רותי רכש\* \(רכש\) לבניית מק"ט: משאבת ניקוז/);
+  assert.equal(sent.length, 1);
+  H.assertButtons(r.buttons, [BTN.done, BTN.cancel]);
+  assert.deepEqual(pr.writes, []);
+});

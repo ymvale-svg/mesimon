@@ -423,8 +423,9 @@ function codeForBuilding(s, it) {
   // 🧾 כמה משאבים מתחת לתת הפרק (הוחלט 26.11.26) — אותו מק"ט יכול להיות בכמה משאבים, והמשאב בכרטיס הפריט הוא רק
   // ברירת מחדל (ולרוב לא נכון): העובד בוחר, וההצעה של הבוט — הכפתור הראשון. שורה שהעובד כבר בחר לה משאב ועברה
   // לחלק אחר — אותו סוג משאב, בלי שאלה
+  // פריט בלי מק"ט (נשלח לרכש לבניית מק"ט) — לא שואלים: המשאב מגיע עם המק"ט שייבנה (הוחלט 06.12.26)
   if (it.topicPicked && same && t === same) it.topicPicked = b.chapter;
-  const ask = tops.length > 1 && it.topicPicked !== b.chapter && !s.editOf;
+  const ask = tops.length > 1 && it.topicPicked !== b.chapter && !s.editOf && it.status !== 'general';
   if (t) { it.bcoding = coding(t); it.topicFrom = 'auto'; it.askTopic = ask; return; }
   it.bcoding = null;
   if (ask) { it.askTopic = true; return; }
