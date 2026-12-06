@@ -109,13 +109,14 @@ const remove = () => D.run('DELETE FROM wa_bot WHERE id = 1');
 const setState = (state) => D.run('UPDATE wa_bot SET state = ?, checked_at = ? WHERE id = 1', state, D.nowIso());
 
 
-async function checkState() {
+/** ‎configure: false‎ — בדיקה בלבד (הבדיקה התקופתית של הסבב), בלי להגדיר מחדש את ה-Instance */
+async function checkState({ configure = true } = {}) {
   const ch = channel();
   if (!ch) return { state: 'not_configured' };
   try {
     const state = (await WhatsApp.call(ch, 'getStateInstance'))?.stateInstance ?? 'unknown';
     setState(state);
-    if (state === 'authorized') {
+    if (state === 'authorized' && configure) {
       // הודעות נכנסות, ו-👁 סטטוס של מה שהבוט שלח (נמסרה / נקראה — ‎wa-reads.js‎). בלי ההודעות היוצאות עצמן — הבוט יודע מה כתב
       await WhatsApp.call(ch, 'setSettings', { http: 'POST', body: { incomingWebhook: 'yes', outgoingWebhook: 'yes', outgoingMessageWebhook: 'no', outgoingAPIMessageWebhook: 'no' } })
         .catch((err) => console.error('[משימון] הגדרת בוט הוואטסאפ נכשלה:', err.message));

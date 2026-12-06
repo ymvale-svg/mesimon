@@ -65,6 +65,7 @@ const MeetingAudio = require('../meetings').MeetingAudio;
 const MailActions = require('../mail').MailActions;
 const Notice = require('./notice');
 const AiOutage = require('./ai-outage');
+const WaLink = require('./wa-link');
 const WaQuestions = require('./wa-questions');
 const Rfq = require('../priority').Rfq;
 const PriorityAccess = require('../priority').PriorityAccess;
@@ -80,7 +81,7 @@ const Briefing = require('../meetings').Briefing;
 const Calendar = require('../meetings').Calendar;
 const Meetings = require('../meetings').Meetings;
 const Instinct = require('./instinct');
-const { appRoot, buttonReplyText, candidatesOf, chains, channel, checkState, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, HISTORY_TURNS, hooks, inHours, isConfigured, localDate, log, mailAlertUsers, markDone, unmarkDone, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, userByPhone, WALK, workHours } = require('./wa-base');
+const { appRoot, buttonReplyText, candidatesOf, chains, channel, checkState: checkStateRaw, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, HISTORY_TURNS, hooks, inHours, isConfigured, localDate, log, mailAlertUsers, markDone, unmarkDone, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, userByPhone, WALK, workHours } = require('./wa-base');
 const { analyzeGroup, bindGroup, listGroups, notifyAdmins, processGroup, processGroups, prune, recipientOf, sanitizeGroup } = require('./wa-groups');
 const { batchDraft, batchText, CANCEL, FORWARD_MAX, LIST_SHOWN, PLAIN_FEATURES, PLAIN_GREETING, PLAIN_HELP, PLAIN_INSIGHTS, PLAIN_LIST, PLAIN_TODAY, RANGES, READ_ALOUD, READ_ALOUD_DOWN, YES, actionOf, addForward, chatOf, checkDraft, clearForwards, draftText, emptyChat, featuresText, findContactCards, formatList, forwardsOf, helpText, localDay, readAloudAllowed, readAloudFile, readAloudText, saveChat, shortDate, sourceOf, understand, unknownReplied, withForwards } = require('./wa-private');
 const { deliver, flushOutbox, messageUser, messageUserNow, notifyAssignment, sendFilesToUser } = require('./wa-tasks');
@@ -229,6 +230,7 @@ async function receiveOne(ch, timeout = LISTEN_TIMEOUT) {
       }
     } else if (b.typeWebhook === 'stateInstanceChanged' && b.stateInstance) {
       setState(b.stateInstance);
+      linkNote(b.stateInstance);
     }
   } catch (err) {
     console.error('[משימון] הודעת וואטסאפ לבוט לא נקלטה:', err.message);
@@ -1945,7 +1947,31 @@ async function todayMeetings(userId) {
 }
 
 
+/*
+ * 📵 הבוט לא מחובר לוואטסאפ — מייל למנהלי המערכת (‎wa-link.js‎). המצב מגיע מ-Green API (‎stateInstanceChanged‎),
+ * מבדיקה ידנית במסך הניהול, ומהבדיקה התקופתית של הסבב (פעם ב-5 דקות). הבוט כבוי בהגדרות — לא בודקים ולא מתריעים.
+ */
+function linkNote(state) {
+  if (!D.getSetting('wa_bot_enabled', true)) return;
+  WaLink.deliver(WaLink.note(state)).catch((err) => console.error('[משימון] התראה על חיבור הבוט:', err.message));
+}
+
+async function checkState(opts) {
+  const r = await checkStateRaw(opts);
+  linkNote(r.state);
+  return r;
+}
+
+let linkCheckedAt = 0;
+async function linkTick(now = Date.now()) {
+  if (now - linkCheckedAt < WaLink.CHECK_EVERY_MS || !D.getSetting('wa_bot_enabled', true) || !channel()) return;
+  linkCheckedAt = now;
+  await checkState({ configure: false });
+}
+
+
 async function tick() {
+  await linkTick().catch((err) => console.error('[משימון] בדיקת החיבור של הבוט:', err.message));
   if (!busy) await personalHousekeeping();
   // קבלות סחורה שלא אושרו — תזכורת וביטול (פעם ב-10 דקות לכל היותר)
   if (!busy && WaActions.byKey('goods_receipt')?.enabled) {
@@ -2054,6 +2080,6 @@ module.exports = {
     storeGroupMessage, processGroup, handleDirect, sanitizeGroup, resolveMentions, candidatesOf, converse, turn, withFollowUps, sendSummaries, YES,
     findRecipients, findContactCards, sourceOf, suggestionFeedback, flushOutbox, todayMessage, splitMessage, parseSuggestionCommand, businessCommand, chatOf, saveChat,
     recordingReply, checkDraft, draftText, createFromDraft, mailAlertFor, closeAlerted, logoIntent, busyFor, userLastAt, staleQuestion,
-    READ_ALOUD, READ_ALOUD_DOWN, readAloudText, readAloudFile, hooks, flowReply, retryTick, alertAdminsAi, dispatch, warmInsights
+    READ_ALOUD, READ_ALOUD_DOWN, readAloudText, readAloudFile, hooks, flowReply, retryTick, alertAdminsAi, dispatch, warmInsights, linkTick
   }
 };
