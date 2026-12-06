@@ -585,8 +585,9 @@ async function report(actor, f = {}) {
   const runs = view !== 'pending' ? [] : [...new Set([0, 1, 2].map((n) => addRuns(run, n)).concat(filtered.map((i) => i.bucket).filter((b) => /^\d{4}-/.test(b))))].sort();
   const keys = view !== 'pending' ? [] : ['late', ...runs, 'none'];
   const byBucket = Object.fromEntries(keys.map((b) => [b, totals(filtered.filter((i) => i.bucket === b)).all]));
-  // ‎unpaid‎ — "טרם שולם" (03.12.26): כל מה שלא נמצא לו תשלום, בלי קשר למועד (מחליף את "באיחור" במסך)
-  const unpaid = (i) => !i.paidAt;
+  // ‎unpaid‎ — "טרם שולם": המועד עבר (לפני ה-15 הקרוב) ולא נמצא לו תשלום. עודכן 06.12.26 — היה "בלי קשר למועד", וכך ₪3.5 מיליון
+  //   מתוך ₪5.6 מיליון היו מסמכים שמועדם עוד לא הגיע; עתידי — ב"לתשלום ב-15", חסר תנאי — בפס האזהרה
+  const unpaid = (i) => !i.paidAt && i.bucket === 'late';
   if (view === 'pending') byBucket.unpaid = totals(filtered.filter(unpaid)).all;
   // ‎next‎ — ה-15 הקרוב (ברירת המחדל של המסך)
   const bucket = view !== 'pending' ? '' : f.bucket === 'next' ? run : f.bucket || '';
@@ -666,7 +667,7 @@ const httpErr = (status, message) => Object.assign(new Error(message), { status 
 
 /**
  * 🔗 שיוך רטרואקטיבי — הוראת תשלום (השורה בלוח) ← העברה / המחאה שכבר יצאה (06.12.26: "אפשרות לתקן העברות"). ‎linkOptions‎ —
- * התשלומים של הספק בחצי השנה האחרונה (‎supplier_payments‎) **שעוד לא משויכים לחשבונית ספק**, הקרובים בסכום קודם, ולכל אחד —
+ * התשלומים של הספק מתחילת 2026 (‎supplier_payments‎) **שעוד לא משויכים לחשבונית ספק**, הקרובים בסכום קודם, ולכל אחד —
  * לאיזו שורה כבר שויך ביד / לפי סכום. ‎linkPayment‎ —
  * השורה "שולם" (‎paid_how = manual‎, כמו "שולם" ביד) באותו תשלום ובתאריך שלו; גובר על "נראה ששולם". אותו תשלום לכמה שורות — מותר
  * (העברה אחת לכמה מסמכים). מי: כספים ומנהל המערכת.

@@ -255,3 +255,17 @@ test('🔗 שיוך רטרואקטיבי: הוראת תשלום (השורה) ←
   const rep = await Payments.report(act(fin), { today: TODAY });
   assert.deepEqual(rep.items.map((i) => i.docno), ['GR61']);
 });
+
+test('resolvePaid (06.12.26): העברה מתחילת השנה באותו סכום — "שולם"; תשלום שכבר משויך לחשבונית ספק (‎invoiced‎) — לא נתפס לקבלה', async (t) => {
+  D.run('DELETE FROM payment_items');
+  D.run('DELETE FROM supplier_payments');
+  row('a160226:receipt:GR80', { data: { amount: 3540, date: '2026-01-20' } });
+  row('a160226:receipt:GR81', { data: { amount: 7080, date: '2026-02-01' } });
+  sp('BT26000015', 3540, '2026-02-15');
+  sp('BT26000030', 7080, '2026-03-15');
+  D.run("UPDATE supplier_payments SET invoiced = 1 WHERE ref = 'BT26000030'");   // שילם חשבונית ספק אחרת
+  Fakes.priority(t, { payInvoices: async () => [], payLedger: async () => [] });
+  await Paid.resolvePaid(['a160226'], { today: TODAY, pool });
+  assert.deepEqual({ ...D.get("SELECT paid_how, payment_ref, paid_at FROM payment_items WHERE ref = 'a160226:receipt:GR80'") }, { paid_how: 'guess', payment_ref: 'BT26000015', paid_at: '2026-02-15' });
+  assert.equal(D.get("SELECT paid_how FROM payment_items WHERE ref = 'a160226:receipt:GR81'").paid_how, '');
+});

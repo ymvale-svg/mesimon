@@ -64,6 +64,9 @@ const BTN_MAKER_NONE = 'אף אחד מאלה ❌';
 // 🆕 מק"טים לבנייה (‎pd-parts.js‎): ב"סיום", כשיש פריטים בלי מק"ט
 const BTN_ONLY = 'רק המזוהים ✅';
 const BTN_WAIT = 'לחכות לרכש ⏳';
+/** כפתור של שאלה אחרת ("שלח לבנייה לרכש 🆕" על הודעה ישנה) — לא תשובה לשאלת האזור או המשאב (06.12.26) */
+const otherBtn = (t) => [BTN_NONE, BTN_NONE_EDIT, BTN_DROP, BTN_MAKER_NONE, BTN_ONLY, BTN_WAIT].some((b) => sameLabel(t, b));
+const OTHER_BTN_NOTE = ['↩️ הכפתור הזה שייך לשאלה קודמת, שכבר נענתה. עכשיו:', ''];
 
 /** הודעות טכניות — רק למנהלי המערכת; לעובד — רק מה שהוא יכול לפתור */
 function alertAdmins(user, s, title, details) {
@@ -403,8 +406,10 @@ function codeForBuilding(s, it) {
   const b = zoneOf(s, it);
   it.askTopic = false;
   if (!b) { it.bcoding = null; return; }
-  const tops = topicsFor(s, b, it);
   const base = it.part ?? it.general ?? {};
+  // 🧾 אזור בפרויקט (בלי משאבים משלו — מרשימת מרכזי הרווח): המשאב — מכרטיס הפריט, בלי שאלה; רק תת הפרק משתנה (06.12.26)
+  if (!(b.topics ?? []).length) { it.bcoding = { chapter: b.chapter, chapterDes: b.chapterDes, topic: base.topic ?? null, topicDes: base.topicDes ?? '' }; return; }
+  const tops = topicsFor(s, b, it);
   if (!tops.length) { it.bcoding = { chapter: b.chapter, chapterDes: b.chapterDes, topic: base.topic ?? null, topicDes: base.topicDes ?? '' }; return; }
   const byTopic = (x) => (x ? tops.find((t) => t.topic === x) : null);
   const byDes = (d) => (d ? tops.find((x) => normalize(x.topicDes) === normalize(d)) : null);
@@ -763,6 +768,7 @@ const topicOpen = (x) => Boolean(x.askTopic) && x.status !== 'ask' && x.status !
 
 /** 🧾 לאיזה משאב? — שורה שמתחת לתת הפרק שלה יש כמה משאבים: כפתורים (ההצעה של הבוט ראשונה) ושפה חופשית. אין — הסיכום */
 function askResource(s, pre = [], only = null) {
+  if (needBuilding(s)) return askBuilding(s, pre);
   const it = (s.items ?? []).find(topicOpen);
   const b = it && zoneOf(s, it);
   if (!it || !topicsFor(s, b, it).length) { if (it) it.askTopic = false; return it ? askResource(s, pre) : showList(s, pre); }
@@ -863,16 +869,21 @@ function showList(s, pre = []) {
   if (!items.length) return askItems(s, pre);
   const miss = missing(s).length;
   const fresh = s.editOf ? items.filter((x) => x.status === 'general').length : 0;
+  // 🆕 אף פריט לא בקטלוג (06.12.26) — אין מה לפתוח בפריוריטי: בלי "סיום", רק "לחכות לרכש" (הרשימה כבר אצל הרכש)
+  const allMissing = Boolean(miss) && miss === items.length && Boolean(Parts.contact());
   return reply(s, [...pre,
     `🛒 *${s.editOf ? `תיקון דרישת רכש ${s.editOf}` : 'דרישת רכש'} — ${items.length} ${items.length === 1 ? 'פריט' : 'פריטים'}*`, ...headerLines(s), '',
     ...items.map((it) => itemLine(it, Boolean(s.editOf))), '',
-    miss ? `🆕 ${miss === 1 ? 'פריט אחד לא נמצא' : `${miss} פריטים לא נמצאו`} בקטלוג — דרישה לא יוצאת עם מק"ט כללי. ב*סיום* הרשימה נשלחת לרכש לבניית מק"ט, ותבחרו: לשלוח עכשיו רק את המזוהים, או לחכות ולשלוח את כל הדרישה.` : null,
+    allMissing ? `🆕 ${miss === 1 ? 'הפריט לא נמצא' : 'אף פריט לא נמצא'} בקטלוג — אין מה לפתוח עכשיו בפריוריטי. הרשימה נשלחת לרכש לבניית מק"ט, וכשהמק"טים ייבנו — אשאל אם להמשיך בדרישה.`
+      : miss ? `🆕 ${miss === 1 ? 'פריט אחד לא נמצא' : `${miss} פריטים לא נמצאו`} בקטלוג — דרישה לא יוצאת עם מק"ט כללי. ב*סיום* הרשימה נשלחת לרכש לבניית מק"ט, ותבחרו: לשלוח עכשיו רק את המזוהים, או לחכות ולשלוח את כל הדרישה.` : null,
     fresh ? `🆕 ${fresh === 1 ? 'פריט אחד לא נמצא' : `${fresh} פריטים לא נמצאו`} בקטלוג — נקלטים כמק"ט כללי, ובעתיד צריך לפתוח להם מק"ט.` : null,
     items.some((x) => x.makerPending) ? `🔎 מחפש ברשת את המוצרים של *${[...new Set(items.filter((x) => x.makerPending).map((x) => x.maker))].join(', ')}* — אשלח את האפשרויות בעוד דקה-שתיים. בינתיים אפשר להמשיך.` : null,
     'אפשר להוסיף עוד (צילום, הקלטה או הקלדה), או לתקן ("שורה 2 — 20", "בלי שורה 3").',
-    s.editOf ? '*סיום* 🏁 — התיקון נשמר בפריוריטי, והדרישה חוזרת *לאישור*.' : '*סיום* 🏁 — הדרישה נפתחת בפריוריטי ועוברת *לאישור*.'
+    s.editOf ? '*סיום* 🏁 — התיקון נשמר בפריוריטי, והדרישה חוזרת *לאישור*.'
+      : allMissing ? `*${BTN_WAIT}* — הדרישה נשמרת ומחכה למק"טים מהרכש.`
+        : '*סיום* 🏁 — הדרישה נפתחת בפריוריטי ועוברת *לאישור*.'
   ].filter((x) => x !== null).join('\n'),
-  [BTN.done, BTN.cancel]);
+  [allMissing ? BTN_WAIT : BTN.done, BTN.cancel]);
 }
 
 /** ב"סיום", כשיש פריטים בלי מק"ט: רק המזוהים / לחכות לבנייה (בלי מנהלת רכש — רק המזוהים) */
@@ -1061,6 +1072,7 @@ function topicsFor(s, b, it) {
 }
 async function chooseBuilding(s, pre = []) {
   if (s.editOf || s.building !== undefined || !s.project?.code) return null;
+  s.buildingPending = false;
   // 📋 האזורים: מכרטיס הפרויקט כשיש בו טבלה, ואחרת מהדוח "רשימת מרכזי רווח" (בכרטיס אין — test11, a160226).
   // 📍 לפי הפרויקט (03.12.26): עובד לפי אזורים — שואלים; לא ("200 בדק", "150 מטה") — תת הפרק שלו, בלי שאלה; חדש — כמו קודם
   const { mode, list, used, fixed, from, none } = await Lists.projectAreas(s.company, s.project.code);
@@ -1079,9 +1091,13 @@ async function chooseBuilding(s, pre = []) {
   // הבקשה גוברת ("בלוקים לחניון") — על הבחירה האחרונה
   const hinted = s.partHint ? detectPart(s, s.partHint) : null;
   if (hinted) { s.building = hinted; s.buildingFrom = 'hint'; return null; }
-  // תת הפרק — שאלה בכל דרישה (הוחלט 26.11.26); הבחירה האחרונה בפרויקט — הכפתור הראשון
-  return askBuilding(s, pre);
+  // תת הפרק — שאלה בכל דרישה (הוחלט 26.11.26); הבחירה האחרונה בפרויקט — הכפתור הראשון. הסדר (הוחלט 06.12.26): קודם
+  // המק"ט, ורק כשיש בדרישה פריט עם מק"ט — תת הפרק (‎needBuilding‎). פריט בלי מק"ט — ישר לרכש, בלי תת פרק
+  s.buildingPending = true;
+  return null;
 }
+/** 📍 מחכים לשאלת תת הפרק: נשאלת אחרי המק"טים, ורק כשיש בדרישה פריט עם מק"ט */
+const needBuilding = (s) => Boolean(s.buildingPending) && !s.building && !s.editOf && (s.items ?? []).some((x) => x.status === 'ok');
 
 /*
  * 📍 החלק בפרויקט מתוך הטקסט ("בלוקים לחניון", "למבנה B"): השם המלא של תת הפרק, או מילה מיוחדת בו (לא "מבנה", "בניין",
@@ -1144,6 +1160,7 @@ function pickBuilding(s, t) {
 function setBuilding(s, b, from = 'user') {
   s.building = b;
   s.buildingFrom = from;
+  s.buildingPending = false;
   Prefs.set(s.uid, s.company, 'recentChapters', [b.chapter, ...(Prefs.of(s.uid, s.company)?.recentChapters ?? []).filter((x) => x !== b.chapter)].slice(0, 5));
   const all = Prefs.of(s.uid, s.company)?.buildings ?? {};
   Prefs.set(s.uid, s.company, 'buildings', { ...all, [s.project.code]: b.chapter });
@@ -1313,7 +1330,7 @@ async function headerCommand(s, t) {
 
 /** חזרה לשלב שבו היינו (פריטים / בחירה / סיכום), עם שורת עדכון */
 function back(s, note) {
-  if ((s.items ?? []).some((x) => x.status === 'ask' || topicOpen(x))) return nextQuestion(s, [note, '']);
+  if (needBuilding(s) || (s.items ?? []).some((x) => x.status === 'ask' || topicOpen(x))) return nextQuestion(s, [note, '']);
   if ((s.items ?? []).length) return showList(s, [note, '']);
   return askItems(s, [note, '']);
 }
@@ -1696,7 +1713,7 @@ async function submit(user, s) {
   if (s.editOf) return submitEdit(user, s);
 
   const open = s.items.filter((x) => x.status === 'ask' || topicOpen(x));
-  if (open.length) return nextQuestion(s, ['קודם צריך לבחור לפריטים שנשארו פתוחים:', '']);
+  if (open.length || needBuilding(s)) return nextQuestion(s, ['קודם צריך לבחור לפריטים שנשארו פתוחים:', '']);
   const c = s.company;
   if (!writable(user.id).includes(c)) return reply(s, 'הסביבה הזו אינה פתוחה לכתיבה מהבוט. כתבו *סביבה* לבחירת סביבה אחרת, או *ביטול*.', [BTN.cancel]);
   // 🌐 "סיום" לפני שהחיפוש ברשת חזר — לא מחכים: הפריט יוצא כמו שנכתב
@@ -2002,7 +2019,9 @@ async function step(user, s, t, file, { reaction, stale = false }) {
       return back(s, `📋 *${c.des}* — אזכור לפעם הבאה.`);
     }
     case 'building': {
-      if (file) return reply(s, 'קודם הבניין — ואז הרשימה.', s.lastButtons ?? []);
+      if (file) return reply(s, `קודם ה${partLabel(s)} — ואז נמשיך ברשימה.`, s.lastButtons ?? []);
+      if (DONE.test(t) || sameLabel(t, BTN.done)) return askBuilding(s, [`קודם — ה${partLabel(s)} של הפריטים, ואז אפשר לסיים.`, '']);
+      if (otherBtn(t)) return askBuilding(s, OTHER_BTN_NOTE);
       let b = pickBuilding(s, t);
       // 📋 לא נמצא ברשימה השמורה — אולי תת פרק חדש: הרשימה מפריוריטי עכשיו, ומחפשים שוב
       if (!b && t.split(/\s+/).length < 6) {
@@ -2057,6 +2076,7 @@ async function step(user, s, t, file, { reaction, stale = false }) {
       return onPick(user, s, t, { reaction });
     case 'topic':
       if (file) return onFile(user, s, file);
+      if (otherBtn(t)) return askResource(s, OTHER_BTN_NOTE);
       return onResource(user, s, t);
     case 'items':
     case 'review': {
@@ -2064,6 +2084,8 @@ async function step(user, s, t, file, { reaction, stale = false }) {
       if (!t) return reply(s, s.lastPrompt ?? 'שלחו את רשימת הפריטים.', s.lastButtons ?? []);
       if (s.guess) { const g = await onGuess(user, s, t); if (g) return g; }
       if (s.step === 'review' && (DONE.test(t) || sameLabel(t, BTN.done) || t === '👍')) return stale ? staleAgain(s) : submit(user, s);
+      // "לחכות לרכש" מהסיכום — כשאף פריט לא בקטלוג
+      if (s.step === 'review' && !s.editOf && Parts.contact() && missing(s).length && (sameLabel(t, BTN_WAIT) || /^(לחכות|נחכה|חכה|תחכה|אחכה)/.test(t))) return waitForParts(user, s);
       if (s.step === 'items' && (DONE.test(t) || sameLabel(t, BTN.done))) return reply(s, 'עוד אין פריטים ברשימה. שלחו צילום, הקלטה או הקלדה של מה שצריך.', [BTN.cancel]);
       // "שורה 2 כמות 10" — עריכה ישירה מהמסך (או מוקלדת): בלי AI
       // 📍 "שורה 3 — חניון" — השורה הזו לחלק אחר בפרויקט (שאר הדרישה — כמו שהיא)
