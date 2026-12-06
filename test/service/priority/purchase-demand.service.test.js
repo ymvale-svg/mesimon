@@ -1950,3 +1950,30 @@ test('🧾 פריט בלי מק"ט — לא שואלים "לאיזה משאב?":
   H.assertButtons(r.buttons, [BTN.done, BTN.cancel]);
   assert.deepEqual(pr.writes, []);
 });
+
+test('🧾 דרישה שנשמרה לפני התיקון — פריט בלי מק"ט שסומן "מחכה למשאב": לא נשאל, וב"סיום" לא נתקע', async (t) => {
+  H.at(t);
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  Prefs.remember(u.id, { company: 'test11', project: { code: 'PR1', des: 'אלעד 49 צפון' }, warehouse: 'W1' });
+  Prefs.set(u.id, 'test11', 'demandCode', '01');
+  priority(t, { projectChapters: async () => PARTS, searchParts: async () => [] });
+  buyer(t);
+  H.claude(t, {
+    edit: () => ({ action: 'add', adds: [{ description: 'משאבה טבולה 1 כ"ס למים מלוכלכים', qty: 1, unit: "יח'", note: '' }], updates: [], removes: [], question: '' }),
+    match: (input) => ({ results: input.items.map((it) => ({ line: it.line, kind: 'none', codes: [], chapter: '210', topic: '210-20', why: '' })) }),
+    detail: (input) => ({ results: input.items.map((x) => ({ line: x.line, specific: true, question: '' })) })
+  });
+  const { say } = H.chat(t, u);
+  await say('דרישת רכש');
+  await say('אלעד 49 צפון');
+  await say('מבנה A');
+  await say('משאבה טבולה 1 כ"ס למים מלוכלכים');
+  // המצב השמור מלפני התיקון: הפריט בלי מק"ט, ועדיין מסומן "מחכה למשאב"
+  const s = pdLoad(u.id);
+  s.items[0].askTopic = true;
+  D.setSetting(`purchase_demand:${u.id}`, s);
+  const r = await say(BTN.done);
+  assert.doesNotMatch(r.text, /לאיזה משאב/);
+  assert.doesNotMatch(r.text, /שנשארו פתוחים/);
+});

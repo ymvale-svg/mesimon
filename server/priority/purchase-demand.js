@@ -755,9 +755,15 @@ function askDetail(s, pre = []) {
   [BTN_DROP, BTN.cancel]);
 }
 
+/**
+ * שורה שמחכה לשאלה "לאיזה משאב?". פריט בלי מק"ט — לעולם לא (הוחלט 06.12.26: המשאב מגיע עם המק"ט שייבנה), גם כשהסימון
+ * נשמר בדרישה מלפני ההחלטה
+ */
+const topicOpen = (x) => Boolean(x.askTopic) && x.status !== 'ask' && x.status !== 'general';
+
 /** 🧾 לאיזה משאב? — שורה שמתחת לתת הפרק שלה יש כמה משאבים: כפתורים (ההצעה של הבוט ראשונה) ושפה חופשית. אין — הסיכום */
 function askResource(s, pre = [], only = null) {
-  const it = (s.items ?? []).find((x) => x.askTopic && x.status !== 'ask');
+  const it = (s.items ?? []).find(topicOpen);
   const b = it && zoneOf(s, it);
   if (!it || !topicsFor(s, b, it).length) { if (it) it.askTopic = false; return it ? askResource(s, pre) : showList(s, pre); }
   s.step = 'topic';
@@ -769,7 +775,7 @@ function askResource(s, pre = [], only = null) {
   const shown = tops.length > MANY_CHAPTERS ? opts : tops;
   const btns = labels(opts.map((x) => x.topicDes || x.topic));
   s.topicOptions = opts.map((x, i) => ({ topic: x.topic, btn: btns[i] }));
-  const left = s.items.filter((x) => x.askTopic && x.status !== 'ask').length;
+  const left = s.items.filter(topicOpen).length;
   const code = it.part?.code && it.part.code !== '000' ? ` (${it.part.code})` : '';
   return reply(s, [...pre,
     `🧾 *לאיזה משאב?* — *${it.description}*${code} · ${buildingName(b)}${left > 1 ? ` _(עוד ${left - 1} אחרי זה)_` : ''}`,
@@ -780,7 +786,7 @@ function askResource(s, pre = [], only = null) {
 
 /** תשובה ל"לאיזה משאב?" — כפתור, כן / 👍 (ההצעה), קוד או שם המשאב */
 async function onResource(user, s, t) {
-  const it = s.items.find((x) => x.n === s.topicLine && x.askTopic);
+  const it = s.items.find((x) => x.n === s.topicLine && topicOpen(x));
   if (!it) return nextQuestion(s);
   const b = zoneOf(s, it);
   const tops = topicsFor(s, b, it);
@@ -802,7 +808,7 @@ async function onResource(user, s, t) {
   it.topicFrom = 'user';
   rememberTopic(s, b, it, top);
   // שורות נוספות עם אותו מק"ט שמחכות לשאלה — אותה בחירה
-  for (const x of s.items.filter((y) => y !== it && y.askTopic && y.status !== 'ask')) codeForBuilding(s, x);
+  for (const x of s.items.filter((y) => y !== it && topicOpen(y))) codeForBuilding(s, x);
   return nextQuestion(s, [`🧾 ${it.description} ← *${top.topicDes || top.topic}* (${top.topic})`, '']);
 }
 
@@ -1307,7 +1313,7 @@ async function headerCommand(s, t) {
 
 /** חזרה לשלב שבו היינו (פריטים / בחירה / סיכום), עם שורת עדכון */
 function back(s, note) {
-  if ((s.items ?? []).some((x) => x.status === 'ask' || x.askTopic)) return nextQuestion(s, [note, '']);
+  if ((s.items ?? []).some((x) => x.status === 'ask' || topicOpen(x))) return nextQuestion(s, [note, '']);
   if ((s.items ?? []).length) return showList(s, [note, '']);
   return askItems(s, [note, '']);
 }
@@ -1689,7 +1695,7 @@ async function submitEdit(user, s) {
 async function submit(user, s) {
   if (s.editOf) return submitEdit(user, s);
 
-  const open = s.items.filter((x) => x.status === 'ask' || x.askTopic);
+  const open = s.items.filter((x) => x.status === 'ask' || topicOpen(x));
   if (open.length) return nextQuestion(s, ['קודם צריך לבחור לפריטים שנשארו פתוחים:', '']);
   const c = s.company;
   if (!writable(user.id).includes(c)) return reply(s, 'הסביבה הזו אינה פתוחה לכתיבה מהבוט. כתבו *סביבה* לבחירת סביבה אחרת, או *ביטול*.', [BTN.cancel]);
