@@ -687,6 +687,11 @@ input[type="checkbox"] { accent-color: var(--brand); }
 .pl-offer .grid-form { margin-top: 2px; }
 .pl-n { background: color-mix(in srgb, var(--on-brand) 22%, transparent); border-radius: 999px; padding: 0 7px; font-size: 12.5px; margin-inline-start: 2px; }
 .pl-recent .btn.confirm { background: var(--bad); border-color: var(--bad); color: #fff; }
+.pl-nolist .btn.confirm { background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
+.pl-nolist td { white-space: normal; padding-block: 10px; }
+.pl-filters { margin: 4px 0 12px; flex-wrap: wrap; align-items: end; }
+.pl-back .row-actions { flex-wrap: wrap; align-items: end; }
+.pl-offer[hidden] { display: none; }
 .pl-recent td { padding-block: 10px; }
 @media (max-width: 560px) {
   .pl-offer table.t { width: 100%; min-width: 0; }
