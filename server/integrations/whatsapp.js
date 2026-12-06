@@ -15,6 +15,8 @@
 const D = require('../core').Db;
 
 const DEFAULT_API_URL = 'https://api.green-api.com';
+// מצבי Green API שבהם הטלפון לא מקושר — הודעה שנשלחת אז נשמרת בתור ויוצאת בחיבור
+const NOT_LINKED = new Set(['notAuthorized', 'blocked', 'sleepMode', 'starting', 'yellowCard']);
 
 function channelOf(userId) {
   const row = D.get("SELECT * FROM user_channels WHERE user_id = ? AND provider = 'green_api'", userId);
@@ -91,6 +93,8 @@ const isReady = (userId) => {
 async function send(userId, phone, message) {
   const channel = channelOf(userId);
   if (!channel) throw new Error('למשתמש לא חובר וואטסאפ');
+  // 🔌 הטלפון לא מקושר — לא שולחים: Green API היה שומר את ההודעה בתור ומוציא הכול בבת אחת בחיבור מחדש (06.12.26)
+  if (NOT_LINKED.has(channel.state)) throw new Error('הוואטסאפ שלך לא מחובר כרגע — ההודעה לא נשלחה. חבר מחדש בהגדרות ונסה שוב');
   const chatId = chatIdOf(phone);
   if (!chatId) throw new Error(`מספר הטלפון "${phone}" אינו תקין`);
   const out = await call(channel, 'sendMessage', { http: 'POST', body: { chatId, message } });
