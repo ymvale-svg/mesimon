@@ -27,6 +27,7 @@ const P = require('../core').Permissions;
 const Priority = require('../integrations').Priority;
 const Claude = require('../integrations').Claude;
 const Paths = require('../core').Paths;
+const Xlsx = require('../core').XlsxWrite;
 const fs = require('node:fs');
 const Mailer = require('../integrations').Mailer;
 const Gmail = require('../integrations').Gmail;
@@ -142,7 +143,17 @@ ${list.map((it, i) => `<tr><td ${td}>${i + 1}</td><td ${td}>${esc(it.description
 <p><b>פותחים מק"ט חדש בפריוריטי — אין צורך לעדכן אף אחד:</b> ${esc(user.full_name)} יקבל הודעה בבוט לבד, ברגע שהמק"ט נפתח.</p>
 ${link ? `<p>רק כשהמק"ט כבר קיים, או כדי לכתוב לו הערה: <a href="${esc(link)}">לענות ל${esc(user.full_name)}</a>.</p>` : ''}
 <p>בברכה,<br>משימון</p></div>`;
-  return { subject, text, html, urgent: true, attachments: specFiles(list) };
+  return { subject, text, html, urgent: true, attachments: [sheetOf(list), ...specFiles(list)] };
+}
+
+/**
+ * 📊 הפריטים בלי מק"ט כאקסל מצורף, מימין לשמאל — תיאור ויחידת מידה (בקשת הרכש, 06.12.26): מנהלת הרכש מעתיקה ממנו
+ * לבניית המק"טים. אותו קובץ לדרישת רכש ולקבלת סחורה.
+ */
+function sheetOf(list) {
+  const rows = [['תיאור', 'יחידת מידה'], ...list.map((it) => [it.description, unitOf(it)])];
+  return { buf: Xlsx.build(rows, { sheetName: 'מק"טים לבנייה', widths: [50, 14] }), fileName: `מק"טים לבנייה ${nowHe().split(',')[0].replace(/[^\d.]/g, '.')}.xlsx`,
+    mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
 }
 
 /** 📎 המפרטים שהעובד צירף לפריטים (צילום / PDF) — כקבצים מצורפים למייל לרכש */
