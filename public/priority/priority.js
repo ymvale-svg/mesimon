@@ -778,19 +778,25 @@
   const listName = (l) => (l ? `${l.name}${l.des ? ` · ${l.des}` : ''}${l.general ? ' (כללי)' : l.projects?.length ? ` (${l.projects.join(', ')})` : ''}` : '—');
   const PL_STATUS = { done: ['p-ok', 'נוסף למחירון'], declined: ['p-mute', 'לא נוסף'], undone: ['p-mute', 'בוטל'] };
   const plKey = (l) => (l ? `${l.name}|${l.date}` : '');
+  const plDate = (d) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(2, 4)}` : '');
+  // 🔎 סינון במסך (06.12.26): מתאריך ההזמנה, ספק, ורק ההזמנות של מנהלת הרכש — נשמר בין רענונים
+  const plFilter = { from: '', supplier: '', mine: false };
+  let plPoll = null;
 
   async function pricelist() {
+    clearTimeout(plPoll);
     const b = await api('GET', '/api/priority/pricelist');
+    const bf = b.backfill ?? {};
     const card = (o) => {
       const head = `<div class="panel-h"><h2 class="pl-h"><span class="wt-ic">${icon('order')}</span><span>${esc(o.supplier)} <span class="pl-ord ltr-inline">${esc(o.ordname)}</span></span></h2>
-        <p>${esc([o.project, o.companyName, fmtAt(o.createdAt)].filter(Boolean).join(' · '))}${o.busy ? ` · <span class="pill p-warn">בטיפול אצל ${esc(o.handler)}</span>` : ''}</p></div>`;
+        <p>${esc([o.poDate ? `הזמנה מ-${plDate(o.poDate)}` : fmtAt(o.createdAt), o.project, o.companyName].filter(Boolean).join(' · '))}${o.source === 'backfill' ? ' · <span class="pill p-mute">מהסריקה לאחור</span>' : ''}${o.busy ? ` · <span class="pill p-warn">בטיפול אצל ${esc(o.handler)}</span>` : ''}</p></div>`;
       const rows = o.items.map((it) => `<tr>
           <td><input type="checkbox" class="pl-pick" id="pl-${o.id}-${it.n}" data-n="${it.n}" ${it.pick ? 'checked' : ''}></td>
           <td><label class="pl-item" for="pl-${o.id}-${it.n}"><span class="sr-only">להוסיף: </span>${esc(it.des)}<span class="pl-part ltr">${esc(it.part)}</span></label></td>
           <td class="muted pl-unit">${esc(it.unit || '')}</td>
           <td class="pl-pr"><input class="cell-in num pl-price" data-n="${it.n}" inputmode="decimal" value="${esc(it.price)}" aria-label="מחיר: ${esc(it.des)}"><span class="pl-unit-in muted small">${it.unit ? ` / ${esc(it.unit)}` : ''}</span>${it.prices > 1 ? `<div class="pl-multi small">${ui('alert')} בהזמנה ב-${it.prices} מחירים</div>` : ''}</td>
         </tr>`).join('');
-      return `<section class="panel pl-offer" data-id="${o.id}">${head}
+      return `<section class="panel pl-offer" data-id="${o.id}" data-date="${esc(o.poDate || String(o.createdAt || '').slice(0, 10))}" data-sup="${esc(o.supplier)}" data-owner="${esc(o.owner)}">${head}
         <div class="scroll"><table class="t"><tr><th scope="col"><span class="sr-only">לבחור</span></th><th scope="col">פריט</th><th scope="col" class="pl-unit">יחידה</th><th scope="col">מחיר נטו (${esc(o.currency)})</th></tr>${rows}</table></div>
         <div class="grid-form"><label>מחירון<select class="pl-list">${o.lists.map((l) => `<option value="${esc(plKey(l))}" ${plKey(l) === plKey(o.list) ? 'selected' : ''}>${esc(listName(l))}</option>`).join('')}</select></label></div>
         <p class="muted small">המחיר — אחרי הנחת השורה. הפריטים שנבחרו ייכנסו למחירון וגם ל"מוצרים לספק".</p>
@@ -803,18 +809,72 @@
         <td>${o.status === 'done' ? esc(o.written.map((w) => w.des).join(', ')) : ''}</td><td class="muted">${esc(o.handler)}${o.doneAt ? ` · ${fmtAt(o.doneAt)}` : ''}</td>
         <td>${o.canUndo ? `<button class="btn small pl-undo">${ui('undo')}<span>ביטול</span></button>` : ''}</td></tr>`;
     }).join('');
+    const bfLine = !bf.ran ? 'עוד לא הורצה.'
+      : bf.error ? `נעצרה: ${esc(bf.error)} — ממשיכה לבד בעוד כמה דקות.`
+        : bf.running ? `רצה… ${bf.total == null ? 'קוראת את רשימת ההזמנות מפריוריטי' : `נבדקו ${bf.done} מתוך ${bf.total}`}${bf.found ? ` · נמצאו ${bf.found} הזמנות עם פריטים` : ''}`
+          : `מ-${plDate(bf.since)}, ההזמנות של ${esc(bf.ownerName || bf.owner || '')}: נבדקו ${bf.done} · ${bf.found} עם פריטים להוספה${bf.noList ? ` · ${bf.noList} לספקים בלי מחירון` : ''} (${fmtAt(bf.finishedAt)})`;
+    const sups = [...new Set(b.open.map((o) => o.supplier))].sort((x, y) => x.localeCompare(y, 'he'));
     main.innerHTML = `
-      <div class="greet"><h1>פריטים למחירון</h1><p>פריטים מהזמנות רכש סופיות שאינם במחירון של הספק (מחירון הפרויקט של ההזמנה או הכללי). פריט שכבר במחירון — לא מוצע.</p></div>
+      <div class="greet"><h1>פריטים למחירון</h1><p>פריטים מהזמנות רכש סופיות שאינם במחירון של הספק (מחירון הפרויקט של ההזמנה או הכללי). פריט שכבר במחירון — לא מוצע. מה שלא טופל נשאר כאן, ומייל בבוקר מזכיר כמה מחכים.</p></div>
       ${b.enabled ? '' : '<p class="note">הפעולה "הוספה למחירון ספק מהזמנה" כבויה בהגדרות הבוט — הצעות חדשות לא נוצרות עד שמפעילים אותה.</p>'}
+      <section class="panel pl-back"><div class="panel-h"><h2>סריקה לאחור</h2><p>ההזמנות הסופיות ש${esc(b.buyer || 'מנהלת הרכש')} הפיקה מהתאריך, שיש בהן פריטים שאינם במחירון של הספק. הן מופיעות כאן (בלי הודעה בבוט לכל הזמנה).</p></div>
+        <div class="row-actions"><label>מתאריך <input type="date" id="pl-since" value="${esc(bf.since || '2026-10-01')}" ${bf.running && !bf.error ? 'disabled' : ''}></label>
+        <button class="btn" id="pl-backfill" ${bf.running && !bf.error ? 'disabled' : ''}>${ui('refresh')}<span>לסרוק</span></button>
+        <span class="muted small" role="status" id="pl-bf-line">${bfLine}</span></div></section>
+      ${b.open.length ? `<div class="row-actions pl-filters" role="search"><label>מתאריך הזמנה <input type="date" id="plf-from" value="${esc(plFilter.from)}"></label>
+        <label>ספק <select id="plf-sup"><option value="">כל הספקים</option>${sups.map((x) => `<option ${x === plFilter.supplier ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
+        ${bf.owner ? `<label class="chk"><input type="checkbox" id="plf-mine" ${plFilter.mine ? 'checked' : ''}> רק ההזמנות של ${esc(bf.ownerName || bf.owner)}</label>` : ''}
+        <span class="muted small" id="plf-n" role="status"></span></div>` : ''}
       ${b.open.map(card).join('') || '<p class="note">אין כרגע פריטים שמחכים למחירון.</p>'}
-      ${b.noList.length ? `<section class="panel"><div class="panel-h"><h2>ספקים בלי מחירון</h2><p>כדי להוסיף להם פריטים, צריך לפתוח להם מחירון בפריוריטי.</p></div>
-        <ul class="plain">${b.noList.map((o) => `<li>${esc(o.supplier)} — <span class="ltr-inline">${esc(o.ordname)}</span>, ${o.items.length} פריטים${o.project ? ` · ${esc(o.project)}` : ''}</li>`).join('')}</ul></section>` : ''}
+      ${b.noListSuppliers?.length ? `<section class="panel"><div class="panel-h"><h2>ספקים בלי מחירון</h2><p>"לפתוח מחירון" — נפתח לספק מחירון כללי בפריוריטי, וההזמנות שלו נבדקות שוב ומופיעות למעלה.</p></div>
+        <div class="scroll"><table class="t pl-nolist" id="pl-nolist">${b.noListSuppliers.map((g) => `<tr data-company="${esc(g.company)}" data-sup="${esc(g.supname)}">
+          <td><b>${esc(g.supplier)}</b> <span class="muted small">${esc(g.companyName)}</span></td>
+          <td class="muted">${g.orders.length === 1 ? 'הזמנה אחת' : `${g.orders.length} הזמנות`} · ${g.items === 1 ? 'פריט אחד' : `${g.items} פריטים`}<div class="small ltr-inline">${esc(g.orders.slice(0, 4).join(', '))}${g.orders.length > 4 ? '…' : ''}</div></td>
+          <td><button class="btn small pl-open">${ui('plus')}<span>לפתוח מחירון</span></button></td></tr>`).join('')}</table></div></section>` : ''}
       ${recent ? `<section class="panel"><div class="panel-h"><h2>טופל בשבוע האחרון</h2><p>ביטול — עד יומיים אחרי ההוספה; נמחק רק מה שנוסף.</p></div>
         <div class="scroll"><table class="t pl-recent" id="pl-recent">${recent}</table></div><span class="pl-confirm" role="status"></span></section>` : ''}`;
 
     const send = async (id, body, okText) => {
       try { const r = await api('POST', `/api/priority/pricelist/${id}`, body); toast(r.text || okText); pricelist(); } catch (e) { toast(e.message, true); }
     };
+    // 🔙 סריקה לאחור — רצה ברקע; בזמן שהיא רצה המסך מתרענן לבד
+    $('#pl-backfill').addEventListener('click', async () => {
+      const since = $('#pl-since').value;
+      if (!since) { toast('בחרו תאריך', true); return; }
+      try { await api('POST', '/api/priority/pricelist/backfill', { since }); toast('הסריקה התחילה'); pricelist(); } catch (e) { toast(e.message, true); }
+    });
+    if (bf.running && !bf.error) plPoll = setTimeout(() => { if (location.pathname === '/priority/pricelist') pricelist(); }, 4000);
+    // 🔎 סינון
+    const applyFilter = () => {
+      let shown = 0;
+      const all = main.querySelectorAll('.pl-offer');
+      for (const sec of all) {
+        const ok = (!plFilter.from || sec.dataset.date >= plFilter.from) && (!plFilter.supplier || sec.dataset.sup === plFilter.supplier) && (!plFilter.mine || sec.dataset.owner === bf.owner);
+        sec.hidden = !ok;
+        if (ok) shown += 1;
+      }
+      const n = $('#plf-n');
+      if (n) n.textContent = shown === all.length ? `${all.length} הזמנות` : `${shown} מתוך ${all.length} הזמנות`;
+    };
+    for (const [sel, key, prop] of [['#plf-from', 'from', 'value'], ['#plf-sup', 'supplier', 'value'], ['#plf-mine', 'mine', 'checked']]) {
+      const el = $(sel);
+      if (el) el.addEventListener('input', () => { plFilter[key] = el[prop]; applyFilter(); });
+    }
+    applyFilter();
+    // 📒 לפתוח מחירון — לחיצה שנייה לאישור
+    const nl = $('#pl-nolist');
+    if (nl) {
+      let armed = null;
+      nl.addEventListener('click', async (e) => {
+        const btn = e.target.closest('.pl-open');
+        if (!btn) return;
+        const tr = btn.closest('tr');
+        const key = `${tr.dataset.company}|${tr.dataset.sup}`;
+        if (armed !== key) { armed = key; btn.classList.add('confirm'); btn.querySelector('span').textContent = 'ללחוץ שוב — לפתוח בפריוריטי'; return; }
+        btn.disabled = true;
+        try { const r = await api('POST', '/api/priority/pricelist/open-list', { company: tr.dataset.company, supname: tr.dataset.sup }); toast(r.text); pricelist(); } catch (err) { btn.disabled = false; toast(err.message, true); }
+      });
+    }
     for (const sec of main.querySelectorAll('.pl-offer')) {
       const id = sec.dataset.id;
       const o = b.open.find((x) => String(x.id) === id);
