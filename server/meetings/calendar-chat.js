@@ -68,7 +68,9 @@ const hasExplicitTime = (text) => /(?:^|\s)(?:בשעה|לשעה)\s+\d{1,2}|\d{1,
 const fmtWhen = (iso) => new Intl.DateTimeFormat('he-IL', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso));
 const fmtDay = (date) => new Intl.DateTimeFormat('he-IL', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'numeric' }).format(new Date(`${date}T12:00:00Z`));
 const fmtShort = (iso) => new Intl.DateTimeFormat('he-IL', { timeZone: TZ, weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso));
-const cleanTitle = (t) => String(t ?? '').replace(/[\u0000-\u001f\u007f​-‏‪-‮*_~`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'פגישה';
+const cleanTitle = (t) => String(t ?? '').replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e*_~`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'פגישה';
+/** שגיאה לעובד: רק מה שהוא יכול לפתור. הפרטים הטכניים נשמרים ב-‎result‎ (יומן הבוט) */
+const forWorker = (what, err) => (err?.forUser ? `${what}: ${err.message}` : `${what} — תקלה זמנית. נסו שוב בעוד כמה דקות.`);
 const userByEmail = (email) => D.get("SELECT id, full_name, email FROM users WHERE lower(email) = ? AND status = 'active'", String(email ?? '').toLowerCase());
 const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s ?? ''));
 const isTime = (s) => /^([01]?\d|2[0-3]):[0-5]\d$/.test(String(s ?? ''));
@@ -331,7 +333,7 @@ async function confirmCancel(actor, d) {
   const me = String(actor.email ?? '').toLowerCase();
   const attendees = (full.attendees ?? []).map((a) => (a.self || String(a.email ?? '').toLowerCase() === me ? { ...a, responseStatus: 'declined' } : a));
   if (!attendees.some((a) => a.responseStatus === 'declined' && (a.self || String(a.email ?? '').toLowerCase() === me))) {
-    throw new Error('לא מצאתי אותך ברשימת המוזמנים של הפגישה');
+    throw Object.assign(new Error('לא מצאתי אותך ברשימת המוזמנים של הפגישה'), { forUser: true });
   }
   await Gmail.googleCall(actor.id, url, { sendUpdates: 'all' }, { method: 'PATCH', body: { attendees } });
   Calendar.forget(actor.id);
@@ -384,7 +386,7 @@ async function reply(actor, d, text, { dry = false, searchContacts = null } = {}
       try {
         return { text: await confirmCancel(actor, d), draft: null, result: `בוטלה: ${d.event.title}` };
       } catch (err) {
-        return { text: `לא הצלחתי לבטל את הפגישה: ${err.message}`, draft: null, result: err.message.slice(0, 200), error: true };
+        return { text: forWorker('לא הצלחתי לבטל את הפגישה', err), draft: null, result: err.message.slice(0, 200), error: true };
       }
     }
     if (no) return { text: 'בסדר — הפגישה נשארת ביומן.', draft: null, result: 'לא בוטל' };
@@ -396,7 +398,7 @@ async function reply(actor, d, text, { dry = false, searchContacts = null } = {}
     try {
       return { text: await confirmCreate(actor, d), draft: null, result: `נקבעה: ${d.title}` };
     } catch (err) {
-      return { text: `לא הצלחתי לקבוע את הפגישה: ${err.message}`, draft: null, result: err.message.slice(0, 200), error: true };
+      return { text: forWorker('לא הצלחתי לקבוע את הפגישה', err), draft: null, result: err.message.slice(0, 200), error: true };
     }
   }
   if (no || WaUi.CANCEL.test(n)) return { text: 'בסדר — לא קבעתי.', draft: null, result: 'לא נקבעה' };

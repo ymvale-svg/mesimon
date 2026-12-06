@@ -56,11 +56,14 @@ function audioEmails(id) {
   return out.filter(Boolean);
 }
 
-/** שויכה מחדש לפגישה אחרת (‎MeetingAudio.relink‎) — מי ששויך אליה רואה אותה */
+/**
+ * שויכה מחדש לפגישה אחרת (‎MeetingAudio.relink‎) — מי ששויך אליה רואה אותה. הרשימה נבנית מחדש (המארח והמשתתפים
+ * מ-Timeless + השיוך הנוכחי), כדי שמי שהיה רק בפגישה הקודמת יאבד את הגישה (סריקת אבטחה 30.11.26).
+ */
 function refreshAudioEmails(id) {
-  const row = D.get('SELECT emails FROM timeless_meetings WHERE id = ?', String(id));
+  const row = D.get('SELECT participants FROM timeless_meetings WHERE id = ?', String(id));
   if (!row) return;
-  const emails = [...new Set([...parseJson(row.emails, []), ...audioEmails(id).flatMap(emailsIn)])];
+  const emails = [...new Set([...parseJson(row.participants, []), ...audioEmails(id)].flatMap(emailsIn))];
   D.run('UPDATE timeless_meetings SET emails = ? WHERE id = ?', JSON.stringify(emails), String(id));
 }
 
