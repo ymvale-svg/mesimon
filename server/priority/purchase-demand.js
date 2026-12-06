@@ -64,6 +64,9 @@ const BTN_MAKER_NONE = 'אף אחד מאלה ❌';
 // 🆕 מק"טים לבנייה (‎pd-parts.js‎): ב"סיום", כשיש פריטים בלי מק"ט
 const BTN_ONLY = 'רק המזוהים ✅';
 const BTN_WAIT = 'לחכות לרכש ⏳';
+/** כפתור של שאלה אחרת ("שלח לבנייה לרכש 🆕" על הודעה ישנה) — לא תשובה לשאלת האזור או המשאב (06.12.26) */
+const otherBtn = (t) => [BTN_NONE, BTN_NONE_EDIT, BTN_DROP, BTN_MAKER_NONE, BTN_ONLY, BTN_WAIT].some((b) => sameLabel(t, b));
+const OTHER_BTN_NOTE = ['↩️ הכפתור הזה שייך לשאלה קודמת, שכבר נענתה. עכשיו:', ''];
 
 /** הודעות טכניות — רק למנהלי המערכת; לעובד — רק מה שהוא יכול לפתור */
 function alertAdmins(user, s, title, details) {
@@ -2018,6 +2021,7 @@ async function step(user, s, t, file, { reaction, stale = false }) {
     case 'building': {
       if (file) return reply(s, `קודם ה${partLabel(s)} — ואז נמשיך ברשימה.`, s.lastButtons ?? []);
       if (DONE.test(t) || sameLabel(t, BTN.done)) return askBuilding(s, [`קודם — ה${partLabel(s)} של הפריטים, ואז אפשר לסיים.`, '']);
+      if (otherBtn(t)) return askBuilding(s, OTHER_BTN_NOTE);
       let b = pickBuilding(s, t);
       // 📋 לא נמצא ברשימה השמורה — אולי תת פרק חדש: הרשימה מפריוריטי עכשיו, ומחפשים שוב
       if (!b && t.split(/\s+/).length < 6) {
@@ -2072,6 +2076,7 @@ async function step(user, s, t, file, { reaction, stale = false }) {
       return onPick(user, s, t, { reaction });
     case 'topic':
       if (file) return onFile(user, s, file);
+      if (otherBtn(t)) return askResource(s, OTHER_BTN_NOTE);
       return onResource(user, s, t);
     case 'items':
     case 'review': {

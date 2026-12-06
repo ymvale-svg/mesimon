@@ -2018,3 +2018,54 @@ test('📍 הקבלות של הפרויקט על תת פרק של מקצוע ("0
   assert.doesNotMatch(r.text, /לאיזה משאב/);
   assert.match(r.text, /✅ M-1 שק מלט · ביסוס \/ /);
 });
+
+test('📍 התרחיש של 06.12.26: משאבות (לא בקטלוג) + קפה (במק"ט) בפרויקט שהקבלות שלו על "06 נגרות" — אזור לקפה, המשאב שלו, וכפתור ישן לא נקרא כמשאב', async (t) => {
+  H.at(t);
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  Prefs.set(u.id, 'test11', 'demandCode', '01');
+  const Reports = require('../../../server/integrations/priority-reports');
+  const row = (des, code) => `<tr><td></td><td></td><td>${des}</td><td>${code}</td></tr>`;
+  const html = '<table><tr><th>תאור עץ מרכזי רווח</th><th>קוד עץ מרכזי רווח</th><th>תאור מרכז רווח</th><th>מרכז רווח</th></tr>'
+    + '<tr><td>חתך: 3</td></tr>' + row('נגרות אומן ומסגרות פלדה', '06') + row('הנהלה', '150') + row('ביסוס', 'B1') + row('חניון משותף', 'P1')
+    + '<tr><td>חתך: 4</td></tr>' + row('קבלן דלתות פנים', '06-10') + row('ספק ארונות מטבח', '06-11') + row('כיבוד', '150-40') + '</table>';
+  t.mock.method(Reports, 'available', () => true);
+  t.mock.method(Reports, 'run', async (c, name) => { if (name === 'PROFITCENTERS') return { html, empty: false }; throw new Error('לא בבדיקה'); });
+  t.mock.method(console, 'error', () => {});
+  const gl = (ch, tp) => ({ PARTNAME: 'X-1', PDES: 'פריט', BUD_SUBCHAPTERNAME: ch, BUD_SUBCHAPTERDES: '', BUD_SUBTOPICNAME: tp });
+  const COFFEE = { PARTNAME: '150-40-096', PARTDES: 'קפה שחור טורקי עלית 100 גרם', STATDES: 'פעיל', BUD_SUBCHAPTERNAME: '150', BUD_SUBCHAPTERDES: 'הנהלה', BUD_SUBTOPICNAME: '150-40', BUD_SUBTOPICDES: 'כיבוד' };
+  const PUMP = { PARTNAME: 'PM-1', PARTDES: 'משאבת מים 2 כ"ס', STATDES: 'פעיל', BUD_SUBCHAPTERNAME: '06', BUD_SUBCHAPTERDES: '', BUD_SUBTOPICNAME: '06-10', BUD_SUBTOPICDES: '' };
+  const pr = priority(t, { projectChapters: async () => null,
+    findPartExact: async (c, des) => (/קפה/.test(des) ? COFFEE : null),
+    searchParts: async (c, des) => (/משאב/.test(des) ? [{ p: PUMP, score: 1 }] : []),
+    receiptLines: async () => [{ DOC: 1, DOCNO: 'GR1', PROJDOCNO: 'PR2', lines: [gl('06', '06-10'), gl('06', '06-11')] }] });
+  buyer(t);
+  H.claude(t, {
+    edit: () => ({ action: 'add', adds: [{ description: 'משאבה טבולה 1 כ"ס', qty: 2, unit: "יח'", note: '' }, { description: 'קפה שחור טורקי', qty: 20, unit: "יח'", note: '' }], updates: [], removes: [], question: '' }),
+    match: (input) => ({ results: input.items.map((it) => (/קפה/.test(it.description)
+      ? { line: it.line, kind: 'exact', codes: ['150-40-096'], chapter: '150', topic: '150-40', why: '' }
+      : { line: it.line, kind: 'close', codes: ['PM-1'], chapter: '06', topic: '06-10', why: '' })) }),
+    detail: (input) => ({ results: input.items.map((x) => ({ line: x.line, specific: true, question: '' })) })
+  });
+  const { say } = H.chat(t, u);
+  await say('דרישת רכש');
+  let r = await say('נהריה מגרש 12');
+  assert.doesNotMatch(r.text, /נגרות אומן/);
+  r = await say('2 משאבות טבולות 1 כ"ס, 20 קפה שחור טורקי');
+  assert.match(r.text, /התכוונת ל/);                         // קודם המק"ט של המשאבה
+  r = await say(BTN.done);                                     // לא שולח באמצע
+  r = await say('שלח לבנייה לרכש 🆕');
+  assert.match(r.text, /לאיזה אזור בפרויקט\?/);              // לקפה, שיש לו מק"ט
+  assert.doesNotMatch(r.text, /נגרות אומן|לאיזה משאב/);
+  r = await say('שלח לבנייה לרכש 🆕');                         // כפתור ישן — לא שם של אזור
+  assert.doesNotMatch(r.text, /לא מצאתי/);
+  assert.match(r.text, /שאלה קודמת/);
+  assert.match(r.text, /לאיזה אזור בפרויקט\?/);
+  r = await say('ביסוס');
+  assert.doesNotMatch(r.text, /לאיזה משאב/);
+  assert.match(r.text, /150-40-096 .* · ביסוס \/ /);
+  assert.match(r.text, /🆕 לא בקטלוג — יישלח לרכש לבניית מק"ט/);
+  r = await say(BTN.done);
+  r = await say('רק המזוהים ✅');
+  assert.deepEqual(pr.wrote('addDemandLine').map((w) => w.args[2]), [{ part: '150-40-096', qty: 20, chapter: 'B1', topic: '150-40' }]);
+});
