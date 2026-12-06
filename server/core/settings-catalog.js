@@ -175,6 +175,8 @@ const INTERNAL = new Set([
   'migr_fast_mode_off', // מצב מהיר כובה פעם אחת (17.11.26)
   'migr_mail_auto_off', // יצירת משימות מהמייל בלי אישור כובתה לכולם פעם אחת (22.11.26)
   'gr_no_po_report_last', // מתי נשלח הדוח השבועי "תעודות בלי מספר הזמנה" — buyer-notices.js
+  'po_pricelist_backfill', // 🔙 פריטים למחירון — הסריקה לאחור: מאיזה תאריך, של מי, מה נשאר לבדוק — po-pricelist.js
+  'po_pricelist_morning_last', // ☀️ פריטים למחירון — באיזה יום נשלח מייל הבוקר למנהלת הרכש — po-pricelist.js
   'priority_waiting_found', // ✍️ המסכים עם סבב מאשרים שנמצאו בפריוריטי (פעם ביום) — priority-waiting.js
   'payments_invoice_nag', // 🔗 סגירת חשבוניות — תזכורות לספקים: כמה נשלחו, מתי, לאן, הופסק (לפי חברה:ספק) — invoice-closing.js
   'payments_pay_day_moved', // 📅 שורות בלוח התשלומים שהכספים העבירו ל-15 אחר (מ→אל) — payments.js

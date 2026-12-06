@@ -41,6 +41,7 @@ const Payments = require('./priority').Payments;
 const InvoiceInbox = require('./priority').InvoiceInbox;
 const PdParts = require('./priority').PdParts;
 const BuyerNotices = require('./priority').BuyerNotices;
+const PoPricelist = require('./priority').PoPricelist;
 const PriorityWaiting = require('./priority').PriorityWaiting;
 const PriorityUsage = require('./priority').PriorityUsage;
 const TimelessMedia = require('./meetings').TimelessMedia;
@@ -159,6 +160,8 @@ server.listen(PORT, HOST, () => {
     PdParts.start();
     // 📋 דוח שבועי לרכש: תעודות משלוח שנקלטו מול הזמנה בלי מספר הזמנה
     BuyerNotices.start();
+    // 🏷️ פריטים למחירון: מייל בוקר למנהלת הרכש, והמשך סריקה לאחור שנפסקה
+    PoPricelist.start();
     // 💰 תשלומים: רענון מפריוריטי כל שעה — מי שהעביר לתשלום רואה בתפריט "התשלומים שלי"
     Payments.start();
     // ✍️ "ממתין לאישורך" — כל מה שמחכה לחתימה בפריוריטי, סבב כל 10 דקות

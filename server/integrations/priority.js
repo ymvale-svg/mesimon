@@ -1328,6 +1328,34 @@ async function addPriceListItem(company, list, { part, price, quant = 1 }) {
 const deletePriceListItem = (company, list, { PART, QUANT = 1 }) =>
   call(company, 'DELETE', `${priceListKey(list.name, list.date)}/SPARTPRICE_SUBFORM(QUANT=${Number(QUANT)},PART=${Number(PART)})`);
 
+/**
+ * 🏷️ פתיחת מחירון לספק (מהמסך "פריטים למחירון", הוחלט 06.12.26 — עד אז רק הודענו). מחירון כללי, בלי פרויקטים, מהיום.
+ * ‎SUPPLNAME‎ — פריוריטי ממספר לבד; אם הוא דורש מספר — קוד הספק (כמו ‎0004‎ ו-‎0004-1‎ שנמצאו ב-a160226).
+ * מחזיר ‎{ name, date }‎ — המפתח של המחירון.
+ */
+async function openPriceList(company, { supname, des = '', code = '' }) {
+  const today = `${new Date().toISOString().slice(0, 10)}T00:00:00Z`;
+  const body = { SUPNAME: supname, SUPPLDATE: today, ...(des ? { SUPPLDES: String(des).slice(0, 48) } : {}), ...(code ? { CODE: code } : {}) };
+  let r;
+  try {
+    r = await call(company, 'POST', 'SUPPRICELIST', body);
+  } catch (err) {
+    if (!/SUPPLNAME|מחירון|חובה|required/i.test(err.message)) throw err;
+    r = await call(company, 'POST', 'SUPPRICELIST', { ...body, SUPPLNAME: supname });
+  }
+  return { name: r?.SUPPLNAME ?? supname, date: r?.SUPPLDATE ?? today };
+}
+
+/**
+ * 🏷️ סריקה לאחור (06.12.26): הזמנות בסטטוס סופי מתאריך, של משתמש אחד בפריוריטי (‎OWNERLOGIN‎ — מי שהפיקה את ההזמנה).
+ * ‎[{ ORDNAME, CURVERSION, CURDATE }]‎ — הישנה קודם.
+ */
+async function ordersOfOwner(company, { since, owner, statuses, top = 1000 }) {
+  const st = (statuses ?? []).length ? ` and (${statuses.map((x) => `STATDES eq '${q(x)}'`).join(' or ')})` : '';
+  const f = `CURDATE ge ${String(since).slice(0, 10)}T00:00:00Z and OWNERLOGIN eq '${q(owner)}'${st}`;
+  return rows(await call(company, 'GET', `PORDERS?$filter=${enc(f)}&$select=ORDNAME,CURVERSION,CURDATE,SUPNAME&$orderby=CURDATE&$top=${top}`));
+}
+
 /** המק"טים ב"מוצרים לספק" */
 async function supplierParts(company, supname) {
   return rows(await call(company, 'GET', `SUPPLIERS('${q(supname)}')/SUPPART_SUBFORM?$select=PARTNAME,KLINE&$top=2000`));
@@ -1795,7 +1823,7 @@ module.exports = {
   PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
   createSupplierInvoice, pullToInvoice, supplierInvoice, attachToInvoice, setInvoiceAccount, lastExpenseAccount, suppliersIndex, supplierVat,
   paymentBanks, createPayment, paymentDoc, paymentRefInfo, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
-  supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart,
+  supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart, openPriceList, ordersOfOwner,
   parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docHistory, docLink, tenantOf,
   printOrder,
   _call: call
