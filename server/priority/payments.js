@@ -444,7 +444,13 @@ function start() {
   timer = setInterval(tick, EVERY_MS);
   timer.unref?.();
   setTimeout(tick, 60 * 1000).unref?.();
+  // 🔒 כל שעה, בשעות העבודה: דוח ההעברות ← מה שכבר משויך לחשבונית ספק יוצא מרשימת השיוך (קריאה אחת לחברה)
+  setInterval(() => {
+    if (!Priority.isEnabled() || !workHours()) return;
+    Paid.refreshInvoiced(realCompanies()).catch((err) => console.error('[משימון] העברות ← חשבוניות:', err.message));
+  }, INVOICED_EVERY_MS).unref?.();
 }
+const INVOICED_EVERY_MS = 60 * 60 * 1000;
 
 // ---------------------------------------------------------------------------
 // תצוגות

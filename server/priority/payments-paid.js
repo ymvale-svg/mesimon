@@ -204,6 +204,23 @@ function itemsFor(items, amount) {
   return out;
 }
 
+/**
+ * 🔒 כל שעה (06.12.26: "בדוח ההעברות — לרענן כל שעה, זה קריאה אחת"): הדוח "העברות בנקאיות" (‎QINVOICES2‎, Web SDK) ← ההעברות
+ * שכבר משויכות לחשבונית ספק יוצאות מרשימת השיוך. קריאה בלבד; חברה שנכשלה — לא עוצרת את האחרות. ‎{ [company]: n | error }‎
+ */
+async function refreshInvoiced(companies) {
+  const out = {};
+  if (!reportsOn()) return out;
+  for (const c of companies) {
+    try {
+      const refs = (await FromReports.transfers(c)).filter((x) => /^[A-Z]{2}\d/.test(x.ivnum ?? '')).map((x) => x.ref);
+      markInvoiced(c, refs);
+      out[c] = uniq(refs).length;
+    } catch (err) { out[c] = { error: err.message }; console.error(`[משימון] העברות ← חשבוניות — ${c}:`, err.message); }
+  }
+  return out;
+}
+
 /** 🔒 התשלומים האלה משויכים לחשבונית ספק — ‎invoiced = 1‎ (לא חוזר ל-0) */
 function markInvoiced(company, refs) {
   const list = uniq(refs);
@@ -397,4 +414,4 @@ async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) 
   return { newlyPaid, errors, ambiguous };
 }
 
-module.exports = { LEDGER_KEY, LEDGER_RECHECK_DAYS, ledgerPlan, matchLedger, matchReports, guessPaid, subsetFor, resolvePaid, scopeOf, LOOKBACK_DAYS, EARLY_DAYS, GUESS_TOL };
+module.exports = { refreshInvoiced, LEDGER_KEY, LEDGER_RECHECK_DAYS, ledgerPlan, matchLedger, matchReports, guessPaid, subsetFor, resolvePaid, scopeOf, LOOKBACK_DAYS, EARLY_DAYS, GUESS_TOL };
