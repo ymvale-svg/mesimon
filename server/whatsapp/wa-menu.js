@@ -157,13 +157,8 @@ function menuOptions(actor) {
  * התפריט בוואטסאפ — כפתורים בלבד (עד 3 להודעה, ‎wa-ui.js‎): השניים הראשונים ו"עוד אפשרויות", וכך הלאה.
  * הכיתוב של כפתור הוא מה שהבוט מבין (‎menuPick‎). "🗂 פריוריטי" — מעביר לתפריט פריוריטי (קבלת סחורה / דרישת רכש).
  */
-const MENU_BUTTON = {
-  today: '☀️ מה יש לי היום', priority: '🗂 פריוריטי', ask: '✨ לשאול את אשל', insights: '📬 תובנות', solve: '💡 יש לי בעיה',
-  send_email: '✉️ לשלוח מייל', create_task: '📝 לפתוח משימה', my_tasks: '📋 המשימות שלי', overdue: '⚠️ מה באיחור',
-  project_tasks: '📁 מה פתוח בפרויקט', agents: '🤖 הסוכנים', today_email: '📧 Today במייל'
-};
-
-const MENU_MORE = 'עוד אפשרויות ⬇️';
+// הכיתובים — ב-‎wa-ui.js‎ (מקור אחד), כדי שכל זרימה תזהה אותם ככפתור (‎WaUi.isBotLabel‎)
+const { MENU_BUTTON, MENU_MORE } = WaUi;
 
 const menuButtonOf = (key) => MENU_BUTTON[key] ?? key;
 
