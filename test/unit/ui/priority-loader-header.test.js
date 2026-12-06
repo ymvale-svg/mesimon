@@ -52,3 +52,19 @@ test('פריטים למחירון — כרטיס הזמנה, סינון וסרי
   for (const id of ['id="plf-n"', 'id="plf-sup"', 'id="plf-mine"', 'id="pl-bf-line"', 'class="pl-n cnt num"', 'class="pl-list"', 'pl-pick', 'pl-price']) assert.ok(js.includes(id), id);
   for (const sel of ['.pl-offer .pl-pick:checked::after', '.pl-money:focus-within', '.pl-bf.run i', '.fld-in select']) assert.ok(css.includes(sel), sel);
 });
+
+test('הגדרות — לשונית אחת, וכרטסת קבועה מימין שפותחת את החלק', () => {
+  // בסרגל העליון — רק "הגדרות"; הרשאות, סוגי אישורים ופרויקטים בתוכה
+  assert.doesNotMatch(js, /tabs\.push\([^)]*'\/priority\/access'/);
+  assert.match(js, /const SETTINGS_ROUTES = new Set\(\['settings', 'access', 'approvals', 'projects'\]\)/);
+  const nav = js.slice(js.indexOf('const SETTINGS_NAV'), js.indexOf('const pane = '));
+  const keys = [...nav.matchAll(/\['([a-z/-]+)', '/g)].map((m) => m[1]);
+  for (const k of ['/access', '/approvals', '/projects']) assert.ok(keys.includes(k), k);
+  // כל חלק בכרטסת קיים במסך ההגדרות (data-set), ולהפך
+  const sets = new Set([...js.matchAll(/data-set="([a-z-]+)"/g)].map((m) => m[1]));
+  const local = keys.filter((k) => !k.startsWith('/'));
+  assert.deepEqual([...sets].sort(), [...local].sort());
+  // ארבעת המסכים נכתבים לתוך המסגרת
+  assert.equal((js.match(/pane\(\)\.innerHTML = /g) ?? []).length >= 4, true);
+  for (const sel of ['.set-rail { position: sticky;', '.set-item[aria-current="page"]', '.set-body [data-set][hidden]']) assert.ok(css.includes(sel), sel);
+});

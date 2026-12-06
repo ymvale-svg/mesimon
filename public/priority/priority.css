@@ -879,3 +879,29 @@ th[aria-sort="ascending"] .pay-sort span, th[aria-sort="descending"] .pay-sort s
 .pl-offer table.t td { white-space: normal; }
 .pl-offer table.t td.pl-pr { white-space: nowrap; }
 @media (max-width: 640px) { .pl-cur { padding: 0 5px; font-size: 11.5px; } .pl-offer table.t td { padding-block: 9px; } }
+
+/* ---------------------------------------------------------------- ⚙️ הגדרות: כרטסת קבועה מימין (06.12.26, לפי Settings sidebar ב-21st.dev) */
+.main.wide-set { max-width: 1360px; }
+.set-shell { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 22px; align-items: start; }
+.set-rail { position: sticky; top: 78px; max-height: calc(100vh - 96px); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 14px 10px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow); }
+.set-rail-h { display: flex; align-items: center; gap: 8px; padding: 2px 8px 10px; border-bottom: 1px solid var(--border); font-weight: 800; font-size: 16px; color: var(--text); }
+.set-rail-h .ico { width: 18px; height: 18px; color: var(--brand-ink); }
+.set-grp { display: flex; flex-direction: column; gap: 2px; }
+.set-grp-h { padding: 0 10px 4px; font-size: 11.5px; font-weight: 700; letter-spacing: .02em; color: var(--mute); }
+.set-item { position: relative; display: flex; align-items: center; gap: 9px; min-height: 36px; padding: 0 10px; border-radius: 9px; color: var(--soft); text-decoration: none; font-size: 14px; font-weight: 600; }
+.set-item .ico { width: 16px; height: 16px; color: var(--mute); }
+.set-item:hover { background: var(--surface-2); color: var(--text); }
+.set-item[aria-current="page"] { background: var(--brand-light); color: var(--brand-ink); }
+.set-item[aria-current="page"] .ico { color: var(--brand-ink); }
+.set-item[aria-current="page"]::before { content: ""; position: absolute; inset-inline-start: -10px; inset-block: 7px; width: 3px; border-radius: 3px; background: var(--brand); }
+.set-body { min-width: 0; display: flex; flex-direction: column; gap: 18px; }
+.set-body > .greet h1 { font-size: 22px; }
+.set-body [data-set][hidden] { display: none; }
+@media (max-width: 900px) {
+  .set-shell { grid-template-columns: 1fr; gap: 12px; }
+  .set-rail { position: sticky; top: 56px; z-index: 3; max-height: none; flex-direction: row; overflow-x: auto; gap: 4px; padding: 6px; box-shadow: none; }
+  .set-rail-h, .set-grp-h { display: none; }
+  .set-grp { flex-direction: row; gap: 4px; }
+  .set-item { white-space: nowrap; min-height: 34px; }
+  .set-item[aria-current="page"]::before { display: none; }
+}

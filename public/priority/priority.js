@@ -110,6 +110,7 @@
   // ---------------------------------------------------------------- ניווט
   const ROUTES = { '': home, settings, access, pricelist, payments, approvals, projects };
   const routeOf = () => location.pathname.replace(/^\/priority\/?/, '').split('/')[0];
+  const subOf = () => location.pathname.replace(/^\/priority\/?/, '').split('/')[1] ?? '';
   function go(path) { history.pushState(null, '', path); render(); }
   document.addEventListener('click', (e) => {
     const a = e.target.closest('a[data-nav]');
@@ -125,8 +126,10 @@
       ? [['/priority', 'בית', '', ui('home')], ['/priority/payments', 'תשלומים', 'payments', icon('payments')]]
       : [['/priority', 'בית', '', ui('home')], ['/priority/payments', 'התשלומים שלי', 'payments', icon('payments')]];
     if (me.pricelist !== null && me.pricelist !== undefined) tabs.push(['/priority/pricelist', 'מחירונים', 'pricelist', icon('pricelist')]);
-    if (me.admin) tabs.push(['/priority/settings', 'הגדרות', 'settings', ui('settings')], ['/priority/access', 'הרשאות', 'access', ui('shield')], ['/priority/approvals', 'סוגי אישורים', 'approvals', icon('doc')], ['/priority/projects', 'פרויקטים', 'projects', ui('building')]);
-    $('#tabs').innerHTML = tabs.map(([href, label, key, ic]) => `<a href="${href}" data-nav ${r === key ? 'aria-current="page"' : ''}>${ic}<span>${label}</span></a>`).join('');
+    // הרשאות, סוגי אישורים ופרויקטים — בתוך "הגדרות" (בכרטסת שלה, 06.12.26)
+    if (me.admin) tabs.push(['/priority/settings', 'הגדרות', 'settings', ui('settings')]);
+    const tabKey = SETTINGS_ROUTES.has(r) ? 'settings' : r;
+    $('#tabs').innerHTML = tabs.map(([href, label, key, ic]) => `<a href="${href}" data-nav ${tabKey === key ? 'aria-current="page"' : ''}>${ic}<span>${label}</span></a>`).join('');
     $('#tabs').querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     $('#who').innerHTML = `${me.connected ? '' : '<span class="pill p-warn">החיבור לפריוריטי לא הוגדר</span>'} ${userChip(me.name)}<a href="/" class="back-btn" title="חזרה למשימון"><span class="back-btn-ar" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span><span class="back-btn-t"><img src="/icons/icon-192.png" alt="" width="18" height="18">משימון</span></a>`;
   }
@@ -143,10 +146,56 @@
     const docRoute = me.docs.find((d) => d.key === r && !d.report);
     const view = docRoute ? () => workspace(docRoute) : ROUTES[r] ?? home;
     if ((view === settings || view === access || view === approvals || view === projects) && !me.admin) { main.innerHTML = '<div class="note">רק מנהלי מערכת נכנסים למסך הזה.</div>'; return; }
-    main.classList.remove('wide', 'full');
+    main.classList.remove('wide', 'full'); main.classList.remove('wide-set');
     main.innerHTML = loading();
-    try { await view(); } catch (e) { main.innerHTML = `<div class="note">${esc(e.message)}</div>`; }
+    if (SETTINGS_ROUTES.has(r)) { settingsShell(r); $('#set-body').innerHTML = loading(); }
+    try { await view(); } catch (e) { pane().innerHTML = `<div class="note">${esc(e.message)}</div>`; }
+    if (r === 'settings') showSetting(subOf());
   }
+
+  // ---------------------------------------------------------------- ⚙️ הגדרות: כרטסת קבועה מימין (06.12.26)
+  // לפי Settings sidebar מ-21st.dev: קבוצות, סמל לכל פריט, הפריט הפתוח מודגש. ההגדרות עצמן — במסך אחד (שמירה אחת),
+  // והכרטסת מראה רק את החלק שנבחר. הרשאות, סוגי אישורים ופרויקטים — מסכים משלהם, באותה מסגרת.
+  const SETTINGS_ROUTES = new Set(['settings', 'access', 'approvals', 'projects']);
+  const SETTINGS_NAV = [
+    ['פריוריטי', [['usage', 'צריכת טרנזקציות', 'chart'], ['connection', 'חיבור לפריוריטי', 'plug'], ['companies', 'חברות', 'building'], ['defaults', 'ברירות מחדל לקליטה', 'sliders']]],
+    ['רכש ותשלומים', [['purchase', 'רכש — מק"טים לבנייה', 'cart'], ['paid', 'תשלומים — מי מקבל "שולם"', 'users'], ['closing', 'סגירת חשבוניות', 'mail'], ['invoice-box', 'תיבת חשבוניות', 'invoice']]],
+    ['גישה ואישורים', [['/access', 'הרשאות', 'shield'], ['/approvals', 'סוגי אישורים', 'check'], ['/projects', 'פרויקטים ומנהלים', 'home']]],
+    ['מעקב', [['log', 'יומן שינויים', 'history']]],
+  ];
+  const pane = () => $('#set-body') ?? main;
+  const setHref = (k) => (k.startsWith('/') ? `/priority${k}` : `/priority/settings/${k}`);
+  function settingsShell(r) {
+    main.classList.add('wide-set');
+    main.innerHTML = `<div class="set-shell"><nav class="set-rail" aria-label="הגדרות">
+        <div class="set-rail-h">${ui('settings')}<span>הגדרות</span></div>
+        ${SETTINGS_NAV.map(([g, items]) => `<div class="set-grp"><div class="set-grp-h">${g}</div>${items.map(([k, label, ic]) => `<a href="${setHref(k)}" data-set-nav="${k}" class="set-item">${ui(ic)}<span>${label}</span></a>`).join('')}</div>`).join('')}
+      </nav><div class="set-body" id="set-body"></div></div>`;
+    markSetting(r === 'settings' ? (subOf() || 'usage') : `/${r}`);
+  }
+  function markSetting(k) {
+    for (const a of main.querySelectorAll('[data-set-nav]')) {
+      if (a.dataset.setNav === k) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    }
+    main.querySelector('.set-item[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+  /** במסך ההגדרות — מראה רק את החלק שנבחר (השאר נשאר בדף, כדי ש"שמירה" תשמור הכול). */
+  function showSetting(k) {
+    const secs = [...main.querySelectorAll('[data-set]')];
+    if (!secs.length) return;
+    const key = secs.some((x) => x.dataset.set === k) ? k : secs[0].dataset.set;
+    for (const x of secs) x.hidden = x.dataset.set !== key;
+    markSetting(key);
+  }
+  main.addEventListener('click', (e) => {
+    const a = e.target.closest('[data-set-nav]');
+    if (!a || e.metaKey || e.ctrlKey) return;
+    e.preventDefault();
+    const k = a.dataset.setNav;
+    // בתוך מסך ההגדרות — בלי לטעון מחדש (שינויים שלא נשמרו נשארים)
+    if (!k.startsWith('/') && routeOf() === 'settings') { history.pushState(null, '', setHref(k)); showSetting(k); $('#set-body').scrollTo?.(0, 0); window.scrollTo(0, 0); return; }
+    go(setHref(k));
+  });
 
   // ---------------------------------------------------------------- בית
   async function home() {
@@ -1672,10 +1721,10 @@
     const pay = (code) => s.payTerms.find((p) => p.code === code)?.name ?? code;
     const conn = s.connection;
 
-    main.innerHTML = `
-      <div class="greet"><h1>הגדרות פריוריטי</h1><p>החיבור, החברות, מי מקבל מה, ומכסות הטרנזקציות. השינויים נשמרים בכפתור "שמירה" שבתחתית.</p></div>
+    pane().innerHTML = `
+      <div class="greet"><h1>הגדרות פריוריטי</h1><p>השינויים נשמרים בכפתור "שמירה" שבתחתית — גם כשעוברים בין החלקים בכרטסת.</p></div>
       ${s.testLock ? `<p class="note warn">${ui('alert')} סביבת בדיקות: אף חברה אינה פתוחה לכתיבה, מה שלא יישמר כאן.</p>` : ''}
-      <section class="panel" id="usage">
+      <section class="panel" id="usage" data-set="usage">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('chart')}</span>צריכת טרנזקציות</h2><p>המונה של החודש — מתאפס ב-1 לחודש. קריאה = כל שורה שחוזרת מפריוריטי (כולל תתי-מסכים), כתיבה = פעולה. לפי הספירה של משימון — הקובע הוא דוח "ספירת טרנזקציות API" של פריוריטי. ב-${esc(s.defaults.alertPct ?? 85)}% מהמכסה, וב-100%, מנהלי המערכת מקבלים התראה.</p></div>
         <div id="usage-body">${loading(true)}</div>
         <div class="grid-form">
@@ -1686,7 +1735,7 @@
         <p class="hint">המכסות — מהחוזה עם פריוריטי. נשמרות בכפתור "שמירה" שבתחתית המסך.</p>
       </section>
 
-      <section class="panel">
+      <section class="panel" data-set="connection">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('plug')}</span>חיבור לפריוריטי</h2><p>משתמש ה-API של הארגון. הסיסמה נשמרת מוצפנת ולא מוצגת שוב — כדי להחליף, מקלידים חדשה.</p></div>
         <div class="grid-form">
           <label for="c-host">כתובת השרת<input id="c-host" class="ltr" value="${esc(conn.host)}"></label>
@@ -1697,18 +1746,18 @@
         <div class="row-actions"><button class="btn" id="c-test">${ui('plug')}<span>בדיקת חיבור</span></button><span class="status" id="c-status"></span></div>
       </section>
 
-      <section class="panel" id="invoice-box">
+      <section class="panel" id="invoice-box" data-set="invoice-box">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('invoice')}</span>תיבת חשבוניות</h2><p>תיבת מייל שכל תפקידה להביא חשבוניות ספק (למשל invoice.me). החשבוניות ממנה מוצעות בחלון "חשבונית ספק" ובהעברות, לפי הח.פ. משימון לא רואה אותה: אין ממנה הצעות משימה, תשובות או הודעות בבוט. תיבות המייל של העובדים לא משתנות — הן ממשיכות להציע משימות וגם להביא חשבוניות.</p></div>
         <div id="ib-body">${loading(true)}</div>
       </section>
 
-      <section class="panel">
+      <section class="panel" data-set="companies">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('building')}</span>חברות</h2><p>כל החברות בפריוריטי. כתיבה — לאן מותר לקלוט מהבוט ומהמסך. התראות — באילו חברות שולחים "הזמנה הועברה לספק" והודעה לחותם הבא על דרישה.</p></div>
         <div class="scroll sticky-wrap" tabindex="0" role="region" aria-label="טבלת החברות"><table class="t" id="co"></table></div>
         <div class="row-actions"><button class="btn small" id="co-add">${ui('plus')}<span>חברה</span></button></div>
       </section>
 
-      <section class="panel">
+      <section class="panel" data-set="purchase">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('cart')}</span>רכש — מק"טים לבנייה</h2><p>פריט בדרישת רכש שאין לו מק"ט נשלח במייל לבניית מק"ט (דרישה לא יוצאת עם מק"ט כללי), והיוזם מקבל הודעה כשהמק"ט נבנה. בקבלת סחורה — הבוט שואל אם לשלוח. היא מקבלת גם דרישה שנשארה טיוטא כי פריוריטי דחה שורה (למשל אין תקציב בפרויקט לתת הפרק). היא גם מקבלת בבוט את הפריטים מהזמנות סופיות שאינם במחירון הספק (פריטים למחירון). ריק — הכל למנהלי המערכת, ובדרישה: רק המזוהים.</p></div>
         <div class="grid-form">
           <label for="b-user">מנהלת הרכש — מתוך המשתמשים של משימון<select id="b-user">
@@ -1720,7 +1769,7 @@
       </section>
 
 
-      <section class="panel">
+      <section class="panel" data-set="paid">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('users')}</span>תשלומים — מי עוד מקבל "שולם"</h2><p>כשתשלום יוצא, מקבלים מייל: מי שהעביר לתשלום ומנהל המחלקה שלו. כאן — מי עוד מקבל, לפי המחלקה של מי שהעביר. למשל: המזכירות מקבלת את כל ה"שולם" של מחלקת התכנון.</p></div>
         <ul class="plain" id="cc-list"></ul>
         <div class="grid-form">
@@ -1730,7 +1779,7 @@
         <div class="row-actions"><button class="btn small" id="cc-add" type="button">${ui('plus')}<span>הוספה</span></button></div>
       </section>
 
-      <section class="panel">
+      <section class="panel" data-set="closing">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('mail')}</span>סגירת חשבוניות — תזכורות לספקים</h2><p>ספק ששולם לו (העברה או המחאה) ולא שלח חשבונית מס: מהיום שנקבע בחודש — מייל "טרם התקבלה חשבונית מס" עם התאריך, הסכום, הפרויקט והאסמכתא, ובקשה לשלוח לאינבויס. חוזר כל כמה ימים, בימי עבודה, עד שהחשבונית מגיעה לאינבויס (או נפתחת לה חשבונית ספק). נשלח מתיבת האינבויס אם היא מחוברת למשימון; אחרת — מהשולח שנבחר, והתשובה לאינבויס. <b>מייל החוצה, לספקים</b> — כבוי עד שמסמנים.</p></div>
         <div class="grid-form">
           <label class="pay-mine"><span><input type="checkbox" id="n-on" ${s.defaults.invoiceNag?.enabled ? 'checked' : ''}> לשלוח תזכורות לספקים</span></label>
@@ -1743,7 +1792,7 @@
         </div>
       </section>
 
-      <section class="panel">
+      <section class="panel" data-set="defaults">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('sliders')}</span>ברירות מחדל לקליטה</h2><p>מה שהמערכת ממלאת כשהמסמך לא אומר. כרגע לקריאה בלבד; יהיו ניתנות לעריכה כשקבלת הסחורה ודרישת הרכש יעברו למסך.</p></div>
         <div class="scroll"><table class="t defs">
           <tr><td>תנאי תשלום</td><td>${esc(pay(s.defaults.payCode))}</td></tr>
@@ -1762,7 +1811,7 @@
         <span class="hint">${s.updatedAt ? `נשמר לאחרונה ${new Date(s.updatedAt).toLocaleString('he-IL')}${s.updatedBy ? ` · ${esc(s.updatedBy.name)}` : ''}` : 'עוד לא נשמר במסך — הערכים נגזרים מההגדרות הקודמות'}</span>
       </div>
 
-      <section class="panel">
+      <section class="panel" data-set="log">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('history')}</span>יומן שינויים</h2></div>
         ${log.items.length ? `<ul class="log">${log.items.map((x) => `<li><time class="num">${new Date(x.at).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })}</time><b>${esc(x.by?.name ?? '—')}</b><span>${x.changes.map(esc).join(' · ')}</span></li>`).join('')}</ul>` : '<p class="muted">אין שינויים עדיין.</p>'}
       </section>`;
@@ -1896,7 +1945,7 @@
   async function approvals() {
     let v = await api('GET', '/api/priority/waiting/admin');
     const when = (iso) => (iso ? new Date(iso).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'עוד לא');
-    main.innerHTML = '<div class="greet"><h1>סוגי אישורים</h1><p>אילו מסמכים מפריוריטי מופיעים ב"אישורים בפריוריטי", ומי החותמים.</p></div><div class="stack" id="aa"></div>';
+    pane().innerHTML = '<div class="greet"><h1>סוגי אישורים</h1><p>אילו מסמכים מפריוריטי מופיעים ב"אישורים בפריוריטי", ומי החותמים.</p></div><div class="stack" id="aa"></div>';
     const root = $('#aa');
     function draw() {
       const ok = v.types.filter((t) => t.status === 'ok');
@@ -1968,7 +2017,7 @@
   async function projects() {
     let v = await api('GET', '/api/priority/projects');
     let f = 'all', q = '', showEmpty = false;
-    main.innerHTML = `<div class="greet"><h1>פרויקטים ומנהלים</h1><p>לכל פרויקט בפריוריטי — המחלקה שלו במשימון. מנהל המחלקה, וכל מנהל מעליו בעץ, רואה את מסמכי הפרויקט
+    pane().innerHTML = `<div class="greet"><h1>פרויקטים ומנהלים</h1><p>לכל פרויקט בפריוריטי — המחלקה שלו במשימון. מנהל המחלקה, וכל מנהל מעליו בעץ, רואה את מסמכי הפרויקט
       ב"שלחתי לאישור" ובמסך התשלומים — גם כשמישהו אחר הכין אותם. "ממתין לאישורי" לא משתנה. את המחלקות ואת המנהלים מגדירים במסך המחלקות של משימון.</p></div>
       <section class="panel" id="pj-box"><div id="pj-f"></div><div id="pj"></div></section>`;
     const box = $('#pj-box');
@@ -2050,7 +2099,7 @@
     const dirty = new Set();
     let picking = -1;
 
-    main.innerHTML = `
+    pane().innerHTML = `
       <div class="greet"><h1>הרשאות</h1><p>מי רואה ומה עושה במשימון פריוריטי ובבוט — לפי סוג מסמך וחברה.</p></div>
       <section class="panel">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('shield')}</span>מי יכול מה בפריוריטי</h2>
