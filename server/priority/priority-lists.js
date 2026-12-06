@@ -182,7 +182,7 @@ module.exports = {
    *  - ‎ask‎ — הפרויקט עובד לפי אזורים (יש בשורות שלו אזור), או שיש לו תתי פרקים בכרטיס: שואלים. ‎used‎ — האזורים שבשימוש
    *    בפרויקט, הנפוץ קודם (הם הכפתורים), ו-‎list‎ — הם, ואחריהם שאר האזורים (לכתיבה במילים).
    *  - ‎fixed‎ — הפרויקט לא עובד לפי אזורים ("200 בדק", "150 מטה", "101 כללי"): לא שואלים; ‎fixed‎ — תת הפרק הנפוץ בשורות
-   *    שלו, ו-‎list‎ — כל תתי הפרקים (לשינוי, "תת פרק …").
+   *    שלו, ו-‎list‎ — כל תתי הפרקים (לשינוי, "תת פרק …"). תת פרק של מקצוע ("06", "20") אינו נחשב — שואלים.
    *  - ‎none‎ — אין קבלות לפרויקט (פרויקט חדש): לא שואלים, והשורות על הקידוד של הפריט — כמו קודם.
    */
   projectAreas: async (company, project) => {
@@ -193,9 +193,13 @@ module.exports = {
     const area = (ch) => list.find((a) => a.chapter === ch && !/כללי/.test(a.chapterDes ?? ''));
     const used = hist.filter((h) => area(h.chapter)).map((h) => h.chapter);
     if (used.length) return { mode: 'ask', list: [...used.map(area), ...list.filter((a) => !used.includes(a.chapter))], used, from };
-    if (hist.length) {
+    // 🔨 תת פרק של מקצוע ("06 נגרות אומן", "20 שלד" — קוד של ספרה או שתיים) בקבלות — הקידוד הישן לפי מקצוע, לא סימן
+    // שהפרויקט לא עובד לפי אזורים (PR26000019, 06.12.26): לא קובעים לפיו תת פרק קבוע. רק "200 בדק", "150 מטה" וכדומה
+    const general = hist.filter((h) => !/^\d{1,2}$/.test(h.chapter));
+    if (hist.length && !general.length) return { mode: 'ask', list, used: [], from };
+    if (general.length) {
       const coding = module.exports.cachedCoding(company) ?? [];
-      const top = hist[0];
+      const top = general[0];
       const fixed = coding.find((c) => c.chapter === top.chapter) ?? { chapter: top.chapter, chapterDes: top.chapterDes ?? '', topics: [] };
       return { mode: 'fixed', fixed, list: coding.length ? coding : [fixed], used: [], from };
     }

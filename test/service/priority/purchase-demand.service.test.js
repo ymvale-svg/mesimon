@@ -1977,3 +1977,29 @@ test('🧾 דרישה שנשמרה לפני התיקון — פריט בלי מ�
   assert.doesNotMatch(r.text, /לאיזה משאב/);
   assert.doesNotMatch(r.text, /שנשארו פתוחים/);
 });
+
+test('📍 הקבלות של הפרויקט על תת פרק של מקצוע ("06 נגרות אומן") — זה לא "פרויקט בלי אזורים": שואלים לאיזה אזור', async (t) => {
+  H.at(t);
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  Prefs.set(u.id, 'test11', 'demandCode', '01');
+  const Reports = require('../../../server/integrations/priority-reports');
+  const row = (des, code) => `<tr><td></td><td></td><td>${des}</td><td>${code}</td></tr>`;
+  const html = '<table><tr><th>תאור עץ מרכזי רווח</th><th>קוד עץ מרכזי רווח</th><th>תאור מרכז רווח</th><th>מרכז רווח</th></tr>'
+    + '<tr><td>חתך: 3</td></tr>' + row('נגרות אומן ומסגרות פלדה', '06') + row('בדק', '200') + row('ביסוס', 'B1') + row('חניון משותף', 'P1')
+    + '<tr><td>חתך: 4</td></tr>' + row('קבלן דלתות פנים', '06-10') + row('אינסטלציה', '200-07') + '</table>';
+  t.mock.method(Reports, 'available', () => true);
+  t.mock.method(Reports, 'run', async (c, name) => { if (name === 'PROFITCENTERS') return { html, empty: false }; throw new Error('לא בבדיקה'); });
+  t.mock.method(console, 'error', () => {});
+  const gl = (ch, tp) => ({ PARTNAME: 'X-1', PDES: 'פריט', BUD_SUBCHAPTERNAME: ch, BUD_SUBCHAPTERDES: '', BUD_SUBTOPICNAME: tp });
+  priority(t, { projectChapters: async () => null,
+    receiptLines: async () => [{ DOC: 1, DOCNO: 'GR1', PROJDOCNO: 'PR2', lines: [gl('06', '06-10'), gl('06', '06-10')] }] });
+  partsAi(t);
+  const { say } = H.chat(t, u);
+  await say('דרישת רכש');
+  const r = await say('נהריה מגרש 12');
+  assert.doesNotMatch(r.text, /כמו בקבלות של הפרויקט/);
+  assert.match(r.text, /לאיזה אזור בפרויקט\?/);
+  assert.match(r.text, /ביסוס/);
+  assert.match(r.text, /חניון משותף/);
+});
