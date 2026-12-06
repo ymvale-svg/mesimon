@@ -396,11 +396,14 @@ async function deliver(row, msg) {
   if (timer) { clearTimeout(timer); timers.delete(row.id); }
   const text = String(msg.text ?? '').trim();
   const ch = channel();
+  let sentId = null;
   if (msg.file && ch) {
-    await WhatsApp.call(ch, 'sendFileByUrl', { http: 'POST', body: { chatId: to, urlFile: msg.file.url, fileName: msg.file.name || 'file', caption: text } });
+    sentId = (await WhatsApp.call(ch, 'sendFileByUrl', { http: 'POST', body: { chatId: to, urlFile: msg.file.url, fileName: msg.file.name || 'file', caption: text } }))?.idMessage ?? null;
   } else if (text) {
-    await sendText(to, text);
+    sentId = await sendText(to, text);
   }
+  // 🔒 ההודעה שהעובד קיבל — ציטוט שלה הוא תשובה לאינסטינקט (‎isReplyTo‎, אבטחה #238)
+  if (sentId) forwarded.set(row.id, String(sentId));
   const first = row.status !== 'answered';
   // ‎in_id‎ — ההודעה האחרונה של אינסטינקט בבקשה: תשובת העובד עליה ("כן, אבל…") יוצאת בציטוט שלה (‎awaitingReply‎)
   D.run("UPDATE instinct_requests SET status = 'answered', answered_at = ?, reply = ?, in_id = COALESCE(?, in_id) WHERE id = ?",
@@ -524,6 +527,13 @@ function inConversation(userId) {
  * התשובה האחרונה של אינסטינקט לעובד הסתיימה בשאלה ("…להכין כך?"), ועוד לא עברו עשר דקות — ההודעה הבאה של העובד
  * ("כן, אבל על העמוד השני") היא התשובה עליה. באג 17.11.26: התשובה הלכה להבנת הבקשה, שלא ראתה את השאלה, ולא חזרה לאינסטינקט.
  */
+const forwarded = new Map(); // ‎row.id‎ → מזהה ההודעה האחרונה שהועברה לעובד מאינסטינקט בבקשה
+
+/** העובד ענה בציטוט (Reply) של ההודעה האחרונה של אינסטינקט בבקשה ‎row‎ */
+function isReplyTo(row, quotedId) {
+  return Boolean(row && quotedId) && forwarded.get(row.id) === String(quotedId);
+}
+
 function awaitingReply(userId) {
   const last = D.get("SELECT * FROM instinct_requests WHERE user_id = ? AND kind IN ('request', 'answer') ORDER BY id DESC LIMIT 1", userId);
   if (last?.status !== 'answered' || !last.answered_at || Date.now() - new Date(last.answered_at).getTime() > cfg.FOLLOW_MS) return null;
@@ -570,12 +580,13 @@ function reset() {
   searches.clear();
   lastSearch = { id: 0, at: 0 };
   files.clear();
+  forwarded.clear();
   alerts = [];
   lastDelivery = { id: 0, at: 0 };
 }
 
 module.exports = {
-  DEFAULT_PHONE, TRIGGER, MENTION, phone, isInstinct, allowed, redact, checkFile, offerFile, peekFile, takeFile, request, search, receive, openQuestion, awaitingReply, inConversation, looksLikeDocument,
+  DEFAULT_PHONE, TRIGGER, MENTION, phone, isInstinct, allowed, redact, checkFile, offerFile, peekFile, takeFile, request, search, receive, openQuestion, awaitingReply, isReplyTo, inConversation, looksLikeDocument,
   NO_GUESS,
   _internal: { cfg, reset, targetOf, classify, expire }
 };
