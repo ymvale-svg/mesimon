@@ -81,7 +81,7 @@ const Briefing = require('../meetings').Briefing;
 const Calendar = require('../meetings').Calendar;
 const Meetings = require('../meetings').Meetings;
 const Instinct = require('./instinct');
-const { appRoot, buttonReplyText, candidatesOf, chains, channel, checkState: checkStateRaw, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, HISTORY_TURNS, hooks, inHours, isConfigured, localDate, log, mailAlertUsers, markDone, unmarkDone, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, userByPhone, WALK, workHours } = require('./wa-base');
+const { appRoot, isLinked, refreshState, staleIncoming, buttonReplyText, candidatesOf, chains, channel, checkState: checkStateRaw, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, HISTORY_TURNS, hooks, inHours, isConfigured, localDate, log, mailAlertUsers, markDone, unmarkDone, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, userByPhone, WALK, workHours } = require('./wa-base');
 const { analyzeGroup, bindGroup, listGroups, notifyAdmins, processGroup, processGroups, prune, recipientOf, sanitizeGroup } = require('./wa-groups');
 const { batchDraft, batchText, CANCEL, FORWARD_MAX, LIST_SHOWN, PLAIN_FEATURES, PLAIN_GREETING, PLAIN_HELP, PLAIN_INSIGHTS, PLAIN_LIST, PLAIN_TODAY, RANGES, READ_ALOUD, READ_ALOUD_DOWN, YES, actionOf, addForward, chatOf, checkDraft, clearForwards, draftText, emptyChat, featuresText, findContactCards, formatList, forwardsOf, helpText, localDay, readAloudAllowed, readAloudFile, readAloudText, saveChat, shortDate, sourceOf, understand, unknownReplied, withForwards } = require('./wa-private');
 const { deliver, flushOutbox, messageUser, messageUserNow, notifyAssignment, sendFilesToUser } = require('./wa-tasks');
@@ -187,6 +187,9 @@ async function receiveOne(ch, timeout = LISTEN_TIMEOUT) {
     const chatId = b.senderData?.chatId ?? '';
     if (b.typeWebhook === 'incomingMessageReceived' && chatId.endsWith('@g.us')) {
       storeGroupMessage(b);
+    } else if (b.typeWebhook === 'incomingMessageReceived' && chatId.endsWith('@c.us') && staleIncoming(b.timestamp)) {
+      // 🔌 נכתבה כשהבוט היה מנותק — לא עונים באיחור (06.12.26: חיבור מחדש הוציא גל הודעות)
+      log({ channel: 'private', chatId, userId: userByPhone(chatId.replace(/@c\.us$/, ''))?.id ?? null, who: b.senderData?.senderName ?? '', text: textOf(b.messageData ?? {}).slice(0, 300), action: 'stale', status: 'skipped', result: 'הודעה ישנה (נכתבה כשהבוט היה מנותק) — לא נענתה' });
     } else if (b.typeWebhook === 'incomingMessageReceived' && chatId.endsWith('@c.us')) {
       const m = b.messageData ?? {};
       // מסמך (PDF) מגיע עם שם הקובץ בכיתוב — זה לא טקסט שהעובד כתב
@@ -1969,6 +1972,8 @@ async function linkTick(now = Date.now()) {
   await checkState({ configure: false });
 }
 
+let stateCheckedAt = 0;
+const STATE_EVERY_MS = 60 * 1000;
 
 async function tick() {
   await linkTick().catch((err) => console.error('[משימון] בדיקת החיבור של הבוט:', err.message));
@@ -1986,6 +1991,9 @@ async function tick() {
   if (!ch) return;
   busy = true;
   try {
+    // 🔌 מנותק — לא שולחים כלום: מה שנשלח עכשיו היה נשמר בתור של Green API ויוצא בבת אחת בחיבור (06.12.26)
+    if (Date.now() - stateCheckedAt >= STATE_EVERY_MS) { stateCheckedAt = Date.now(); await refreshState(ch); }
+    if (!isLinked()) return;
     // 🩺 בקשות שנשמרו כשה-AI לא היה זמין — גם מחוץ לשעות: העובד שלח אותן ומחכה
     await retryTick();
     // 🎥 הקלטת פגישה ארוכה שהועלתה ל-Timeless — העובד מחכה לסיכום, גם מחוץ לשעות
