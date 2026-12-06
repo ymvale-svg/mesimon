@@ -35,8 +35,8 @@ const LEDGER_KEY = 'payment_ledger_skip';     // ‎{ 'חברה:ספק': { key, 
 const LEDGER_RECHECK_DAYS = 7;
 
 const near = (a, b) => Math.abs(a - b) <= TOL;
-// "שולם" לפי סכום, למסמך שעוד בלי חשבונית — חצי שקל לכאן או לכאן (הוחלט 02.12.26)
-const GUESS_TOL = 0.5;
+// "שולם" לפי סכום, למסמך שעוד בלי חשבונית — סובלנות עיגול של ₪2 (היה חצי שקל; 06.12.26: נורה יזמות ₪25,213.85 מול ₪25,212.67)
+const GUESS_TOL = 2;
 const VAT = 0.18;   // מע"מ מ-1.1.2025 — רק כשאין לחשבון החלקי סכום לפני מע"מ
 const nearG = (a, b) => Math.abs(Number(a) - Number(b)) <= GUESS_TOL;
 // תשלום עד 3 ימים לפני תאריך המסמך עוד נחשב (תשלום מקדים)
@@ -171,8 +171,37 @@ function guessPaid({ items, payments }) {
         ambiguous.push({ supplier: sup, amount: g.amount, items: g.items.map((x) => x.ref), payments: options, pairs });
       }
     }
+    // 🔗 העברה אחת לכמה מסמכים (06.12.26): תשלום שלא נקשר, שסכומו = סכום של 2–4 מסמכים של הספק שעוד לא שולמו (עד ₪2) —
+    //    כולם "שולם" באותו תשלום. יותר מצירוף אחד — לא חד-משמעי (השיוך הראשון מוצע, הנהלת החשבונות מקבלת התראה)
+    for (const p of pays) {
+      if (used.has(p.ref)) continue;
+      const free = its.filter((it) => !paid.has(it.ref) && Number(it.amount) > 0 && p.date >= addDays(String(it.date || '0000-01-01').slice(0, 10), -GUESS_EARLY_DAYS));
+      const found = [p.gross, p.net].filter((a, k, xs) => a > 0 && xs.indexOf(a) === k).flatMap((a) => itemsFor(free, a));
+      if (!found.length) continue;
+      const pick = found[0];
+      const sure = found.every((f) => f.map((x) => x.ref).join() === pick.map((x) => x.ref).join());
+      used.add(p.ref);
+      const group = pick.map((x) => x.ref);
+      for (const it of pick) paid.set(it.ref, { date: p.date, ref: p.ref, kind: p.kind || '', check_no: p.check_no || '', cleared: p.cleared ?? null, ambiguous: !sure, options: sure ? [] : [p.ref], group });
+      if (!sure) ambiguous.push({ supplier: sup, amount: Number(p.gross) || 0, items: group, payments: [p.ref], pairs: group.map((r) => [r, p.ref]) });
+    }
   }
   return { paid, ambiguous };
+}
+
+/** הצירופים (2–4 מסמכים, עד שניים) שסכומם ‎amount‎ (עד ₪2) — לתשלום אחד על כמה מסמכים */
+function itemsFor(items, amount) {
+  const pool = items.slice(0, SUBSET_POOL);
+  const out = [];
+  const pick = [];
+  const walk = (start, sum) => {
+    if (out.length >= 2) return;
+    if (pick.length >= 2 && nearG(sum, amount)) { out.push([...pick]); return; }
+    if (pick.length === MAX_SUBSET || sum > amount + GUESS_TOL) return;
+    for (let i = start; i < pool.length; i++) { pick.push(pool[i]); walk(i + 1, sum + Number(pool[i].amount)); pick.pop(); }
+  };
+  walk(0, 0);
+  return out;
 }
 
 /** הקוד של התשלום לפי הקידומת: ‎BT‎ — העברה, ‎CH‎ — המחאה */
@@ -345,7 +374,7 @@ async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) 
     for (const { row: r } of open3) {
       const p = g.paid.get(r.ref);
       if (p) {
-        const info = JSON.stringify({ kind: p.kind, check: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, ambiguous: p.ambiguous, options: p.options, ...(p.exVat ? { exVat: true } : {}) });
+        const info = JSON.stringify({ kind: p.kind, check: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, ambiguous: p.ambiguous, options: p.options, ...(p.exVat ? { exVat: true } : {}), ...(p.group ? { group: p.group } : {}) });
         D.run("UPDATE payment_items SET paid_at = ?, payment_ref = ?, paid_how = 'guess', paid_info = ? WHERE ref = ?", p.date, p.ref, info, r.ref);
         // "שולם" לעובד — כשהשיוך חד-משמעי (לא חד-משמעי — קודם הנהלת החשבונות)
         if (!p.ambiguous && (r.paid_how !== 'guess' || r.payment_ref !== p.ref)) newlyPaid.push(r.ref);

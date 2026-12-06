@@ -326,13 +326,14 @@ async function stage2Now({ force = false } = {}) {
       paidRanAt = Date.now();
       // 💸 קודם התשלומים מהדוח (העברות והמחאות; פעם ביום — כבר עודכן היום ← כלום), כדי ש"שולם" יראה גם המחאות
       await SupplierPayments.sync().catch((err) => console.error('[משימון] תשלומים לספקים:', err.message));
+      // 📌 סדר העדיפויות (06.12.26): קודם הוראת התשלום (תשלום שנפתח מהלוח ונסגר בפריוריטי — ודאי, ‎to-payment.js‎), אחר כך
+      //    החשבוניות (התאמה בכרטיס / בדוחות), ורק בסוף העברה לפי סכום. כך תשלום של הוראה לא "נתפס" לשורה אחרת באותו סכום
+      const board = await ToPayment.track();
+      if (board.length) await Notify.paid(board);
       const r = await Paid.resolvePaid(realCompanies(), { today: todayIL(), pool });
       if (r.errors.length) console.error('[משימון] תשלומים — "שולם" לא נקרא:', r.errors.map((e) => `${e.company}: ${e.message}`).join('; '));
       if (r.newlyPaid.length) await Notify.paid(r.newlyPaid);
       // 🔎 כמה תשלומים באותו סכום — בלי מייל (ישיבה 03.12.26: "ההתראה הזאת מיותרת"); מוצג ב"סגירת חשבוניות" ובסיכום הבוקר
-      // 💸 תשלום שנפתח מהלוח ונסגר בפריוריטי — "שולם" בוודאות, גם בלי חשבונית (‎to-payment.js‎)
-      const board = await ToPayment.track();
-      if (board.length) await Notify.paid(board);
       // 🔗 סגירת חשבוניות: תזכורות לספקים ששולמו ולא שלחו חשבונית מס (רק כשהופעל), ו"בוקר טוב" לכספים
       await Closing.nagRound({ today: todayIL() }).catch((err) => console.error('[משימון] סגירת חשבוניות — תזכורות:', err.message));
     }
@@ -505,7 +506,7 @@ const json = (s, fb) => { try { return JSON.parse(s); } catch { return fb; } };
 const stageInfo = (r) => {
   const info = json(r.paid_info, {});
   return { invoices: json(r.invoices, []), paidAt: r.paid_at || '', paymentRef: r.payment_ref || '', paidHow: r.paid_how || '',
-    payKind: info.kind || '', checkNo: info.check || '', checkCleared: info.cleared ?? null, ambiguous: Boolean(info.ambiguous), payOptions: info.options ?? [], exVat: Boolean(info.exVat) };
+    payKind: info.kind || '', checkNo: info.check || '', checkCleared: info.cleared ?? null, ambiguous: Boolean(info.ambiguous), payOptions: info.options ?? [], exVat: Boolean(info.exVat), payGroup: info.group ?? [], linked: Boolean(info.linked) };
 };
 
 /**
@@ -513,7 +514,9 @@ const stageInfo = (r) => {
  */
 function withGuess(items) {
   const g = new Map(D.all("SELECT ref, paid_at, payment_ref, paid_how, paid_info, invoices FROM payment_items WHERE org_id = ? AND stage = 'open' AND paid_how IN ('guess', 'board')", ORG).map((r) => [r.ref, r]));
-  return items.map((it) => (g.has(it.ref) ? { ...it, ...stageInfo(g.get(it.ref)), invoices: it.invoices } : it));
+  // "שולם" ביד / שויך לתשלום (‎manual‎) — כבר ב"שולם", גם כשהרשימה בזיכרון עוד מהרענון הקודם (באג עד 06.12.26: נשאר בממתין עד הרענון)
+  const done = new Set(D.all("SELECT ref FROM payment_items WHERE org_id = ? AND stage = 'paid' AND paid_how = 'manual'", ORG).map((r) => r.ref));
+  return items.filter((it) => !done.has(it.ref)).map((it) => (g.has(it.ref) ? { ...it, ...stageInfo(g.get(it.ref)), invoices: it.invoices } : it));
 }
 
 /** בחשבונית / שולם — מהמסד (מה שכבר יצא מהרשימה של פריוריטי) */
@@ -576,9 +579,12 @@ async function report(actor, f = {}) {
   const runs = view !== 'pending' ? [] : [...new Set([0, 1, 2].map((n) => addRuns(run, n)).concat(filtered.map((i) => i.bucket).filter((b) => /^\d{4}-/.test(b))))].sort();
   const keys = view !== 'pending' ? [] : ['late', ...runs, 'none'];
   const byBucket = Object.fromEntries(keys.map((b) => [b, totals(filtered.filter((i) => i.bucket === b)).all]));
+  // ‎unpaid‎ — "טרם שולם" (03.12.26): כל מה שלא נמצא לו תשלום, בלי קשר למועד (מחליף את "באיחור" במסך)
+  const unpaid = (i) => !i.paidAt;
+  if (view === 'pending') byBucket.unpaid = totals(filtered.filter(unpaid)).all;
   // ‎next‎ — ה-15 הקרוב (ברירת המחדל של המסך)
   const bucket = view !== 'pending' ? '' : f.bucket === 'next' ? run : f.bucket || '';
-  const shown = bucket ? filtered.filter((i) => i.bucket === bucket) : filtered;
+  const shown = bucket === 'unpaid' ? filtered.filter(unpaid) : bucket ? filtered.filter((i) => i.bucket === bucket) : filtered;
   if (view === 'closing') { /* מהתשלום הישן לחדש — כבר מסודר */ } else if (view === 'paid') shown.sort((a, b) => (b.paidAt || '').localeCompare(a.paidAt || '') || a.docno.localeCompare(b.docno));
   else shown.sort((a, b) => (a.payDay || '9999').localeCompare(b.payDay || '9999') || a.supplier.name.localeCompare(b.supplier.name, 'he') || a.docno.localeCompare(b.docno));
   return {
@@ -610,7 +616,7 @@ async function confirmPaid(actor, ref, { undo = false } = {}) {
   if (!row) { const e = new Error('השורה לא נמצאה — לרענן את הלוח'); e.status = 404; throw e; }
   if (undo) {
     if (row.paid_how !== 'manual') { const e = new Error('רק מה שסומן "שולם" ביד אפשר להחזיר'); e.status = 409; throw e; }
-    D.run("UPDATE payment_items SET stage = 'open', paid_how = '', paid_at = '', payment_ref = '', stage_at = ? WHERE ref = ?", D.nowIso(), row.ref);
+    D.run("UPDATE payment_items SET stage = 'open', paid_how = '', paid_at = '', payment_ref = '', paid_info = '{}', stage_at = ? WHERE ref = ?", D.nowIso(), row.ref);
     console.log(`[משימון] תשלומים: ${row.ref} הוחזר לממתין (משתמש ${actor.id})`);
     return { ref: row.ref, stage: 'open' };
   }
@@ -648,6 +654,49 @@ async function movePayDay(actor, ref, to = '') {
   if (cache) cache.items = cache.items.map((it) => (it.ref === row.ref ? { ...it, payDay: day, movedFrom: all[row.ref] ? calc : undefined } : it));
   console.log(`[משימון] תשלומים: ${row.ref} הועבר ל-${day} (משתמש ${actor.id})`);
   return { ref: row.ref, payDay: day, movedFrom: all[row.ref] ? calc : '' };
+}
+
+const httpErr = (status, message) => Object.assign(new Error(message), { status });
+
+/**
+ * 🔗 שיוך רטרואקטיבי — הוראת תשלום (השורה בלוח) ← העברה / המחאה שכבר יצאה (06.12.26: "אפשרות לתקן העברות"). ‎linkOptions‎ —
+ * התשלומים של הספק בחצי השנה האחרונה (‎supplier_payments‎), הקרובים בסכום קודם, ולכל אחד — לאיזו שורה כבר שויך. ‎linkPayment‎ —
+ * השורה "שולם" (‎paid_how = manual‎, כמו "שולם" ביד) באותו תשלום ובתאריך שלו; גובר על "נראה ששולם". אותו תשלום לכמה שורות — מותר
+ * (העברה אחת לכמה מסמכים). מי: כספים ומנהל המערכת.
+ */
+function linkRow(actor, ref) {
+  if (!ToInvoice.allowed(actor)) throw httpErr(403, 'רק מחלקת כספים ומנהל המערכת');
+  const row = D.get('SELECT * FROM payment_items WHERE org_id = ? AND ref = ?', ORG, String(ref ?? ''));
+  if (!row) throw httpErr(404, 'השורה לא נמצאה — לרענן את הלוח');
+  return row;
+}
+function linkOptions(actor, ref) {
+  const row = linkRow(actor, ref);
+  const d = json(row.data, {});
+  const amount = Number(row.type === 'receipt' ? d.amount ?? row.amount : d.total ?? row.amount) || 0;
+  const sup = d.supplier?.code ?? '';
+  const by = new Map();
+  for (const x of D.all("SELECT ref, docno, payment_ref FROM payment_items WHERE org_id = ? AND company = ? AND payment_ref <> '' AND ref <> ?", ORG, row.company, row.ref)) {
+    for (const p of x.payment_ref.split(', ')) { if (!by.has(p)) by.set(p, []); by.get(p).push(x.docno); }
+  }
+  const payments = D.all('SELECT ref, kind, check_no, gross, net, pay_date FROM supplier_payments WHERE company = ? AND supname = ?', row.company, sup)
+    .map((p) => ({ ref: p.ref, kind: p.kind, checkNo: p.check_no, gross: p.gross, net: p.net, date: p.pay_date, match: Math.abs(p.gross - amount) <= SupplierPayments.TOL || Math.abs(p.net - amount) <= SupplierPayments.TOL, takenBy: by.get(p.ref) ?? [] }))
+    .sort((a, b) => Number(b.match) - Number(a.match) || Math.abs(a.gross - amount) - Math.abs(b.gross - amount) || b.date.localeCompare(a.date))
+    .slice(0, 30);
+  return { ref: row.ref, docno: row.docno, supplier: d.supplier ?? {}, amount, current: row.payment_ref || '', payments };
+}
+async function linkPayment(actor, ref, paymentRef) {
+  const row = linkRow(actor, ref);
+  const d = json(row.data, {});
+  const p = D.get('SELECT * FROM supplier_payments WHERE company = ? AND ref = ? AND supname = ?', row.company, String(paymentRef ?? ''), d.supplier?.code ?? '');
+  if (!p) throw httpErr(404, 'התשלום לא נמצא אצל הספק הזה');
+  if (!['open', 'gone', 'invoiced'].includes(row.stage) && row.paid_how !== 'manual') throw httpErr(409, 'השורה כבר שולמה בפריוריטי — לרענן את הלוח');
+  const info = JSON.stringify({ kind: p.kind, check: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, linked: true });
+  const was = row.stage;
+  D.run("UPDATE payment_items SET stage = 'paid', paid_how = 'manual', paid_at = ?, payment_ref = ?, paid_info = ?, stage_at = ? WHERE ref = ?", p.pay_date, p.ref, info, D.nowIso(), row.ref);
+  console.log(`[משימון] תשלומים: ${row.ref} שויך ל-${p.ref}${row.payment_ref && row.payment_ref !== p.ref ? ` (היה ${row.payment_ref})` : ''} (משתמש ${actor.id})`);
+  if (was !== 'paid') { try { await Notify.paid([row.ref]); } catch (err) { console.error('[משימון] תשלומים — הודעת "שולם":', err.message); } }
+  return { ref: row.ref, stage: 'paid', paymentRef: p.ref, paidAt: p.pay_date };
 }
 
 // ---------------------------------------------------------------------------
@@ -695,6 +744,6 @@ module.exports = {
   TYPES, STAGES, SOURCES, RESOLVERS,
   payDay, addRuns, nextRun, bucketOf, todayIL,
   dueToday, fromReceipt, fromPartial, fromDeal, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx,
-  attachOwners, hasMine, start, reload, stage2, VIEWS, confirmPaid, movePayDay, MOVED,
+  attachOwners, hasMine, start, reload, stage2, VIEWS, confirmPaid, movePayDay, MOVED, linkOptions, linkPayment,
   _reset
 };

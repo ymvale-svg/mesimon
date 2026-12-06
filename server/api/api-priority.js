@@ -232,6 +232,16 @@ function register(router) {
       sendJson(res, err.status ?? 400, { error: err.message });
     }
   });
+  // 🔗 שיוך רטרואקטיבי לתשלום שכבר יצא (כספים): ‎GET ?ref=‎ — התשלומים של הספק; ‎POST { ref, payment }‎ — "שולם" בו
+  router.get('/api/priority/payments/link', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    try { sendJson(res, 200, Payments.linkOptions(actor, parseUrl(req).searchParams.get('ref'))); } catch (err) { if (!err.status) throw err; sendJson(res, err.status, { error: err.message }); }
+  });
+  router.post('/api/priority/payments/link', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try { sendJson(res, 200, await Payments.linkPayment(actor, b?.ref, b?.payment)); } catch (err) { if (!err.status) throw err; sendJson(res, err.status, { error: err.message }); }
+  });
   // 📄 סריקה שנגררה לחלון: ‎{ ref, name, mime, data (base64) }‎ ← מספר, הקצאה, סכום, תאריך, כפילות
   router.post('/api/priority/payments/to-invoice/scan', async (req, res, ctx) => {
     const actor = userOnly(ctx);

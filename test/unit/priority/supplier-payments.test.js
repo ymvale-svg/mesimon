@@ -28,11 +28,12 @@ test('parse — העברות והמחאות, הספק מהקבוצה, ניכוי
   assert.deepEqual({ gross: l[1].gross, wtax: l[1].wtax, net: l[1].net, date: l[1].pay_date, check: l[1].check_no }, { gross: 4720, wtax: 236, net: 4484, date: '2026-11-17', check: '31500' });
 });
 
-test('matching — לפי הסכום הכולל או הסכום לתשלום, עד חצי שקל לכאן או לכאן', () => {
+test('matching — לפי הסכום הכולל או הסכום לתשלום, סובלנות עיגול ₪2 (06.12.26)', () => {
   D.run('DELETE FROM supplier_payments');
   for (const p of SP.parse(HTML)) D.run(`INSERT INTO supplier_payments (company, ref, supname, kind, check_no, gross, wtax, net, pay_date, updated_at) VALUES ('a160226',?,?,?,?,?,?,?,?,?)`, p.ref, p.supname, p.kind, p.check_no, p.gross, p.wtax, p.net, p.pay_date, D.nowIso());
   assert.deepEqual(SP.matching('a160226', '601003', 4720.4).map((p) => p.ref), ['CH26000130'], 'הסכום הכולל — החשבונית לפני ניכוי במקור');
   assert.deepEqual(SP.matching('a160226', '601003', 4484).map((p) => p.ref), ['CH26000130']);
-  assert.deepEqual(SP.matching('a160226', '601003', 4721), []);
+  assert.deepEqual(SP.matching('a160226', '601003', 4721.8).map((p) => p.ref), ['CH26000130'], '₪1.80 — עיגול');
+  assert.deepEqual(SP.matching('a160226', '601003', 4722.1), []);
   assert.deepEqual(SP.matching('a160226', '600101', 0), []);
 });

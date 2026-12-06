@@ -253,7 +253,7 @@ test('options — חשבון ההוצאה מהפעם הקודמת, התשלומ�
   assert.equal(o.expense.acc, '1171501');
   assert.deepEqual(o.payments.map((x) => [x.ref, x.kind]), [['CH26000088', 'CH']]);
   assert.equal(o.details, 'ח-ן דאר אלביאן בע"מ');
-  assert.equal(o.tol, 0.5);
+  assert.equal(o.tol, 2, 'סובלנות עיגול ₪2 (06.12.26)');
   assert.equal(o.allocationFrom, 5000);
 });
 

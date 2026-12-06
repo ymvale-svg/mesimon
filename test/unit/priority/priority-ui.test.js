@@ -97,14 +97,15 @@ test('כפתור שהוא קישור (ייצוא לאקסל) נראה ככפתו
   assert.match(js, /\$\{ui\('refresh'\)\}<span>רענון מפריוריטי/);
 });
 
-test('תשלומים בטלפון: הטבלה הופכת לכרטיסים, וכרטיסי המועד בפס שגולל', () => {
+test('תשלומים בטלפון: הטבלה הופכת לכרטיסים, והאריחים בשתי עמודות', () => {
   assert.match(js, /<table class="t pay-t"><thead>/);
   for (const l of ['מועד', 'סוג', 'ספק', 'סכום', 'פרויקט', 'יוזם']) assert.match(js, new RegExp(`data-label="${l}"`));
   // 💰 שלב 2: ממתין לתשלום · בחשבונית · שולם — והעמודה הראשונה מתחלפת לפי התצוגה
   assert.match(js, /pending: 'ממתין לתשלום', invoiced: 'בחשבונית', paid: 'שולם'/);
   assert.match(js, /נראה ששולם/);
-  const mob = css.slice(css.indexOf('/* כרטיסי המועד'));
-  assert.match(mob, /\.pay-buckets \{[^}]*overflow-x: auto/);
+  const mob = css.slice(css.indexOf('/* האריחים: טרם שולם'));
+  assert.match(mob, /\.pay-kpis \{ grid-template-columns: 1fr 1fr; \}/);
+  assert.match(mob, /\.kpi-run \{ grid-column: 1 \/ -1;/);
   assert.match(mob, /\.pay-t thead \{[^}]*position: absolute/);
   assert.match(mob, /table\.t\.pay-t td \{[^}]*border: 0/);
 });
@@ -122,15 +123,16 @@ test('תשלומים: כל שורה — שולם (ירוק, עם התאריך) �
   assert.match(css, /\.pay-t tr\.pay-unpaid td:first-child \{ box-shadow: inset -3px 0 0 var\(--bad\); \}/);
   assert.doesNotMatch(css, /tr\.pay-unpaid( td)? \{[^}]*background/, 'לא שולם — בלי רקע');
   // בטלפון השורה היא כרטיס — הצבע על הכרטיס כולו
-  const mob = css.slice(css.indexOf('/* כרטיסי המועד'));
+  const mob = css.slice(css.indexOf('/* האריחים: טרם שולם'));
   assert.match(mob, /\.pay-t tr\.pay-paid \{[^}]*background: var\(--ok-bg\)/);
   assert.match(mob, /\.pay-t tr\.pay-unpaid \{ box-shadow: inset -3px 0 0 var\(--bad\)/);
 });
 
-test('תשלומים — לוח סטטוסים כמו ב"שלחתי לאישור": הכל · שולם · לא שולם · המחאה · העברה, ואייקון לאמצעי התשלום (03.12.26)', () => {
+test('תשלומים — אמצעי התשלום במגש: הכל · שולם · המחאה · העברה (בלי "לא שולם" — יש "טרם שולם" באריח), ואייקון לאמצעי התשלום (03.12.26)', () => {
   const pay = js.slice(js.indexOf('async function payments('), js.indexOf('// ---------------------------------------------------------------- 📊'));
-  assert.match(pay, /<div class="sent-sum pay-st" role="group" aria-label="סינון לפי מצב התשלום">/);
-  for (const [k, l] of [['all', 'הכל'], ['paid', 'שולם'], ['unpaid', 'לא שולם'], ['CH', 'המחאה'], ['BT', 'העברה']]) assert.match(pay, new RegExp(`stBtn\\('${k}', '${l}'`));
+  assert.match(pay, /<div class="seg pay-st" role="radiogroup" aria-label="אמצעי התשלום">/);
+  for (const [k, l] of [['all', 'הכל'], ['paid', 'שולם'], ['CH', 'המחאה'], ['BT', 'העברה']]) assert.match(pay, new RegExp(`stBtn\\('${k}', '${l}'`));
+  assert.doesNotMatch(pay, /stBtn\('unpaid'/);
   // אמצעי התשלום — מהדוח, ובלעדיו לפי הקידומת של מספר התשלום
   assert.match(pay, /const kindOf = \(i\) => i\.payKind \|\| \(\/\^CH\/i\.test\(i\.paymentRef\) \? 'CH' : \/\^BT\/i\.test\(i\.paymentRef\) \? 'BT' : ''\)/);
   assert.match(pay, /\$\{ui\('cheque'\)\}המחאה/);
@@ -138,7 +140,56 @@ test('תשלומים — לוח סטטוסים כמו ב"שלחתי לאישור
   assert.match(pay, /ללא מע״מ/, 'שולם בלי מע"מ — מסומן');
   assert.match(pay, /const shown = r\.items\.filter\(/);
   assert.match(pay, /shown\.map\(\(i\) => `<tr class=/);
-  assert.match(css, /\.pay-st \.sbtn \.ico/);
+  // מגש (Segmented Control): גלולה מורמת לנבחר, מונה קטן, ניווט בחצים
+  assert.match(pay, /role="radio" class="seg-o/);
+  assert.match(pay, /aria-checked="\$\{on\}" tabindex="\$\{on \? 0 : -1\}"/);
+  assert.match(css, /\.seg-o\[aria-checked="true"\] \{[^}]*box-shadow/);
+  assert.match(css, /\.seg-n \{/);
+});
+
+test('תשלומים — שלושה אריחים: טרם שולם · לתשלום ב-15 (כפתור אחד — כל לחיצה עליו ה-15 הבא, בלי חצים) · הכל; "חסר תנאי תשלום" — פס אזהרה לכספים בלבד (03.12.26)', () => {
+  const pay = js.slice(js.indexOf('async function payments('), js.indexOf('// ---------------------------------------------------------------- 📊'));
+  assert.match(pay, /class="kpi" data-b="unpaid"/);
+  assert.match(pay, /טרם שולם/);
+  assert.match(pay, /לתשלום ב-/);
+  assert.match(pay, /class="kpi" data-b=""/);
+  // לחיצה על ה-15 הנבחר — ה-15 הבא, ובסוף חוזר לראשון
+  assert.match(pay, /\(ri \+ 1\) % runs\.length/);
+  // לחיצה על הכפתור עצמו — בלי חצים (06.12.26); הנקודות — איפה אני
+  assert.match(pay, /class="kpi kpi-run" data-run=/);
+  assert.doesNotMatch(pay, /kpi-step/);
+  assert.match(pay, /class="kpi-dots"/);
+  assert.doesNotMatch(pay, /data-b="late"/, '"באיחור" הוחלף ב"טרם שולם"');
+  // חסר תנאי תשלום — רק למי שמאשר (כספים)
+  assert.match(pay, /\$\{r\.canConfirm && r\.byBucket\?\.none\?\.count \? `<div class="pay-warn/);
+  assert.match(css, /\.pay-kpis \{[^}]*grid-template-columns/);
+  assert.match(css, /\.kpi\[aria-pressed="true"\] \{/);
+  assert.match(css, /\.pay-warn \{/);
+  assert.match(css, /prefers-reduced-motion: reduce\) \{ \.seg-o, \.kpi/);
+});
+
+test('תשלומים — המועד: בלי "באיחור" / "לא שולם" מתחתיו; לכספים — התאריך כפתור שמזיז לחודש אחר, ו"שיוך לתשלום" שכבר יצא (06.12.26)', () => {
+  const pay = js.slice(js.indexOf('async function payments('), js.indexOf('// ---------------------------------------------------------------- 📊'));
+  const dayCell = pay.slice(pay.indexOf('const dayCell'), pay.indexOf('const firstCol'));
+  assert.doesNotMatch(dayCell, /באיחור|לא שולם/);
+  assert.doesNotMatch(pay, /<span class="pill p-bad">באיחור<\/span>/);
+  assert.match(dayCell, /r\.canConfirm \? `<button type="button" class="pay-date num" data-ref=/);
+  assert.match(dayCell, /'נדחה' : 'הוקדם'\} מ-\$\{dm\(i\.movedFrom\)\}/);
+  assert.match(dayCell, /i\.moved\?\.by/);
+  // החלונית: מה-15 הקודם ועד חצי שנה; חזרה למקור; ‎POST /move‎ (‎movePayDay‎ — מי העביר ומתי, לכולם)
+  assert.match(pay, /for \(let m = from; m <= last; m = run15\(m, 1\)\)/);
+  assert.doesNotMatch(pay, /class="pay-move small"/, 'במקום הרשימה הנפתחת — לחיצה על התאריך');
+  assert.match(pay, /חזרה למועד המקורי/);
+  assert.match(pay, /api\('POST', '\/api\/priority\/payments\/move', \{ ref: b\.dataset\.ref, to: m\.dataset\.m \}\)/);
+  // שיוך לתשלום — לכספים, גם "שיוך אחר" ל"נראה ששולם"
+  assert.match(pay, /class="btn small ghost pay-link"/);
+  assert.match(pay, /'שיוך אחר' : 'שיוך לתשלום'/);
+  assert.match(pay, /api\('POST', '\/api\/priority\/payments\/link', \{ ref: b\.dataset\.ref, payment: x\.dataset\.p \}\)/);
+  assert.match(pay, /כבר משויך ל-/);
+  // נסגרת ב-Esc ובלחיצה בחוץ
+  assert.match(pay, /ev\.key === 'Escape'/);
+  assert.match(css, /\.pay-pop \{[^}]*position: absolute/);
+  assert.match(css, /\.pay-months \{[^}]*grid-template-columns: repeat\(4, 1fr\)/);
 });
 
 test('שם קובץ בעברית ואנגלית נקרא כמו שנכתב: "תעודת משלוח 881.jpg" (לא "jpg.881")', () => {
