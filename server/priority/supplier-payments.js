@@ -17,7 +17,7 @@ const Settings = require('./priority-settings');
 
 const DAYS = 180;
 const DAY = 24 * 60 * 60 * 1000;
-const TOL = 0.5;                       // חצי שקל לכאן או לכאן (הוחלט 02.12.26)
+const TOL = 2;                         // סובלנות עיגול — ₪2 לכאן או לכאן (היה חצי שקל; 06.12.26)
 const STATE = 'supplier_payments_sync';   // { [company]: iso } — מצב פנימי (בקטלוג)
 const KIND = { 'העברה בנקאית': 'BT', 'המחאה': 'CH' };
 

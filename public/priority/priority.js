@@ -850,6 +850,8 @@
   // ---------------------------------------------------------------- 💰 תשלומים ל-15 (‎payments.js‎ — הסינון והסכומים בשרת, גם לאקסל)
   const shekel = (n) => Number(n ?? 0).toLocaleString('he-IL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const dm = (d) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(2, 4)}` : '');
+  // ה-15 שאחרי ‎n‎ חודשים (‎YYYY-MM-15‎)
+  const addRun = (run, n) => { const [y, m] = run.split('-').map(Number); return new Date(Date.UTC(y, m - 1 + n, 15)).toISOString().slice(0, 10); };
   const dmy15 = (d) => (d ? `15.${d.slice(5, 7)}${d.slice(0, 4) !== String(new Date().getFullYear()) ? `.${d.slice(2, 4)}` : ''}` : '');
   const payFilter = { view: 'pending', bucket: 'next', type: '', company: '', project: '', supplier: '', mine: false, noinv: false };
   // 🚦 לוח הסטטוסים (03.12.26): הכל · שולם · לא שולם · המחאה · העברה — סינון במסך, בתוך התצוגה והמועד
@@ -872,7 +874,7 @@
     const money = (t) => `₪${shekel(t.ils)}${Object.keys(t.other ?? {}).length ? ` <span class="muted small">+ ${other(t.other)}</span>` : ''}`;
     // כל חודש שיש בו תשלום (ולפחות שלושת הקרובים); באיחור וחסר תנאי — רק כשיש
     // 🎯 המועד (03.12.26, בהשראת "KPI Stat Card" ו-"Segmented Control" מ-21st.dev): שלושה אריחים — טרם שולם (כל מה שלא נמצא לו
-    //    תשלום, בלי קשר למועד) · לתשלום ב-15 (ברירת המחדל: הקרוב; לחיצה — ה-15 הבא, ובסוף חוזר; חצים לשני הכיוונים) · הכל.
+    //    תשלום, בלי קשר למועד) · לתשלום ב-15 (ברירת המחדל: הקרוב; לחיצה על הכפתור — ה-15 הבא, ובסוף חוזר; בלי חצים — 06.12.26) · הכל.
     //    "חסר תנאי תשלום" — פס אזהרה, רק לכספים (רק הם מתקנים בפריוריטי)
     const runs = r.runs ?? [];
     const curRun = runs.includes(r.bucket) ? r.bucket : runs.includes(payRun) ? payRun : runs[0] ?? '';
@@ -884,10 +886,8 @@
         <span class="kpi-v num" data-k="${esc(k || 'all')}" data-to="${Math.round(t.ils)}">₪${Math.round(t.ils).toLocaleString('he-IL')}</span><span class="kpi-n">${docs(t.count)}</span>`; };
     const kpis = r.view !== 'pending' ? '' : `<div class="pay-kpis" role="group" aria-label="מה להציג">
       <button type="button" class="kpi" data-b="unpaid" aria-pressed="${r.bucket === 'unpaid'}">${kpiBody('unpaid', 'bad', 'טרם שולם')}</button>
-      <div class="kpi kpi-run" aria-pressed="${r.bucket === curRun}">
-        <button type="button" class="kpi-main" data-b="${esc(curRun)}" title="${r.bucket === curRun ? 'לחיצה — ה-15 הבא' : 'להציג'}">${kpiBody(curRun, 'brand', `לתשלום ב-<b class="num">${dmy15(curRun)}</b>`, ri === 0 ? ' <span class="kpi-tag">הקרוב</span>' : '')}</button>
-        <span class="kpi-nav"><button type="button" class="kpi-step" data-step="-1" aria-label="ה-15 הקודם" ${ri <= 0 ? 'disabled' : ''}>${ui('chevR')}</button><span class="kpi-pos num" aria-hidden="true">${ri + 1}/${runs.length}</span><button type="button" class="kpi-step" data-step="1" aria-label="ה-15 הבא" ${ri >= runs.length - 1 ? 'disabled' : ''}>${ui('chevL')}</button></span>
-      </div>
+      <button type="button" class="kpi kpi-run" data-run="${esc(curRun)}" aria-pressed="${r.bucket === curRun}" title="${r.bucket === curRun ? 'לחיצה — ה-15 הבא' : 'להציג'}" aria-label="לתשלום ב-${dmy15(curRun)}${r.bucket === curRun ? ' — לחיצה עוברת ל-15 הבא' : ''}">${kpiBody(curRun, 'brand', `לתשלום ב-<b class="num">${dmy15(curRun)}</b>`, ri === 0 ? ' <span class="kpi-tag">הקרוב</span>' : '')}
+        ${runs.length > 1 ? `<span class="kpi-dots" aria-hidden="true">${runs.map((x, k) => `<i${k === ri ? ' class="on"' : ''}></i>`).join('')}</span>` : ''}</button>
       <button type="button" class="kpi" data-b="" aria-pressed="${r.bucket === ''}">${kpiBody('', 'mute', 'הכל')}</button>
     </div>
     ${r.canConfirm && r.byBucket?.none?.count ? `<div class="pay-warn${r.bucket === 'none' ? ' on' : ''}">${ui('alert')}<span><b>${docs(r.byBucket.none.count)}</b> (₪${shekel(r.byBucket.none.ils)}) בלי תנאי תשלום — אין להם מועד. לתקן בפריוריטי.</span>
@@ -897,7 +897,7 @@
     const VIEW_LABEL = { pending: 'ממתין לתשלום', invoiced: 'בחשבונית', paid: 'שולם' };
     const segBtn = (cls, attr, k, on, label, n, icon = '') => `<button type="button" role="radio" class="seg-o ${cls}" ${attr}="${k}" aria-checked="${on}" tabindex="${on ? 0 : -1}">${icon ? ui(icon) : ''}<span>${label}</span><span class="seg-n num">${n}</span></button>`;
     const views = Object.entries(VIEW_LABEL).map(([k, label]) => segBtn('pay-v', 'data-v', k, r.view === k, esc(label), r.viewCounts?.[k] ?? 0)).join('');
-    // שולם (ירוק, עם התאריך) או לא שולם (פס אדום בצד) — לכל שורה. תשלום באותו סכום לאותו ספק (עד חצי שקל) — שולם, בירוק (02.12.26)
+    // שולם (ירוק, עם התאריך) או לא שולם (פס אדום בצד) — לכל שורה. תשלום באותו סכום לאותו ספק (עד ₪2) — שולם, בירוק (02.12.26)
     const isPaid = (i) => r.view === 'paid' || Boolean(i.paidAt);
     // המחאה: המספר, ונפרעה / טרם נפרעה (לפי "צ'קים לפירעון")
     // אמצעי התשלום — מהדוח "תשלומים לספקים", ובלעדיו לפי הקידומת של מספר התשלום
@@ -917,10 +917,17 @@
       if (r.view === 'invoiced') return `<span class="pill p-bad">לא שולם</span><div class="muted small ltr-inline">${esc((i.invoices ?? []).join(', '))}</div>`;
       return '';
     };
+    // 📅 המועד (06.12.26): בלי "באיחור" / "לא שולם" מתחתיו — הצבע של השורה ו"טרם שולם" אומרים את זה. לכספים — התאריך כפתור:
+    //    לחיצה ← להזיז את התשלום לחודש אחר (נדחה / הוקדם; רק החודש, היום תמיד ה-15)
+    const dayCell = (i) => {
+      const day = i.payDay ? dm(i.payDay) : '<span class="pill p-warn">חסר</span>';
+      const was = i.payDayOrig ? `<div class="muted small pay-moved">${i.payDayOrig && i.payDay > i.payDayOrig ? 'נדחה' : 'הוקדם'} מ-${dm(i.payDayOrig)}</div>` : '';
+      return r.canConfirm ? `<button type="button" class="pay-date num" data-ref="${esc(i.ref)}" data-day="${esc(i.payDay || '')}" data-orig="${esc(i.payDayOrig || '')}" aria-haspopup="true" title="להזיז לחודש אחר">${day}${ui('chevD')}</button>${was}` : `${day}${was}`;
+    };
     // העמודה הראשונה: ממתין — המועד (ו"נראה ששולם"); בחשבונית — החשבונית; שולם — מתי ובמה
     const firstCol = { pending: 'מועד', invoiced: 'בחשבונית', paid: 'שולם' }[r.view];
     const first = (i) => (r.view === 'pending'
-      ? `${i.payDay ? dm(i.payDay) : '<span class="pill p-warn">חסר</span>'}${i.bucket === 'late' ? ' <span class="pill p-bad">באיחור</span>' : ''}${i.paidHow === 'board' || i.paidHow === 'guess' ? '' : '<div class="muted small">לא שולם</div>'}${i.paidHow === 'guess' || i.paidHow === 'board' ? `<div>${payCell(i)}</div>` : ''}${r.canConfirm && (i.paidHow === 'guess' || i.paidHow === 'board') ? `<button type="button" class="btn small pay-confirm" data-ref="${esc(i.ref)}" title="שולם בוודאות — להוציא מ'ממתין לתשלום'">${ui('check')}<span>שולם</span></button>` : ''}`
+      ? `${dayCell(i)}${i.paidHow === 'guess' || i.paidHow === 'board' ? `<div>${payCell(i)}</div>` : ''}${r.canConfirm ? `<div class="pay-acts">${i.paidHow === 'guess' || i.paidHow === 'board' ? `<button type="button" class="btn small pay-confirm" data-ref="${esc(i.ref)}" title="שולם בוודאות — להוציא מ'ממתין לתשלום'">${ui('check')}<span>שולם</span></button>` : ''}${i.paidHow === 'board' ? '' : `<button type="button" class="btn small ghost pay-link" data-ref="${esc(i.ref)}" title="${i.paidHow === 'guess' ? 'לא התשלום הזה? לשייך לתשלום אחר שיצא' : 'לשייך לתשלום שכבר יצא (העברה / המחאה)'}">${ui('link')}<span>${i.paidHow === 'guess' ? 'שיוך אחר' : 'שיוך לתשלום'}</span></button>`}</div>` : ''}`
       : payCell(i));
     // 🧾 "חשבונית ספק" (כספים ומנהל מערכת): טיוטא שכבר נוצרה — קישור; אחרת כפתור (בינתיים — קבלות סחורה)
     // טיוטא שכבר נוצרה — מי יצר ומתי ("API VPLANS" בפריוריטי בלבל — 02.12.26)
@@ -1007,13 +1014,11 @@
       payFilter.view = c.dataset.v;
       payments().then(() => main.querySelector(`.pay-v[data-v="${c.dataset.v}"]`)?.focus());
     });
-    // האריחים: לחיצה על אריח ה-15 כשהוא כבר מוצג — ה-15 הבא (ובסוף — חזרה לקרוב); החצים — קדימה ואחורה
+    // האריחים: לחיצה על הכפתור עצמו (בלי חצים — 06.12.26) — כשה-15 כבר מוצג, ה-15 הבא (ובסוף — חזרה לקרוב)
     const go = (b, focus) => { payFilter.bucket = b; return payments().then(() => main.querySelector(focus)?.focus()); };
     main.querySelector('.pay-kpis')?.addEventListener('click', (e) => {
-      const step = e.target.closest('.kpi-step');
-      if (step) { const n = runs[ri + Number(step.dataset.step)]; if (n) { payRun = n; go(n, `.kpi-step[data-step="${step.dataset.step}"]`); } return; }
-      const main1 = e.target.closest('.kpi-main');
-      if (main1) { const n = r.bucket === curRun ? runs[(ri + 1) % runs.length] : curRun; payRun = n; go(n, '.kpi-main'); return; }
+      const runBtn = e.target.closest('.kpi-run');
+      if (runBtn) { const n = r.bucket === curRun ? runs[(ri + 1) % runs.length] : curRun; payRun = n; go(n, '.kpi-run'); return; }
       const k = e.target.closest('.kpi[data-b]');
       if (k) go(k.dataset.b, `.kpi[data-b="${k.dataset.b}"]`);
     });
@@ -1270,7 +1275,75 @@
         toast(err.message, true);
       }
     };
+    // 🪟 חלונית קטנה מתחת לכפתור (חודש / שיוך לתשלום): נסגרת בלחיצה בחוץ וב-Esc, והפוקוס חוזר לכפתור
+    const popAt = (anchor, html, label) => {
+      document.querySelector('.pay-pop')?.remove();
+      const pop = document.createElement('div');
+      pop.className = 'pay-pop';
+      pop.setAttribute('role', 'dialog');
+      pop.setAttribute('aria-label', label);
+      pop.innerHTML = html;
+      document.body.append(pop);
+      const a = anchor.getBoundingClientRect();
+      const w = pop.offsetWidth;
+      pop.style.top = `${Math.min(a.bottom + 6, window.innerHeight - pop.offsetHeight - 8) + window.scrollY}px`;
+      pop.style.left = `${Math.max(8, Math.min(a.right - w, window.innerWidth - w - 8)) + window.scrollX}px`;
+      const close = () => { pop.remove(); document.removeEventListener('pointerdown', out, true); document.removeEventListener('keydown', esc1, true); anchor.focus(); };
+      const out = (ev) => { if (!pop.contains(ev.target) && !anchor.contains(ev.target)) close(); };
+      const esc1 = (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); close(); } };
+      document.addEventListener('pointerdown', out, true);
+      document.addEventListener('keydown', esc1, true);
+      pop.querySelector('button')?.focus();
+      return { pop, close };
+    };
+    // 📅 להזיז לחודש אחר: מה-15 הקרוב ועד חצי שנה אחרי המועד; המועד הנוכחי מסומן; "חזרה למועד המקורי" — כשהוזז
+    const openMove = (b) => {
+      const cur = b.dataset.day;
+      const orig = b.dataset.orig;
+      const from = r.run || r.runs?.[0] || cur;
+      if (!from) return;
+      const last = addRun(cur && cur > from ? cur : from, 6);
+      const months = [];
+      for (let m = from; m <= last; m = addRun(m, 1)) months.push(m);
+      const mon = (m) => new Date(`${m}T00:00:00Z`).toLocaleDateString('he-IL', { month: 'short', timeZone: 'UTC' });
+      const { pop, close } = popAt(b, `<div class="pay-pop-h">להזיז את התשלום לחודש</div>
+        <div class="pay-months">${months.map((m) => `<button type="button" class="pay-month${m === cur ? ' on' : ''}${m === orig ? ' orig' : ''}" data-m="${m}" aria-pressed="${m === cur}"><b class="num">${dmy15(m)}</b><span>${mon(m)}</span></button>`).join('')}</div>
+        ${orig ? `<button type="button" class="btn small ghost pay-month-reset" data-m="">${ui('undo')}<span>חזרה למועד המקורי · ${dm(orig)}</span></button>` : '<p class="muted small">היום נשאר ה-15; רק החודש משתנה.</p>'}`, 'להזיז את התשלום לחודש');
+      pop.addEventListener('click', (ev) => {
+        const m = ev.target.closest('[data-m]');
+        if (!m || m.dataset.m === cur) { if (m) close(); return; }
+        m.disabled = true;
+        api('POST', '/api/priority/payments/move', { ref: b.dataset.ref, month: m.dataset.m })
+          .then((res) => { close(); toast(`המועד עודכן ל-${dm(res.payDay)}`); return payments(); })
+          .catch((err) => { m.disabled = false; toast(err.message, true); });
+      });
+    };
+    // 🔗 שיוך לתשלום שכבר יצא: התשלומים של הספק (התואמים בסכום קודם), ולאיזו שורה כל אחד כבר שויך
+    const openLink = async (b) => {
+      b.disabled = true;
+      let o;
+      try { o = await api('GET', `/api/priority/payments/link?ref=${encodeURIComponent(b.dataset.ref)}`); } catch (err) { toast(err.message, true); return; } finally { b.disabled = false; }
+      const kindL = (p) => (p.kind === 'CH' ? `${ui('cheque')}המחאה${p.checkNo ? ` ${esc(p.checkNo)}` : ''}` : `${ui('transfer')}העברה`);
+      const list = o.payments.length ? `<ul class="pay-links">${o.payments.map((p) => `<li><button type="button" class="pay-link-o${p.ref === o.current ? ' on' : ''}" data-p="${esc(p.ref)}">
+          <span class="pay-link-a num">₪${shekel(p.gross)}${p.match ? ' <span class="pill p-ok">תואם</span>' : ''}</span>
+          <span class="pay-link-m"><span class="ltr-inline">${esc(p.ref)}</span> · ${dm(p.date)} · <span class="pay-how">${kindL(p)}</span></span>
+          ${p.takenBy.length ? `<span class="pay-link-t">כבר משויך ל-<span class="ltr-inline">${esc(p.takenBy.join(', '))}</span></span>` : ''}</button></li>`).join('')}</ul>`
+        : '<p class="muted">אין תשלומים לספק הזה בחצי השנה האחרונה.</p>';
+      const { pop, close } = popAt(b, `<div class="pay-pop-h">שיוך לתשלום שיצא · ₪${shekel(o.amount)}</div><div class="muted small">${esc(o.supplier.name || o.supplier.code || '')} · <span class="ltr-inline">${esc(o.docno)}</span></div>${list}`, 'שיוך לתשלום');
+      pop.addEventListener('click', (ev) => {
+        const x = ev.target.closest('.pay-link-o');
+        if (!x) return;
+        x.disabled = true;
+        api('POST', '/api/priority/payments/link', { ref: b.dataset.ref, payment: x.dataset.p })
+          .then((res) => { close(); toast(`שויך ל-${res.paymentRef} — עבר ל"שולם"`); return payments(); })
+          .catch((err) => { x.disabled = false; toast(err.message, true); });
+      });
+    };
     main.querySelector('.pay-body')?.addEventListener('click', (e) => {
+      const mv = e.target.closest('.pay-date');
+      if (mv) { openMove(mv); return; }
+      const ln = e.target.closest('.pay-link');
+      if (ln) { openLink(ln); return; }
       const go = e.target.closest('.pay-inv-go');
       if (go) openInvoiceDialog(go.closest('.pay-inv'));
       // 🔗 הצעת סגירה ← חלון "חשבונית ספק" של המסמך הראשון (ההצעות בחלון — אותה התאמה)

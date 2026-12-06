@@ -123,11 +123,12 @@ async function unpaid({ today }) {
   const run = `${String(today).slice(0, 8)}15`;
   if (run < notifyFrom()) return 0;
   let sent = 0;
-  const rows = D.all("SELECT * FROM payment_items WHERE org_id = ? AND stage = 'open' AND pay_day = ? AND paid_how NOT IN ('guess', 'board')", ORG, run);
+  // מועד שהוזז ביד (‎pay_month‎) גובר על המועד מהתנאי
+  const rows = D.all("SELECT * FROM payment_items WHERE org_id = ? AND stage = 'open' AND COALESCE(NULLIF(pay_month, ''), pay_day) = ? AND paid_how NOT IN ('guess', 'board')", ORG, run);
   for (const row of rows) {
     const n = json(row.notified, {});
     if (n.unpaid === run) continue;
-    const d = json(row.data, {});
+    const d = { ...json(row.data, {}), payDay: run };
     n.unpaid = run;
     if (!isConversion(d) && (d.owners ?? []).length) { await send(d.owners, message('unpaid', d, row)); sent += 1; }
     mark(row.ref, n);

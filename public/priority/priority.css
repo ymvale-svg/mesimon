@@ -409,21 +409,39 @@ button.kpi:hover:not([aria-pressed="true"]) { background: var(--surface-2); }
 .kpi-n { font-size: 12.5px; color: var(--mute); font-weight: 600; }
 .kpi-tag { font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: var(--brand-light); color: var(--brand-ink); }
 .kpi[data-b="unpaid"] .kpi-v { color: var(--bad); }
-.kpi-run { flex-direction: row; align-items: stretch; gap: 4px; padding: 0; cursor: default; }
-.kpi-main { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 12px 14px; border: 0; background: none; font: inherit; color: inherit; text-align: start; cursor: pointer; border-radius: 15px; }
-.kpi-run:not([aria-pressed="true"]) .kpi-main:hover { background: var(--surface-2); }
-.kpi-nav { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 6px; }
-.kpi-step { display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--soft); cursor: pointer; }
-.kpi-step .ico { width: 16px; height: 16px; }
-.kpi-step:hover:not(:disabled) { color: var(--text); border-color: var(--border-strong); }
-.kpi-step:disabled { opacity: .35; cursor: default; }
-.kpi-pos { font-size: 11px; color: var(--mute); font-weight: 600; }
-.kpi:focus-visible, .kpi-main:focus-visible, .kpi-step:focus-visible { outline: 2px solid color-mix(in oklab, var(--brand) 45%, transparent); outline-offset: 1px; }
+/* ה-15: כפתור אחד — כל לחיצה על הנבחר עוברת ל-15 הבא (בלי חצים, 06.12.26); הנקודות — איפה אני */
+.kpi-dots { display: flex; gap: 4px; margin-top: 4px; }
+.kpi-dots i { width: 6px; height: 6px; border-radius: 3px; background: color-mix(in oklab, var(--text) 14%, transparent); transition: width .2s, background-color .2s; }
+.kpi-dots i.on { width: 16px; background: var(--brand); }
+.kpi:focus-visible { outline: 2px solid color-mix(in oklab, var(--brand) 45%, transparent); outline-offset: 1px; }
 .pay-warn { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 12px; background: var(--warn-bg); color: var(--warn); border: 1px solid color-mix(in oklab, var(--warn) 30%, transparent); font-size: 14px; }
 .pay-warn > .ico { width: 17px; height: 17px; flex: none; }
 .pay-warn > span { flex: 1; }
 .pay-warn.on { box-shadow: 0 0 0 2px color-mix(in oklab, var(--warn) 45%, transparent); }
-@media (prefers-reduced-motion: reduce) { .seg-o, .kpi { transition: none; } }
+/* 📅 המועד — כפתור לכספים: לחיצה ← להזיז לחודש אחר (06.12.26) */
+.pay-date { display: inline-flex; align-items: center; gap: 3px; padding: 2px 6px; margin: -2px -6px; border: 1px solid transparent; border-radius: 8px; background: none; font: inherit; color: inherit; cursor: pointer; }
+.pay-date .ico { width: 14px; height: 14px; color: var(--mute); }
+.pay-date:hover { background: var(--surface-2); border-color: var(--border); }
+.pay-date:focus-visible { outline: 2px solid color-mix(in oklab, var(--brand) 45%, transparent); }
+.pay-moved { color: var(--brand-ink); font-weight: 600; }
+.pay-acts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.pay-pop { position: absolute; z-index: 60; width: min(340px, calc(100vw - 16px)); max-height: min(420px, 70vh); overflow: auto; padding: 12px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); box-shadow: 0 1px 2px rgba(0,0,0,.06), 0 16px 40px -12px rgba(15,23,42,.28); }
+.pay-pop-h { font-weight: 700; margin-bottom: 8px; }
+.pay-months { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 8px; }
+.pay-month { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 8px 4px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); font: inherit; color: var(--text); cursor: pointer; }
+.pay-month span { font-size: 12px; color: var(--mute); }
+.pay-month:hover { border-color: var(--border-strong); background: var(--surface-2); }
+.pay-month.on { border-color: var(--brand); background: var(--brand-light); color: var(--brand-ink); }
+.pay-month.orig:not(.on) { border-style: dashed; }
+.pay-links { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.pay-link-o { display: grid; gap: 2px; width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); font: inherit; color: var(--text); text-align: start; cursor: pointer; }
+.pay-link-o:hover { border-color: var(--border-strong); background: var(--surface-2); }
+.pay-link-o.on { border-color: var(--ok); background: var(--ok-bg); }
+.pay-link-a { font-weight: 700; }
+.pay-link-m { font-size: 13px; color: var(--soft); }
+.pay-link-m .ico { width: 14px; height: 14px; }
+.pay-link-t { font-size: 12px; color: var(--warn); }
+@media (prefers-reduced-motion: reduce) { .seg-o, .kpi, .kpi-dots i { transition: none; } }
 .pay-f { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
 .pay-f .pay-mine { justify-content: flex-end; }
 .pay-f .pay-mine span { display: inline-flex; gap: 6px; align-items: center; min-height: 36px; color: var(--soft); font-size: 14px; }
@@ -446,7 +464,6 @@ button.kpi:hover:not([aria-pressed="true"]) { background: var(--surface-2); }
   .pay-kpis { grid-template-columns: 1fr 1fr; }
   .kpi-run { grid-column: 1 / -1; order: 3; }
   .kpi-v { font-size: 19px; }
-  .kpi-nav { flex-direction: row; }
   .pay-bar .seg { width: 100%; }
   .pay-bar .seg-o { flex: 1 0 auto; justify-content: center; padding: 0 8px; gap: 5px; }
   .pay-head .row-actions { width: 100%; }

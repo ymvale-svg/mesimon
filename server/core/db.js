@@ -2433,6 +2433,8 @@ function migrate() {
   // המחאה: 1 — נפרעה, 0 — עוד בחשבון "צ'קים לפירעון", ‎NULL‎ — לא ידוע (לא הוגדר חשבון)
   addColumn('supplier_payments', 'cleared', 'INTEGER');
   addColumn('payment_items', 'paid_info', "TEXT NOT NULL DEFAULT '{}'");
+  // 📅 מועד שהוזז ביד (‎YYYY-MM-15‎; ריק — המועד מהתנאי): לחיצה על התאריך בלוח, כספים (06.12.26)
+  addColumn('payment_items', 'pay_month', "TEXT NOT NULL DEFAULT ''");
   // 📎 חשבונית מהמייל — מה שנקרא ממנה (‎mail-actions.js‎), לשיוך לשורה בלוח התשלומים לפי הח.פ. (‎priority/mail-invoices.js‎)
   addColumn('mail_goods_docs', 'vat', "TEXT NOT NULL DEFAULT ''");
   addColumn('mail_goods_docs', 'doc_number', "TEXT NOT NULL DEFAULT ''");
