@@ -1330,20 +1330,31 @@ const deletePriceListItem = (company, list, { PART, QUANT = 1 }) =>
 
 /**
  * 🏷️ פתיחת מחירון לספק (מהמסך "פריטים למחירון", הוחלט 06.12.26 — עד אז רק הודענו). מחירון כללי, בלי פרויקטים, מהיום.
- * ‎SUPPLNAME‎ — פריוריטי ממספר לבד; אם הוא דורש מספר — קוד הספק (כמו ‎0004‎ ו-‎0004-1‎ שנמצאו ב-a160226).
+ * נבדק ב-test11 (06.12.26): פריוריטי **לא** ממספר מחירון לבד ("חסר קוד מחירון ספק"). ‎SUPPLNAME‎ — עד 8 תווים, ‎SUPPLDES‎ — עד 16.
+ * הקוד: קוד הספק (כמו ‎0004‎ / ‎0004-1‎ ב-a160226); תפוס או ארוך מ-8 — ‎-1‎, ‎-2‎… על 8 התווים האחרונים שנכנסים.
  * מחזיר ‎{ name, date }‎ — המפתח של המחירון.
  */
+const PL_NAME_MAX = 8;
+const PL_DES_MAX = 16;
+function priceListNames(supname, taken) {
+  const code = String(supname ?? '').trim();
+  const out = [];
+  if (code && code.length <= PL_NAME_MAX) out.push(code);
+  for (let i = 1; i <= 9; i++) {
+    const tail = `-${i}`;
+    const base = (code.length + tail.length <= PL_NAME_MAX ? code : code.slice(-(PL_NAME_MAX - tail.length))).trim();
+    out.push(`${base}${tail}`);
+  }
+  return out.filter((n) => n && !taken.has(n));
+}
 async function openPriceList(company, { supname, des = '', code = '' }) {
   const today = `${new Date().toISOString().slice(0, 10)}T00:00:00Z`;
-  const body = { SUPNAME: supname, SUPPLDATE: today, ...(des ? { SUPPLDES: String(des).slice(0, 48) } : {}), ...(code ? { CODE: code } : {}) };
-  let r;
-  try {
-    r = await call(company, 'POST', 'SUPPRICELIST', body);
-  } catch (err) {
-    if (!/SUPPLNAME|מחירון|חובה|required/i.test(err.message)) throw err;
-    r = await call(company, 'POST', 'SUPPRICELIST', { ...body, SUPPLNAME: supname });
-  }
-  return { name: r?.SUPPLNAME ?? supname, date: r?.SUPPLDATE ?? today };
+  const taken = new Set(rows(await call(company, 'GET', 'SUPPRICELIST?$select=SUPPLNAME&$top=5000')).map((l) => l.SUPPLNAME));
+  const name = priceListNames(supname, taken)[0];
+  if (!name) throw new PriorityError(`אין קוד פנוי למחירון של ${supname}`);
+  const body = { SUPPLNAME: name, SUPNAME: supname, SUPPLDATE: today, ...(des ? { SUPPLDES: String(des).trim().slice(0, PL_DES_MAX) } : {}), ...(code ? { CODE: code } : {}) };
+  const r = await call(company, 'POST', 'SUPPRICELIST', body);
+  return { name: r?.SUPPLNAME ?? name, date: r?.SUPPLDATE ?? today };
 }
 
 /**
@@ -1823,7 +1834,7 @@ module.exports = {
   PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
   createSupplierInvoice, pullToInvoice, supplierInvoice, attachToInvoice, setInvoiceAccount, lastExpenseAccount, suppliersIndex, supplierVat,
   paymentBanks, createPayment, paymentDoc, paymentRefInfo, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
-  supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart, openPriceList, ordersOfOwner,
+  supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart, openPriceList, ordersOfOwner, priceListNames,
   parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docHistory, docLink, tenantOf,
   printOrder,
   _call: call
