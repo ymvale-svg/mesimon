@@ -254,6 +254,7 @@ async function draw(doc, f, d) {
   else line(right - pw - 130, right - pw - 8, y);
   // חתימות: מורשי החתימה של החברה (בהגדרות), או מנכ"ל וסמנכ"ל כספים כמו בטופס. חתם — החתימה מעל הקו, השם והתאריך מתחת
   const signers = d.signers?.length ? d.signers : [{ title: 'מנכ"ל' }, { title: 'סמנכ"ל כספים' }];
+  // החתימה מעל הקו, והחותמת (אם יש) עליה
   const per = Math.min(3, signers.length);
   const slot = (right - left) / per;
   const lineW = Math.min(150, slot - 20);
@@ -262,6 +263,15 @@ async function draw(doc, f, d) {
     const s = signers[i];
     if (i && i % per === 0) ys -= 80;
     const cx = right - slot * (i % per) - slot / 2;
+    // ✍️ חותמת החברה — מתחת לחתימה (חותמים על החותמת) (בסוף סבב החתימות: ‎transfer-sign.js‎ בוחר על מי)
+    if (s.stamp) {
+      const st = await K.image(doc, s.stamp).catch(() => null);
+      if (st) {
+        const w = Math.min(lineW * 0.85, 125);
+        const h = (w / st.width) * st.height;
+        page.drawImage(st, { x: cx - w / 2 + 10, y: ys + 4, width: w, height: h, opacity: 0.92 });
+      }
+    }
     if (s.sig) {
       const im = await K.image(doc, s.sig).catch(() => null);
       if (im) {

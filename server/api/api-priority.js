@@ -6,7 +6,7 @@
  *   • ‎GET  /api/priority/me‎        — כל עובד: לאילו מסמכים ולאילו חברות הוא מורשה, והאם הוא מנהל.
  *   • ‎GET|PUT /api/priority/settings‎ — מנהלי מערכת: חיבור, חברות, ברירות מחדל. הסיסמה לעולם לא נשלחת חזרה.
  *   • ‎POST /api/priority/settings/test‎ — בדיקת חיבור (קריאה בלבד).
- *   • ‎GET|PUT|DELETE /api/priority/settings/logo/:code‎ — 🖼 לוגו לכל חברה (למכתבים).
+ *   • ‎GET|PUT|DELETE /api/priority/settings/logo/:code‎ — 🖼 לוגו לכל חברה (למכתבים); ‎…/settings/stamp/:code‎ — ✍️ החותמת.
  *   • ‎GET|PUT /api/priority/access‎  — מנהלי מערכת: מטריצת ההרשאות.
  *   • ‎GET  /api/priority/log‎       — יומן השינויים בהגדרות ובהרשאות.
  *   • ‎GET|POST /api/priority/parts/:token‎ — 💬 בלי התחברות (האסימון מהמייל): מנהלת הרכש עונה לעובד על מק"טים לבנייה.
@@ -137,26 +137,28 @@ function register(router) {
     sendJson(res, 200, asBad(() => Settings.save(b, { by: who(actor) })));
   });
 
-  // 🖼 לוגו לחברה — לראש המכתבים (הוראת העברה). ‎PUT‎ ‎{ data }‎ (‎data:‎ URL או base64, PNG / JPG עד 2MB) · ‎DELETE‎ · ‎GET‎ — התמונה
-  router.get('/api/priority/settings/logo/:code', async (req, res, ctx) => {
-    adminOnly(ctx);
-    const l = Settings.logoOf(ctx.params.code);
-    if (!l) throw notFound('אין לוגו לחברה');
-    res.writeHead(200, { 'content-type': l.mime, 'content-length': l.buf.length, 'cache-control': 'no-store' });
-    res.end(l.buf);
-  });
-
-  router.put('/api/priority/settings/logo/:code', async (req, res, ctx) => {
-    const actor = adminOnly(ctx);
-    const b = await readJson(req);
-    const buf = Buffer.from(String(b?.data ?? '').split(',').pop(), 'base64');
-    sendJson(res, 200, asBad(() => Settings.setLogo(ctx.params.code, buf, { by: who(actor) })));
-  });
-
-  router.delete('/api/priority/settings/logo/:code', async (req, res, ctx) => {
-    const actor = adminOnly(ctx);
-    sendJson(res, 200, asBad(() => Settings.clearLogo(ctx.params.code, { by: who(actor) })));
-  });
+  // 🖼 לוגו לחברה (לראש המכתבים) ו-✍️ חותמת (על חתימת המנכ"ל בסוף סבב החתימות). ‎PUT‎ ‎{ data }‎ (‎data:‎ URL או base64; לוגו —
+  // PNG / JPG, חותמת — PNG שקוף; עד 2MB) · ‎DELETE‎ · ‎GET‎ — התמונה
+  for (const kind of Object.keys(Settings.IMAGES)) {
+    const label = Settings.IMAGES[kind].label;
+    router.get(`/api/priority/settings/${kind}/:code`, async (req, res, ctx) => {
+      adminOnly(ctx);
+      const l = Settings.imageOf(kind, ctx.params.code);
+      if (!l) throw notFound(`אין ${label} לחברה`);
+      res.writeHead(200, { 'content-type': l.mime, 'content-length': l.buf.length, 'cache-control': 'no-store' });
+      res.end(l.buf);
+    });
+    router.put(`/api/priority/settings/${kind}/:code`, async (req, res, ctx) => {
+      const actor = adminOnly(ctx);
+      const b = await readJson(req);
+      const buf = Buffer.from(String(b?.data ?? '').split(',').pop(), 'base64');
+      sendJson(res, 200, asBad(() => Settings.setImage(kind, ctx.params.code, buf, { by: who(actor) })));
+    });
+    router.delete(`/api/priority/settings/${kind}/:code`, async (req, res, ctx) => {
+      const actor = adminOnly(ctx);
+      sendJson(res, 200, asBad(() => Settings.clearImage(kind, ctx.params.code, { by: who(actor) })));
+    });
+  }
 
   // 📊 צריכת הטרנזקציות של החודש (‎?month=YYYY-MM‎) — לגרף במסך ההגדרות
   router.get('/api/priority/usage', async (req, res, ctx) => {

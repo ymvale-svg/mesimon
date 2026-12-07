@@ -1952,6 +1952,8 @@
 
       <section class="panel" data-set="signers">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('transfer')}</span>מורשי חתימה — הוראות העברה</h2><p>לכל חברה בנפרד: מי חותם על הוראת העברה (משתמשי משימון, עם התפקיד שמופיע מתחת לחתימה במכתב). "שליחה לחתימה" בחלון הוראת העברה שולחת לכל אחד קישור בוואטסאפ או במייל, עם המסמך ומקום לחתימה. כולם לפי הסדר — או הראשון שחותם. בסוף, מי שמקבל/ת את ההוראה החתומה מקבל/ת מייל עם ה-PDF (אין — מי ששלח). נשמר בכפתור "שמירה".</p></div>
+        <div class="row-actions"><label class="btn small">${ui('plus')}<span>העלאת חותמות — כמה קבצים</span><input type="file" id="sg-bulk" accept="image/png,image/jpeg" multiple hidden></label>
+          <span class="muted small">שם הקובץ — קוד החברה או הח.פ. (למשל raba.png או 516941705.jpg). כל סריקה הופכת ל-PNG שקוף לפני השמירה.</span></div>
         <div id="sg-list"></div>
       </section>
 
@@ -2101,12 +2103,40 @@
             <input type="text" data-sg="${i}:${j}:title" value="${esc(x.title ?? '')}" placeholder="תפקיד (מנכ״ל, סמנכ״ל כספים…)" maxlength="30" aria-label="תפקיד">
             <button type="button" class="btn small icon-only" data-sg-del="${i}:${j}" aria-label="הסרה" title="הסרה">${ui('x')}</button></li>`).join('')}</ol>` : '<p class="muted small">אין מורשי חתימה — אי אפשר לשלוח לחתימה בחברה הזו.</p>'}
           <div class="row-actions"><button type="button" class="btn small" data-sg-add="${i}">${ui('plus')}<span>מורשה חתימה</span></button></div>
+          <div class="sg-stamp"><span>חותמת החברה <span class="muted small">— בסוף סבב החתימות, על חתימת המנכ"ל (או על החותם היחיד)</span></span>
+            ${saved.has(c.code) ? `${c.stamp ? `<img src="/api/priority/settings/stamp/${encodeURIComponent(c.code)}?v=${encodeURIComponent(c.stamp)}" alt="החותמת של ${esc(c.name || c.code)}">` : '<span class="muted">אין</span>'}
+              <label class="btn small">${c.stamp ? 'החלפה' : 'העלאת סריקה'}<input type="file" accept="image/png,image/jpeg" data-stamp="${i}" hidden aria-label="חותמת ל${esc(c.name || c.code)}"></label>
+              ${c.stamp ? `<button type="button" class="btn small icon-only" data-stamp-del="${i}" aria-label="הסרת החותמת של ${esc(c.name || c.code)}" title="הסרה">${ui('x')}</button>` : ''}` : '<span class="muted">אחרי שמירה</span>'}</div>
           <div class="grid-form"><label>מי צריך לחתום<select data-sgf="${i}:signMode"><option value="all" ${c.signMode !== 'any' ? 'selected' : ''}>כולם, לפי הסדר</option><option value="any" ${c.signMode === 'any' ? 'selected' : ''}>אחד מהם — הראשון שחותם</option></select></label>
             <label>מקבל/ת את ההוראה החתומה (מייל עם PDF)<select data-sgf="${i}:signNotify">${suOpts(c.signNotify, 'מי ששלח לחתימה')}</select></label></div>
         </fieldset>`;
       }).join('') || '<p class="muted">אין חברות.</p>';
     }
     drawSigners();
+    // ✍️ חותמת: הסריקה ← PNG שקוף בדפדפן (‎stamp.js‎) ← נשמרת מיד
+    const putStamp = async (c, file) => {
+      const data = await window.Stamp.fromFile(file);
+      const r = await api('PUT', `/api/priority/settings/stamp/${encodeURIComponent(c.code)}`, { data });
+      c.stamp = r.companies.find((x) => x.code === c.code)?.stamp ?? '';
+    };
+    $('#sg-list').addEventListener('change', async (e) => {
+      const el = e.target.closest('input[data-stamp]');
+      if (!el?.files?.[0]) return;
+      const c = companies[+el.dataset.stamp];
+      try { await putStamp(c, el.files[0]); drawSigners(); toast(`החותמת של ${c.name || c.code} נשמרה`); } catch (err) { toast(err.message, true); el.value = ''; }
+    });
+    $('#sg-bulk').addEventListener('change', async (e) => {
+      const done = []; const miss = [];
+      for (const f of e.target.files) {
+        const base = f.name.replace(/\.[^.]+$/, '').trim().toLowerCase();
+        const c = companies.find((x) => saved.has(x.code) && (x.code.toLowerCase() === base || (x.vat && base.includes(x.vat))));
+        if (!c) { miss.push(f.name); continue; }
+        try { await putStamp(c, f); done.push(c.name || c.code); } catch (err) { miss.push(`${f.name} (${err.message})`); }
+      }
+      e.target.value = '';
+      drawSigners();
+      toast(`${done.length} חותמות נשמרו${miss.length ? ` · לא הותאמו: ${miss.join(', ')}` : ''}`, Boolean(miss.length));
+    });
     $('#sg-list').addEventListener('change', (e) => {
       const el = e.target.closest('[data-sg],[data-sgf]');
       if (!el) return;
@@ -2120,7 +2150,13 @@
       const [i, j, k] = el.dataset.sg.split(':');
       companies[+i].signers[+j][k] = el.value;
     });
-    $('#sg-list').addEventListener('click', (e) => {
+    $('#sg-list').addEventListener('click', async (e) => {
+      const sd = e.target.closest('[data-stamp-del]');
+      if (sd) {
+        const c = companies[+sd.dataset.stampDel];
+        try { await api('DELETE', `/api/priority/settings/stamp/${encodeURIComponent(c.code)}`); c.stamp = ''; drawSigners(); toast('החותמת הוסרה'); } catch (err) { toast(err.message, true); }
+        return;
+      }
       const a = e.target.closest('[data-sg-add]');
       if (a) { const c = companies[+a.dataset.sgAdd]; c.signers = [...(c.signers ?? []), { userId: null, title: '' }]; drawSigners(); return; }
       const d = e.target.closest('[data-sg-del]');

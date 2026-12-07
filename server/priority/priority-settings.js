@@ -121,7 +121,7 @@ const defaults = (org = DEFAULT_ORG) => raw(org).defaults;
 // ‎address / phone‎ — לתחתית המכתבים (הוראת העברה, 07.12.26; פקס — לא רלוונטי). לא נשמר עדיין — מהרשימה הקבועה (‎Priority.COMPANIES‎).
 // ‎logo‎ — שם קובץ הלוגו של החברה (‎uploads/logos‎), מועלה בהגדרות; לא נקבע מהמסך הכללי אלא ב-‎setLogo / clearLogo‎
 const seedOf = (code) => SEED_COMPANIES.find((x) => x.code === code) ?? {};
-const letterOf = (c) => ({ address: c.address || seedOf(c.code).address || '', phone: c.phone || seedOf(c.code).phone || '', logo: c.logo || '',
+const letterOf = (c) => ({ address: c.address || seedOf(c.code).address || '', phone: c.phone || seedOf(c.code).phone || '', logo: c.logo || '', stamp: c.stamp || '',
   signers: Array.isArray(c.signers) ? c.signers : [], signMode: c.signMode === 'any' ? 'any' : 'all', signNotify: c.signNotify ?? null });
 const companies = (org = DEFAULT_ORG) => raw(org).companies.map((c) => ({ code: c.code, name: c.name, vat: c.vat, sandbox: c.sandbox || '', test: Boolean(c.test), checksAccount: c.checksAccount || '',
   ...letterOf(c) }));
@@ -216,7 +216,7 @@ function save(input, { org = DEFAULT_ORG, by = null } = {}) {
       return {
         code, name: str(c.name) || code, vat: str(c.vat, 20).replace(/\D/g, ''),
         sandbox: str(c.sandbox, 32), test: Boolean(c.test), checksAccount: str(c.checksAccount, 20).replace(/[^\w-]/g, ''),
-        address: str(c.address, 120), phone: str(c.phone, 30), logo: cur.companies.find((x) => x.code === code)?.logo || '',
+        address: str(c.address, 120), phone: str(c.phone, 30), logo: cur.companies.find((x) => x.code === code)?.logo || '', stamp: cur.companies.find((x) => x.code === code)?.stamp || '',
         ...signersOf(c, code),
         write: Boolean(c.write), poNotify: Boolean(c.poNotify), pdNotify: Boolean(c.pdNotify)
       };
@@ -363,30 +363,36 @@ function putCompany(org, code, patch, by, change) {
 
 const removeLogoFile = (name) => { if (name) try { fs.unlinkSync(path.join(logoDir(), path.basename(name))); } catch { /* כבר לא שם */ } };
 
-/** העלאת לוגו לחברה — ‎buf‎: ‎png / jpg‎ עד 2MB. מחליף את הקודם */
-function setLogo(code, buf, { org = DEFAULT_ORG, by = null } = {}) {
+/**
+ * תמונה של החברה — ‎kind‎: ‎logo‎ (לראש המכתבים; PNG / JPG) או ‎stamp‎ (✍️ החותמת — מתווספת בסוף סבב החתימות על חתימת המנכ"ל;
+ * PNG שקוף בלבד — הדפדפן ממיר את הסריקה לפני ההעלאה). עד 2MB, מחליף את הקודם.
+ */
+const IMAGES = Object.freeze({ logo: { label: 'לוגו', types: ['png', 'jpg'], prefix: 'company' }, stamp: { label: 'חותמת', types: ['png'], prefix: 'stamp' } });
+
+function setImage(kind, code, buf, { org = DEFAULT_ORG, by = null } = {}) {
+  const k = IMAGES[kind];
   if (!Buffer.isBuffer(buf) || !buf.length) throw new Error('לא נשלח קובץ');
-  if (buf.length > LOGO_MAX) throw new Error('הלוגו גדול מ-2MB');
+  if (buf.length > LOGO_MAX) throw new Error(`ה${k.label} גדול${kind === 'stamp' ? 'ה' : ''} מ-2MB`);
   const ext = logoType(buf);
-  if (!ext) throw new Error('הלוגו צריך להיות תמונה מסוג PNG או JPG');
+  if (!k.types.includes(ext)) throw new Error(kind === 'stamp' ? 'החותמת צריכה להיות PNG שקוף' : 'הלוגו צריך להיות תמונה מסוג PNG או JPG');
   if (!raw(org).companies.some((x) => x.code === code)) throw new Error(`החברה ${code} לא נמצאה בהגדרות`);
   fs.mkdirSync(logoDir(), { recursive: true });
-  const name = `company-${code}-${Date.now()}.${ext}`;
+  const name = `${k.prefix}-${code}-${Date.now()}.${ext}`;
   fs.writeFileSync(path.join(logoDir(), name), buf);
-  const old = putCompany(org, code, { logo: name }, by, 'לוגו הועלה');
-  if (old.logo && old.logo !== name) removeLogoFile(old.logo);
+  const old = putCompany(org, code, { [kind]: name }, by, `${k.label} הועל${kind === 'stamp' ? 'תה' : 'ה'}`);
+  if (old[kind] && old[kind] !== name) removeLogoFile(old[kind]);
   return forDisplay(org);
 }
 
-function clearLogo(code, { org = DEFAULT_ORG, by = null } = {}) {
-  const old = putCompany(org, code, { logo: '' }, by, 'לוגו הוסר');
-  removeLogoFile(old.logo);
+function clearImage(kind, code, { org = DEFAULT_ORG, by = null } = {}) {
+  const old = putCompany(org, code, { [kind]: '' }, by, `${IMAGES[kind].label} הוסר${kind === 'stamp' ? 'ה' : ''}`);
+  removeLogoFile(old[kind]);
   return forDisplay(org);
 }
 
-/** הלוגו של החברה — ‎{ buf, mime }‎ או ‎null‎ */
-function logoOf(code, org = DEFAULT_ORG) {
-  const name = raw(org).companies.find((x) => x.code === code)?.logo;
+/** ‎{ buf, mime }‎ או ‎null‎ */
+function imageOf(kind, code, org = DEFAULT_ORG) {
+  const name = raw(org).companies.find((x) => x.code === code)?.[kind];
   if (!name) return null;
   try {
     const buf = fs.readFileSync(path.join(logoDir(), path.basename(name)));
@@ -394,9 +400,16 @@ function logoOf(code, org = DEFAULT_ORG) {
   } catch { return null; }
 }
 
+const setLogo = (code, buf, o) => setImage('logo', code, buf, o);
+const clearLogo = (code, o) => clearImage('logo', code, o);
+const logoOf = (code, org) => imageOf('logo', code, org);
+const setStamp = (code, buf, o) => setImage('stamp', code, buf, o);
+const clearStamp = (code, o) => clearImage('stamp', code, o);
+const stampOf = (code, org) => imageOf('stamp', code, org);
+
 module.exports = {
   DEFAULT_ORG, DEFAULTS,
   credentials, writable, poNotifyCompanies, pdNotifyCompanies, defaults, companies,
-  forDisplay, save, history, note, apply, buyerOf, setLogo, clearLogo, logoOf,
+  forDisplay, save, history, note, apply, buyerOf, setLogo, clearLogo, logoOf, setStamp, clearStamp, stampOf, setImage, clearImage, imageOf, IMAGES,
   _raw: raw, _seed: seed, _key: key
 };

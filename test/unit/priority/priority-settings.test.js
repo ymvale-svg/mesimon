@@ -175,3 +175,18 @@ test('🖼 לוגו לכל חברה: PNG / JPG בלבד, מחליף את הקו�
   Settings.clearLogo('raba');
   assert.equal(Settings.logoOf('raba'), null);
 });
+
+test('✍️ חותמת לכל חברה: PNG בלבד (שקוף — מהדפדפן), נשמרת גם אחרי שמירת המסך, ומוסרת', () => {
+  reset();
+  const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]);
+  assert.throws(() => Settings.setStamp('raba', JPG), /PNG שקוף/);
+  Settings.setStamp('raba', PNG);
+  const name = Settings._raw().companies.find((c) => c.code === 'raba').stamp;
+  assert.match(name, /^stamp-raba-\d+\.png$/);
+  assert.ok(Settings.stampOf('raba').buf.equals(PNG));
+  Settings.save({ companies: Settings.companies().map((c) => ({ ...c, stamp: 'other.png' })) });
+  assert.equal(Settings._raw().companies.find((c) => c.code === 'raba').stamp, name);
+  assert.ok(Settings.history().some((h) => h.changes.includes('raba: חותמת הועלתה')));
+  Settings.clearStamp('raba');
+  assert.equal(Settings.stampOf('raba'), null);
+});

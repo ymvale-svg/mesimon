@@ -928,3 +928,5 @@ th[aria-sort="ascending"] .pay-sort span, th[aria-sort="descending"] .pay-sort s
 .sg-rows li { display: flex; gap: 6px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
 .sg-rows input { width: 200px; }
 .pay-sign ul { margin: 4px 0; padding-inline-start: 18px; }
+.sg-stamp { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+.sg-stamp img { max-height: 46px; max-width: 160px; background: repeating-conic-gradient(#eee 0 25%, #fff 0 50%) 0 0 / 12px 12px; border-radius: 4px; padding: 2px; }

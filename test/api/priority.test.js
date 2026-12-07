@@ -92,6 +92,18 @@ test('🖼 לוגו לחברה: עובד — 403; מנהל מעלה, רואה, �
   assert.equal((await as(admin)('GET', '/api/priority/settings/logo/raba')).status, 404);
 });
 
+test('✍️ חותמת לחברה: עובד — 403; מנהל מעלה PNG, רואה ומסיר; JPG — 400', async () => {
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  assert.equal((await as(emp)('PUT', '/api/priority/settings/stamp/raba', { data: png })).status, 403);
+  assert.equal((await as(admin)('PUT', '/api/priority/settings/stamp/raba', { data: 'data:image/jpeg;base64,/9j/4AAQ' })).status, 400);
+  const up = await as(admin)('PUT', '/api/priority/settings/stamp/raba', { data: png });
+  assert.equal(up.status, 200, up.text);
+  assert.match(up.json.companies.find((c) => c.code === 'raba').stamp, /^stamp-raba-/);
+  assert.equal((await as(admin)('GET', '/api/priority/settings/stamp/raba')).status, 200);
+  assert.equal((await as(admin)('DELETE', '/api/priority/settings/stamp/raba')).status, 200);
+  assert.equal((await as(admin)('GET', '/api/priority/settings/stamp/raba')).status, 404);
+});
+
 test('מנהל: חברה לא תקינה — 400', async () => {
   const r = await as(admin)('PUT', '/api/priority/settings', { companies: [{ code: 'bad code' }] });
   assert.equal(r.status, 400);

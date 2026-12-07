@@ -157,3 +157,33 @@ test('הגדרות: מורשה חתימה לא פעיל או כפול — נדח
   assert.equal(c.signMode, 'all');
   assert.ok(Settings.history()[0].changes.some((x) => /raba: מורשי חתימה עודכנו/.test(x)));
 });
+
+test('✍️ החותמת — רק בסוף: "כולם" — על חתימת המנכ"ל (לא הסמנכ"ל); "אחד מהם" — על החותם; אין מנכ"ל — על הראשון שחתם', () => {
+  const r = (mode, status, signers) => ({ mode, status, signers: signers.map(([title, state]) => ({ title, state })) });
+  assert.equal(S.stampAt(r('all', 'pending', [['מנכ"ל', 'signed'], ['סמנכ"ל כספים', 'sent']])), -1, 'הסבב עוד לא הסתיים');
+  assert.equal(S.stampAt(r('all', 'approved', [['סמנכ"ל כספים', 'signed'], ['מנכ"ל', 'signed']])), 1);
+  assert.equal(S.stampAt(r('all', 'approved', [['סמנכ״ל כספים', 'signed'], ['מנכ״ל', 'signed']])), 1, 'גם בגרשיים עבריים');
+  assert.equal(S.stampAt(r('any', 'approved', [['מנכ"ל', 'skipped'], ['סמנכ"ל כספים', 'signed']])), 1, 'אחד מהם — על מי שחתם');
+  assert.equal(S.stampAt(r('all', 'approved', [['דירקטור', 'signed'], ['סמנכ"ל כספים', 'signed']])), 0);
+  assert.equal(S.isCeo('סמנכ"ל כספים'), false);
+  assert.equal(S.isCeo('מנכ"ל'), true);
+  assert.equal(S.isCeo('מנהל כללי'), true);
+});
+
+test('✍️ ה-PDF החתום עם החותמת של החברה (מההגדרות) — על חתימת המנכ"ל', async (t) => {
+  const { mails } = setup(t);
+  const stamp = Buffer.from(PNG.split(',')[1], 'base64');
+  Settings.setStamp('raba', stamp);
+  t.after(() => Settings.clearStamp('raba'));
+  const Letter = require('../../../server/priority/transfer-letter');
+  const seen = [];
+  const orig = Letter.render;
+  t.mock.method(Letter, 'render', async (company, d, signers) => { seen.push(signers); return orig(company, d, signers); });
+  await S.start(actor(admin), body);
+  await S.sign(tokenOf(0), { image: PNG });
+  await S.sign(tokenOf(1), { image: PNG });
+  const last = seen[seen.length - 1];
+  assert.ok(last[0].stamp?.equals(stamp), 'על המנכ"ל');
+  assert.equal(last[1].stamp, null);
+  assert.equal(mails.filter((m) => m.attachments?.length).length, 2);
+});

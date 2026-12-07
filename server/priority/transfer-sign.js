@@ -8,6 +8,7 @@
  *   • ‎all‎ — כולם, לפי הסדר: חתם — עובר לבא אחריו. ‎any‎ — נשלח לכולם, הראשון שחותם סוגר.
  *   • בסוף — מקבל/ת ההוראה (‎signNotify‎ בהגדרות; אין — מי ששלח) מקבלת מייל "הוראת העברה לשם … אושרה" עם ה-PDF החתום, וגם מי ששלח.
  *   • נפתח מקבלת סחורה, חשבון חלקי או חשבונית ספק — ה-PDF החתום נכנס גם לנספחים של המסמך בפריוריטי (חברה פתוחה לכתיבה בלבד).
+ *   • **חותמת החברה** (הגדרות ← מורשי חתימה) — מתווספת בסוף הסבב: "אחד מהם" — על החותם; "כולם" — על חתימת המנכ"ל (‎stampAt‎).
  *   • "לא לאשר" — הבקשה נסגרת, ומי ששלח מקבל הודעה עם הסיבה.
  * קישור פג אחרי ‎TTL_DAYS‎. בקשה חדשה לאותה שורה — מבטלת את הקודמת שעוד לא הסתיימה.
  */
@@ -208,7 +209,27 @@ function view(token) {
   };
 }
 
-const signedOf = (r) => r.signers.map((y) => ({ title: y.title || y.name, name: y.name, at: y.at ?? null, sig: y.state === 'signed' && y.sig ? Buffer.from(y.sig, 'base64') : null }));
+/** מנכ"ל — לא סמנכ"ל ("סמנכ"ל כספים") */
+const isCeo = (title) => /(^|[^ס])מנכ["״'׳]?ל/.test(String(title ?? '')) || /מנהל(ת)? כללי/.test(String(title ?? ''));
+
+/**
+ * ✍️ על איזו חתימה החותמת (07.12.26): רק כשהסבב הסתיים. "אחד מהם" — על החותם היחיד; "כולם" — על חתימת המנכ"ל (לפי התפקיד
+ * בהגדרות); אין מנכ"ל בין החותמים — על הראשון שחתם. ‎-1‎ — בלי חותמת
+ */
+function stampAt(r) {
+  if (r.status !== 'approved') return -1;
+  const signed = r.signers.map((y, i) => [y, i]).filter(([y]) => y.state === 'signed');
+  if (!signed.length) return -1;
+  if (r.mode === 'any') return signed[0][1];
+  return (signed.find(([y]) => isCeo(y.title)) ?? signed[0])[1];
+}
+
+function signedOf(r) {
+  const at = stampAt(r);
+  const stamp = at >= 0 ? Settings.stampOf(r.company)?.buf ?? null : null;
+  return r.signers.map((y, i) => ({ title: y.title || y.name, name: y.name, at: y.at ?? null, sig: y.state === 'signed' && y.sig ? Buffer.from(y.sig, 'base64') : null,
+    stamp: i === at ? stamp : null }));
+}
 
 /** המכתב עם החתימות עד עכשיו */
 async function pdfOf(token) {
@@ -294,4 +315,4 @@ async function complete(r) {
   return result;
 }
 
-module.exports = { start, statusOf, cancel, view, pdfOf, sign, reject, complete, SignError, TTL_DAYS, ATTACH_KINDS, _byToken: byToken };
+module.exports = { stampAt, isCeo, start, statusOf, cancel, view, pdfOf, sign, reject, complete, SignError, TTL_DAYS, ATTACH_KINDS, _byToken: byToken };
