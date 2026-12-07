@@ -327,3 +327,13 @@ test('"בדוק עכשיו" בלשונית סוגי אישורים (03.12.26) �
   assert.match(js, /id="wt-recheck">\$\{ui\('refresh'\)\}<span>בדוק עכשיו<\/span>/);
   assert.match(js, /api\('POST', '\/api\/priority\/waiting\/recheck'\)/);
 });
+
+test('✍️ החותמת — בטבלת החברות ליד הלוגו (07.12.26): סריקה ← PNG שקוף בדפדפן (stamp.js) לפני ההעלאה; כמה קבצים — לפי שם הקובץ', () => {
+  const st = js.slice(js.indexOf('  async function settings() {'), js.indexOf('// ---------------------------------------------------------------- הרשאות'));
+  assert.match(st, /<th[^>]*>לוגו<\/th><th[^>]*>חותמת<\/th>/);
+  assert.match(st, /imgCell\('logo', c, i\)[\s\S]{0,80}imgCell\('stamp', c, i\)/);
+  assert.match(st, /kind === 'stamp' \? await window\.Stamp\.fromFile\(file\)/);
+  assert.match(st, /id="co-stamps"[^>]*multiple/);
+  assert.doesNotMatch(st, /data-stamp=/, 'לא באזור מורשי החתימה');
+  assert.match(fs.readFileSync(path.join(DIR, 'index.html'), 'utf8'), /<script src="\/priority\/stamp\.js"><\/script>\s*<script src="\/priority\/priority\.js">/);
+});

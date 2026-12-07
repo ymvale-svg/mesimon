@@ -1947,13 +1947,13 @@
       <section class="panel" data-set="companies">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('building')}</span>חברות</h2><p>כל החברות בפריוריטי. כתיבה — לאן מותר לקלוט מהבוט ומהמסך. התראות — באילו חברות שולחים "הזמנה הועברה לספק" והודעה לחותם הבא על דרישה.</p></div>
         <div class="scroll sticky-wrap" tabindex="0" role="region" aria-label="טבלת החברות"><table class="t" id="co"></table></div>
-        <div class="row-actions"><button class="btn small" id="co-add">${ui('plus')}<span>חברה</span></button></div>
+        <div class="row-actions"><button class="btn small" id="co-add">${ui('plus')}<span>חברה</span></button>
+          <label class="btn small">${ui('plus')}<span>העלאת חותמות — כמה קבצים</span><input type="file" id="co-stamps" accept="image/png,image/jpeg" multiple hidden></label>
+          <span class="muted small">חותמת — סריקה או צילום (PNG / JPG), והיא הופכת ל-PNG שקוף לפני השמירה. כמה קבצים — לפי שם הקובץ: קוד החברה או הח.פ. (raba.png, 516941705.jpg).</span></div>
       </section>
 
       <section class="panel" data-set="signers">
-        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('transfer')}</span>מורשי חתימה — הוראות העברה</h2><p>לכל חברה בנפרד: מי חותם על הוראת העברה (משתמשי משימון, עם התפקיד שמופיע מתחת לחתימה במכתב). "שליחה לחתימה" בחלון הוראת העברה שולחת לכל אחד קישור בוואטסאפ או במייל, עם המסמך ומקום לחתימה. כולם לפי הסדר — או הראשון שחותם. בסוף, מי שמקבל/ת את ההוראה החתומה מקבל/ת מייל עם ה-PDF (אין — מי ששלח). נשמר בכפתור "שמירה".</p></div>
-        <div class="row-actions"><label class="btn small">${ui('plus')}<span>העלאת חותמות — כמה קבצים</span><input type="file" id="sg-bulk" accept="image/png,image/jpeg" multiple hidden></label>
-          <span class="muted small">שם הקובץ — קוד החברה או הח.פ. (למשל raba.png או 516941705.jpg). כל סריקה הופכת ל-PNG שקוף לפני השמירה.</span></div>
+        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('transfer')}</span>מורשי חתימה — הוראות העברה</h2><p>לכל חברה בנפרד: מי חותם על הוראת העברה (משתמשי משימון, עם התפקיד שמופיע מתחת לחתימה במכתב). "שליחה לחתימה" בחלון הוראת העברה שולחת לכל אחד קישור בוואטסאפ או במייל, עם המסמך ומקום לחתימה. כולם לפי הסדר — או הראשון שחותם. בסוף, מי שמקבל/ת את ההוראה החתומה מקבל/ת מייל עם ה-PDF (אין — מי ששלח). חותמת החברה (בטבלת החברות, ליד הלוגו) נכנסת בסוף הסבב — על חתימת המנכ"ל, או על החותם היחיד. נשמר בכפתור "שמירה".</p></div>
         <div id="sg-list"></div>
       </section>
 
@@ -2045,43 +2045,63 @@
     const F = { test: 'סביבת בדיקה', write: 'כתיבה', poNotify: 'התראות הזמנות רכש', pdNotify: 'התראה לחותם' };
     const tg = (on, f, i) => `<button type="button" class="tg" role="switch" aria-checked="${Boolean(on)}" data-f="${f}" data-i="${i}" aria-label="${F[f]} — ${esc(companies[i].name || companies[i].code || 'חברה חדשה')}"></button>`;
     const saved = new Set(companies.map((c) => c.code));
-    const logoCell = (c, i) => {
+    // 🖼 לוגו ו-✍️ חותמת: אותו תא — תמונה, העלאה / החלפה, הסרה. נשמרים מיד (לא בכפתור "שמירה")
+    const IMG = { logo: 'הלוגו', stamp: 'החותמת' };
+    const imgCell = (kind, c, i) => {
       if (!saved.has(c.code)) return '<span class="muted">אחרי שמירה</span>';
       const nm = esc(c.name || c.code);
-      return `${c.logo ? `<img src="/api/priority/settings/logo/${encodeURIComponent(c.code)}?v=${encodeURIComponent(c.logo)}" alt="הלוגו של ${nm}">` : '<span class="muted">אין</span>'}
-        <label class="btn small">${c.logo ? 'החלפה' : 'העלאה'}<input type="file" accept="image/png,image/jpeg" data-logo="${i}" hidden aria-label="לוגו ל${nm}"></label>
-        ${c.logo ? `<button type="button" class="btn small icon-only" data-logo-del="${i}" aria-label="הסרת הלוגו של ${nm}" title="הסרה">${ui('x')}</button>` : ''}`;
+      return `${c[kind] ? `<img src="/api/priority/settings/${kind}/${encodeURIComponent(c.code)}?v=${encodeURIComponent(c[kind])}" alt="${IMG[kind]} של ${nm}">` : '<span class="muted">אין</span>'}
+        <label class="btn small">${c[kind] ? 'החלפה' : kind === 'stamp' ? 'סריקה' : 'העלאה'}<input type="file" accept="image/png,image/jpeg" data-img="${kind}:${i}" hidden aria-label="${IMG[kind]} ל${nm}"></label>
+        ${c[kind] ? `<button type="button" class="btn small icon-only" data-img-del="${kind}:${i}" aria-label="הסרת ${IMG[kind]} של ${nm}" title="הסרה">${ui('x')}</button>` : ''}`;
     };
     function drawCompanies() {
       const codes = companies.map((c) => c.code);
-      $('#co').innerHTML = '<tr><th>קוד</th><th>שם</th><th>ח.פ.</th><th title="החשבון שההמחאות לספקים נרשמות אליו עד שנפרעות — לסימון ״נפרעה״ בלוח התשלומים">חשבון צ׳קים לפירעון</th><th title="לתחתית המכתבים (הוראת העברה): כתובת וטלפון">למכתבים</th><th title="לראש המכתבים (הוראת העברה) — PNG או JPG. הפורמט זהה בכל החברות, רק הלוגו משתנה">לוגו</th><th>עותק בדיקה</th><th>סביבת בדיקה</th><th>כתיבה</th><th>התראות הזמנות</th><th>התראה לחותם</th><th></th></tr>' +
+      $('#co').innerHTML = '<tr><th>קוד</th><th>שם</th><th>ח.פ.</th><th title="החשבון שההמחאות לספקים נרשמות אליו עד שנפרעות — לסימון ״נפרעה״ בלוח התשלומים">חשבון צ׳קים לפירעון</th><th title="לתחתית המכתבים (הוראת העברה): כתובת וטלפון">למכתבים</th><th title="לראש המכתבים (הוראת העברה) — PNG או JPG. הפורמט זהה בכל החברות, רק הלוגו משתנה">לוגו</th><th title="סריקה של חותמת החברה — הופכת ל-PNG שקוף. בסוף סבב החתימות על הוראת העברה: על חתימת המנכ״ל">חותמת</th><th>עותק בדיקה</th><th>סביבת בדיקה</th><th>כתיבה</th><th>התראות הזמנות</th><th>התראה לחותם</th><th></th></tr>' +
         companies.map((c, i) => `<tr>
           <td><input type="text" class="ltr" data-k="code" data-i="${i}" value="${esc(c.code)}" aria-label="קוד"></td>
           <td><input type="text" data-k="name" data-i="${i}" value="${esc(c.name)}" aria-label="שם" class="co-name"></td>
           <td><input type="text" class="ltr num" data-k="vat" data-i="${i}" value="${esc(c.vat)}" aria-label="ח.פ."></td>
           <td><input type="text" class="ltr num" data-k="checksAccount" data-i="${i}" value="${esc(c.checksAccount ?? '')}" aria-label="חשבון צ'קים לפירעון" placeholder="—"></td>
           <td class="co-letter"><input type="text" data-k="address" data-i="${i}" value="${esc(c.address ?? '')}" aria-label="כתובת למכתבים" placeholder="כתובת"><input type="text" class="ltr num" data-k="phone" data-i="${i}" value="${esc(c.phone ?? '')}" aria-label="טלפון למכתבים" placeholder="טלפון"></td>
-          <td class="co-logo">${logoCell(c, i)}</td>
+          <td class="co-logo">${imgCell('logo', c, i)}</td>
+          <td class="co-logo">${imgCell('stamp', c, i)}</td>
           <td><select data-k="sandbox" data-i="${i}" aria-label="עותק בדיקה"><option value="">—</option>${codes.filter((x) => x !== c.code).map((x) => `<option ${x === c.sandbox ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></td>
           <td>${tg(c.test, 'test', i)}</td><td>${tg(c.write, 'write', i)}</td><td>${tg(c.poNotify, 'poNotify', i)}</td><td>${tg(c.pdNotify, 'pdNotify', i)}</td>
           <td><button class="btn small" data-del="${i}" aria-label="הסרת ${esc(c.name || c.code || 'השורה')}">${ui('x')}</button></td></tr>`).join('');
     }
     drawCompanies();
-    // 🖼 לוגו לחברה — נשמר מיד (לא בכפתור "שמירה"); חברה שעוד לא נשמרה — קודם לשמור
+    // 🖼 לוגו / ✍️ חותמת — נשמרים מיד; החותמת: הסריקה ← PNG שקוף בדפדפן (‎stamp.js‎). חברה שעוד לא נשמרה — קודם לשמור
+    const putImage = async (kind, c, file) => {
+      const data = kind === 'stamp' ? await window.Stamp.fromFile(file) : await readAsDataUrl(file);
+      const r = await api('PUT', `/api/priority/settings/${kind}/${encodeURIComponent(c.code)}`, { data });
+      c[kind] = r.companies.find((x) => x.code === c.code)?.[kind] ?? '';
+    };
     $('#co').addEventListener('change', async (e) => {
-      const el = e.target.closest('input[data-logo]');
+      const el = e.target.closest('input[data-img]');
       if (!el?.files?.[0]) return;
-      const c = companies[+el.dataset.logo];
-      try {
-        const r = await api('PUT', `/api/priority/settings/logo/${encodeURIComponent(c.code)}`, { data: await readAsDataUrl(el.files[0]) });
-        c.logo = r.companies.find((x) => x.code === c.code)?.logo ?? ''; drawCompanies(); toast(`הלוגו של ${c.name || c.code} נשמר`);
-      } catch (err) { toast(err.message, true); el.value = ''; }
+      const [kind, i] = el.dataset.img.split(':');
+      const c = companies[+i];
+      try { await putImage(kind, c, el.files[0]); drawCompanies(); toast(`${IMG[kind]} של ${c.name || c.code} נשמר${kind === 'stamp' ? 'ה' : ''}`); } catch (err) { toast(err.message, true); el.value = ''; }
     });
     $('#co').addEventListener('click', async (e) => {
-      const b = e.target.closest('[data-logo-del]');
+      const b = e.target.closest('[data-img-del]');
       if (!b) return;
-      const c = companies[+b.dataset.logoDel];
-      try { await api('DELETE', `/api/priority/settings/logo/${encodeURIComponent(c.code)}`); c.logo = ''; drawCompanies(); toast('הלוגו הוסר'); } catch (err) { toast(err.message, true); }
+      const [kind, i] = b.dataset.imgDel.split(':');
+      const c = companies[+i];
+      try { await api('DELETE', `/api/priority/settings/${kind}/${encodeURIComponent(c.code)}`); c[kind] = ''; drawCompanies(); toast(`${IMG[kind]} הוסר${kind === 'stamp' ? 'ה' : ''}`); } catch (err) { toast(err.message, true); }
+    });
+    // כמה חותמות בבת אחת — לפי שם הקובץ: קוד החברה או הח.פ.
+    $('#co-stamps').addEventListener('change', async (e) => {
+      const done = []; const miss = [];
+      for (const f of e.target.files) {
+        const base = f.name.replace(/\.[^.]+$/, '').trim().toLowerCase();
+        const c = companies.find((x) => saved.has(x.code) && (x.code.toLowerCase() === base || base.startsWith(`${x.code.toLowerCase()}-`) || (x.vat && base.includes(x.vat))));
+        if (!c) { miss.push(f.name); continue; }
+        try { await putImage('stamp', c, f); done.push(c.name || c.code); } catch (err) { miss.push(`${f.name} (${err.message})`); }
+      }
+      e.target.value = '';
+      drawCompanies();
+      toast(`${done.length} חותמות נשמרו${miss.length ? ` · לא הותאמו: ${miss.join(', ')}` : ''}`, Boolean(miss.length));
     });
     $('#co').addEventListener('input', (e) => { const el = e.target.closest('[data-k]'); if (el) companies[+el.dataset.i][el.dataset.k] = el.value; });
     $('#co').addEventListener('change', (e) => { const el = e.target.closest('select[data-k]'); if (el) companies[+el.dataset.i][el.dataset.k] = el.value; });
@@ -2103,40 +2123,12 @@
             <input type="text" data-sg="${i}:${j}:title" value="${esc(x.title ?? '')}" placeholder="תפקיד (מנכ״ל, סמנכ״ל כספים…)" maxlength="30" aria-label="תפקיד">
             <button type="button" class="btn small icon-only" data-sg-del="${i}:${j}" aria-label="הסרה" title="הסרה">${ui('x')}</button></li>`).join('')}</ol>` : '<p class="muted small">אין מורשי חתימה — אי אפשר לשלוח לחתימה בחברה הזו.</p>'}
           <div class="row-actions"><button type="button" class="btn small" data-sg-add="${i}">${ui('plus')}<span>מורשה חתימה</span></button></div>
-          <div class="sg-stamp"><span>חותמת החברה <span class="muted small">— בסוף סבב החתימות, על חתימת המנכ"ל (או על החותם היחיד)</span></span>
-            ${saved.has(c.code) ? `${c.stamp ? `<img src="/api/priority/settings/stamp/${encodeURIComponent(c.code)}?v=${encodeURIComponent(c.stamp)}" alt="החותמת של ${esc(c.name || c.code)}">` : '<span class="muted">אין</span>'}
-              <label class="btn small">${c.stamp ? 'החלפה' : 'העלאת סריקה'}<input type="file" accept="image/png,image/jpeg" data-stamp="${i}" hidden aria-label="חותמת ל${esc(c.name || c.code)}"></label>
-              ${c.stamp ? `<button type="button" class="btn small icon-only" data-stamp-del="${i}" aria-label="הסרת החותמת של ${esc(c.name || c.code)}" title="הסרה">${ui('x')}</button>` : ''}` : '<span class="muted">אחרי שמירה</span>'}</div>
           <div class="grid-form"><label>מי צריך לחתום<select data-sgf="${i}:signMode"><option value="all" ${c.signMode !== 'any' ? 'selected' : ''}>כולם, לפי הסדר</option><option value="any" ${c.signMode === 'any' ? 'selected' : ''}>אחד מהם — הראשון שחותם</option></select></label>
             <label>מקבל/ת את ההוראה החתומה (מייל עם PDF)<select data-sgf="${i}:signNotify">${suOpts(c.signNotify, 'מי ששלח לחתימה')}</select></label></div>
         </fieldset>`;
       }).join('') || '<p class="muted">אין חברות.</p>';
     }
     drawSigners();
-    // ✍️ חותמת: הסריקה ← PNG שקוף בדפדפן (‎stamp.js‎) ← נשמרת מיד
-    const putStamp = async (c, file) => {
-      const data = await window.Stamp.fromFile(file);
-      const r = await api('PUT', `/api/priority/settings/stamp/${encodeURIComponent(c.code)}`, { data });
-      c.stamp = r.companies.find((x) => x.code === c.code)?.stamp ?? '';
-    };
-    $('#sg-list').addEventListener('change', async (e) => {
-      const el = e.target.closest('input[data-stamp]');
-      if (!el?.files?.[0]) return;
-      const c = companies[+el.dataset.stamp];
-      try { await putStamp(c, el.files[0]); drawSigners(); toast(`החותמת של ${c.name || c.code} נשמרה`); } catch (err) { toast(err.message, true); el.value = ''; }
-    });
-    $('#sg-bulk').addEventListener('change', async (e) => {
-      const done = []; const miss = [];
-      for (const f of e.target.files) {
-        const base = f.name.replace(/\.[^.]+$/, '').trim().toLowerCase();
-        const c = companies.find((x) => saved.has(x.code) && (x.code.toLowerCase() === base || (x.vat && base.includes(x.vat))));
-        if (!c) { miss.push(f.name); continue; }
-        try { await putStamp(c, f); done.push(c.name || c.code); } catch (err) { miss.push(`${f.name} (${err.message})`); }
-      }
-      e.target.value = '';
-      drawSigners();
-      toast(`${done.length} חותמות נשמרו${miss.length ? ` · לא הותאמו: ${miss.join(', ')}` : ''}`, Boolean(miss.length));
-    });
     $('#sg-list').addEventListener('change', (e) => {
       const el = e.target.closest('[data-sg],[data-sgf]');
       if (!el) return;
@@ -2150,13 +2142,7 @@
       const [i, j, k] = el.dataset.sg.split(':');
       companies[+i].signers[+j][k] = el.value;
     });
-    $('#sg-list').addEventListener('click', async (e) => {
-      const sd = e.target.closest('[data-stamp-del]');
-      if (sd) {
-        const c = companies[+sd.dataset.stampDel];
-        try { await api('DELETE', `/api/priority/settings/stamp/${encodeURIComponent(c.code)}`); c.stamp = ''; drawSigners(); toast('החותמת הוסרה'); } catch (err) { toast(err.message, true); }
-        return;
-      }
+    $('#sg-list').addEventListener('click', (e) => {
       const a = e.target.closest('[data-sg-add]');
       if (a) { const c = companies[+a.dataset.sgAdd]; c.signers = [...(c.signers ?? []), { userId: null, title: '' }]; drawSigners(); return; }
       const d = e.target.closest('[data-sg-del]');
