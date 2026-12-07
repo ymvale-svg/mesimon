@@ -2002,20 +2002,45 @@
     });
     const F = { test: 'סביבת בדיקה', write: 'כתיבה', poNotify: 'התראות הזמנות רכש', pdNotify: 'התראה לחותם' };
     const tg = (on, f, i) => `<button type="button" class="tg" role="switch" aria-checked="${Boolean(on)}" data-f="${f}" data-i="${i}" aria-label="${F[f]} — ${esc(companies[i].name || companies[i].code || 'חברה חדשה')}"></button>`;
+    const saved = new Set(companies.map((c) => c.code));
+    const logoCell = (c, i) => {
+      if (!saved.has(c.code)) return '<span class="muted">אחרי שמירה</span>';
+      const nm = esc(c.name || c.code);
+      return `${c.logo ? `<img src="/api/priority/settings/logo/${encodeURIComponent(c.code)}?v=${encodeURIComponent(c.logo)}" alt="הלוגו של ${nm}">` : '<span class="muted">אין</span>'}
+        <label class="btn small">${c.logo ? 'החלפה' : 'העלאה'}<input type="file" accept="image/png,image/jpeg" data-logo="${i}" hidden aria-label="לוגו ל${nm}"></label>
+        ${c.logo ? `<button type="button" class="btn small icon-only" data-logo-del="${i}" aria-label="הסרת הלוגו של ${nm}" title="הסרה">${ui('x')}</button>` : ''}`;
+    };
     function drawCompanies() {
       const codes = companies.map((c) => c.code);
-      $('#co').innerHTML = '<tr><th>קוד</th><th>שם</th><th>ח.פ.</th><th title="החשבון שההמחאות לספקים נרשמות אליו עד שנפרעות — לסימון ״נפרעה״ בלוח התשלומים">חשבון צ׳קים לפירעון</th><th title="לראש ולתחתית המכתבים (הוראת העברה): כתובת, טלפון, פקס">למכתבים</th><th>עותק בדיקה</th><th>סביבת בדיקה</th><th>כתיבה</th><th>התראות הזמנות</th><th>התראה לחותם</th><th></th></tr>' +
+      $('#co').innerHTML = '<tr><th>קוד</th><th>שם</th><th>ח.פ.</th><th title="החשבון שההמחאות לספקים נרשמות אליו עד שנפרעות — לסימון ״נפרעה״ בלוח התשלומים">חשבון צ׳קים לפירעון</th><th title="לתחתית המכתבים (הוראת העברה): כתובת וטלפון">למכתבים</th><th title="לראש המכתבים (הוראת העברה) — PNG או JPG. הפורמט זהה בכל החברות, רק הלוגו משתנה">לוגו</th><th>עותק בדיקה</th><th>סביבת בדיקה</th><th>כתיבה</th><th>התראות הזמנות</th><th>התראה לחותם</th><th></th></tr>' +
         companies.map((c, i) => `<tr>
           <td><input type="text" class="ltr" data-k="code" data-i="${i}" value="${esc(c.code)}" aria-label="קוד"></td>
           <td><input type="text" data-k="name" data-i="${i}" value="${esc(c.name)}" aria-label="שם" class="co-name"></td>
           <td><input type="text" class="ltr num" data-k="vat" data-i="${i}" value="${esc(c.vat)}" aria-label="ח.פ."></td>
           <td><input type="text" class="ltr num" data-k="checksAccount" data-i="${i}" value="${esc(c.checksAccount ?? '')}" aria-label="חשבון צ'קים לפירעון" placeholder="—"></td>
-          <td class="co-letter"><input type="text" data-k="address" data-i="${i}" value="${esc(c.address ?? '')}" aria-label="כתובת למכתבים" placeholder="כתובת"><input type="text" class="ltr num" data-k="phone" data-i="${i}" value="${esc(c.phone ?? '')}" aria-label="טלפון למכתבים" placeholder="טלפון"><input type="text" class="ltr num" data-k="fax" data-i="${i}" value="${esc(c.fax ?? '')}" aria-label="פקס למכתבים" placeholder="פקס"></td>
+          <td class="co-letter"><input type="text" data-k="address" data-i="${i}" value="${esc(c.address ?? '')}" aria-label="כתובת למכתבים" placeholder="כתובת"><input type="text" class="ltr num" data-k="phone" data-i="${i}" value="${esc(c.phone ?? '')}" aria-label="טלפון למכתבים" placeholder="טלפון"></td>
+          <td class="co-logo">${logoCell(c, i)}</td>
           <td><select data-k="sandbox" data-i="${i}" aria-label="עותק בדיקה"><option value="">—</option>${codes.filter((x) => x !== c.code).map((x) => `<option ${x === c.sandbox ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></td>
           <td>${tg(c.test, 'test', i)}</td><td>${tg(c.write, 'write', i)}</td><td>${tg(c.poNotify, 'poNotify', i)}</td><td>${tg(c.pdNotify, 'pdNotify', i)}</td>
           <td><button class="btn small" data-del="${i}" aria-label="הסרת ${esc(c.name || c.code || 'השורה')}">${ui('x')}</button></td></tr>`).join('');
     }
     drawCompanies();
+    // 🖼 לוגו לחברה — נשמר מיד (לא בכפתור "שמירה"); חברה שעוד לא נשמרה — קודם לשמור
+    $('#co').addEventListener('change', async (e) => {
+      const el = e.target.closest('input[data-logo]');
+      if (!el?.files?.[0]) return;
+      const c = companies[+el.dataset.logo];
+      try {
+        const r = await api('PUT', `/api/priority/settings/logo/${encodeURIComponent(c.code)}`, { data: await readAsDataUrl(el.files[0]) });
+        c.logo = r.companies.find((x) => x.code === c.code)?.logo ?? ''; drawCompanies(); toast(`הלוגו של ${c.name || c.code} נשמר`);
+      } catch (err) { toast(err.message, true); el.value = ''; }
+    });
+    $('#co').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-logo-del]');
+      if (!b) return;
+      const c = companies[+b.dataset.logoDel];
+      try { await api('DELETE', `/api/priority/settings/logo/${encodeURIComponent(c.code)}`); c.logo = ''; drawCompanies(); toast('הלוגו הוסר'); } catch (err) { toast(err.message, true); }
+    });
     $('#co').addEventListener('input', (e) => { const el = e.target.closest('[data-k]'); if (el) companies[+el.dataset.i][el.dataset.k] = el.value; });
     $('#co').addEventListener('change', (e) => { const el = e.target.closest('select[data-k]'); if (el) companies[+el.dataset.i][el.dataset.k] = el.value; });
     $('#co').addEventListener('click', (e) => {

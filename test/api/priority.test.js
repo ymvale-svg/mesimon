@@ -78,6 +78,20 @@ test('📊 צריכת טרנזקציות: מנהל — החודש, המכסות 
   assert.equal((await as(admin)('GET', '/api/priority/usage?month=oops')).json.month, r.json.month);
 });
 
+test('🖼 לוגו לחברה: עובד — 403; מנהל מעלה, רואה, ומסיר; קובץ שאינו תמונה — 400', async () => {
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  for (const m of ['GET', 'PUT', 'DELETE']) assert.equal((await as(emp)(m, '/api/priority/settings/logo/raba', m === 'PUT' ? { data: png } : undefined)).status, 403, m);
+  assert.equal((await as(admin)('GET', '/api/priority/settings/logo/raba')).status, 404);
+  assert.equal((await as(admin)('PUT', '/api/priority/settings/logo/raba', { data: 'data:text/plain;base64,aGVsbG8=' })).status, 400);
+  const up = await as(admin)('PUT', '/api/priority/settings/logo/raba', { data: png });
+  assert.equal(up.status, 200, up.text);
+  assert.match(up.json.companies.find((c) => c.code === 'raba').logo, /\.png$/);
+  const img = await as(admin)('GET', '/api/priority/settings/logo/raba');
+  assert.equal(img.status, 200);
+  assert.equal((await as(admin)('DELETE', '/api/priority/settings/logo/raba')).status, 200);
+  assert.equal((await as(admin)('GET', '/api/priority/settings/logo/raba')).status, 404);
+});
+
 test('מנהל: חברה לא תקינה — 400', async () => {
   const r = await as(admin)('PUT', '/api/priority/settings', { companies: [{ code: 'bad code' }] });
   assert.equal(r.status, 400);

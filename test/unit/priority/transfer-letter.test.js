@@ -109,19 +109,28 @@ test('missingBanks — ספקים בלוח בלי חשבון בנק בכרטיס
   assert.match(r[0].link, /FNCSUP/);
 });
 
-test('המכתב בפורמט הטופס: הסכומים, חשבון הספק, עותק לפקס ולטלפון שלנו והכתובת בתחתית', async () => {
+test('המכתב בפורמט הטופס, בגופן David: הסכומים, חשבון הספק, עותק למשרדנו (טלפון) והכתובת בתחתית; בלי פקס', async () => {
   const doc = await K.L().PDFDocument.create();
-  const f = await K.fonts(doc);
-  const d = { company: { name: 'אשל הירדן', vat: '511234567', address: 'התעשייה 51 נשר', phone: '04-8217171', fax: '04-8214343' },
+  const f = await L.letterFonts(doc);
+  const d = { company: { name: 'אשל הירדן', vat: '511234567', address: 'התעשייה 51 נשר', phone: '04-8217171' },
     bank: 'הבינלאומי', ourAccount: '12742', date: '2026-12-07', ...L.calc(20000, 6), supplier: { name: 'שרית' },
     supplierBank: { bank: '11', branch: '58', account: '133584' }, kind: 'bt' };
   const r = await L.draw(doc, f, d);
   assert.equal(r.sections, 4);
-  // בלי פקס וטלפון — אין סעיף "עותק למשרדנו", והמספור ממשיך ברצף
+  // בלי טלפון — אין סעיף "עותק למשרדנו", והמספור ממשיך ברצף
   const r2 = await L.draw(doc, f, { ...d, company: { name: 'רבה' } });
   assert.equal(r2.sections, 3);
   assert.equal(doc.getPageCount(), 2);
-  assert.equal(L.companyOf('a160226').fax, '04-8214343');
   const buf = await L.pdf(d);
   assert.equal(buf.subarray(0, 4).toString(), '%PDF');
+  assert.match(f.regular.name, /David/);
+  assert.match(f.bold.name, /David/);
+  assert.equal('fax' in L.companyOf('a160226'), false);
+});
+
+test('הלוגו במכתב: מה שהועלה בהגדרות לחברה גובר על הלוגו מהבוט', () => {
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const Settings = require('../../../server/priority/priority-settings');
+  Settings.setLogo('a160226', PNG);
+  try { assert.ok(L.companyOf('a160226').logo.equals(PNG)); } finally { Settings.clearLogo('a160226'); }
 });

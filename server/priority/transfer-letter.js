@@ -8,7 +8,8 @@
  *
  * לא לכל העברה ולא לכל חברה ("אם הבנק המלווה מבצע בעצמו — לא צריך") — כפתור בשורה בלוח, לפי הצורך. גם דף החוצץ בחבילה לבנק
  * המלווה (‎transfer-package.js‎) הוא המכתב הזה.
- *   • הלוגו — מה שנשמר בבוט ("לוגו <שם החברה>", ‎notice_logos‎); אין — שם החברה בלבד.
+ *   • הפורמט זהה בכל החברות — רק הלוגו משתנה: מה שהועלה בהגדרות פריוריטי לחברה; אין — מה שנשמר בבוט ("לוגו <שם החברה>"); אין — שם בלבד.
+ *   • הגופן — David (‎David Libre‎, רישיון OFL — הגרסה החופשית של David), כמו בטופס.
  *   • הבנק שלנו והחשבון — מחשבון הבנק שבוחרים (‎CASHDES‎: "לאומי 24332039 שוטף"); ברירת המחדל — האחרון שנבחר בחברה (כמו "העברה").
  *   • חשבון הספק — **רק מכרטיס הספק בפריוריטי** (מקור האמת היחיד), נקרא מחדש בכל פתיחה. אין בכרטיס — לא מפיקים: מעדכנים בכרטיס.
  */
@@ -101,8 +102,13 @@ function calc(approved, pct) {
 
 const logoDir = () => path.join(D.UPLOADS_DIR, 'logos');
 
-/** הלוגו של החברה (מה שנשמר בבוט: "לוגו <שם החברה>") — לפי השם. אין — ‎null‎ (בלי ברירת המחדל של המודעות: מכתב של חברה אחרת) */
-function logoFor(companyName) {
+/**
+ * הלוגו של החברה: מה שהועלה בהגדרות פריוריטי לחברה (‎Settings.logoOf‎); אין — מה שנשמר בבוט ("לוגו <שם החברה>", לפי השם).
+ * אין גם שם — ‎null‎ (בלי ברירת המחדל של המודעות: מכתב של חברה אחרת)
+ */
+function logoFor(companyName, code = null) {
+  const own = code ? Settings.logoOf(code) : null;
+  if (own) return own.buf;
   const name = String(companyName ?? '').trim();
   if (!name) return null;
   const words = (s) => String(s).replace(/["׳'״]/g, '').split(/\s+/).filter((w) => w.length > 1);
@@ -117,7 +123,7 @@ function logoFor(companyName) {
 /** ‎{ code, name, vat, logo }‎ */
 function companyOf(code) {
   const c = Settings.companies().find((x) => x.code === code) ?? { code, name: code, vat: '' };
-  return { code, name: c.name || code, vat: c.vat || '', logo: logoFor(c.name), address: c.address || '', phone: c.phone || '', fax: c.fax || '' };
+  return { code, name: c.name || code, vat: c.vat || '', logo: logoFor(c.name, code), address: c.address || '', phone: c.phone || '' };
 }
 
 // ---------------------------------------------------------------------------
@@ -135,10 +141,10 @@ function fit(font, s, size, max) {
 const BOX = '#d9d9d9';
 
 /**
- * המכתב — בדיוק בפורמט הטופס של אשל הירדן (07.12.26): לוגו, שם החברה וח.פ.; לכבוד / בנק / תאריך / פקס / לידי; הנדון: העברה בנקאית;
- * 1. הסכום, במילים, החשבון שלנו, חשבון הספק (לחן / בנק / סניף / ע"ש / IBAN); 2. עותק לפקס ולטלפון שלנו; 3. פרוט לרישום בהנה"ח;
- * 4. סוג הפעולה; הכינה, חתימות מנכ"ל וסמנכ"ל כספים; בתחתית — הכתובת, הטלפון והפקס.
- * ‎d‎: ‎{ company: { name, vat, logo, address, phone, fax }, bank, ourAccount, date, approved, pct, wtax, net, supplier: { name, code },
+ * המכתב — בדיוק בפורמט הטופס של אשל הירדן (07.12.26), זהה בכל החברות: לוגו, שם החברה וח.פ.; לכבוד / בנק / תאריך / לידי; הנדון: העברה בנקאית;
+ * 1. הסכום, במילים, החשבון שלנו, חשבון הספק (לחן / בנק / סניף / ע"ש / IBAN); 2. עותק למשרדנו (טלפון); 3. פרוט לרישום בהנה"ח;
+ * 4. סוג הפעולה; הכינה, חתימות מנכ"ל וסמנכ"ל כספים; בתחתית — הכתובת והטלפון. פקס — לא רלוונטי.
+ * ‎d‎: ‎{ company: { name, vat, logo, address, phone }, bank, ourAccount, date, approved, pct, wtax, net, supplier: { name, code },
  * supplierBank: { bank, bankName, branch, account, iban }, kind, preparedBy }‎
  */
 async function draw(doc, f, d) {
@@ -187,9 +193,6 @@ async function draw(doc, f, d) {
   T(`בנק: ${d.bank || ''}`, { x: right, y, font: f.bold });
   T(`תאריך: ${dmy(d.date)}`, { x: left + 40, y, align: 'left' });
   y -= 20;
-  const fw = T('פקס:', { x: right, y });
-  line(right - fw - 140, right - fw - 6, y);
-  y -= 20;
   const lw = T('לידי:', { x: right, y });
   line(right - lw - 140, right - lw - 6, y);
   y -= 22;
@@ -226,11 +229,10 @@ async function draw(doc, f, d) {
   if (!sb?.account) { y -= 16; T('חשבון הבנק של הספק לא נמצא בכרטיס הספק בפריוריטי — להשלים לפני השליחה', { x: ind, y, size: 9.5, color: '#a33333' }); }
   y -= 30;
 
-  // 2. עותק אלינו
-  if (company.fax || company.phone) {
+  // 2. עותק אלינו (פקס — לא רלוונטי, 07.12.26)
+  if (company.phone) {
     num(y);
-    const parts = [company.fax ? `לפקס מס' ${company.fax}` : '', company.phone ? `טלפון: ${company.phone}` : ''].filter(Boolean);
-    T(`נא להעביר עותק למשרדנו - ${parts.join('   ')}`, { x: ind, y });
+    T(`נא להעביר עותק למשרדנו - טלפון: ${company.phone}`, { x: ind, y });
     y -= 30;
   }
 
@@ -264,7 +266,7 @@ async function draw(doc, f, d) {
   }
 
   // תחתית: הכתובת
-  const foot = [company.address ? `כתובתנו: ${company.address}` : '', company.phone ? `טל: ${company.phone}` : '', company.fax ? `פקס: ${company.fax}` : ''].filter(Boolean);
+  const foot = [company.address ? `כתובתנו: ${company.address}` : '', company.phone ? `טל: ${company.phone}` : ''].filter(Boolean);
   if (foot.length) {
     page.drawLine({ start: { x: left, y: M + 22 }, end: { x: right, y: M + 22 }, thickness: 0.5, color: K.color(GRAY) });
     T(fit(f.regular, foot.join('   '), 10, right - left), { x: mid, y: M + 8, size: 10, color: GRAY, align: 'center' });
@@ -272,12 +274,14 @@ async function draw(doc, f, d) {
   return { page, y, sections: n };
 }
 
+/** גופן David (‎David Libre‎) */
+const letterFonts = async (doc) => ({ regular: await K.embed(doc, 'DavidLibre-Regular'), bold: await K.embed(doc, 'DavidLibre-Bold') });
+
 /** המכתב לבד — ‎Buffer‎ */
 async function pdf(d) {
   const doc = await K.L().PDFDocument.create();
   doc.setTitle(`הוראת העברה — ${d.supplier?.name ?? ''}`);
-  const f = await K.fonts(doc);
-  await draw(doc, f, d);
+  await draw(doc, await letterFonts(doc), d);
   return Buffer.from(await doc.save());
 }
 
@@ -399,4 +403,4 @@ function missingBanks(items) {
   return [...m.values()].sort((a, b) => b.rows - a.rows || b.total - a.total);
 }
 
-module.exports = { missingBanks, inWords, ourAccount, calc, companyOf, logoFor, draw, pdf, options, build, supplierBankOf, LetterError, NO_BANK, A4 };
+module.exports = { letterFonts, missingBanks, inWords, ourAccount, calc, companyOf, logoFor, draw, pdf, options, build, supplierBankOf, LetterError, NO_BANK, A4 };

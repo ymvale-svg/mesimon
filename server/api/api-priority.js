@@ -6,6 +6,7 @@
  *   • ‎GET  /api/priority/me‎        — כל עובד: לאילו מסמכים ולאילו חברות הוא מורשה, והאם הוא מנהל.
  *   • ‎GET|PUT /api/priority/settings‎ — מנהלי מערכת: חיבור, חברות, ברירות מחדל. הסיסמה לעולם לא נשלחת חזרה.
  *   • ‎POST /api/priority/settings/test‎ — בדיקת חיבור (קריאה בלבד).
+ *   • ‎GET|PUT|DELETE /api/priority/settings/logo/:code‎ — 🖼 לוגו לכל חברה (למכתבים).
  *   • ‎GET|PUT /api/priority/access‎  — מנהלי מערכת: מטריצת ההרשאות.
  *   • ‎GET  /api/priority/log‎       — יומן השינויים בהגדרות ובהרשאות.
  *   • ‎GET|POST /api/priority/parts/:token‎ — 💬 בלי התחברות (האסימון מהמייל): מנהלת הרכש עונה לעובד על מק"טים לבנייה.
@@ -46,7 +47,7 @@ const Closing = require('../priority').InvoiceClosing;
 const InvoiceInbox = require('../priority').InvoiceInbox;
 const Gmail = require('../integrations').Gmail;
 const Priority = require('../integrations').Priority;
-const { HttpError, badRequest, forbidden, readJson, sendJson, parseUrl } = require('../core').HttpKit;
+const { HttpError, badRequest, forbidden, notFound, readJson, sendJson, parseUrl } = require('../core').HttpKit;
 
 const userOnly = (ctx) => {
   const actor = ctx.requireActor();
@@ -131,6 +132,27 @@ function register(router) {
     const actor = adminOnly(ctx);
     const b = await readJson(req);
     sendJson(res, 200, asBad(() => Settings.save(b, { by: who(actor) })));
+  });
+
+  // 🖼 לוגו לחברה — לראש המכתבים (הוראת העברה). ‎PUT‎ ‎{ data }‎ (‎data:‎ URL או base64, PNG / JPG עד 2MB) · ‎DELETE‎ · ‎GET‎ — התמונה
+  router.get('/api/priority/settings/logo/:code', async (req, res, ctx) => {
+    adminOnly(ctx);
+    const l = Settings.logoOf(ctx.params.code);
+    if (!l) throw notFound('אין לוגו לחברה');
+    res.writeHead(200, { 'content-type': l.mime, 'content-length': l.buf.length, 'cache-control': 'no-store' });
+    res.end(l.buf);
+  });
+
+  router.put('/api/priority/settings/logo/:code', async (req, res, ctx) => {
+    const actor = adminOnly(ctx);
+    const b = await readJson(req);
+    const buf = Buffer.from(String(b?.data ?? '').split(',').pop(), 'base64');
+    sendJson(res, 200, asBad(() => Settings.setLogo(ctx.params.code, buf, { by: who(actor) })));
+  });
+
+  router.delete('/api/priority/settings/logo/:code', async (req, res, ctx) => {
+    const actor = adminOnly(ctx);
+    sendJson(res, 200, asBad(() => Settings.clearLogo(ctx.params.code, { by: who(actor) })));
   });
 
   // 📊 צריכת הטרנזקציות של החודש (‎?month=YYYY-MM‎) — לגרף במסך ההגדרות
