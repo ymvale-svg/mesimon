@@ -782,9 +782,11 @@ async function linkPayment(actor, ref, paymentRef) {
 const dmy = (d) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}` : '');
 const typeLabel = (k) => TYPES.find((t) => t.key === k)?.label ?? k;
 
-const HEAD = ['מועד התשלום', 'סוג', 'חברה', 'ספק', 'מספר', 'אסמכתא', 'תאריך', 'תנאי תשלום', 'לפני מע"מ', 'כולל מע"מ', 'ניכוי במקור', 'נטו לתשלום', 'מטבע',
-  'בנק', 'סניף', 'חשבון', 'פרטים', 'פרויקט', 'יוזם', 'הערה', 'תשלום'];
-const WIDTHS = [13, 13, 22, 28, 14, 12, 11, 12, 13, 13, 12, 13, 7, 14, 8, 12, 30, 26, 16, 34, 30];
+// בלי "תנאי תשלום", "מטבע" ו"תשלום" (07.12.26 — "תמיד זה בשקלים", "תנאי תשלום לא מעניין אותי", "תשלום — מיותר")
+const HEAD = ['מועד התשלום', 'סוג', 'חברה', 'ספק', 'מספר', 'אסמכתא', 'תאריך', 'לפני מע"מ', 'כולל מע"מ', 'ניכוי במקור', 'נטו לתשלום',
+  'בנק', 'סניף', 'חשבון', 'פרטים', 'פרויקט', 'יוזם', 'הערה'];
+const WIDTHS = [13, 13, 22, 28, 14, 12, 11, 13, 13, 12, 13, 14, 8, 12, 30, 26, 16, 34];
+const MONEY_COLS = [7, 8, 9, 10];   // לפני מע"מ, כולל מע"מ, ניכוי, נטו — מספרים, ובסה"כ נוסחת ‎SUM‎
 const VAT = 0.18;
 
 /**
@@ -829,40 +831,60 @@ function payText(i) {
 
 /**
  * אקסל: גיליון "הכל", ועוד גיליון לכל חברה (הוחלט 24.11.26 — "לפי חברה"). בסוף כל גיליון — סה"כ, ובגיליון "הכל" גם סה"כ לכל חברה.
+ * "שיתנהג כמו אקסל" (07.12.26): הסכומים מספרים, והסה"כ נוסחאות (‎SUM‎ / ‎SUMIF‎) — מוחקים שורה והסה"כ מתעדכן.
+ * מסמך במטבע זר — הסכום כטקסט עם המטבע (לא נכנס לסה"כ בשקלים).
  */
 function toXlsx(r) {
   const company = (c) => Settings.companies().find((x) => x.code === c)?.name ?? c;
   const moneyRow = moneyRows();
   const note = (i, m) => [
     i.partialInvoiced ? `רק מה שעוד לא בחשבונית (${i.invoices.join(', ')})` : i.contract ? `חוזה ${i.contract}` : '',
+    i.currency !== ILS ? `במטבע ${i.currency} — לא בסה"כ` : '',
     m.vatGuess ? 'לפני מע"מ — מחושב (18%)' : '',
     m.wtaxFrom === 'card' && m.wtax ? `ניכוי ${m.wtaxPercent}% לפי כרטיס הספק` : m.wtaxFrom === 'draft' ? 'ניכוי — מהטיוטא בפריוריטי' : '',
     !m.card ? 'כרטיס הספק עוד לא נקרא' : !m.bank ? 'אין חשבון בנק בכרטיס הספק' : ''
   ].filter(Boolean).join(' · ');
   const row = (i) => {
     const m = moneyRow(i);
+    const money = (v) => (v === null || v === undefined ? '' : i.currency === ILS ? { n: round2(v) } : `${fix(v)} ${i.currency}`);
     return [dmy(i.payDay) || 'חסר תנאי תשלום', typeLabel(i.type), company(i.company), i.supplier.name || i.supplier.code, i.docno, i.booknum,
-      dmy(i.date), i.terms, fix(m.beforeVat), fix(m.total), fix(m.wtax), fix(m.net), i.currency,
+      dmy(i.date), money(m.beforeVat), money(m.total), money(m.wtax), money(m.net),
       m.bank ? `${m.bank.bank}${m.bank.bankName ? ` ${m.bank.bankName}` : ''}` : '', m.bank?.branch ?? '', m.bank?.account ?? '',
-      ToPayment.detailsOf('bt', i.supplier.name || i.supplier.code), i.project.name, i.initiatorName, note(i, m), payText(i)];
+      ToPayment.detailsOf('bt', i.supplier.name || i.supplier.code), i.project.name, i.initiatorName, note(i, m)];
   };
-  const totalRow = (label, n, items) => {
-    const t = totals(items).all;
-    const ils = items.filter((i) => i.currency === ILS).map(moneyRow);
-    const sum = (k) => (ils.some((m) => m[k] === null) ? '' : round2(ils.reduce((a, m) => a + (m[k] ?? 0), 0)).toFixed(2));
-    return [label, '', '', `${n} מסמכים`, '', '', '', '', sum('beforeVat'), t.ils.toFixed(2), sum('wtax'), sum('net'),
-      [ILS, ...Object.entries(t.other).map(([c, v]) => `+ ${v.toFixed(2)} ${c}`)].join(' ')];
+  const quote = (s) => `"${String(s).replace(/"/g, '""')}"`;
+  // ‎data‎ — השורות של הגיליון (לערך המחושב), ‎last‎ — שורת הנתונים האחרונה; ‎only‎ — שם חברה: ‎SUMIF‎ על עמודת החברה
+  const totalRow = (label, data, last, only = null) => {
+    const out = new Array(HEAD.length).fill('');
+    out[0] = label;
+    if (only !== null) out[2] = only;
+    const rng = (c) => `${Xlsx.colLetter(c)}2:${Xlsx.colLetter(c)}${last}`;
+    const mine = only === null ? data : data.filter((x) => x[2] === only);
+    out[3] = last < 2 ? '0 מסמכים' : {
+      f: only === null ? `COUNTA(${rng(3)})&" מסמכים"` : `COUNTIF(${rng(2)},${quote(only)})&" מסמכים"`,
+      v: `${mine.length} מסמכים`, text: true
+    };
+    for (const c of MONEY_COLS) {
+      const v = round2(mine.reduce((a, x) => a + (typeof x[c] === 'object' && x[c] ? x[c].n : 0), 0));
+      out[c] = last < 2 ? { n: 0 } : { f: only === null ? `SUM(${rng(c)})` : `SUMIF(${rng(2)},${quote(only)},${rng(c)})`, v };
+    }
+    return out;
   };
-  const sheet = (name, items, extra = []) => {
-    const rows = [HEAD, ...items.map(row), [], totalRow('סה"כ', items.length, items)];
+  const sheet = (name, items, perCompany = false) => {
+    const data = items.map(row);
+    const last = data.length + 1;
+    const rows = [HEAD, ...data, [], totalRow('סה"כ', data, last)];
     const bold = [rows.length - 1];
-    for (const e of extra) { rows.push(e); bold.push(rows.length - 1); }
+    if (perCompany) {
+      rows.push([], ['לפי חברה']);
+      bold.push(rows.length - 1);
+      for (const c of [...new Set(data.map((x) => x[2]))]) { rows.push(totalRow('', data, last, c)); bold.push(rows.length - 1); }
+    }
     return { name, rows, widths: WIDTHS, bold };
   };
   const cos = totals(r.items).companies;
-  const perCompany = cos.length > 1 ? cos.map((c) => { const xs = r.items.filter((i) => i.company === c.company); const t = totalRow('', xs.length, xs); t[2] = company(c.company); return t; }) : [];
   return Xlsx.buildBook([
-    sheet('הכל', r.items, perCompany.length ? [[], ['לפי חברה'], ...perCompany] : []),
+    sheet('הכל', r.items, cos.length > 1),
     ...(cos.length > 1 ? cos.map((c) => sheet(company(c.company), r.items.filter((i) => i.company === c.company))) : [])
   ]);
 }

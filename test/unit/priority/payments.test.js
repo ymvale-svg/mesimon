@@ -250,8 +250,24 @@ test('ייצוא לאקסל — גיליון "הכל" וגיליון לכל חב
   assert.match(text, /GR60/);
   assert.equal((text.match(/worksheets\/sheet\d\.xml/g) ?? []).length > 0, true);
   assert.match(text, /sheet3\.xml/, 'הכל + שתי חברות');
-  assert.match(text, /1680\.00/, 'סה"כ בגיליון הכל');
+  assert.match(text, /<f>SUM\(I2:I3\)<\/f><v>1680<\/v>/, 'סה"כ בגיליון הכל — נוסחה, עם הערך');
   assert.match(text, /לפי חברה/);
+});
+
+test('📊 אקסל "שמתנהג כמו אקסל" (07.12.26): סכומים כמספרים, סה"כ בנוסחאות, בלי תנאי תשלום / מטבע / תשלום', async (t) => {
+  reset();
+  fake(t, { a160226: { receipt: [gr('GR90'), gr('GR91', { TOTPRICE: 500 })] }, elad1: { receipt: [gr('GR92', { TOTPRICE: 200 })] } });
+  const r = await Payments.report(actor(user({ role: 'admin' })), { today: TODAY });
+  const S = require('../../../server/core/spreadsheet');
+  const sheet1 = S.readZip(Payments.toXlsx(r), (n) => n === 'xl/worksheets/sheet1.xml').get('xl/worksheets/sheet1.xml').toString('utf8');
+  const head = S.parseXlsx(Payments.toXlsx(r))[0];
+  for (const gone of ['תנאי תשלום', 'מטבע', 'תשלום']) assert.ok(!head.includes(gone), gone);
+  for (const kept of ['מספר', 'פרויקט', 'יוזם', 'הערה', 'כולל מע"מ']) assert.ok(head.includes(kept), kept);
+  const col = String.fromCharCode(65 + head.indexOf('כולל מע"מ'));
+  assert.match(sheet1, new RegExp(`<c r="${col}2" s="2"><v>\\d+(\\.\\d+)?</v></c>`), 'מספר אמיתי, לא טקסט');
+  assert.match(sheet1, new RegExp(`<f>SUM\\(${col}2:${col}4\\)</f><v>1880</v>`), 'סה"כ — ‎SUM‎ על השורות');
+  assert.match(sheet1, /<f>COUNTA\(D2:D4\)&amp;&quot; מסמכים&quot;<\/f>/);
+  assert.match(sheet1, new RegExp(`<f>SUMIF\\(C2:C4,&quot;[^&]+&quot;,${col}2:${col}4\\)</f>`), 'סה"כ לכל חברה — ‎SUMIF‎');
 });
 
 test('💵 אקסל (06.12.26): לפני מע"מ, כולל מע"מ, ניכוי במקור, נטו לתשלום, בנק / סניף / חשבון מכרטיס הספק, ופרטים', async (t) => {
@@ -275,7 +291,7 @@ test('💵 אקסל (06.12.26): לפני מע"מ, כולל מע"מ, ניכוי �
   const old = Payments.moneyOf({ ...byDoc.GR80, beforeVat: undefined }, { today: TODAY });
   assert.deepEqual([old.beforeVat, old.vatGuess], [1000, true], 'מסמך שנשמר לפני השדה — חלקי 1.18');
   const text = Payments.toXlsx(r).toString('utf8');
-  for (const s of ['ניכוי במקור', 'נטו לתשלום', 'סניף', '595558', '1130.00', 'העברה לאפקון', 'כרטיס הספק עוד לא נקרא']) assert.ok(text.includes(s), s);
+  for (const s of ['ניכוי במקור', 'נטו לתשלום', 'סניף', '595558', '<v>1130</v>', 'העברה לאפקון', 'כרטיס הספק עוד לא נקרא']) assert.ok(text.includes(s), s);
 });
 
 test('"תשלומים" הוא דוח — אי אפשר להעלות אליו מסמך', () => {
