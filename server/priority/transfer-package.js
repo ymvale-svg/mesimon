@@ -1,68 +1,37 @@
 'use strict';
 /**
- * 📦 חבילת העברות לבנק המלווה / לשותפים (ישיבה עם הנהלת החשבונות, 07.12.26; "אפיון — רשימת תשלומים ל-15.md").
+ * 📦 ייצוא עם נספחים — לבנק המלווה, לשותפים, לכל מי שצריך (ישיבה עם הנהלת החשבונות, 07.12.26; "אפיון — רשימת תשלומים ל-15.md").
  *
- * "הבנק המלווה רוצה נספחים — לראות על מה התשלום." **לחברה אחת ולמועד תשלום אחד** (למשל כל ההעברות ל-15.12 ברבץ) — קובץ PDF אחד:
- *   1. **דף ריכוז** — כל ההעברות בטבלה, כמו באקסל: ספק, מסמכים, לפני מע"מ, כולל מע"מ, ניכוי, נטו, בנק / סניף / חשבון, מצב.
- *   2. לכל העברה — **דף חוצץ** "העברה מספר N" עם הפרטים שלה (אותם שדות), המסמכים, ורשימת הנספחים;
- *   3. ומיד אחריו **כל הנספחים מפריוריטי** (מקור האמת): של כל מסמך שהיא משלמת (קבלת סחורה / חשבון חלקי / חשבון עסקה), של החשבוניות
- *      שלו (GI), ושל התשלום עצמו (BT / CH). PDF — כל הדפים; תמונה — דף משלה; סוג אחר — ברשימה בדף החוצץ, בלי התוכן.
+ * "הבנק המלווה רוצה נספחים — לראות על מה התשלום." **מהלוח, לפי הסינון שעל המסך** (למשל ה-15 הקרוב, חברה אחת) — קובץ PDF אחד:
+ *   1. **הטבלה** (לרוחב) — אותן עמודות כמו "ייצוא לאקסל": מועד, סוג, חברה, ספק, מסמך, לפני מע"מ, כולל מע"מ, ניכוי, נטו, בנק / סניף /
+ *      חשבון (מכרטיס הספק), תשלום.
+ *   2. לכל שורה — **דף חוצץ** "העברה מספר N": הספק, המסמך, הסכומים, הבנק, הפרטים, התשלום, ורשימת הנספחים.
+ *   3. ומיד אחריו **כל הסריקות מפריוריטי** (מקור האמת): של המסמך (קבלת סחורה / חשבון חלקי / חשבון עסקה / חשבונית ספק), של החשבוניות
+ *      שלו (GI), ושל התשלום (BT / CH) — כשיש. PDF — כל הדפים; תמונה — דף משלה; סוג אחר — רק ברשימה בדף החוצץ.
  *
- * אילו העברות: מה שהוכן בכפתור "תשלום" בלוח (‎ToPayment.made‎) — טיוטא או שכבר נסגרה לפקודה — ושאחד המסמכים שלה במועד הזה.
- * קריאה בלבד מפריוריטי (‎Priority.docFiles‎). מי: כמו "מוכנות להעברה" (‎ToPayment.allowed‎).
+ * קריאה בלבד מפריוריטי (‎Priority.docFiles‎). מי: כמו "תשלום" בלוח (‎ToPayment.allowed‎ — כספים, הנהלה, מנהל מערכת).
+ * ("הוראת העברה" — המכתב לבנק — היא דבר אחר: כפתור בשורה, ‎transfer-letter.js‎.)
  */
-const D = require('../core').Db;
 const K = require('../core').PdfKit;
 const Priority = require('../integrations').Priority;
+const Settings = require('./priority-settings');
 const ToPayment = require('./to-payment');
-const Batch = require('./transfer-batch');
-const Letter = require('./transfer-letter');
-const SupplierCards = require('./supplier-cards');
+const Payments = require('./payments');
 
-const ORG = 1;
 const MAX_BYTES = 80 * 1024 * 1024;   // שמירה מקובץ ענק — מעבר לזה הנספחים נרשמים ולא נכללים
+const MAX_ROWS = 300;
+const PARALLEL = 4;
 const DOC_LABEL = Object.freeze({ receipt: 'קבלת סחורה', partial: 'חשבון חלקי', deal: 'חשבון עסקה', invoice: 'חשבונית ספק', bt: 'העברה בנקאית', ch: 'המחאה' });
 
 class PackageError extends Error {
   constructor(message, extra = {}) { super(message); Object.assign(this, extra); }
 }
 
-const parse = (t, dflt) => { try { return JSON.parse(t) ?? dflt; } catch { return dflt; } };
 const money = (v) => (v === null || v === undefined || v === '' ? '' : Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const dmy = (d) => (d ? String(d).slice(0, 10).split('-').reverse().join('.') : '');
 const round2 = (v) => Math.round(Number(v) * 100) / 100;
-
-function check(actor) {
-  if (!ToPayment.allowed(actor)) throw new PackageError('רק מחלקת כספים, ההנהלה ומנהל המערכת מורידים את חבילת ההעברות', { status: 403 });
-}
-
-/** המועד של כל מסמך בתשלום (‎payment_items.pay_day‎) והחשבוניות שלו */
-const itemOf = (ref) => D.get('SELECT type, docno, pay_day, invoices FROM payment_items WHERE org_id = ? AND ref = ?', ORG, ref);
-
-/** כל התשלומים שהוכנו מהלוח, עם המועדים שלהם */
-function groups() {
-  return Batch.drafts({ all: true }).map((g) => ({ ...g, days: [...new Set(g.refs.map((r) => itemOf(r)?.pay_day).filter(Boolean))] }));
-}
-
-/** מה אפשר להוריד: ‎[{ company, companyName, day, count }]‎ — המועד הקרוב ראשון */
-function options(actor) {
-  check(actor);
-  const m = new Map();
-  for (const g of groups()) {
-    for (const day of g.days) {
-      const k = `${g.d.company}|${day}`;
-      if (!m.has(k)) m.set(k, { company: g.d.company, companyName: Batch.companyName(g.d.company), day, count: 0 });
-      m.get(k).count += 1;
-    }
-  }
-  return [...m.values()].sort((a, b) => a.day.localeCompare(b.day) || a.companyName.localeCompare(b.companyName, 'he'));
-}
-
-/** ההעברות של חברה למועד, כשורות של "מוכנות להעברה" */
-function transfers(company, day) {
-  return groups().filter((g) => g.d.company === company && g.days.includes(day)).map((g) => ({ ...Batch.rowOf(g), refs: g.refs }))
-    .sort((a, b) => String(a.supplier.name || a.supplier.code).localeCompare(String(b.supplier.name || b.supplier.code), 'he'));
-}
+const companyName = (c) => Settings.companies().find((x) => x.code === c)?.name ?? c;
+const payKind = (ref) => (/^CH/i.test(ref) ? 'ch' : /^BT/i.test(ref) ? 'bt' : '');
 
 /** סוג הקובץ לפי התוכן (לא לפי הסיומת) */
 function sniff(buf) {
@@ -73,32 +42,40 @@ function sniff(buf) {
   return '';
 }
 
-/**
- * הנספחים של העברה אחת, לפי הסדר: כל מסמך ← החשבוניות שלו ← התשלום. ‎[{ source, label, des, suffix, data, kind, note }]‎.
- * מסמך שלא נקרא — שורה עם ‎note‎ (החבילה ממשיכה).
- */
-async function filesOf(company, row) {
-  const sources = [];
+/** מאיפה הנספחים של שורה: המסמך ← החשבוניות שלו ← התשלום (שנפתח מהלוח, או שנמצא ששולם בו) */
+function sourcesOf(i, made) {
+  const out = [];
   const seen = new Set();
-  const add = (kind, docno) => { const k = `${kind}:${docno}`; if (docno && !seen.has(k)) { seen.add(k); sources.push({ kind, docno }); } };
-  for (const ref of row.refs) {
-    const it = itemOf(ref);
-    const [, type, docno] = ref.split(':');
-    add(it?.type ?? type, it?.docno ?? docno);
-    for (const iv of parse(it?.invoices, [])) add('invoice', iv);
-  }
-  if (row.ivnum) add(row.kind, row.ivnum);
+  const add = (kind, docno) => { const k = `${kind}:${docno}`; if (kind && docno && !seen.has(k)) { seen.add(k); out.push({ kind, docno }); } };
+  add(i.type, i.docno);
+  for (const iv of i.invoices ?? []) add('invoice', iv);
+  const d = made[i.ref];
+  if (d?.ivnum) add(d.kind, d.ivnum);
+  for (const ref of String(i.paymentRef ?? '').split(/[,\s]+/)) add(payKind(ref), ref);
+  return out;
+}
+
+/** הנספחים של שורה: ‎[{ source, label, des, suffix, data, kind, note }]‎. מסמך שלא נקרא — שורה עם ‎note‎ (הקובץ ממשיך) */
+async function filesOf(company, sources) {
   const out = [];
   for (const s of sources) {
     const label = `${DOC_LABEL[s.kind] ?? s.kind} ${s.docno}`;
     try {
-      const files = await Priority.docFiles(company, s.kind, s.docno);
-      for (const f of files) out.push({ source: s.docno, label, des: f.des, suffix: f.suffix, data: f.data, kind: sniff(f.data), note: '' });
+      for (const f of await Priority.docFiles(company, s.kind, s.docno)) out.push({ source: s.docno, label, des: f.des, suffix: f.suffix, data: f.data, kind: sniff(f.data), note: '' });
     } catch (err) {
-      console.error(`[משימון] חבילת העברות — נספחים של ${s.docno}:`, err.message);
+      console.error(`[משימון] ייצוא עם נספחים — ${s.docno}:`, err.message);
       out.push({ source: s.docno, label, des: '', suffix: '', data: null, kind: '', note: 'הנספחים לא נקראו מפריוריטי' });
     }
   }
+  return out;
+}
+
+/** עד ‎n‎ במקביל, בסדר המקורי */
+async function pool(tasks, n = PARALLEL) {
+  const out = new Array(tasks.length);
+  let k = 0;
+  const worker = async () => { while (k < tasks.length) { const j = k++; out[j] = await tasks[j](); } };
+  await Promise.all(Array.from({ length: Math.min(n, tasks.length) }, worker));
   return out;
 }
 
@@ -108,25 +85,11 @@ async function filesOf(company, row) {
 
 const A4 = [595.28, 841.89];
 const LAND = [841.89, 595.28];
-const M = 36;
+const M = 30;
 const GRAY = '#666666';
 const LINE = '#d9dde3';
 const HEAD_BG = '#eef2f7';
 
-/** שורת טבלה מימין לשמאל: ‎cols‎ — ‎[{ w, align }]‎ */
-function rowCells(page, cells, cols, { right, y, size, font, color }) {
-  let x = right;
-  cells.forEach((v, i) => {
-    const c = cols[i];
-    const pad = 4;
-    const str = fit(font, String(v ?? ''), size, c.w - pad * 2);
-    if (c.align === 'left') K.text(page, str, { x: x - c.w + pad, y, size, font, color, align: 'left' });
-    else K.text(page, str, { x: x - pad, y, size, font, color, align: 'right' });
-    x -= c.w;
-  });
-}
-
-/** חיתוך טקסט לרוחב (עם …) */
 function fit(font, s, size, max) {
   const clean = K.clean(font, s);
   if (K.width(font, K.visual(clean), size) <= max) return clean;
@@ -135,91 +98,96 @@ function fit(font, s, size, max) {
   return `${t}…`;
 }
 
-const bankText = (x) => (x.bank ? `${x.bank.bank}${x.bank.bankName ? ` ${x.bank.bankName}` : ''}` : (x.bankKnown ? 'אין חשבון בכרטיס' : 'לא נקרא'));
-const stateText = (x) => (x.final ? `נסגרה ${x.ivnum}${x.paidAt ? ` · ${dmy(x.paidAt)}` : ''}` : `טיוטא ${x.ivnum ?? ''}`.trim());
+/** שורת טבלה מימין לשמאל: ‎cols‎ — ‎[{ w, align }]‎ */
+function rowCells(page, cells, cols, { right, y, size, font, color }) {
+  let x = right;
+  cells.forEach((v, i) => {
+    const c = cols[i];
+    const str = fit(font, String(v ?? ''), size, c.w - 6);
+    if (c.align === 'left') K.text(page, str, { x: x - c.w + 3, y, size, font, color, align: 'left' });
+    else K.text(page, str, { x: x - 3, y, size, font, color, align: 'right' });
+    x -= c.w;
+  });
+}
 
-/** דף הריכוז (לרוחב): כותרת, סה"כ, וטבלת ההעברות. כמה דפים כשצריך */
-function summary(doc, f, { companyName, day, items }) {
+const bankText = (m) => (m.bank ? `${m.bank.bank}${m.bank.bankName ? ` ${m.bank.bankName}` : ''}` : (m.card ? 'אין בכרטיס' : 'לא נקרא'));
+
+/** הטבלה (לרוחב) — העמודות של האקסל. כמה דפים כשצריך */
+function summary(doc, f, { title, rows }) {
   const cols = [
-    { w: 22, h: '#' }, { w: 124, h: 'ספק' }, { w: 104, h: 'מסמכים' }, { w: 66, h: 'לפני מע"מ', align: 'left' }, { w: 66, h: 'כולל מע"מ', align: 'left' },
-    { w: 56, h: 'ניכוי', align: 'left' }, { w: 66, h: 'נטו לתשלום', align: 'left' }, { w: 70, h: 'בנק' }, { w: 34, h: 'סניף', align: 'left' },
-    { w: 64, h: 'חשבון', align: 'left' }, { w: 98, h: 'מצב' }
+    { w: 20, h: '#' }, { w: 54, h: 'מועד' }, { w: 58, h: 'סוג' }, { w: 70, h: 'חברה' }, { w: 94, h: 'ספק' }, { w: 70, h: 'מסמך' },
+    { w: 56, h: 'לפני מע"מ', align: 'left' }, { w: 56, h: 'כולל מע"מ', align: 'left' }, { w: 46, h: 'ניכוי', align: 'left' }, { w: 56, h: 'נטו', align: 'left' },
+    { w: 52, h: 'בנק' }, { w: 30, h: 'סניף', align: 'left' }, { w: 54, h: 'חשבון', align: 'left' }, { w: 96, h: 'תשלום' }
   ];
   const right = LAND[0] - M;
   const tableW = cols.reduce((a, c) => a + c.w, 0);
-  const rowH = 17;
+  const rowH = 16;
   let page = doc.addPage(LAND);
   let y = LAND[1] - M - 8;
-  K.text(page, `העברות לתשלום ל-${dmy(day)} — ${companyName}`, { x: right, y, size: 18, font: f.bold });
-  y -= 20;
-  const sum = (k) => round2(items.reduce((a, x) => a + (Number(x[k]) || 0), 0));
-  K.text(page, `${items.length} העברות · כולל מע"מ ${money(sum('total'))} · ניכוי במקור ${money(sum('wtax'))} · נטו לתשלום ${money(sum('net'))} ש"ח`, { x: right, y, size: 10.5, font: f.regular, color: GRAY });
+  K.text(page, title, { x: right, y, size: 17, font: f.bold });
+  y -= 19;
+  // ניכוי / נטו לא ידועים בשורה אחת (כרטיס הספק לא נקרא) — בלי סה"כ, כדי לא להציג סכום חלקי כאילו הוא הכל
+  const sum = (k) => (rows.some((r) => r.m[k] === null || r.m[k] === undefined) ? null : round2(rows.reduce((a, r) => a + (Number(r.m[k]) || 0), 0)));
+  const part = (label, k) => (sum(k) === null ? '' : ` · ${label} ${money(sum(k))}`);
+  K.text(page, `${rows.length} שורות · כולל מע"מ ${money(sum('total'))}${part('ניכוי במקור', 'wtax')}${part('נטו', 'net')} ש"ח`, { x: right, y, size: 10, font: f.regular, color: GRAY });
   y -= 13;
-  K.text(page, `הופק ממשימון ${dmy(new Date().toISOString())}. אחרי הטבלה — לכל העברה דף חוצץ וכל הנספחים שלה מפריוריטי.`, { x: right, y, size: 9, font: f.regular, color: GRAY });
-  y -= 22;
+  K.text(page, `הופק ממשימון ${dmy(new Date().toISOString())}, מלוח התשלומים לפי הסינון. אחרי הטבלה — לכל שורה דף חוצץ וכל הסריקות שלה מפריוריטי.`, { x: right, y, size: 8.5, font: f.regular, color: GRAY });
+  y -= 20;
   const header = () => {
     page.drawRectangle({ x: right - tableW, y: y - 5, width: tableW, height: rowH, color: K.color(HEAD_BG) });
-    rowCells(page, cols.map((c) => c.h), cols, { right, y, size: 9, font: f.bold });
+    rowCells(page, cols.map((c) => c.h), cols, { right, y, size: 8.5, font: f.bold });
     y -= rowH;
   };
   header();
-  items.forEach((x, i) => {
+  rows.forEach((r, n) => {
     if (y < M + rowH * 2) { page = doc.addPage(LAND); y = LAND[1] - M - 8; header(); }
-    rowCells(page, [i + 1, x.supplier.name || x.supplier.code, x.docs.map((d) => d.docno).join(', '), money(x.beforeVat), money(x.total), money(x.wtax), money(x.net),
-      bankText(x), x.bank?.branch ?? '', x.bank?.account ?? '', stateText(x)], cols, { right, y, size: 8.5, font: f.regular });
+    const { i, m } = r;
+    rowCells(page, [n + 1, dmy(i.payDay), Payments.typeLabel(i.type), companyName(i.company), i.supplier.name || i.supplier.code, i.docno, money(m.beforeVat), money(m.total),
+      money(m.wtax), money(m.net), bankText(m), m.bank?.branch ?? '', m.bank?.account ?? '', Payments.payText(i)], cols, { right, y, size: 8, font: f.regular });
     page.drawLine({ start: { x: right - tableW, y: y - 5 }, end: { x: right, y: y - 5 }, thickness: 0.5, color: K.color(LINE) });
     y -= rowH;
   });
   page.drawRectangle({ x: right - tableW, y: y - 5, width: tableW, height: rowH, color: K.color(HEAD_BG) });
-  rowCells(page, ['', 'סה"כ', `${items.length} העברות`, money(sum('beforeVat')), money(sum('total')), money(sum('wtax')), money(sum('net')), '', '', '', ''], cols, { right, y, size: 9, font: f.bold });
+  rowCells(page, ['', '', '', '', 'סה"כ', `${rows.length} שורות`, money(sum('beforeVat')), money(sum('total')), money(sum('wtax')), money(sum('net')), '', '', '', ''], cols, { right, y, size: 8.5, font: f.bold });
 }
 
-/**
- * דף חוצץ — **מכתב ההעברה לבנק** (‎transfer-letter.js‎ — אותו מכתב כמו כפתור "הוראת העברה" בלוח), ובראשו "העברה מספר N";
- * אחרי פרוט התשלום: הפרטים, המסמכים ורשימת הנספחים שבאים אחריו בקובץ; ובסוף — החתימות.
- */
-async function divider(doc, f, { n, of, company, day, x, files }) {
-  const ours = Letter.ourAccount(x.cashdes, x.cashname);
-  const pct = x.wtaxPercent ?? (x.wtax && x.total ? Math.round((x.wtax / x.total) * 1000) / 10 : 0);
-  const r = await Letter.draw(doc, f, {
-    band: { title: `העברה מספר ${n}`, sub: `מתוך ${of} · תשלום ל-${dmy(day)}` },
-    company, bank: ours.bank, ourAccount: ours.account, date: x.final && x.paidAt ? x.paidAt : day,
-    approved: x.total, pct, wtax: x.wtax ?? 0, net: x.net ?? x.total, supplier: { name: x.supplier.name || x.supplier.code, code: x.supplier.code },
-    supplierBank: x.bank, preparedBy: x.by, kind: x.kind
-  });
-  let { page, y } = r;
-  const { T, right, left } = r;
-  const num = (k) => T(k, { page, x: right + 4, y, font: f.bold, align: 'left' });
-  num('3');
-  T(r.fit(`פרטים: ${x.details || ''}`, 11.5, right - left - 18), { page, x: right - 18, y });
-  y -= 16;
-  T(r.fit(`${x.kindLabel || 'העברה'} בפריוריטי: ${stateText(x)} · לפני מע"מ ${money(x.beforeVat)} ש"ח`, 10, right - left - 18), { page, x: right - 18, y, size: 10, color: GRAY });
-  y -= 24;
-  num('4');
-  T('המסמכים בתשלום, ואחרי הדף הזה — הנספחים שלהם מפריוריטי:', { page, x: right - 18, y });
-  y -= 17;
-  for (const d of x.docs) {
-    T(`${DOC_LABEL[d.type] ?? d.type} ${d.docno}`, { page, x: right - 30, y, size: 10 });
-    T(`${money(d.amount)} ש"ח`, { page, x: left + 200, y, size: 10, align: 'left' });
+/** דף חוצץ: "העברה מספר N", הפרטים (כמו בשורה באקסל) ורשימת הנספחים שבאים אחריו */
+function divider(doc, f, { n, of, i, m, files }) {
+  let page = doc.addPage(A4);
+  const right = A4[0] - 40;
+  const left = 40;
+  let y = A4[1] - 40;
+  K.roundRect(page, { x: left - 4, y: y - 52, width: right - left + 8, height: 66, radius: 10, color: '#1f4e79' });
+  K.text(page, `העברה מספר ${n}`, { x: right - 12, y: y - 18, size: 24, font: f.bold, color: '#ffffff' });
+  K.text(page, `מתוך ${of} · ${companyName(i.company)}${i.payDay ? ` · תשלום ל-${dmy(i.payDay)}` : ''}`, { x: right - 12, y: y - 40, size: 11, font: f.regular, color: '#dce6f2' });
+  y -= 86;
+  const fields = [
+    ['ספק', `${i.supplier.name || ''}${i.supplier.code ? ` (${i.supplier.code})` : ''}`],
+    ['מסמך', `${Payments.typeLabel(i.type)} ${i.docno}${i.booknum ? ` · אסמכתא ${i.booknum}` : ''}`],
+    ['תאריך המסמך', dmy(i.date)], ['פרויקט', i.project?.name ?? ''],
+    ['לפני מע"מ', money(m.beforeVat)], ['כולל מע"מ', money(m.total)],
+    ['ניכוי במקור', m.wtax === null ? 'לא ידוע (כרטיס הספק לא נקרא)' : `${money(m.wtax)}${m.wtaxPercent ? ` (${m.wtaxPercent}%)` : ''}`], ['נטו לתשלום', money(m.net)],
+    ['בנק', m.bank ? `${m.bank.bank}${m.bank.bankName ? ` ${m.bank.bankName}` : ''}` : (m.card ? 'אין חשבון בנק בכרטיס הספק' : 'כרטיס הספק לא נקרא')],
+    ['סניף', m.bank?.branch ?? ''], ['חשבון', m.bank?.account ?? ''],
+    ['פרטים', ToPayment.detailsOf('bt', i.supplier.name || i.supplier.code)], ['תשלום', Payments.payText(i)], ['יוזם', i.initiatorName ?? '']
+  ];
+  for (const [k, v] of fields) {
+    K.text(page, k, { x: right, y, size: 10.5, font: f.bold, color: GRAY });
+    K.text(page, fit(f.regular, String(v ?? ''), 11.5, 370), { x: right - 120, y, size: 11.5, font: k === 'נטו לתשלום' ? f.bold : f.regular });
+    page.drawLine({ start: { x: left, y: y - 6 }, end: { x: right, y: y - 6 }, thickness: 0.4, color: K.color(LINE) });
+    y -= 21;
+  }
+  y -= 14;
+  K.text(page, `הסריקות מפריוריטי (${files.filter((z) => z.included).length} בקובץ, אחרי הדף הזה)`, { x: right, y, size: 12.5, font: f.bold });
+  y -= 18;
+  if (!files.length) { K.text(page, 'אין סריקות בפריוריטי למסמך הזה', { x: right, y, size: 10.5, font: f.regular, color: GRAY }); return; }
+  for (const z of files) {
+    if (y < 44) { page = doc.addPage(A4); y = A4[1] - 50; }
+    const what = z.note || (z.included ? `${z.pages} עמ'` : `לא נכלל בקובץ${z.suffix ? ` (${z.suffix})` : ''}`);
+    K.text(page, fit(f.regular, `${z.label}${z.des ? ` — ${z.des}` : ''}`, 10, 380), { x: right, y, size: 10, font: f.regular, color: z.included ? '#1a1a1a' : '#a33333' });
+    K.text(page, what, { x: left, y, size: 9.5, font: f.regular, color: GRAY, align: 'left' });
     y -= 14;
   }
-  y -= 4;
-  const room = 36 + 130;   // מקום לחתימות
-  if (!files.length) { T('אין נספחים בפריוריטי למסמכים של ההעברה הזו', { page, x: right - 30, y, size: 10, color: GRAY }); r.sign(page); return; }
-  let signed = false;
-  for (const z of files) {
-    if (y < room && !signed) {
-      r.sign(page); signed = true;
-      page = doc.addPage(Letter.A4); y = Letter.A4[1] - 46;
-      T(`העברה מספר ${n} — המשך רשימת הנספחים`, { page, x: right, y, font: f.bold }); y -= 22;
-    }
-    if (y < 50) { page = doc.addPage(Letter.A4); y = Letter.A4[1] - 46; }
-    const what = z.note || (z.included ? (z.pages ? `${z.pages} עמ'` : '') : `לא נכלל בקובץ${z.suffix ? ` (${z.suffix})` : ''}`);
-    T(r.fit(`${z.label}${z.des ? ` — ${z.des}` : ''}`, 9.5, 330), { page, x: right - 30, y, size: 9.5, color: z.included ? '#1a1a1a' : '#a33333' });
-    T(what, { page, x: left, y, size: 9, color: GRAY, align: 'left' });
-    y -= 13;
-  }
-  if (!signed) r.sign(page);
 }
 
 /** פס קטן בתחתית כל דף של נספח: לאיזו העברה ולאיזה מסמך הוא שייך */
@@ -228,12 +196,12 @@ function tag(page, f, str) {
   K.text(page, str, { x: width - 10, y: 6, size: 7, font: f.regular, color: '#888888' });
 }
 
-/** נספח אחד — נפתח מראש (כדי שהרשימה בדף החוצץ תגיד מה באמת בקובץ). ‎{ pages, add(doc) }‎ או ‎null‎ — לא נפתח */
+/** נספח — נפתח מראש (כדי שהרשימה בדף החוצץ תגיד מה באמת בקובץ). ‎{ pages, add() }‎ או ‎null‎ */
 async function open(doc, z) {
   if (z.kind === 'pdf') {
     const src = await K.L().PDFDocument.load(z.data, { ignoreEncryption: true, updateMetadata: false });
     const n = src.getPageCount();
-    return n ? { pages: n, add: async () => doc.copyPages(src, src.getPageIndices()).then((ps) => ps.map((p) => doc.addPage(p))) } : null;
+    return n ? { pages: n, add: async () => (await doc.copyPages(src, src.getPageIndices())).map((p) => doc.addPage(p)) } : null;
   }
   if (z.kind === 'jpg' || z.kind === 'png') {
     const img = await K.image(doc, z.data);
@@ -242,10 +210,10 @@ async function open(doc, z) {
       pages: 1,
       add: async () => {
         const page = doc.addPage(A4);
-        const sc = Math.min((A4[0] - M * 2) / img.width, (A4[1] - M * 2) / img.height, 1.5);
+        const sc = Math.min((A4[0] - 60) / img.width, (A4[1] - 60) / img.height, 1.5);
         const w = img.width * sc;
         const h = img.height * sc;
-        page.drawImage(img, { x: (A4[0] - w) / 2, y: A4[1] - M - h, width: w, height: h });
+        page.drawImage(img, { x: (A4[0] - w) / 2, y: A4[1] - 30 - h, width: w, height: h });
         return [page];
       }
     };
@@ -254,75 +222,54 @@ async function open(doc, z) {
 }
 
 /**
- * למכתב: מאיזה חשבון שלנו (‎CASHDES‎ — "לאומי 24332039 שוטף"), והסכום / הניכוי / הנטו כפי שהם עכשיו בפריוריטי (קריאה אחת לתשלום);
- * אחוז הניכוי — מכרטיס הספק. נכשל — נשאר מה שנשמר בהכנה.
+ * ה-PDF מהשורות שבלוח לפי הסינון (‎f‎ — כמו ‎Payments.report‎: ‎bucket, type, company, project, supplier, mine, view‎).
+ * ‎{ buf, fileName, count, files, skipped }‎.
  */
-async function fresh(company, x) {
-  const card = SupplierCards.get(company, x.supplier.code);
-  if (card?.wtax !== null && card?.wtax !== undefined && card.wtax !== '') x.wtaxPercent = Number(card.wtax);
-  const iv = ToPayment.made()[x.refs[0]]?.iv;
-  try {
-    const doc = iv ? await Priority.paymentDraft(company, x.kind, iv) : null;
-    if (!doc) return;
-    x.cashdes = doc.cashdes;
-    x.cashname = doc.cashname || x.cashname;
-    if (doc.amount) x.total = doc.amount;
-    if (doc.wtax !== null) x.wtax = doc.wtax;
-    if (doc.net !== null) x.net = doc.net;
-    if (!x.bank && doc.bank?.account) x.bank = { bank: doc.bank.code, bankName: '', branch: doc.bank.branch, account: doc.bank.account };
-  } catch (err) {
-    console.error(`[משימון] חבילת העברות — ${x.ivnum}:`, err.message);
-  }
-}
+async function build(actor, f = {}) {
+  if (!ToPayment.allowed(actor)) throw new PackageError('הייצוא עם הנספחים — למחלקת כספים, להנהלה ולמנהל המערכת', { status: 403 });
+  const r = await Payments.report(actor, { ...f, refresh: false });
+  const items = r.items ?? [];
+  if (!items.length) throw new PackageError('אין שורות בלוח לפי הסינון הזה', { status: 404 });
+  if (items.length > MAX_ROWS) throw new PackageError(`יותר מדי שורות (${items.length}) — לסנן (מועד, חברה) עד ${MAX_ROWS}`, { status: 400 });
+  const moneyRow = Payments.moneyRows();
+  const made = ToPayment.made();
+  const rows = items.map((i) => ({ i, m: moneyRow(i) }));
+  // הסריקות — קודם כולן (עד ‎PARALLEL‎ במקביל), ואז הציור לפי הסדר
+  const all = await pool(rows.map((x) => () => filesOf(x.i.company, sourcesOf(x.i, made))));
 
-/**
- * החבילה: ‎{ buf, fileName, count, files, skipped }‎. ‎company‎ — קוד החברה; ‎day‎ — מועד התשלום (‎YYYY-MM-DD‎, בדרך כלל ה-15).
- */
-async function build(actor, { company, day } = {}) {
-  check(actor);
-  const c = String(company ?? '').trim();
-  const dd = String(day ?? '').slice(0, 10);
-  if (!c || !/^\d{4}-\d{2}-\d{2}$/.test(dd)) throw new PackageError('בוחרים חברה ומועד תשלום', { status: 400 });
-  const items = transfers(c, dd);
-  const companyName = Batch.companyName(c);
-  if (!items.length) throw new PackageError(`אין העברות שהוכנו מהלוח ל-${dmy(dd)} ב${companyName}`, { status: 404 });
-
+  const cos = [...new Set(items.map((i) => i.company))];
+  const days = [...new Set(items.map((i) => i.payDay).filter(Boolean))].sort();
+  const title = `תשלומים${days.length === 1 ? ` ל-${dmy(days[0])}` : ''}${cos.length === 1 ? ` — ${companyName(cos[0])}` : ''}`;
   const doc = await K.L().PDFDocument.create();
-  doc.setTitle(`העברות ל-${dmy(dd)} — ${companyName}`);
-  const f = await K.fonts(doc);
-  for (const x of items) await fresh(c, x);   // הריכוז והמכתבים — מאותם נתונים
-  summary(doc, f, { companyName, day: dd, items });
+  doc.setTitle(title);
+  const fonts = await K.fonts(doc);
+  summary(doc, fonts, { title, rows });
 
   let bytes = 0;
   let included = 0;
   let skipped = 0;
-  for (const [i, x] of items.entries()) {
-    const files = await filesOf(c, x);
+  for (const [n, x] of rows.entries()) {
+    const files = all[n];
     for (const z of files) {
       z.included = false;
       if (!z.data || !z.kind) continue;
-      if (bytes + z.data.length > MAX_BYTES) { z.note = 'לא נכלל — הקובץ גדול מדי'; continue; }
-      try {
-        z.opened = await open(doc, z);
-      } catch (err) {
-        console.error(`[משימון] חבילת העברות — ${z.source} (${z.des}):`, err.message);
-      }
+      if (bytes + z.data.length > MAX_BYTES) { z.note = 'לא נכלל — הקובץ כבר גדול מדי'; continue; }
+      try { z.opened = await open(doc, z); } catch (err) { console.error(`[משימון] ייצוא עם נספחים — ${z.source} (${z.des}):`, err.message); }
       if (!z.opened) { z.note = 'לא נכלל — הקובץ לא נפתח'; continue; }
       bytes += z.data.length;
       z.included = true;
       z.pages = z.opened.pages;
     }
-    await divider(doc, f, { n: i + 1, of: items.length, company: Letter.companyOf(c), day: dd, x, files });
+    divider(doc, fonts, { n: n + 1, of: rows.length, ...x, files });
     for (const z of files.filter((q) => q.included)) {
-      for (const p of await z.opened.add()) tag(p, f, `העברה ${i + 1} · ${x.supplier.name || x.supplier.code} · ${z.source}`);
+      for (const p of await z.opened.add()) tag(p, fonts, `העברה ${n + 1} · ${x.i.supplier.name || x.i.supplier.code} · ${z.source}`);
     }
-    const scratch = files;
-    included += scratch.filter((z) => z.included).length;
-    skipped += scratch.filter((z) => !z.included).length;
+    included += files.filter((z) => z.included).length;
+    skipped += files.filter((z) => !z.included).length;
   }
   const buf = Buffer.from(await doc.save());
-  console.log(`[משימון] חבילת העברות ${c} ${dd}: ${items.length} העברות, ${included} נספחים, ${skipped} לא נכללו (משתמש ${actor.id})`);
-  return { buf, fileName: `העברות-${companyName}-${dmy(dd)}.pdf`, count: items.length, files: included, skipped };
+  console.log(`[משימון] ייצוא עם נספחים: ${rows.length} שורות, ${included} סריקות, ${skipped} לא נכללו (משתמש ${actor.id})`);
+  return { buf, fileName: `${title} — עם נספחים.pdf`, count: rows.length, files: included, skipped };
 }
 
-module.exports = { options, transfers, build, PackageError, DOC_LABEL, _sniff: sniff };
+module.exports = { build, sourcesOf, PackageError, DOC_LABEL, MAX_ROWS, _sniff: sniff };

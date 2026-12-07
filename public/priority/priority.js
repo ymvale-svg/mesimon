@@ -990,9 +990,6 @@
     if (!payViews) await api('GET', '/api/priority/payments').then((r) => { payViews = { labels: { pending: 'ממתין לתשלום', invoiced: 'בחשבונית', paid: 'שולם', ...(r.viewCounts && 'closing' in r.viewCounts ? { closing: 'סגירת חשבוניות' } : {}), transfers: 'מוכנות להעברה' }, counts: { ...r.viewCounts, transfers: r.transfers ?? 0 } }; }).catch(() => {});
     let t;
     try { t = await api('GET', `/api/priority/payments/transfers${refresh ? '?refresh=1' : ''}`); } catch (err) { main.innerHTML = `<div class="note">${esc(err.message)}</div>`; return; }
-    // 📦 חבילה לבנק המלווה / לשותפים (07.12.26): חברה + מועד ← PDF אחד — ריכוז, ולכל העברה דף חוצץ וכל הנספחים מפריוריטי
-    const pk = await api('GET', '/api/priority/payments/transfers/package').then((r) => r.options ?? []).catch(() => []);
-    const pkUrl = (o) => `/api/priority/payments/transfers/package?${new URLSearchParams({ company: o.company, day: o.day })}`;
     if (payViews) payViews.counts.transfers = t.items.length;
     const labels = payViews?.labels ?? { pending: 'ממתין לתשלום', transfers: 'מוכנות להעברה' };
     const views = Object.entries(labels).map(([k, label]) => `<button type="button" role="radio" class="seg-o pay-v" data-v="${k}" aria-checked="${k === 'transfers'}" tabindex="${k === 'transfers' ? 0 : -1}"><span>${esc(label)}</span><span class="seg-n num">${payViews?.counts?.[k] ?? 0}</span></button>`).join('');
@@ -1022,11 +1019,7 @@
           <span class="muted small">${t.canClose ? 'נסגרות בפריוריטי ונרשמות בכרטסת בתאריך הזה. תאריך עתידי — פריוריטי לא מאפשרת.' : 'הסגירה מכאן לא זמינה כרגע — אפשר לסגור במסך בפריוריטי.'}</span></div>`
         : '<p class="muted">אין כרגע העברות מוכנות. מכינים העברה מהלשונית "ממתין לתשלום" — כפתור "העברה" או "המחאה" בשורה.</p>'}
       </section>
-      ${pk.length ? `<section class="panel tr-pkg"><div class="panel-h"><h2>חבילה לבנק המלווה</h2><p>לחברה ולמועד: קובץ PDF אחד — טבלת ההעברות, ולכל העברה דף חוצץ ואחריו כל הנספחים שלה מפריוריטי (קבלות, חשבוניות, ההעברה עצמה). גם להעברות שכבר נסגרו.</p></div>
-        <div class="row-actions"><label>חברה ומועד <select class="tr-pkg-pick">${pk.map((o, i) => `<option value="${i}">${esc(o.companyName)} · ${esc(dm(o.day))} · ${o.count} ${o.count === 1 ? 'העברה' : 'העברות'}</option>`).join('')}</select></label>
-          <a class="btn tr-pkg-go" download href="${esc(pkUrl(pk[0]))}" title="נאסף מפריוריטי — יכול לקחת כמה שניות">${ui('download')}<span>הורדת החבילה (PDF)</span></a></div></section>` : ''}
       </div>`;
-    main.querySelector('.tr-pkg-pick')?.addEventListener('change', (e) => { main.querySelector('.tr-pkg-go').href = pkUrl(pk[Number(e.target.value)]); });
     const picks = () => [...main.querySelectorAll('.tr-pick:checked')].map((c) => c.closest('tr').dataset.key);
     const sync = () => {
       const n = picks().length;
@@ -1242,7 +1235,7 @@
         : 'אין כרגע מסמכים שהעברת לתשלום ומחכים לתשלום. אם יש ולא מופיעים — כנראה שם המשתמש שלך בפריוריטי לא מקושר למשימון; פנו למנהל המערכת.';
     main.innerHTML = `<div class="pay">
       <div class="chain-h pay-head"><div><h1>${{ all: 'תשלומים', team: 'תשלומים — המחלקה שלי' }[r.scope] ?? 'התשלומים שלי'}</h1><p class="muted">${esc(intro)}</p></div>
-        <div class="row-actions"><button class="btn pay-refresh" type="button">${ui('refresh')}<span>רענון מפריוריטי</span></button><a class="btn" download href="/api/priority/payments?${new URLSearchParams([...q].filter(([k]) => k !== 'refresh'))}&format=xlsx" title="מה שמוצג עכשיו — גיליון לכל חברה">${ui('download')}<span>ייצוא לאקסל</span></a></div></div>
+        <div class="row-actions"><button class="btn pay-refresh" type="button">${ui('refresh')}<span>רענון מפריוריטי</span></button><a class="btn" download href="/api/priority/payments?${new URLSearchParams([...q].filter(([k]) => k !== 'refresh'))}&format=xlsx" title="מה שמוצג עכשיו — גיליון לכל חברה">${ui('download')}<span>ייצוא לאקסל</span></a>${r.toPayment ? `<button class="btn pay-nobank" type="button" title="ספקים בלוח שאין להם חשבון בנק בכרטיס הספק בפריוריטי — להשלים שם (המקור היחיד להוראת העברה)">ספקים בלי חשבון בנק</button>` : ''}${r.toPayment ? `<a class="btn" download href="/api/priority/payments?${new URLSearchParams([...q].filter(([k]) => k !== 'refresh'))}&format=pdf" title="לבנק המלווה / לשותפים: מה שמוצג עכשיו — הטבלה, ולכל שורה דף חוצץ (העברה מספר N) וכל הסריקות מפריוריטי. נאסף מפריוריטי — יכול לקחת כמה דקות">${ui('download')}<span>ייצוא עם נספחים (PDF)</span></a>` : ''}</div></div>
       ${errs}
       <div class="pay-bar"><div class="seg pay-views" role="radiogroup" aria-label="סטטוס">${views}</div>${r.view !== 'closing' ? stBoard : ''}</div>
       ${r.view === 'pending' ? kpis : r.view === 'closing' ? nagNote(r.closing) : `<p class="muted small">${r.view === 'paid' ? 'מה ששולם ב-120 הימים האחרונים. "זוהה לפי סכום" — התשלום עוד לא הותאם לחשבונית בכרטיס הספק בפריוריטי.' : 'מסמכים שהפכו לחשבונית ספק (GI) ועוד לא שולמו.'}</p>`}
@@ -1524,8 +1517,8 @@
       });
       dlg.showModal();
     };
-    // ✉️ הוראת העברה: חלון — מאושר לתשלום, אחוז ניכוי (מכרטיס הספק) ← הניכוי, להעברה ובמילים מתעדכנים; מחשבון (הבנק שלנו),
-    // חשבון הספק (מהכרטיס — אפשר לתקן), תאריך ← PDF להורדה
+    // ✉️ הוראת העברה: חלון — מאושר לתשלום, אחוז ניכוי (מכרטיס הספק) ← הניכוי וסה"כ להעברה מתעדכנים; מאיזה בנק (ברירת מחדל לכל
+    // חברה; כמה — לבחור); הלחן — **רק מכרטיס הספק** (אין — לא מפיקים) ← PDF להורדה
     const openLetterDialog = async (cell) => {
       let o;
       try { o = await api('GET', `/api/priority/payments/letter?ref=${encodeURIComponent(cell.dataset.ref)}`); } catch (err) { toast(err.message, true); return; }
@@ -1538,13 +1531,14 @@
           <div class="pay-inv-row"><label>מאושר לתשלום (₪)<input name="approved" type="number" step="0.01" min="0.01" required inputmode="decimal" value="${o.approved}"></label>
             <label>ניכוי במקור (%)<input name="pct" type="number" step="0.01" min="0" max="100" inputmode="decimal" value="${o.pct}"></label></div>
           <p class="pay-letter-calc" aria-live="polite"></p>
-          <label>מחשבון (הבנק שלנו)<select name="cashname">${o.banks.list.map((b) => `<option value="${esc(b.cashname)}" data-des="${esc(b.des || '')}">${esc(b.des || b.cashname)}</option>`).join('') || '<option value="">אין חשבונות מתשלומים קודמים בחברה</option>'}</select></label>
-          <fieldset><legend>חשבון הספק ${o.bankKnown ? '<span class="muted small">— מכרטיס הספק בפריוריטי</span>' : '<span class="muted small">— כרטיס הספק לא נקרא</span>'}</legend>
-            <div class="pay-inv-row"><label>בנק<input name="bank" value="${esc(sb.bank ?? '')}" inputmode="numeric" maxlength="4"></label><label>סניף<input name="branch" value="${esc(sb.branch ?? '')}" inputmode="numeric" maxlength="6"></label>
-              <label>חשבון<input name="account" value="${esc(sb.account ?? '')}" inputmode="numeric" maxlength="20"></label></div></fieldset>
+          <label>מאיזה בנק יוצאת ההעברה${o.banks.asked ? ' <span class="muted small">— יש בחברה כמה חשבונות: לבחור (בפעם הבאה — זה יהיה ברירת המחדל)</span>' : ''}<select name="cashname" required>${o.banks.asked ? '<option value="">לבחור…</option>' : ''}${o.banks.list.map((b) => `<option value="${esc(b.cashname)}" data-des="${esc(b.des || '')}">${esc(b.des || b.cashname)}</option>`).join('') || '<option value="">אין חשבונות מתשלומים קודמים בחברה</option>'}</select></label>
+          <fieldset><legend>לחן — מכרטיס הספק בפריוריטי</legend>
+            ${sb.account ? `<p><b>בנק <span class="ltr-inline">${esc(sb.bank)}</span>${sb.bankName ? ` (${esc(sb.bankName)})` : ''} · סניף <span class="ltr-inline">${esc(sb.branch)}</span> · חשבון <span class="ltr-inline">${esc(sb.account)}</span></b></p>` : ''}
+            <p class="muted small">המקור היחיד: כרטיס הספק בפריוריטי (ספקים - כספים ← חשבונות בנק)${o.bankFrom ? ` — ${o.bankFrom.fresh ? 'נקרא עכשיו' : `נקרא ב-${esc(dm(String(o.bankFrom.at).slice(0, 10)))}`}` : ''}. לא מהוראות תשלום ולא מהמייל. לא נכון — מתקנים בכרטיס.</p>
+            ${o.blocked ? `<p class="note warn" role="alert">${esc(o.blocked)}</p>` : ''}</fieldset>
           <div class="pay-inv-row"><label>תאריך<input name="date" type="date" value="${esc(o.date)}"></label><label>הכינה<input name="preparedBy" value="${esc(o.preparedBy)}" maxlength="40"></label></div>
           <label>פרטים<input name="details" value="${esc(o.details)}" maxlength="120"></label>
-          <div class="row-actions"><button class="btn pri" type="submit" value="ok">${ui('download')}<span>הורדת המכתב (PDF)</span></button><button class="btn" type="submit" value="cancel" formnovalidate>ביטול</button></div>
+          <div class="row-actions"><button class="btn pri" type="submit" value="ok" ${o.blocked ? 'disabled' : ''}>${ui('download')}<span>הורדת המכתב (PDF)</span></button><button class="btn" type="submit" value="cancel" formnovalidate>ביטול</button></div>
         </form>`;
       document.body.append(dlg);
       const f = dlg.querySelector('form');
@@ -1561,13 +1555,13 @@
       f.addEventListener('submit', async (e) => {
         if (e.submitter?.value !== 'ok') return;
         e.preventDefault();
+        if (!f.cashname.value) { f.cashname.focus(); return; }
         const btn = e.submitter;
         btn.disabled = true;
         try {
           const res = await fetch('/api/priority/payments/letter', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ ref: o.ref, approved: Number(f.approved.value), pct: Number(f.pct.value) || 0, cashname: f.cashname.value,
-              cashdes: f.cashname.selectedOptions[0]?.dataset.des ?? '', date: f.date.value, details: f.details.value.trim(), preparedBy: f.preparedBy.value.trim(),
-              supplierBank: { bank: f.bank.value.trim(), branch: f.branch.value.trim(), account: f.account.value.trim(), bankName: f.bank.value.trim() === String(sb.bank ?? '') ? (sb.bankName ?? '') : '' } }) });
+              cashdes: f.cashname.selectedOptions[0]?.dataset.des ?? '', date: f.date.value, details: f.details.value.trim(), preparedBy: f.preparedBy.value.trim() }) });
           if (!res.ok) { const j = await res.json().catch(() => null); throw new Error(j?.error ?? `שגיאה ${res.status}`); }
           const url = URL.createObjectURL(await res.blob());
           const a = document.createElement('a');
@@ -1680,6 +1674,19 @@
       if (am) addSupplierEmail(am.dataset.key, am.dataset.sup);
       const pay = e.target.closest('.pay-pay-go');
       if (pay) openPaymentDialog(pay.closest('.pay-pay'), pay.dataset.kind);
+      if (e.target.closest('.pay-nobank')) {
+        api('GET', `/api/priority/payments/missing-banks?${new URLSearchParams(Object.entries({ bucket: payFilter.bucket || '', company: payFilter.company || '' }))}`).then((res) => {
+          const dlg = document.createElement('dialog');
+          dlg.className = 'pay-inv-dlg';
+          dlg.innerHTML = `<form method="dialog" class="pay-inv-f"><h2>ספקים בלי חשבון בנק בכרטיס</h2>
+            <p class="muted small">הספקים ב"ממתין לתשלום" (לפי המועד והחברה שנבחרו) שאין להם חשבון בנק בכרטיס הספק בפריוריטי — ספקים - כספים ← חשבונות בנק. הוראת העברה נבנית רק מהכרטיס.</p>
+            ${res.suppliers.length ? `<div class="scroll"><table class="t"><thead><tr><th scope="col">חברה</th><th scope="col">ספק</th><th scope="col">שורות</th><th scope="col">סכום</th><th scope="col">מה חסר</th><th scope="col"></th></tr></thead><tbody>${res.suppliers.map((x) => `<tr><td>${esc(x.companyName)}</td><td><b>${esc(x.name || x.code)}</b> <span class="muted small ltr-inline">${esc(x.code)}</span></td><td class="num">${x.rows}</td><td class="num">₪${shekel(x.total)}</td><td>${esc(x.reason)}</td><td><a class="btn small prio" href="${esc(x.link)}" target="_blank" rel="noopener">כרטיס בפריוריטי ${ui('ext')}</a></td></tr>`).join('')}</tbody></table></div>` : '<p>לכל הספקים בלוח יש חשבון בנק בכרטיס.</p>'}
+            <div class="row-actions"><button class="btn" type="submit">סגירה</button></div></form>`;
+          document.body.append(dlg);
+          dlg.addEventListener('close', () => dlg.remove());
+          dlg.showModal();
+        }).catch((err) => toast(err.message, true));
+      }
       const lt = e.target.closest('.pay-letter-go');
       if (lt) openLetterDialog(lt.closest('.pay-pay'));
       // 🔗 תזכורת לספק — לשלוח עכשיו

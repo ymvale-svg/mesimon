@@ -55,33 +55,56 @@ function row(ref, o = {}) {
     VALUES (?,1,?,?,?,'open',?,?,?,?,?)`, ref, company, type, docno, data.amount, JSON.stringify(data), D.nowIso(), D.nowIso(), D.nowIso());
 }
 
-test('options — הסכום, אחוז הניכוי וחשבון הספק מהכרטיס, חשבונות הבנק שלנו (האחרון שנבחר ראשון); רק לכספים', async (t) => {
+test('options — הסכום, אחוז הניכוי והלחן מכרטיס הספק בלבד; הבנק שלנו — האחרון שנבחר; כמה חשבונות בלי בחירה — לשאול; רק לכספים', async (t) => {
   D.run('DELETE FROM payment_items');
   D.setSetting(ToPayment.MAP, {});
   row('raba:receipt:GR1');
   D.setSetting(SupplierCards.KEY, { 'raba:601308': { wtax: 6, banks: [{ bank: '11', bankName: 'דיסקונט', branch: '58', account: '133584', main: true }], at: D.nowIso() } });
   Fakes.priority(t, { paymentBanks: async () => [{ cashname: '924332039', des: 'לאומי 24332039 שוטף', n: 3 }, { cashname: '91012742', des: 'הבינלאומי 12742', n: 1 }] });
-  D.setUserPref(admin.id, ToPayment.PREF, { raba: { bt: '91012742' } });
+  D.setUserPref(admin.id, ToPayment.PREF, {});
   await assert.rejects(() => L.options(actor(plain), 'raba:receipt:GR1'), (e) => e.status === 403);
-  const o = await L.options(actor(admin), 'raba:receipt:GR1');
+  let o = await L.options(actor(admin), 'raba:receipt:GR1');
   assert.equal(o.approved, 20000);
   assert.equal(o.pct, 6);
   assert.deepEqual([o.supplierBank.bank, o.supplierBank.branch, o.supplierBank.account], ['11', '58', '133584']);
+  assert.equal(o.blocked, '');
+  assert.equal(o.banks.asked, true, 'שני חשבונות, עוד לא נבחר — לשאול');
+  assert.equal(o.banks.cashname, '');
+  D.setUserPref(admin.id, ToPayment.PREF, { raba: { bt: '91012742' } });
+  o = await L.options(actor(admin), 'raba:receipt:GR1');
   assert.equal(o.banks.cashname, '91012742');
+  assert.equal(o.banks.asked, false);
   assert.equal(o.details, 'העברה לשוורץ אדריכלים');
+  // אין חשבון בכרטיס — לא מפיקים
+  D.setSetting(SupplierCards.KEY, { 'raba:601308': { wtax: 6, banks: [], at: D.nowIso() } });
+  o = await L.options(actor(admin), 'raba:receipt:GR1');
+  assert.match(o.blocked, /אין חשבון בנק בכרטיס הספק/);
 });
 
-test('build — PDF של עמוד אחד; סכום חסר / אחוז לא תקין — 400', async () => {
+test('build — הלחן מהכרטיס (לא מהחלון); אין בכרטיס — 409; בלי בנק שלנו / סכום / אחוז לא תקין — 400; הבנק נזכר לפעם הבאה', async () => {
   D.run('DELETE FROM payment_items');
   row('raba:receipt:GR1');
-  await assert.rejects(() => L.build(actor(admin), { ref: 'raba:receipt:GR1', approved: 0 }), (e) => e.status === 400);
-  await assert.rejects(() => L.build(actor(admin), { ref: 'raba:receipt:GR1', approved: 100, pct: 150 }), (e) => e.status === 400);
-  await assert.rejects(() => L.build(actor(admin), { ref: 'raba:receipt:GR9', approved: 100 }), (e) => e.status === 404);
-  const r = await L.build(actor(admin), { ref: 'raba:receipt:GR1', approved: 20000, pct: 6, cashname: '91012742', cashdes: 'הבינלאומי 12742', date: '2026-12-15',
-    supplierBank: { bank: '11', branch: '58', account: '133584' } });
+  D.setUserPref(admin.id, ToPayment.PREF, {});
+  D.setSetting(SupplierCards.KEY, { 'raba:601308': { wtax: 6, banks: [], at: D.nowIso() } });
+  const body = { ref: 'raba:receipt:GR1', approved: 20000, pct: 6, cashname: '91012742', cashdes: 'הבינלאומי 12742', date: '2026-12-15', supplierBank: { account: '999' } };
+  await assert.rejects(() => L.build(actor(admin), body), (e) => e.status === 409);
+  D.setSetting(SupplierCards.KEY, { 'raba:601308': { wtax: 6, banks: [{ bank: '11', branch: '58', account: '133584', main: true }], at: D.nowIso() } });
+  await assert.rejects(() => L.build(actor(admin), { ...body, approved: 0 }), (e) => e.status === 400);
+  await assert.rejects(() => L.build(actor(admin), { ...body, pct: 150 }), (e) => e.status === 400);
+  await assert.rejects(() => L.build(actor(admin), { ...body, cashname: '' }), (e) => e.status === 400);
+  await assert.rejects(() => L.build(actor(admin), { ...body, ref: 'raba:receipt:GR9' }), (e) => e.status === 404);
+  const r = await L.build(actor(admin), body);
   assert.deepEqual([r.wtax, r.net], [1200, 18800]);
   const doc = await K.L().PDFDocument.load(r.buf);
   assert.equal(doc.getPageCount(), 1);
   assert.match(r.fileName, /15\.12\.2026/);
-  if (process.env.LETTER_OUT) require('node:fs').writeFileSync(process.env.LETTER_OUT, r.buf);
+  assert.equal(D.userPrefs(admin.id)[ToPayment.PREF].raba.bt, '91012742');
+});
+
+test('missingBanks — ספקים בלוח בלי חשבון בנק בכרטיס (או שלא נקרא), הרבים ראשונים', () => {
+  D.setSetting(SupplierCards.KEY, { 'raba:1': { banks: [{ bank: '12', branch: '1', account: '2', main: true }] }, 'raba:2': { banks: [] } });
+  const it = (sup, amount) => ({ company: 'raba', supplier: { code: sup, name: `ספק ${sup}` }, amount });
+  const r = L.missingBanks([it('1', 10), it('2', 100), it('3', 5), it('3', 5), { company: 'raba', supplier: {} }]);
+  assert.deepEqual(r.map((x) => [x.code, x.rows, x.total, x.reason]), [['3', 2, 10, 'הכרטיס עוד לא נקרא'], ['2', 1, 100, 'אין חשבון בנק בכרטיס']]);
+  assert.match(r[0].link, /FNCSUP/);
 });

@@ -1,15 +1,15 @@
 'use strict';
 /**
- * 📦 חבילת העברות לבנק המלווה (‎server/priority/transfer-package.js‎, 07.12.26): לחברה ולמועד — PDF אחד: דף ריכוז, ולכל העברה דף
- * חוצץ ואחריו כל הנספחים מפריוריטי (המסמך, החשבוניות שלו, התשלום). PDF — כל הדפים, תמונה — דף, סוג אחר — רק ברשימה.
+ * 📦 ייצוא עם נספחים (‎server/priority/transfer-package.js‎, 07.12.26): מהלוח לפי הסינון — PDF: הטבלה (עמודות האקסל), ולכל שורה
+ * דף חוצץ "העברה מספר N" ואחריו כל הסריקות מפריוריטי (המסמך, החשבוניות שלו, התשלום). PDF — כל הדפים, תמונה — דף, אחר — רק ברשימה.
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { boot, user, D } = require('../../helpers/db');
 const Fakes = require('../../fakes');
 const K = require('../../../server/core').PdfKit;
+const Payments = require('../../../server/priority/payments');
 const ToPayment = require('../../../server/priority/to-payment');
-const SupplierCards = require('../../../server/priority/supplier-cards');
 const P = require('../../../server/priority/transfer-package');
 
 boot();
@@ -17,18 +17,11 @@ const actor = (u) => ({ type: 'user', id: u.id, role: u.role, name: u.full_name 
 const admin = user({ full_name: 'מנהלת החשבונות', role: 'admin' });
 const plain = user({ full_name: 'עובד בלי לוח' });
 
-function item(ref, o = {}) {
+const item = (ref, o = {}) => {
   const [company, type, docno] = ref.split(':');
-  const data = { ref, company, type, docno, supplier: { code: o.sup ?? '601308', name: o.supName ?? 'שוורץ אדריכלים' }, amount: o.amount ?? 1180, beforeVat: 1000, currency: 'ש"ח' };
-  D.run(`INSERT OR REPLACE INTO payment_items (ref, org_id, company, type, docno, stage, amount, pay_day, invoices, data, first_seen, last_seen, stage_at)
-    VALUES (?,1,?,?,?,'open',?,?,?,?,?,?,?)`, ref, company, type, docno, data.amount, o.day ?? '2026-12-15', JSON.stringify(o.invoices ?? []), JSON.stringify(data), D.nowIso(), D.nowIso(), D.nowIso());
-}
-const pay = (o = {}) => ({ company: 'raba', kind: 'bt', iv: 45, ivnum: 'T12', amount: 1180, wtax: 300, net: 880, cashname: '91012742', at: '2026-12-06T08:00:00Z', by: admin.id, final: false, ...o });
-function reset() {
-  D.run('DELETE FROM payment_items');
-  D.setSetting(ToPayment.MAP, {});
-  D.setSetting(SupplierCards.KEY, {});
-}
+  return { ref, company, type, docno, supplier: { code: o.sup ?? '601308', name: o.supName ?? 'שוורץ אדריכלים' }, project: { name: 'הפסגה' }, amount: 1180, beforeVat: 1000,
+    currency: 'ש"ח', payDay: '2026-12-15', date: '2026-11-01', invoices: o.invoices ?? [], paymentRef: o.paymentRef ?? '', paidAt: o.paidAt ?? '', initiatorName: 'רביב' };
+};
 async function pdfOf(pages) {
   const doc = await K.L().PDFDocument.create();
   for (let i = 0; i < pages; i += 1) doc.addPage([300, 300]);
@@ -36,55 +29,48 @@ async function pdfOf(pages) {
 }
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
-test('options — לכל חברה ומועד, כמה העברות (גם שנסגרו); רק לכספים / מנהל', () => {
-  reset();
-  item('raba:receipt:GR1');
-  item('raba:receipt:GR2', { sup: '700' });
-  item('raba:partial:PC3', { day: '2027-01-15' });
-  item('elad1:receipt:GR9');
-  D.setSetting(ToPayment.MAP, {
-    'raba:receipt:GR1': pay(), 'raba:receipt:GR2': pay({ iv: 46, ivnum: 'BT26000085', final: true }),
-    'raba:partial:PC3': pay({ iv: 47 }), 'elad1:receipt:GR9': pay({ company: 'elad1', iv: 9 })
-  });
-  assert.throws(() => P.options(actor(plain)), (e) => e.status === 403);
-  assert.deepEqual(P.options(actor(admin)).map((o) => [o.company, o.day, o.count]), [['elad1', '2026-12-15', 1], ['raba', '2026-12-15', 2], ['raba', '2027-01-15', 1]]);
+test('sourcesOf — המסמך ← החשבוניות שלו ← התשלום שנפתח מהלוח / שנמצא ששולם בו; בלי כפילויות', () => {
+  const made = { 'raba:receipt:GR1': { kind: 'bt', ivnum: 'T12' } };
+  assert.deepEqual(P.sourcesOf(item('raba:receipt:GR1', { invoices: ['GI7', 'GI7'], paymentRef: 'BT26000085, CH9' }), made).map((s) => `${s.kind}:${s.docno}`),
+    ['receipt:GR1', 'invoice:GI7', 'bt:T12', 'bt:BT26000085', 'ch:CH9']);
+  assert.deepEqual(P.sourcesOf(item('raba:invoice:GI57'), {}).map((s) => `${s.kind}:${s.docno}`), ['invoice:GI57']);
 });
 
-test('build — ריכוז, חוצץ לכל העברה ואחריו הנספחים: המסמך, החשבונית שלו, התשלום; קובץ שלא נפתח / סוג אחר — רק ברשימה', async (t) => {
-  reset();
-  item('raba:receipt:GR1', { invoices: ['GI7'] });
-  item('raba:receipt:GR2', { sup: '700', supName: 'ספק ב' });
-  item('raba:receipt:GR3', { day: '2027-01-15' });   // מועד אחר — לא בחבילה
-  D.setSetting(ToPayment.MAP, {
-    'raba:receipt:GR1': pay(), 'raba:receipt:GR2': pay({ iv: 46, ivnum: 'BT26000085', final: true, paidAt: '2026-12-07' }), 'raba:receipt:GR3': pay({ iv: 48 })
-  });
+test('build — מהלוח לפי הסינון: טבלה, חוצץ לכל שורה ואחריו הסריקות; קובץ שלא נפתח / סוג אחר — רק ברשימה; רק לכספים', async (t) => {
+  D.setSetting(ToPayment.MAP, {});
   const two = await pdfOf(2);
   const one = await pdfOf(1);
+  let filters = null;
+  t.mock.method(Payments, 'report', async (a, f) => { filters = f; return { items: [item('raba:receipt:GR1', { invoices: ['GI7'] }), item('raba:receipt:GR2', { sup: '700', supName: 'ספק ב', paymentRef: 'BT26000085' })] }; });
   const asked = [];
   Fakes.priority(t, {
     docFiles: async (c, kind, no) => {
-      asked.push(`${c}:${kind}:${no}`);
+      asked.push(`${kind}:${no}`);
       if (no === 'GR1') return [{ num: 1, des: 'תעודת משלוח', suffix: 'pdf', data: two }, { num: 2, des: 'צילום', suffix: 'png', data: PNG }, { num: 3, des: 'גיליון', suffix: 'xlsx', data: Buffer.from('PK..') }];
       if (no === 'GI7') return [{ num: 1, des: 'חשבונית', suffix: 'pdf', data: one }];
       if (no === 'GR2') return [{ num: 1, des: 'פגום', suffix: 'pdf', data: Buffer.from('%PDF-broken') }];
       if (no === 'BT26000085') throw new Error('timeout');
       return [];
-    },
-    paymentDraft: async (c, kind, iv) => ({ IVNUM: iv === 45 ? 'T12' : 'BT26000085', final: iv !== 45, amount: 1180, wtax: 70.8, net: 1109.2, cashname: '924332039', cashdes: 'לאומי 24332039 שוטף', bank: { code: '12', branch: '736', account: '595558' } })
+    }
   });
-  await assert.rejects(() => P.build(actor(plain), { company: 'raba', day: '2026-12-15' }), (e) => e.status === 403);
-  await assert.rejects(() => P.build(actor(admin), { company: 'raba', day: '2026-11-15' }), (e) => e.status === 404);
-  await assert.rejects(() => P.build(actor(admin), { company: 'raba', day: 'x' }), (e) => e.status === 400);
-  const r = await P.build(actor(admin), { company: 'raba', day: '2026-12-15' });
+  await assert.rejects(() => P.build(actor(plain), {}), (e) => e.status === 403);
+  const r = await P.build(actor(admin), { bucket: '2026-12-15', company: 'raba' });
+  assert.equal(filters.bucket, '2026-12-15');
   assert.equal(r.count, 2);
-  assert.deepEqual(asked.sort(), ['raba:bt:BT26000085', 'raba:bt:T12', 'raba:invoice:GI7', 'raba:receipt:GR1', 'raba:receipt:GR2'].sort());
+  assert.deepEqual(asked.sort(), ['bt:BT26000085', 'invoice:GI7', 'receipt:GR1', 'receipt:GR2']);
   assert.equal(r.files, 3, 'שני דפי PDF + תמונה + חשבונית');
-  assert.equal(r.skipped, 3, 'אקסל, PDF פגום, ונספחי התשלום שלא נקראו');
-  assert.match(r.fileName, /15\.12\.2026/);
+  assert.equal(r.skipped, 3, 'אקסל, PDF פגום, והתשלום שלא נקרא');
+  assert.match(r.fileName, /15\.12\.2026 — רבץ רכסים — עם נספחים/);
   const doc = await K.L().PDFDocument.load(r.buf);
-  // ריכוז (1) + חוצץ (1) + 2 + 1 + 1 + חוצץ (1)
-  assert.equal(doc.getPageCount(), 7);
-  assert.equal(doc.getPages()[0].getSize().width > doc.getPages()[0].getSize().height, true, 'הריכוז — לרוחב');
+  assert.equal(doc.getPageCount(), 7, 'טבלה + חוצץ + 2 + 1 + 1 + חוצץ');
+  const [w, h] = [doc.getPages()[0].getSize().width, doc.getPages()[0].getSize().height];
+  assert.ok(w > h, 'הטבלה — לרוחב');
+  if (process.env.PKG_OUT) require('node:fs').writeFileSync(process.env.PKG_OUT, r.buf);
+});
+
+test('build — אין שורות — 404', async (t) => {
+  t.mock.method(Payments, 'report', async () => ({ items: [] }));
+  await assert.rejects(() => P.build(actor(admin), {}), (e) => e.status === 404);
 });
 
 test('_sniff — לפי התוכן ולא לפי הסיומת', () => {

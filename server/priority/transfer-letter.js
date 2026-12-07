@@ -10,7 +10,7 @@
  * המלווה (‎transfer-package.js‎) הוא המכתב הזה.
  *   • הלוגו — מה שנשמר בבוט ("לוגו <שם החברה>", ‎notice_logos‎); אין — שם החברה בלבד.
  *   • הבנק שלנו והחשבון — מחשבון הבנק שבוחרים (‎CASHDES‎: "לאומי 24332039 שוטף"); ברירת המחדל — האחרון שנבחר בחברה (כמו "העברה").
- *   • חשבון הספק — מכרטיס הספק בפריוריטי (‎SupplierCards‎); אפשר לתקן בחלון.
+ *   • חשבון הספק — **רק מכרטיס הספק בפריוריטי** (מקור האמת היחיד), נקרא מחדש בכל פתיחה. אין בכרטיס — לא מפיקים: מעדכנים בכרטיס.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -257,31 +257,57 @@ function check(actor, row) {
 const prefOf = (userId, company) => (D.userPrefs(userId)?.[ToPayment.PREF] ?? {})[company] ?? {};
 
 /**
- * החלון: ‎{ company, supplier, approved, pct, supplierBank, banks: { list, cashname }, date, details, preparedBy }‎.
- * כרטיס הספק — מהשמור; לא נקרא עדיין — נקרא עכשיו (Web SDK).
+ * חשבון הבנק של הספק — **רק מכרטיס הספק בפריוריטי** (מקור האמת היחיד — הוחלט 07.12.26: "כדי שלא יהיה בלבול"). נקרא מחדש
+ * מפריוריטי בכל פתיחה (‎SupplierCards.read‎); נכשל — מה שנשמר. ‎{ bank, card, at, fresh }‎.
+ */
+async function supplierBankOf(company, code) {
+  let card = null;
+  let fresh = false;
+  if (code) {
+    card = await SupplierCards.read(company, code).catch(() => null);
+    fresh = Boolean(card);
+    if (!card) card = SupplierCards.get(company, code);
+  }
+  return { bank: SupplierCards.mainBank(card) ?? null, card, at: card?.at ?? '', fresh };
+}
+
+const NO_BANK = 'אין חשבון בנק בכרטיס הספק בפריוריטי (ספקים - כספים ← חשבונות בנק). מעדכנים בכרטיס — ואז מפיקים.';
+
+/**
+ * החלון: ‎{ company, supplier, approved, pct, supplierBank, bankFrom, blocked, banks: { list, cashname, asked }, date, details, preparedBy }‎.
+ * ‎banks‎ — החשבונות של החברה שמהם יוצאות העברות; ברירת המחדל — האחרון שנבחר בחברה. כשיש יותר מאחד ועוד לא נבחר — ‎asked‎ (לבחור).
  */
 async function options(actor, ref) {
   const row = rowOf(ref);
   check(actor, row);
   const sup = row.it.supplier ?? {};
-  let card = SupplierCards.get(row.company, sup.code);
-  if (!card && sup.code) card = await SupplierCards.read(row.company, sup.code).catch(() => null);
+  const sb = await supplierBankOf(row.company, sup.code);
   let list = [];
   try { list = await Priority.paymentBanks(row.company, 'bt'); } catch (err) { console.error(`[משימון] הוראת העברה — חשבונות הבנק ב-${row.company}:`, err.message); }
   const last = prefOf(actor.id, row.company).bt ?? '';
   const draft = ToPayment.made()[row.ref];
+  const chosen = draft?.cashname || last;
+  const pct = sb.card?.wtax === null || sb.card?.wtax === undefined || sb.card?.wtax === '' ? 0 : Number(sb.card.wtax);
   return {
     ref: row.ref, company: row.company, companyName: companyOf(row.company).name, supplier: { code: sup.code ?? '', name: sup.name ?? '' }, docno: row.docno,
-    approved: round2(draft?.amount ?? row.it.amount ?? 0), pct: card?.wtax === null || card?.wtax === undefined || card?.wtax === '' ? 0 : Number(card.wtax),
-    supplierBank: SupplierCards.mainBank(card) ?? null, bankKnown: Boolean(card),
-    banks: { list: list.map(({ cashname, des }) => ({ cashname, des })), cashname: (draft?.cashname || last || list[0]?.cashname) ?? '' },
+    approved: round2(draft?.amount ?? row.it.amount ?? 0), pct,
+    supplierBank: sb.bank, bankFrom: sb.card ? { at: sb.at, fresh: sb.fresh } : null, blocked: sb.bank?.account ? '' : NO_BANK,
+    banks: { list: list.map(({ cashname, des }) => ({ cashname, des })), cashname: chosen || (list.length === 1 ? list[0].cashname : ''), asked: !chosen && list.length > 1 },
     date: today(), details: ToPayment.detailsOf('bt', sup.name || sup.code), preparedBy: actor.name ?? ''
   };
 }
 
+/** הבנק שנבחר — ברירת המחדל לפעם הבאה בחברה (כמו ב"העברה", ‎paymentPrefs‎) */
+function rememberBank(userId, company, cashname) {
+  if (!cashname) return;
+  const all = D.userPrefs(userId)?.[ToPayment.PREF] ?? {};
+  all[company] = { ...(all[company] ?? {}), bt: String(cashname) };
+  D.setUserPref(userId, ToPayment.PREF, all);
+}
+
 /**
- * ה-PDF: ‎b‎ — מה שבחלון: ‎{ ref, approved, pct, cashname, cashdes, date, details, supplierBank: { bank, branch, account }, preparedBy }‎.
- * ‎{ buf, fileName }‎.
+ * ה-PDF: ‎b‎ — מה שבחלון: ‎{ ref, approved, pct, cashname, cashdes, date, details, preparedBy }‎. חשבון הספק — מהכרטיס בלבד (לא מהחלון);
+ * אין בכרטיס — 409. ‎{ buf, fileName, approved, pct, wtax, net }‎.
  */
 async function build(actor, b = {}) {
   const row = rowOf(b.ref);
@@ -290,18 +316,46 @@ async function build(actor, b = {}) {
   if (!(approved > 0)) throw new LetterError('הסכום המאושר לתשלום חסר', { status: 400 });
   const pct = Number(b.pct) || 0;
   if (pct < 0 || pct > 100) throw new LetterError('אחוז הניכוי לא תקין', { status: 400 });
+  if (!b.cashname) throw new LetterError('לבחור מאיזה בנק יוצאת ההעברה', { status: 400 });
+  const sup = row.it.supplier ?? {};
+  const card = SupplierCards.get(row.company, sup.code) ?? await SupplierCards.read(row.company, sup.code).catch(() => null);
+  const sb = SupplierCards.mainBank(card);
+  if (!sb?.account) throw new LetterError(NO_BANK, { status: 409 });
   const date = /^\d{4}-\d{2}-\d{2}$/.test(String(b.date ?? '')) ? b.date : today();
   const ours = ourAccount(b.cashdes, b.cashname);
   const m = calc(approved, pct);
-  const sup = row.it.supplier ?? {};
-  const sb = b.supplierBank ?? {};
   const buf = await pdf({
     company: companyOf(row.company), bank: ours.bank, ourAccount: ours.account, date, ...m,
-    supplier: { name: sup.name || sup.code, code: sup.code }, supplierBank: sb.account ? { bank: String(sb.bank ?? ''), bankName: String(sb.bankName ?? ''), branch: String(sb.branch ?? ''), account: String(sb.account) } : null,
+    supplier: { name: sup.name || sup.code, code: sup.code }, supplierBank: { bank: sb.bank, bankName: sb.bankName ?? '', branch: sb.branch, account: sb.account },
     details: String(b.details ?? '').slice(0, 120), preparedBy: String(b.preparedBy ?? actor.name ?? '').slice(0, 40), kind: 'bt'
   });
+  rememberBank(actor.id, row.company, b.cashname);
   console.log(`[משימון] הוראת העברה — ${row.ref}: ${m.net} (משתמש ${actor.id})`);
   return { buf, fileName: `הוראת העברה — ${sup.name || sup.code} — ${dmy(date)}.pdf`, ...m };
 }
 
-module.exports = { inWords, ourAccount, calc, companyOf, logoFor, draw, pdf, options, build, LetterError, A4 };
+/**
+ * 🏦 הספקים בלוח (לפי הסינון — בדרך כלל "ממתין לתשלום") שאין להם חשבון בנק בכרטיס, או שהכרטיס עוד לא נקרא — כדי להשלים בפריוריטי
+ * ("צריך למלא את כל המחזוריים", 07.12.26). ‎items‎ — השורות של ‎Payments.report‎. הרבים ראשונים.
+ * ‎[{ company, companyName, code, name, reason, rows, total, link }]‎.
+ */
+function missingBanks(items) {
+  const m = new Map();
+  for (const i of items ?? []) {
+    const code = i.supplier?.code;
+    if (!code) continue;
+    const card = SupplierCards.get(i.company, code);
+    if (SupplierCards.mainBank(card)?.account) continue;
+    const k = `${i.company}:${code}`;
+    if (!m.has(k)) {
+      m.set(k, { company: i.company, companyName: companyOf(i.company).name, code, name: i.supplier.name ?? '', reason: card ? 'אין חשבון בנק בכרטיס' : 'הכרטיס עוד לא נקרא',
+        rows: 0, total: 0, link: Priority.docLink(i.company, 'FNCSUP', code) });
+    }
+    const x = m.get(k);
+    x.rows += 1;
+    x.total = round2(x.total + (Number(i.amount) || 0));
+  }
+  return [...m.values()].sort((a, b) => b.rows - a.rows || b.total - a.total);
+}
+
+module.exports = { missingBanks, inWords, ourAccount, calc, companyOf, logoFor, draw, pdf, options, build, supplierBankOf, LetterError, NO_BANK, A4 };

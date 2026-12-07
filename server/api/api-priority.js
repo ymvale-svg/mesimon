@@ -12,9 +12,10 @@
  *   • ‎GET /api/priority/pricelist‎, ‎POST /api/priority/pricelist/:id‎ — 🏷️ פריטים למחירון: רק מי שברשימה "רכש — מחירונים" ומנהלי מערכת.
  *   • ‎GET /api/priority/payments‎ — 💰 תשלומים ל-15: הנהלה ומחלקת כספים — הכל; מנהל מחלקה — המחלקה שלו; עובד — מה שיזם.
  *     ‎?format=xlsx‎ — אותו סינון, כקובץ אקסל. ‎?view=closing‎ — 🔗 סגירת חשבוניות (כספים): שולם ועוד בלי חשבונית ספק.
+ *   • ‎GET /api/priority/payments?format=pdf‎ — 📦 ייצוא עם נספחים (כספים): לפי הסינון — הטבלה, דף חוצץ לכל שורה והסריקות מפריוריטי.
  *   • ‎GET /api/priority/payments/transfers‎ — 🏦 מוכנות להעברה (כספים): הטיוטות, אקסל; ‎POST …/transfers/close‎ — הפיכה לפקודה.
  *     ‎GET …/payments/letter?ref=‎ — ✉️ הוראת העברה: החלון; ‎POST …/payments/letter‎ — ה-PDF (מכתב לבנק, ממולא ומחושב).
- *     ‎GET …/transfers/package‎ — 📦 חבילה לבנק המלווה: בלי פרמטרים — החברות והמועדים; ‎?company=&day=‎ — ה-PDF (ריכוז, חוצץ ונספחים).
+ *     ‎GET …/payments/missing-banks‎ — ספקים בלוח בלי חשבון בנק בכרטיס (להשלמה בפריוריטי).
  *   • ‎POST /api/priority/payments/move‎ — 📅 להעביר שורה ל-15 אחר (כספים). ‎POST …/payments/closing/nag‎ — תזכורת לספק: לשלוח / להפסיק / מייל.
  *   • טור המיילים והגרירה (‎priority-docs.js‎): ‎/api/priority/inbox‎, ‎/api/priority/docs‎ — כל עובד, רק שלו.
  *   • ✍️ "ממתין לאישורך" (‎priority-waiting.js‎): ‎GET /api/priority/waiting‎, ‎POST …/waiting/refresh‎, ‎GET …/waiting/:id/check‎ —
@@ -187,6 +188,22 @@ function register(router) {
       bucket: sp.get('bucket') || '', type: sp.get('type') || '', company: sp.get('company') || '', project: sp.get('project') || '',
       supplier: sp.get('supplier') || '', mine: sp.get('mine') === '1', refresh: sp.get('refresh') === '1', view: sp.get('view') || 'pending'
     };
+    // 📦 ייצוא עם נספחים (07.12.26): אותו סינון ← PDF — הטבלה, ולכל שורה דף חוצץ וכל הסריקות מפריוריטי
+    if (sp.get('format') === 'pdf') {
+      try {
+        const p = await TransferPackage.build(actor, f);
+        res.writeHead(200, {
+          'content-type': 'application/pdf',
+          'content-length': p.buf.length,
+          'content-disposition': `attachment; filename="payments-attachments.pdf"; filename*=UTF-8''${encodeURIComponent(p.fileName)}`,
+          'cache-control': 'private, no-cache'
+        });
+        return res.end(p.buf);
+      } catch (err) {
+        if (!(err instanceof TransferPackage.PackageError)) throw err;
+        return sendJson(res, err.status ?? 400, { error: err.message });
+      }
+    }
     const r = await Payments.report(actor, f);
     if (sp.get('format') !== 'xlsx') return sendJson(res, 200, r);
     const buf = Payments.toXlsx(r);
@@ -328,6 +345,13 @@ function register(router) {
     }
   });
 
+  router.get('/api/priority/payments/missing-banks', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    if (!ToPayment.allowed(actor)) return sendJson(res, 403, { error: 'רק מחלקת כספים, ההנהלה ומנהל המערכת' });
+    const sp = parseUrl(req).searchParams;
+    const r = await Payments.report(actor, { bucket: sp.get('bucket') || '', company: sp.get('company') || '', view: 'pending' });
+    sendJson(res, 200, { suppliers: TransferLetter.missingBanks(r.items) });
+  });
   router.get('/api/priority/payments/letter', async (req, res, ctx) => {
     const actor = userOnly(ctx);
     try {
@@ -354,25 +378,6 @@ function register(router) {
       sendJson(res, err.status ?? 400, { error: err.message });
     }
   });
-  router.get('/api/priority/payments/transfers/package', async (req, res, ctx) => {
-    const actor = userOnly(ctx);
-    const sp = parseUrl(req).searchParams;
-    try {
-      if (!sp.get('company')) return sendJson(res, 200, { options: TransferPackage.options(actor) });
-      const r = await TransferPackage.build(actor, { company: sp.get('company'), day: sp.get('day') });
-      res.writeHead(200, {
-        'content-type': 'application/pdf',
-        'content-length': r.buf.length,
-        'content-disposition': `attachment; filename="transfers-${sp.get('company')}-${sp.get('day')}.pdf"; filename*=UTF-8''${encodeURIComponent(r.fileName)}`,
-        'cache-control': 'private, no-cache'
-      });
-      res.end(r.buf);
-    } catch (err) {
-      if (!(err instanceof TransferPackage.PackageError)) throw err;
-      sendJson(res, err.status ?? 400, { error: err.message });
-    }
-  });
-
   // ↩️ "להחזיר לקולט" — קבלה על כרטיס ספק לא נכון: הודעה לעובדים שהעבירו אותה לתשלום
   router.post('/api/priority/payments/to-invoice/return', async (req, res, ctx) => {
     const actor = userOnly(ctx);

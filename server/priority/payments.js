@@ -811,6 +811,14 @@ function moneyOf(i, { made = null, alone = false, today = todayIL() } = {}) {
 
 const fix = (v) => (v === null || v === undefined ? '' : Number(v).toFixed(2));
 
+/** ‎moneyOf‎ לכל שורה, עם התשלום שנפתח מהלוח (ניכוי מהטיוטא — רק כשהיא משלמת את השורה הזו לבד) — לאקסל ולחבילה עם הנספחים */
+function moneyRows() {
+  const made = ToPayment.made();
+  const count = {};
+  for (const d of Object.values(made)) { const k = `${d.company}:${d.kind}:${d.iv}`; count[k] = (count[k] ?? 0) + 1; }
+  return (i) => { const d = made[i.ref]; return moneyOf(i, { made: d, alone: Boolean(d) && count[`${d.company}:${d.kind}:${d.iv}`] === 1 }); };
+}
+
 /** עמודת "תשלום": שולם / נראה ששולם / בחשבונית / ממתין */
 function payText(i) {
   if (i.paidHow === 'guess') return `שולם ${dmy(i.paidAt)} (${i.paymentRef}) — לפי סכום, עוד בלי חשבונית ספק${i.ambiguous ? ' — שיוך לבדיקה' : ''}`;
@@ -824,10 +832,7 @@ function payText(i) {
  */
 function toXlsx(r) {
   const company = (c) => Settings.companies().find((x) => x.code === c)?.name ?? c;
-  const made = ToPayment.made();
-  const count = {};
-  for (const d of Object.values(made)) { const k = `${d.company}:${d.kind}:${d.iv}`; count[k] = (count[k] ?? 0) + 1; }
-  const moneyRow = (i) => { const d = made[i.ref]; return moneyOf(i, { made: d, alone: Boolean(d) && count[`${d.company}:${d.kind}:${d.iv}`] === 1 }); };
+  const moneyRow = moneyRows();
   const note = (i, m) => [
     i.partialInvoiced ? `רק מה שעוד לא בחשבונית (${i.invoices.join(', ')})` : i.contract ? `חוזה ${i.contract}` : '',
     m.vatGuess ? 'לפני מע"מ — מחושב (18%)' : '',
@@ -865,7 +870,7 @@ function toXlsx(r) {
 module.exports = {
   TYPES, STAGES, SOURCES, RESOLVERS,
   payDay, addRuns, nextRun, bucketOf, todayIL,
-  dueToday, fromReceipt, fromPartial, fromDeal, fromInvoice, readOpenInvoices, dropCovered, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx, moneyOf,
+  dueToday, fromReceipt, fromPartial, fromDeal, fromInvoice, readOpenInvoices, dropCovered, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx, moneyOf, moneyRows, payText, typeLabel,
   attachOwners, hasMine, start, reload, stage2, VIEWS, confirmPaid, movePayDay, MOVED, linkOptions, linkPayment,
   _reset
 };

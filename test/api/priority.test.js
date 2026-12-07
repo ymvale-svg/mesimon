@@ -162,13 +162,12 @@ test('✉️ הוראת העברה: עובד — 403; שורה לא קיימת �
   assert.equal((await as(admin)('POST', '/api/priority/payments/letter', { ref: 'raba:receipt:X', approved: 100 })).status, 404);
 });
 
-test('📦 חבילה לבנק המלווה: עובד — 403; מנהל — החברות והמועדים; בלי מועד — 400; אין העברות — 404', async () => {
-  assert.equal((await as(emp)('GET', '/api/priority/payments/transfers/package')).status, 403);
-  const o = await as(admin)('GET', '/api/priority/payments/transfers/package');
-  assert.equal(o.status, 200, o.text);
-  assert.ok(Array.isArray(o.json.options));
-  assert.equal((await as(admin)('GET', '/api/priority/payments/transfers/package?company=raba')).status, 400);
-  assert.equal((await as(admin)('GET', '/api/priority/payments/transfers/package?company=raba&day=2026-12-15')).status, 404);
+test('📦 ייצוא עם נספחים / ספקים בלי חשבון בנק: עובד — 403', async () => {
+  assert.equal((await as(emp)('GET', '/api/priority/payments?format=pdf')).status, 403);
+  assert.equal((await as(emp)('GET', '/api/priority/payments/missing-banks')).status, 403);
+  const m = await as(admin)('GET', '/api/priority/payments/missing-banks');
+  assert.equal(m.status, 200, m.text);
+  assert.ok(Array.isArray(m.json.suppliers));
 });
 
 test('מסך השרשרת הוסר (24.11.26) — אין נקודת קצה', async () => {
