@@ -127,6 +127,36 @@ test('activate — השורה לא נמצאה: שגיאה, בלי להפעיל',
   assert.deepEqual(log.started, []);
 });
 
+test('🏦 דפי הבנק (07.12.26): ‎BANKPAGES‎ מתאריך, בכל דף רק "משיכת ש…", מספר ההמחאה מהאסמכתא בלי אפסים, מכל החשבונות; בלי כתיבה', async (t) => {
+  connected(t);
+  const log = { filters: [], active: [], writes: 0 };
+  const PAGES = { 1: { CASHNAME: '91012742', CURDATE: '2026-11-19' }, 2: { CASHNAME: '9106212043', CURDATE: '2026-11-20' } };
+  const LINES = {
+    1: { 1: { DETAILS: 'משיכת שק 31545', REF: '0031545', DEBIT: '25,795.66', CURDATE: '2026-11-19' }, 2: { DETAILS: 'עמלת העברה', REF: '1', DEBIT: '5.00' } },
+    2: { 1: { DETAILS: 'משיכת שיק', REF: '', DEBIT: '100.00', CURDATE: '' } }
+  };
+  let active = 0;
+  const form = (rows, name, sub) => ({
+    setSearchFilter: async (f) => { log.filters.push([name, f.QueryValues[0].field, f.QueryValues[0].fromval]); },
+    // קבוצה אחת: מ-‎from‎ ועד הסוף; אחריה — ריק
+    getRows: async (from) => ({ [name]: Object.fromEntries(Object.entries(rows()).filter(([k]) => Number(k) >= from)) }),
+    setActiveRow: async (i) => { active = i; log.active.push(i); },
+    startSubForm: async () => sub(),
+    setFieldValue: async () => { log.writes++; }, saveRow: async () => { log.writes++; },
+    endCurrentForm: async () => {}
+  });
+  Reports._setSdk({
+    login: async () => {},
+    formStart: async (name) => form(() => PAGES, name, () => form(() => LINES[active], 'BANKLINES'))
+  });
+  const list = await Reports.bankChecks('a160226', '2026-11-01');
+  assert.deepEqual(log.filters, [['BANKPAGES', 'CURDATE', '2026-11-01'], ['BANKLINES', 'DETAILS', 'משיכת ש*'], ['BANKLINES', 'DETAILS', 'משיכת ש*']]);
+  assert.deepEqual(list, [{ check: '31545', date: '2026-11-19', amount: 25795.66, account: '91012742' }], 'שורה בלי מספר — לא; עמלה — לא');
+  assert.equal(log.writes, 0);
+  assert.equal(Reports.checkOfLine({ DETAILS: "משיכת צ'ק 777", REF: '' }), '777');
+  assert.equal(Reports.checkOfLine({ DETAILS: 'שיקים מסניף 04', REF: '0001008' }), '', 'המחאה שהתקבלה — לא');
+});
+
 // ---------------------------------------------------------------- 🏦 כרטיס ספק — כספים (06.12.26)
 test('supplierCard — "ספקים - כספים" לפי מספר הספק: הניכוי במקור וחשבונות הבנק (ברירת המחדל מסומנת); קריאה בלבד', async (t) => {
   t.after(() => { Priority.configure(null); Reports._setSdk(undefined); });

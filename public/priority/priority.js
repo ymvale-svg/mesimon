@@ -1101,13 +1101,13 @@
     const views = Object.entries(VIEW_LABEL).map(([k, label]) => segBtn('pay-v', 'data-v', k, r.view === k, esc(label), payViews.counts[k] ?? 0)).join('');
     // שולם (ירוק, עם התאריך) או לא שולם (פס אדום בצד) — לכל שורה. תשלום באותו סכום לאותו ספק (עד ₪2) — שולם, בירוק (02.12.26)
     const isPaid = (i) => r.view === 'paid' || Boolean(i.paidAt);
-    // המחאה: המספר, ונפרעה / טרם נפרעה (לפי "צ'קים לפירעון")
+    // המחאה: המספר, ונפרעה (מתי) / טרם נפרעה — לפי "משיכת שק" בדפי הבנק (07.12.26)
     // אמצעי התשלום — מהדוח "תשלומים לספקים", ובלעדיו לפי הקידומת של מספר התשלום
     const kindOf = (i) => i.payKind || (/^CH/i.test(i.paymentRef) ? 'CH' : /^BT/i.test(i.paymentRef) ? 'BT' : '');
     // המחאה (אייקון, המספר, נפרעה / טרם נפרעה) או העברה (אייקון); שולם בלי מע"מ — מסומן
     const checkLine = (i) => {
       const k = kindOf(i);
-      const how = k === 'CH' ? `<span class="pay-how">${ui('cheque')}המחאה${i.checkNo ? ` <span class="ltr-inline">${esc(i.checkNo)}</span>` : ''}${i.checkCleared === true ? ' · נפרעה' : i.checkCleared === false ? ' · טרם נפרעה' : ''}</span>`
+      const how = k === 'CH' ? `<span class="pay-how">${ui('cheque')}המחאה${i.checkNo ? ` <span class="ltr-inline">${esc(i.checkNo)}</span>` : ''}${i.checkCleared === true ? ` · נפרעה${i.checkClearedOn ? ` ${dm(i.checkClearedOn)}` : ''}` : i.checkCleared === false ? ' · טרם נפרעה' : ''}</span>`
         : k === 'BT' ? `<span class="pay-how">${ui('transfer')}העברה</span>` : '';
       return how || i.exVat ? `<div class="muted small">${how}${i.exVat ? `${how ? ' · ' : ''}<span title="התשלום בסכום שלפני המע״מ — המע״מ ישולם עם חשבונית המס">ללא מע״מ</span>` : ''}</div>` : '';
     };
@@ -2053,18 +2053,17 @@
     const imgCell = (kind, c, i) => {
       if (!saved.has(c.code)) return '<span class="muted">אחרי שמירה</span>';
       const nm = esc(c.name || c.code);
-      return `${c[kind] ? `<img src="/api/priority/settings/${kind}/${encodeURIComponent(c.code)}?v=${encodeURIComponent(c[kind])}" alt="${IMG[kind]} של ${nm}">` : '<span class="muted">אין</span>'}
+      return `${c[kind] ? (() => { const src = `/api/priority/settings/${kind}/${encodeURIComponent(c.code)}?v=${encodeURIComponent(c[kind])}`; return `<a class="co-img" href="${src}" target="_blank" rel="noopener" title="${IMG[kind]} בגודל מלא"><img src="${src}" alt="${IMG[kind]} של ${nm}"></a>`; })() : '<span class="muted">אין</span>'}
         <label class="btn small">${c[kind] ? 'החלפה' : kind === 'stamp' ? 'סריקה' : 'העלאה'}<input type="file" accept="image/png,image/jpeg" data-img="${kind}:${i}" hidden aria-label="${IMG[kind]} ל${nm}"></label>
         ${c[kind] ? `<button type="button" class="btn small icon-only" data-img-del="${kind}:${i}" aria-label="הסרת ${IMG[kind]} של ${nm}" title="הסרה">${ui('x')}</button>` : ''}`;
     };
     function drawCompanies() {
       const codes = companies.map((c) => c.code);
-      $('#co').innerHTML = '<tr><th>קוד</th><th>שם</th><th>ח.פ.</th><th title="החשבון שההמחאות לספקים נרשמות אליו עד שנפרעות — לסימון ״נפרעה״ בלוח התשלומים">חשבון צ׳קים לפירעון</th><th title="לתחתית המכתבים (הוראת העברה): כתובת וטלפון">למכתבים</th><th title="לראש המכתבים (הוראת העברה) — PNG או JPG. הפורמט זהה בכל החברות, רק הלוגו משתנה">לוגו</th><th title="סריקה של חותמת החברה — הופכת ל-PNG שקוף. בסוף סבב החתימות על הוראת העברה: על חתימת המנכ״ל">חותמת</th><th>עותק בדיקה</th><th>סביבת בדיקה</th><th>כתיבה</th><th>התראות הזמנות</th><th>התראה לחותם</th><th></th></tr>' +
+      $('#co').innerHTML = '<tr><th>קוד</th><th>שם</th><th>ח.פ.</th><th title="לתחתית המכתבים (הוראת העברה): כתובת וטלפון">למכתבים</th><th title="לראש המכתבים (הוראת העברה) — PNG או JPG. הפורמט זהה בכל החברות, רק הלוגו משתנה">לוגו</th><th title="סריקה של חותמת החברה — הופכת ל-PNG שקוף. בסוף סבב החתימות על הוראת העברה: על חתימת המנכ״ל">חותמת</th><th>עותק בדיקה</th><th>סביבת בדיקה</th><th>כתיבה</th><th>התראות הזמנות</th><th>התראה לחותם</th><th></th></tr>' +
         companies.map((c, i) => `<tr>
           <td><input type="text" class="ltr" data-k="code" data-i="${i}" value="${esc(c.code)}" aria-label="קוד"></td>
           <td><input type="text" data-k="name" data-i="${i}" value="${esc(c.name)}" aria-label="שם" class="co-name"></td>
           <td><input type="text" class="ltr num" data-k="vat" data-i="${i}" value="${esc(c.vat)}" aria-label="ח.פ."></td>
-          <td><input type="text" class="ltr num" data-k="checksAccount" data-i="${i}" value="${esc(c.checksAccount ?? '')}" aria-label="חשבון צ'קים לפירעון" placeholder="—"></td>
           <td class="co-letter"><input type="text" data-k="address" data-i="${i}" value="${esc(c.address ?? '')}" aria-label="כתובת למכתבים" placeholder="כתובת"><input type="text" class="ltr num" data-k="phone" data-i="${i}" value="${esc(c.phone ?? '')}" aria-label="טלפון למכתבים" placeholder="טלפון"></td>
           <td class="co-logo">${imgCell('logo', c, i)}</td>
           <td class="co-logo">${imgCell('stamp', c, i)}</td>

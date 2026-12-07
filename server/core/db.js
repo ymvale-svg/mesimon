@@ -891,6 +891,16 @@ CREATE TABLE IF NOT EXISTS supplier_payments (
   PRIMARY KEY (company, ref)
 );
 CREATE INDEX IF NOT EXISTS idx_supplier_payments_sup ON supplier_payments(company, supname);
+-- 🏦 המחאות שנפרעו — "משיכת שק" בדפי הבנק (בזק זהב), מכל חשבונות הבנק של החברה (‎priority/supplier-payments.js‎, 07.12.26).
+--    ‎check_no‎ — בלי אפסים מובילים
+CREATE TABLE IF NOT EXISTS bank_checks (
+  company    TEXT    NOT NULL,
+  check_no   TEXT    NOT NULL,
+  cleared_on TEXT    NOT NULL DEFAULT '',
+  amount     REAL    NOT NULL DEFAULT 0,
+  account    TEXT    NOT NULL DEFAULT '',
+  PRIMARY KEY (company, check_no, account)
+);
 
 CREATE TABLE IF NOT EXISTS priority_usage (
   day     TEXT    NOT NULL,
@@ -2480,8 +2490,9 @@ function migrate() {
   addColumn('payment_items', 'paid_how', "TEXT NOT NULL DEFAULT ''");
   addColumn('payment_items', 'notified', "TEXT NOT NULL DEFAULT '{}'");
   // "שולם" לפי סכום: ‎{ kind: BT/CH, check, ambiguous, options }‎ — המחאה, ושיוך שאינו חד-משמעי (02.12.26)
-  // המחאה: 1 — נפרעה, 0 — עוד בחשבון "צ'קים לפירעון", ‎NULL‎ — לא ידוע (לא הוגדר חשבון)
+  // המחאה: 1 — נפרעה (נמצאה בדפי הבנק, ‎cleared_on‎ — מתי), 0 — טרם נפרעה, ‎NULL‎ — לא ידוע (דפי הבנק עוד לא נקראו; 07.12.26)
   addColumn('supplier_payments', 'cleared', 'INTEGER');
+  addColumn('supplier_payments', 'cleared_on', "TEXT NOT NULL DEFAULT ''");
   // 🔒 1 — התשלום משויך לחשבונית ספק (מהדוח "העברות בנקאיות" / ההתאמה בכרטיס): סטטוס סופי, לא מוצע לשיוך ביד (06.12.26)
   addColumn('supplier_payments', 'invoiced', 'INTEGER NOT NULL DEFAULT 0');
   addColumn('payment_items', 'paid_info', "TEXT NOT NULL DEFAULT '{}'");
