@@ -14,6 +14,12 @@ const Bot = require('../../../server/whatsapp/wa-bot');
 const WhatsApp = require('../../../server/integrations/whatsapp');
 
 boot();
+/**
+ * החיבור מחדש כותב שורה ליומן (‎console.log‎). בבדיקה — בשקט: טקסט שנכתב ל-stdout באמצע הבדיקות, בין ההודעות של ה-test runner,
+ * גרם לפעמים (≈1 מ-100 הרצות) ל-"Unable to deserialize cloned data" — באג בפענוח של ‎node --test‎ (Node 22), והקובץ כולו נכשל
+ * אף שכל הבדיקות בו עברו (07.12.26)
+ */
+const quiet = (t) => t.mock.method(console, 'log', () => {});
 Bot.save({ apiUrl: 'http://localhost:9', instanceId: '1', apiToken: 'tok', phone: '0509999999' });
 
 test('מנותק — לא קוראים ל-sendMessage בכלל (שלא ייכנס לתור של Green API)', async (t) => {
@@ -25,6 +31,7 @@ test('מנותק — לא קוראים ל-sendMessage בכלל (שלא ייכנ�
 });
 
 test('חיבור מחדש — מנקה את התור של Green API ואת ההודעות שנדחו; אחר כך שולחים רגיל', async (t) => {
+  quiet(t);
   const wa = Fakes.whatsapp(t);
   Base.setState('notAuthorized');
   D.run('INSERT INTO wa_outbox (user_id, chat_id, text, created_at) VALUES (?,?,?,?)', 1, '972501111111@c.us', 'קיבלת משימה', D.nowIso());
@@ -36,6 +43,7 @@ test('חיבור מחדש — מנקה את התור של Green API ואת הה�
 });
 
 test('מצב לא ידוע (לפני בדיקה) — לא חוסם; מחובר שוב ושוב — לא מנקה כל פעם', async (t) => {
+  quiet(t);
   const wa = Fakes.whatsapp(t);
   Base.setState('authorized');
   wa.clear();
