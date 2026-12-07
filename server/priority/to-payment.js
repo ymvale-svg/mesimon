@@ -34,6 +34,7 @@ const Priority = require('../integrations').Priority;
 const ToInvoice = require('./to-invoice');
 const MailInvoices = require('./mail-invoices');
 const Approvals = require('./priority-approvals');
+const SupplierCards = require('./supplier-cards');
 
 const ORG = 1;
 const MAP = 'payments_to_payment';   // { ref: { company, kind, iv, ivnum, amount, cashname, at, by, final, paidAt } } — מצב פנימי (בקטלוג)
@@ -219,6 +220,8 @@ async function create(actor, ref, { kind = 'bt', refs, amount, cashname, payDate
   for (const d of docs) map[d.ref] = rec;
   D.setSetting(MAP, map);
   remember(actor.id, row.company, kind, cash);
+  // 🏦 כרטיס הספק (בנק, ניכוי) — לרשימת "מוכנות להעברה" ולאקסל; ברקע, לא מעכב
+  void SupplierCards.read(row.company, row.it.supplier.code);
   console.log(`[משימון] תשלום מהלוח: ${KINDS[kind].label} ${doc.IVNUM} ₪${total} ← ${docs.map((d) => d.docno).join(', ')} (משתמש ${actor.id})`);
   return { ivnum: doc.IVNUM, link: linkOf(rec), kind, label: KINDS[kind].label, existing: false, docs: docs.map((d) => d.docno), amount: paidAmount, sum, wtax, net, marked };
 }
@@ -233,27 +236,42 @@ async function track() {
   for (const [ref, d] of Object.entries(map)) {
     if (d.final || !d.iv) continue;
     const k = `${d.company}:${d.kind}:${d.iv}`;
-    if (!byDoc.has(k)) byDoc.set(k, { d, refs: [] });
-    byDoc.get(k).refs.push(ref);
+    if (!byDoc.has(k)) byDoc.set(k, d);
   }
   const newlyPaid = [];
-  let changed = false;
-  for (const { d, refs } of byDoc.values()) {
+  for (const d of byDoc.values()) {
     let doc;
     try { doc = await Priority.paymentDoc(d.company, d.kind, d.iv); } catch (err) { console.error('[משימון] תשלום מהלוח — מעקב:', err.message); continue; }
-    if (doc === null) { for (const r of refs) delete map[r]; changed = true; continue; }
-    if (doc.IVNUM !== d.ivnum || doc.final) {
-      for (const r of refs) map[r] = { ...map[r], ivnum: doc.IVNUM, final: doc.final, paidAt: doc.final ? doc.date : '' };
-      changed = true;
-    }
-    if (!doc.final) continue;
-    for (const r of refs) {
-      const res = D.run("UPDATE payment_items SET paid_at = ?, payment_ref = ?, paid_how = 'board' WHERE ref = ? AND stage = 'open'", doc.date, doc.IVNUM, r);
-      if (res.changes) newlyPaid.push(r);
-    }
+    newlyPaid.push(...settle(d, doc));
   }
-  if (changed) D.setSetting(MAP, map);
   return newlyPaid;
 }
 
-module.exports = { allowed, options, create, track, paymentsFor, siblings, detailsOf, invoicePick, ToPaymentError, MAP, PREF, KINDS };
+/**
+ * מה שפריוריטי אומרת על תשלום שנפתח מהלוח (‎doc‎ — מ-‎paymentDoc‎) ← המעקב: נמחק — יוצא; המספר התחלף / נסגר — נשמר; נסגר — השורות
+ * שלו "שולם" (‎paid_how = board‎). מחזיר את השורות שעכשיו שולמו (להודעה). גם ל"הפיכה לפקודה" (‎transfer-batch.js‎).
+ */
+function settle(d, doc) {
+  const map = payments();
+  const refs = Object.keys(map).filter((r) => map[r].company === d.company && map[r].kind === d.kind && map[r].iv === d.iv);
+  if (!refs.length) return [];
+  if (doc === null) { for (const r of refs) delete map[r]; D.setSetting(MAP, map); return []; }
+  if (doc.IVNUM !== map[refs[0]].ivnum || doc.final !== Boolean(map[refs[0]].final)) {
+    for (const r of refs) map[r] = { ...map[r], ivnum: doc.IVNUM, final: doc.final, paidAt: doc.final ? doc.date : '' };
+    D.setSetting(MAP, map);
+  }
+  if (!doc.final) return [];
+  const newlyPaid = [];
+  for (const r of refs) {
+    const res = D.run("UPDATE payment_items SET paid_at = ?, payment_ref = ?, paid_how = 'board' WHERE ref = ? AND stage = 'open'", doc.date, doc.IVNUM, r);
+    if (res.changes) newlyPaid.push(r);
+  }
+  return newlyPaid;
+}
+
+/** כל התשלומים שנפתחו מהלוח: ‎{ ref: { company, kind, iv, ivnum, amount, wtax, net, cashname, at, by, final } }‎ */
+const made = () => payments();
+/** שומר את המעקב אחרי ששונה (‎transfer-batch.js‎) */
+const saveMade = (map) => D.setSetting(MAP, map);
+
+module.exports = { allowed, options, create, track, settle, made, saveMade, linkOf, paymentsFor, siblings, detailsOf, invoicePick, ToPaymentError, MAP, PREF, KINDS };
