@@ -943,5 +943,7 @@ th[aria-sort="ascending"] .pay-sort span, th[aria-sort="descending"] .pay-sort s
 .sg-rows { margin: 0 0 6px; padding-inline-start: 22px; }
 .sg-rows li { display: flex; gap: 6px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
 .sg-rows input { width: 200px; }
+.sg-rows li.sg-ext input[type="tel"], .sg-rows li.sg-ext input[type="email"] { width: 170px; }
+.sg-tag { font-size: 12px; font-weight: 600; color: var(--brand-ink); background: var(--brand-light); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
 .pay-sign ul { margin: 4px 0; padding-inline-start: 18px; }
 #co input[data-k="vat"] { min-width: 100px; }

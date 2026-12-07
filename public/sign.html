@@ -70,7 +70,6 @@
     const sb = v.supplierBank || {};
     const doc = [v.doc.type, v.doc.docno].filter(Boolean).join(' ');
     const banner = v.can === 'done' ? '<p class="ok">חתמת על ההוראה. תודה.</p>'
-      : v.can === 'later' ? '<p class="muted">ההוראה עוד אצל מורשה חתימה אחר — תקבל/י קישור כשיגיע תורך.</p>'
       : v.can === 'closed' ? `<p class="${v.status === 'approved' ? 'ok' : 'err'}">${v.status === 'approved' ? 'ההוראה אושרה.' : v.status === 'rejected' ? 'ההוראה לא אושרה.' : 'ההוראה בוטלה.'}</p>` : '';
     $('#app').innerHTML = `
       <p class="muted">${esc(v.company)} · ${esc(dmy(v.date))}${v.by ? ` · נשלח על ידי ${esc(v.by)}` : ''}</p>

@@ -371,3 +371,13 @@ test('🖼 הלוגו ממלא את הריבוע ואת ראש המכתב (07.12
   assert.match(st, /: \(await window\.Logo\.fromFile\(file\)\)\.data/, 'העלאה — דרך החיתוך');
   assert.match(st, /window\.Logo\.fromBlob\(blob\)[\s\S]{0,80}if \(!r\.trimmed\) continue;[\s\S]{0,120}api\('PUT', `\/api\/priority\/settings\/logo\//, 'לוגו ישן — נחתך ונשמר רק כשיש מה לחתוך');
 });
+
+test('✍️ מורשי חתימה (07.12.26): "מורשה חתימה נוסף (מחוץ למשימון)" — שם, טלפון, מייל ותפקיד; "כולם — במקביל"', () => {
+  const st = js.slice(js.indexOf('  async function settings() {'), js.indexOf('// ---------------------------------------------------------------- הרשאות'));
+  assert.match(st, /data-sg-add-ext="\$\{i\}"[^>]*>\$\{ui\('plus'\)\}<span>מורשה חתימה נוסף \(מחוץ למשימון\)<\/span>/);
+  assert.match(st, /<span class="sg-tag">מורשה חתימה נוסף<\/span><input type="text" data-sg="\$\{i\}:\$\{j\}:name"/);
+  assert.match(st, /data-sg="\$\{i\}:\$\{j\}:phone"[\s\S]{0,200}data-sg="\$\{i\}:\$\{j\}:email"/);
+  assert.match(st, /\{ ext: true, name: '', phone: '', email: '', title: '' \}/);
+  assert.match(st, />כולם — במקביל<\/option>/);
+  assert.doesNotMatch(st, /לפי הסדר/);
+});
