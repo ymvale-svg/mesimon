@@ -457,3 +457,46 @@ test('לא קוראים מפריוריטי בכל כניסה: אחרי הפעל�
   assert.deepEqual(fresh.items.map((i) => i.docno).sort(), ['GR95', 'GR96']);
   assert.equal(fresh.refreshing, false);
 });
+
+// ---------------------------------------------------------------- 🧾 חשבונית ספק פתוחה (07.12.26)
+test('חשבונית ספק פתוחה: הסכום — מה שנשאר לשלם; המועד — PAYDATE; היא עצמה ב-invoices', () => {
+  const i = Payments.fromInvoice({ IVNUM: 'GI26000057', IVDATE: '2026-11-20T00:00:00Z', SUPNAME: '600999', CDES: 'G.I.T', BOOKNUM: '881',
+    DISPRICE: 1000, TOTPRICE: 1180, PAYDATE: '2026-12-10T00:00:00Z', OWNERLOGIN: 'YafitL', left: 729, PIVDOC_SUBFORM: [{ DOCNO: 'GR26000047' }] }, 'raba');
+  assert.equal(i.ref, 'raba:invoice:GI26000057');
+  assert.equal(i.amount, 729);
+  assert.equal(i.payDay, '2026-12-15');
+  assert.deepEqual(i.invoices, ['GI26000057']);
+  assert.deepEqual(i.docs, ['GR26000047']);
+  assert.equal(Payments.stageFromStatus('invoice', { status: 'סופית' }), 'paid', 'יצאה מהפתוחות — שולמה');
+  assert.equal(Payments.stageFromStatus('invoice', { status: 'מבוטלת' }), 'cancelled');
+});
+
+test('dropCovered — חשבונית שהמסמך שלה כבר בלוח (או שמסמך בלוח מכיר אותה) — לא שורה נוספת', () => {
+  const items = [
+    { type: 'receipt', company: 'raba', docno: 'GR1', invoices: [] },
+    { type: 'invoice', company: 'raba', docno: 'GI1', docs: ['GR1'] },            // המסמך שלה בלוח עכשיו
+    { type: 'invoice', company: 'raba', docno: 'GI2', docs: ['GR9'] },            // GR9 במסד, כבר "בחשבונית"
+    { type: 'invoice', company: 'raba', docno: 'GI3', docs: [] },                 // מסמך בלוח מכיר אותה
+    { type: 'invoice', company: 'raba', docno: 'GI4', docs: ['GR47'] },           // G.I.T — לא היה בלוח
+    { type: 'invoice', company: 'mordot', docno: 'GI5', docs: ['GR9'] }           // חברה אחרת
+  ];
+  const known = [{ company: 'raba', docno: 'GR9', invoices: '[]' }, { company: 'raba', docno: 'PC2', invoices: '["GI3"]' }];
+  assert.deepEqual(Payments.dropCovered(items, known).map((i) => i.docno), ['GR1', 'GI4', 'GI5']);
+});
+
+test('collect — חשבוניות פתוחות רק כשהדוח זמין; בלי הדוח — לא נקרא ולא תקלה', async (t) => {
+  Fakes.priority(t, { payReceipts: async () => [], payPartials: async () => [], payDeals: async () => [],
+    payOpenInvoices: async () => [{ IVNUM: 'GI7', IVDATE: '2026-11-01T00:00:00Z', SUPNAME: '1', CDES: 'ספק', TOTPRICE: 500, PAYDATE: '2026-11-30T00:00:00Z' }] });
+  const FromReports = require('../../../server/priority/payments-reports');
+  t.mock.method(FromReports, 'available', () => false);
+  let r = await Payments.collect(['raba']);
+  assert.equal(r.errors.length, 0);
+  assert.ok(!r.read.has('raba:invoice'));
+  t.mock.method(FromReports, 'available', () => true);
+  t.mock.method(FromReports, 'openInvoices', async () => new Map([['GI7', { left: 500, total: 500 }], ['OB1', { left: 9, total: 9 }]]));
+  const Settings = require('../../../server/priority/priority-settings');
+  t.mock.method(Settings, 'defaults', () => ({ paymentsFromReports: false }));
+  r = await Payments.collect(['raba']);
+  assert.deepEqual(r.items.filter((i) => i.type === 'invoice').map((i) => [i.docno, i.amount]), [['GI7', 500]]);
+  assert.ok(r.read.has('raba:invoice'));
+});

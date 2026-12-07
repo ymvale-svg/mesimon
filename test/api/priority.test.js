@@ -156,6 +156,12 @@ test('🏦 מוכנות להעברה: עובד — 403; מנהל — רשימה 
   assert.equal((await as(emp)('POST', '/api/priority/payments/transfers/close', { keys: ['x'] })).status, 403);
 });
 
+test('✉️ הוראת העברה: עובד — 403; שורה לא קיימת — 404', async () => {
+  assert.equal((await as(emp)('GET', '/api/priority/payments/letter?ref=raba:receipt:X')).status, 403);
+  assert.equal((await as(admin)('GET', '/api/priority/payments/letter?ref=raba:receipt:X')).status, 404);
+  assert.equal((await as(admin)('POST', '/api/priority/payments/letter', { ref: 'raba:receipt:X', approved: 100 })).status, 404);
+});
+
 test('📦 חבילה לבנק המלווה: עובד — 403; מנהל — החברות והמועדים; בלי מועד — 400; אין העברות — 404', async () => {
   assert.equal((await as(emp)('GET', '/api/priority/payments/transfers/package')).status, 403);
   const o = await as(admin)('GET', '/api/priority/payments/transfers/package');

@@ -13,6 +13,7 @@
  *   • ‎GET /api/priority/payments‎ — 💰 תשלומים ל-15: הנהלה ומחלקת כספים — הכל; מנהל מחלקה — המחלקה שלו; עובד — מה שיזם.
  *     ‎?format=xlsx‎ — אותו סינון, כקובץ אקסל. ‎?view=closing‎ — 🔗 סגירת חשבוניות (כספים): שולם ועוד בלי חשבונית ספק.
  *   • ‎GET /api/priority/payments/transfers‎ — 🏦 מוכנות להעברה (כספים): הטיוטות, אקסל; ‎POST …/transfers/close‎ — הפיכה לפקודה.
+ *     ‎GET …/payments/letter?ref=‎ — ✉️ הוראת העברה: החלון; ‎POST …/payments/letter‎ — ה-PDF (מכתב לבנק, ממולא ומחושב).
  *     ‎GET …/transfers/package‎ — 📦 חבילה לבנק המלווה: בלי פרמטרים — החברות והמועדים; ‎?company=&day=‎ — ה-PDF (ריכוז, חוצץ ונספחים).
  *   • ‎POST /api/priority/payments/move‎ — 📅 להעביר שורה ל-15 אחר (כספים). ‎POST …/payments/closing/nag‎ — תזכורת לספק: לשלוח / להפסיק / מייל.
  *   • טור המיילים והגרירה (‎priority-docs.js‎): ‎/api/priority/inbox‎, ‎/api/priority/docs‎ — כל עובד, רק שלו.
@@ -38,6 +39,7 @@ const ToInvoice = require('../priority').ToInvoice;
 const ToPayment = require('../priority').ToPayment;
 const TransferBatch = require('../priority').TransferBatch;
 const TransferPackage = require('../priority').TransferPackage;
+const TransferLetter = require('../priority').TransferLetter;
 const MailInvoices = require('../priority').MailInvoices;
 const Closing = require('../priority').InvoiceClosing;
 const InvoiceInbox = require('../priority').InvoiceInbox;
@@ -326,6 +328,32 @@ function register(router) {
     }
   });
 
+  router.get('/api/priority/payments/letter', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    try {
+      sendJson(res, 200, await TransferLetter.options(actor, parseUrl(req).searchParams.get('ref')));
+    } catch (err) {
+      if (!(err instanceof TransferLetter.LetterError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message });
+    }
+  });
+  router.post('/api/priority/payments/letter', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      const r = await TransferLetter.build(actor, b ?? {});
+      res.writeHead(200, {
+        'content-type': 'application/pdf',
+        'content-length': r.buf.length,
+        'content-disposition': `attachment; filename="transfer-order.pdf"; filename*=UTF-8''${encodeURIComponent(r.fileName)}`,
+        'cache-control': 'private, no-cache'
+      });
+      res.end(r.buf);
+    } catch (err) {
+      if (!(err instanceof TransferLetter.LetterError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message });
+    }
+  });
   router.get('/api/priority/payments/transfers/package', async (req, res, ctx) => {
     const actor = userOnly(ctx);
     const sp = parseUrl(req).searchParams;

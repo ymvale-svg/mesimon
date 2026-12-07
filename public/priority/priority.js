@@ -1147,15 +1147,20 @@
       // חשבון עסקה — המשיכה לחשבונית ספק במסך שלו בפריוריטי (מהלוח — עוד לא)
       const deal = r.toInvoice?.deals?.[i.ref];
       if (deal) return `<a class="btn small prio" href="${esc(deal)}" target="_blank" rel="noopener" title="המשיכה לחשבונית ספק — במסך בפריוריטי">חשבון עסקה בפריוריטי ${ui('ext')}</a>`;
+      // השורה היא חשבונית ספק פתוחה (שהמסמך שלה לא היה בלוח) — היא עצמה
+      const gi = r.toInvoice?.invoices?.[i.ref];
+      if (gi) return `<a class="btn small prio" href="${esc(gi)}" target="_blank" rel="noopener" title="חשבונית ספק שעוד לא שולמה — המסמך שלה לא הופיע בלוח">${esc(i.docno)} ${ui('ext')}</a>`;
       return r.toInvoice?.types.includes(i.type) ? `<button type="button" class="btn small prio pay-inv-go">${ui('invoice')}<span>חשבונית ספק</span></button>` : '';
     };
     // 💸 "תשלום" (כספים ומנהל מערכת): העברה בנקאית / המחאה לפני החשבונית — שני כפתורים; תשלום שכבר נפתח — קישור
     const payLink = (d) => `<a class="btn small prio" href="${esc(d.link)}" target="_blank" rel="noopener" title="${esc(d.label)}">${d.kind === 'ch' ? 'המחאה' : 'העברה'} ${d.final ? 'שולמה' : 'בפריוריטי'} · <span class="ltr-inline">${esc(d.ivnum)}</span></a>`;
+    // ✉️ "הוראת העברה" (07.12.26) — מכתב לבנק, לפי הצורך (לא לכל העברה): הסכום, הניכוי, הנטו ובמילים — מחושבים וממולאים
+    const letterBtn = '<button type="button" class="btn small pay-letter-go" title="הוראת העברה — מכתב לבנק (PDF): הסכום, הניכוי במקור, הנטו ובמילים">הוראת העברה</button>';
     const payGoCell = (i) => {
       const d = r.toPayment?.made?.[i.ref];
-      if (d) return payLink(d);
+      if (d) return `${payLink(d)}${d.kind === 'ch' ? '' : letterBtn}`;
       if (i.paidHow === 'board') return '';
-      return `<span class="pay-pay-btns"><button type="button" class="btn small prio pay-pay-go" data-kind="bt" title="העברה בנקאית (BT) — לפני שיש חשבונית">${ui('transfer')}<span>העברה</span></button><button type="button" class="btn small prio pay-pay-go" data-kind="ch" title="המחאה (CH) — לפני שיש חשבונית">${ui('cheque')}<span>המחאה</span></button></span>`;
+      return `<span class="pay-pay-btns"><button type="button" class="btn small prio pay-pay-go" data-kind="bt" title="העברה בנקאית (BT) — לפני שיש חשבונית">${ui('transfer')}<span>העברה</span></button><button type="button" class="btn small prio pay-pay-go" data-kind="ch" title="המחאה (CH) — לפני שיש חשבונית">${ui('cheque')}<span>המחאה</span></button>${letterBtn}</span>`;
     };
     // 🔗 סגירת חשבוניות (03.12.26): תשלום · סוג · ספק · מסמך · סכום · פרויקט · חברה · חשבונית במייל · תזכורת לספק · חשבונית ספק.
     // חשבונית שהגיעה במייל — כפתור שפותח את חלון "חשבונית ספק" מלא; גרירת קובץ לשורה — נקרא, והחלון נפתח מלא עם הקובץ בנספחים
@@ -1519,11 +1524,67 @@
       });
       dlg.showModal();
     };
+    // ✉️ הוראת העברה: חלון — מאושר לתשלום, אחוז ניכוי (מכרטיס הספק) ← הניכוי, להעברה ובמילים מתעדכנים; מחשבון (הבנק שלנו),
+    // חשבון הספק (מהכרטיס — אפשר לתקן), תאריך ← PDF להורדה
+    const openLetterDialog = async (cell) => {
+      let o;
+      try { o = await api('GET', `/api/priority/payments/letter?ref=${encodeURIComponent(cell.dataset.ref)}`); } catch (err) { toast(err.message, true); return; }
+      const dlg = document.createElement('dialog');
+      dlg.className = 'pay-inv-dlg';
+      const sb = o.supplierBank ?? {};
+      dlg.innerHTML = `<form method="dialog" class="pay-inv-f">
+          <h2>הוראת העברה — ${esc(o.supplier.name || o.supplier.code)}</h2>
+          <p class="muted small">${esc(o.companyName)} · <span class="ltr-inline">${esc(o.docno)}</span>. מכתב לבנק עם הלוגו והח.פ. של החברה — להדפסה, לחתימה ולשליחה.</p>
+          <div class="pay-inv-row"><label>מאושר לתשלום (₪)<input name="approved" type="number" step="0.01" min="0.01" required inputmode="decimal" value="${o.approved}"></label>
+            <label>ניכוי במקור (%)<input name="pct" type="number" step="0.01" min="0" max="100" inputmode="decimal" value="${o.pct}"></label></div>
+          <p class="pay-letter-calc" aria-live="polite"></p>
+          <label>מחשבון (הבנק שלנו)<select name="cashname">${o.banks.list.map((b) => `<option value="${esc(b.cashname)}" data-des="${esc(b.des || '')}">${esc(b.des || b.cashname)}</option>`).join('') || '<option value="">אין חשבונות מתשלומים קודמים בחברה</option>'}</select></label>
+          <fieldset><legend>חשבון הספק ${o.bankKnown ? '<span class="muted small">— מכרטיס הספק בפריוריטי</span>' : '<span class="muted small">— כרטיס הספק לא נקרא</span>'}</legend>
+            <div class="pay-inv-row"><label>בנק<input name="bank" value="${esc(sb.bank ?? '')}" inputmode="numeric" maxlength="4"></label><label>סניף<input name="branch" value="${esc(sb.branch ?? '')}" inputmode="numeric" maxlength="6"></label>
+              <label>חשבון<input name="account" value="${esc(sb.account ?? '')}" inputmode="numeric" maxlength="20"></label></div></fieldset>
+          <div class="pay-inv-row"><label>תאריך<input name="date" type="date" value="${esc(o.date)}"></label><label>הכינה<input name="preparedBy" value="${esc(o.preparedBy)}" maxlength="40"></label></div>
+          <label>פרטים<input name="details" value="${esc(o.details)}" maxlength="120"></label>
+          <div class="row-actions"><button class="btn pri" type="submit" value="ok">${ui('download')}<span>הורדת המכתב (PDF)</span></button><button class="btn" type="submit" value="cancel" formnovalidate>ביטול</button></div>
+        </form>`;
+      document.body.append(dlg);
+      const f = dlg.querySelector('form');
+      if (o.banks.cashname) f.cashname.value = o.banks.cashname;
+      const calc = () => {
+        const a = Number(f.approved.value) || 0;
+        const p = Number(f.pct.value) || 0;
+        const w = Math.round(a * p) / 100;
+        f.querySelector('.pay-letter-calc').innerHTML = `ניכוי במקור <b>₪${shekel(w)}</b> · סה"כ להעברה <b>₪${shekel(Math.round((a - w) * 100) / 100)}</b>`;
+      };
+      calc();
+      f.addEventListener('input', calc);
+      dlg.addEventListener('close', () => dlg.remove());
+      f.addEventListener('submit', async (e) => {
+        if (e.submitter?.value !== 'ok') return;
+        e.preventDefault();
+        const btn = e.submitter;
+        btn.disabled = true;
+        try {
+          const res = await fetch('/api/priority/payments/letter', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ ref: o.ref, approved: Number(f.approved.value), pct: Number(f.pct.value) || 0, cashname: f.cashname.value,
+              cashdes: f.cashname.selectedOptions[0]?.dataset.des ?? '', date: f.date.value, details: f.details.value.trim(), preparedBy: f.preparedBy.value.trim(),
+              supplierBank: { bank: f.bank.value.trim(), branch: f.branch.value.trim(), account: f.account.value.trim(), bankName: f.bank.value.trim() === String(sb.bank ?? '') ? (sb.bankName ?? '') : '' } }) });
+          if (!res.ok) { const j = await res.json().catch(() => null); throw new Error(j?.error ?? `שגיאה ${res.status}`); }
+          const url = URL.createObjectURL(await res.blob());
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `הוראת העברה — ${o.supplier.name || o.supplier.code}.pdf`;
+          document.body.append(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 30000);
+          dlg.close();
+        } catch (err) { toast(err.message, true); btn.disabled = false; }
+      });
+      dlg.showModal();
+    };
     const createPayment = async (cell, body) => {
       const win = window.open('', '_blank');
       try {
         const res = await api('POST', '/api/priority/payments/to-payment', { ref: cell.dataset.ref, ...body });
-        for (const ref of body.refs ?? [cell.dataset.ref]) { const c = main.querySelector(`.pay-pay[data-ref="${CSS.escape(ref)}"]`); if (c) c.innerHTML = payLink(res); }
+        for (const ref of body.refs ?? [cell.dataset.ref]) { const c = main.querySelector(`.pay-pay[data-ref="${CSS.escape(ref)}"]`); if (c) c.innerHTML = `${payLink(res)}${res.kind === 'ch' ? '' : letterBtn}`; }
         // ניכוי במקור — פריוריטי חישבה לפי כרטיס הספק: כמה ניכוי וכמה נטו לתשלום
         const wt = res.wtax > 0 ? ` · ניכוי במקור ₪${shekel(res.wtax)} · נטו לתשלום ₪${shekel(res.net)}` : res.wtax === 0 ? ' · בלי ניכוי במקור' : '';
         const mk = res.marked?.length ? ` · סומנה לתשלום ${res.marked.join(', ')}` : '';
@@ -1619,6 +1680,8 @@
       if (am) addSupplierEmail(am.dataset.key, am.dataset.sup);
       const pay = e.target.closest('.pay-pay-go');
       if (pay) openPaymentDialog(pay.closest('.pay-pay'), pay.dataset.kind);
+      const lt = e.target.closest('.pay-letter-go');
+      if (lt) openLetterDialog(lt.closest('.pay-pay'));
       // 🔗 תזכורת לספק — לשלוח עכשיו
       const ng = e.target.closest('.pay-nag');
       if (ng) {

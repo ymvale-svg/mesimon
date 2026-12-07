@@ -30,6 +30,7 @@ module.exports = {
   get ToPayment() { return require('./to-payment'); },
   get TransferBatch() { return require('./transfer-batch'); },
   get TransferPackage() { return require('./transfer-package'); },
+  get TransferLetter() { return require('./transfer-letter'); },
   get SupplierCards() { return require('./supplier-cards'); },
   get InvoiceScan() { return require('./invoice-scan'); },
   get SupplierIndex() { return require('./supplier-index'); },

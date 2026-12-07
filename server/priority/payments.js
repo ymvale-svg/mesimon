@@ -43,7 +43,8 @@ const ILS = 'ש"ח';
 const TYPES = Object.freeze([
   { key: 'receipt', label: 'קבלת סחורה' },
   { key: 'partial', label: 'חשבון חלקי' },
-  { key: 'deal', label: 'חשבון עסקה' }
+  { key: 'deal', label: 'חשבון עסקה' },
+  { key: 'invoice', label: 'חשבונית ספק' }
 ]);
 const TYPE_KEYS = TYPES.map((t) => t.key);
 /** שלבי החוב. ‎paid‎ — שלב 2 */
@@ -152,6 +153,31 @@ function fromDeal(r, company) {
   };
 }
 
+/**
+ * חשבונית ספק פתוחה (07.12.26): חשבונית סופית שעוד לא שולמה (בדוח "חשבוניות פתוחות"), כשהמסמך שלה מעולם לא היה בלוח — קבלה
+ * שנכנסה כולה לחשבונית לפני שהלוח ראה אותה (G.I.T, GR26000047 ← GI26000057), חשבונית בלי קבלה. הסכום — מה שנשאר לשלם.
+ * ‎invoices‎ — היא עצמה (כך "תשלום" מסמן אותה לתשלום). ‎docs‎ — המסמכים שבה (לסינון מול הלוח, ‎dropCovered‎).
+ */
+function fromInvoice(r, company) {
+  const due = isoDay(r.PAYDATE);
+  const total = num(r.TOTPRICE);
+  const left = r.left === undefined || r.left === null ? total : num(r.left);
+  return {
+    ...base(company, 'invoice', r.IVNUM, r), date: isoDay(r.IVDATE), payCode: '', terms: '', due, payDay: payDay(due),
+    amount: round2(left), total, beforeVat: total ? round2(num(r.DISPRICE) * (left / total)) : num(r.DISPRICE),
+    invoices: [r.IVNUM], docs: (r.PIVDOC_SUBFORM ?? []).map((x) => x.DOCNO).filter(Boolean),
+    initiator: r.OWNERLOGIN ?? '', people: logins(r.OWNERLOGIN)
+  };
+}
+
+/** החשבוניות הפתוחות מהדוח ← הכותרות מה-API. בלי הדוח (ה-Web SDK) — לא נקרא בכלל (‎available‎), כדי שמה שכבר בלוח לא "ייצא" */
+async function readOpenInvoices(company) {
+  const open = await FromReports.openInvoices(company);
+  const ivs = [...open.keys()].filter((iv) => /^GI/i.test(iv));
+  const heads = await Priority.payOpenInvoices(company, ivs);
+  return heads.map((h) => ({ ...h, left: open.get(h.IVNUM)?.left }));
+}
+
 /*
  * ‎read‎ — הקריאה המלאה מה-API. ‎report‎ / ‎one‎ — מהדוח של פריוריטי, ומה-API רק מסמך שחדש או השתנה (‎payments-reports.js‎,
  * 01.12.26). חשבונות עסקה — רק מה-API (אין עדיין דוח מתאים).
@@ -160,8 +186,22 @@ const firstOf = (p) => p.then((list) => list[0] ?? null);
 const SOURCES = {
   receipt: { read: (c) => Priority.payReceipts(c), toItem: fromReceipt, report: FromReports.receipts, one: (c, docno) => firstOf(Priority.payReceipts(c, docno)) },
   partial: { read: (c) => Priority.payPartials(c), toItem: fromPartial, report: FromReports.partials, one: (c, docno) => firstOf(Priority.payPartials(c, docno)) },
-  deal: { read: (c) => Priority.payDeals(c), toItem: fromDeal }
+  deal: { read: (c) => Priority.payDeals(c), toItem: fromDeal },
+  invoice: { read: readOpenInvoices, toItem: fromInvoice, available: () => FromReports.available() }
 };
+
+/**
+ * חשבונית פתוחה שהמסמך שלה כבר בלוח (קבלה / חשבון חלקי, בכל שלב) — לא שורה נוספת: היא כבר החוליה של אותו מסמך. גם חשבונית
+ * שמסמך בלוח כבר מכיר (‎invoices‎). ‎items‎ — כל מה שנקרא עכשיו; ‎known‎ — מה שכבר במסד (טהור, חוץ מהקריאה מהמסד).
+ */
+function dropCovered(items, known = D.all("SELECT company, docno, invoices FROM payment_items WHERE org_id = ? AND type <> 'invoice'", ORG)) {
+  const docs = new Set();
+  const ivs = new Set();
+  const add = (c, docno, list) => { docs.add(`${c}:${docno}`); for (const iv of list ?? []) ivs.add(`${c}:${iv}`); };
+  for (const r of known) add(r.company, r.docno, (() => { try { return JSON.parse(r.invoices || '[]'); } catch { return []; } })());
+  for (const i of items) if (i.type !== 'invoice') add(i.company, i.docno, i.invoices);
+  return items.filter((i) => i.type !== 'invoice' || !(ivs.has(`${i.company}:${i.docno}`) || (i.docs ?? []).some((d) => docs.has(`${i.company}:${d}`))));
+}
 
 /** מהדוח — כשהוא זמין ומופעל (הגדרות פריוריטי ← ‎paymentsFromReports‎) */
 const fromReports = () => Settings.defaults().paymentsFromReports !== false && FromReports.available();
@@ -180,6 +220,7 @@ async function collect(companies) {
   const viaReport = fromReports();
   const jobs = companies.flatMap((c) => TYPE_KEYS.map((t) => async () => {
     const src = SOURCES[t];
+    if (src.available && !src.available()) return { c, t, skip: true };   // בלי הדוח — לא נקרא, ולא תקלה
     if (viaReport && src.report) {
       try {
         const r = await FromReports.collect(c, t, { report: src.report, fetchOne: src.one, toItem: src.toItem });
@@ -202,6 +243,7 @@ async function collect(companies) {
   const read = new Set();
   const viaReports = { report: 0, kept: 0, fetched: 0, skipped: 0 };
   for (const r of results) {
+    if (r.skip) continue;
     if (r.error) errors.push({ company: r.c, type: r.t, message: r.error });
     else { items.push(...r.items); read.add(`${r.c}:${r.t}`); }
     if (r.stats) for (const k of Object.keys(viaReports)) viaReports[k] += r.stats[k] ?? 0;
@@ -256,6 +298,8 @@ function stageFromStatus(type, st) {
   if (type === 'receipt') return st.invoiced ? 'invoiced' : null;
   if (type === 'partial') return st.status === 'שולם' ? 'paid' : st.status === 'סופית' ? 'invoiced' : null;
   if (type === 'deal') return st.status === 'סופית' ? 'invoiced' : null;
+  // חשבונית ספק שיצאה מ"חשבוניות פתוחות" — הותאמה בכרטיס, כלומר שולמה (התאריך וההעברה — מ"שולם", ‎payments-paid.js‎)
+  if (type === 'invoice') return 'paid';
   return null;
 }
 
@@ -348,7 +392,12 @@ async function stage2Now({ force = false } = {}) {
 
 async function refreshNow() {
   if (!Priority.isEnabled()) return { at: Date.now(), items: [], errors: [{ company: '', type: '', message: 'החיבור לפריוריטי אינו מוגדר' }] };
-  const { items, errors, read } = await collect(realCompanies());
+  const got = await collect(realCompanies());
+  const { errors, read } = got;
+  const items = dropCovered(got.items);
+  // חשבונית שעכשיו מכוסה ע"י מסמך בלוח — לא "יצאה מהרשימה" (זה היה נראה כמו "שולם"): נמחקת
+  const kept = new Set(items.map((i) => i.ref));
+  for (const i of got.items) if (!kept.has(i.ref)) D.run("DELETE FROM payment_items WHERE ref = ? AND type = 'invoice' AND stage IN ('open', 'gone')", i.ref);
   try {
     await attachOwners(items);
     // שם היוזם — כבר ברענון, כדי שפתיחת המסך לא תפנה לפריוריטי
@@ -611,7 +660,8 @@ async function report(actor, f = {}) {
     toInvoice: ToInvoice.allowed(actor) && (view === 'pending' || view === 'closing')
       ? { types: TYPES.map((t) => t.key).filter(ToInvoice.supports), drafts: ToInvoice.draftsFor(shown.map((i) => i.ref)),
         // חשבון עסקה — קישור למסך שלו. "הצעות סגירה" — בוטל (03.12.26): ההצעה בשורה של סגירת חשבוניות
-        deals: Object.fromEntries(shown.filter((i) => i.type === 'deal').map((i) => [i.ref, ToInvoice.dealLink(i.company, i.docno)])) } : null,
+        deals: Object.fromEntries(shown.filter((i) => i.type === 'deal').map((i) => [i.ref, ToInvoice.dealLink(i.company, i.docno)])),
+        invoices: Object.fromEntries(shown.filter((i) => i.type === 'invoice').map((i) => [i.ref, Priority.docLink(i.company, 'PINVOICES', i.docno)])) } : null,
     // 💸 "תשלום" — העברה בנקאית / המחאה לפני החשבונית, לכל סוגי השורות; והתשלום שכבר נפתח (‎to-payment.js‎)
     // 🏦 "מוכנות להעברה" — כמה טיוטות הוכנו מהלוח ועוד לא נסגרו (הלשונית — ‎transfer-batch.js‎)
     transfers: ToPayment.allowed(actor) ? new Set(Object.values(ToPayment.made()).filter((d) => !d.final && d.iv).map((d) => `${d.company}:${d.kind}:${d.iv}`)).size : null,
@@ -815,7 +865,7 @@ function toXlsx(r) {
 module.exports = {
   TYPES, STAGES, SOURCES, RESOLVERS,
   payDay, addRuns, nextRun, bucketOf, todayIL,
-  dueToday, fromReceipt, fromPartial, fromDeal, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx, moneyOf,
+  dueToday, fromReceipt, fromPartial, fromDeal, fromInvoice, readOpenInvoices, dropCovered, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx, moneyOf,
   attachOwners, hasMine, start, reload, stage2, VIEWS, confirmPaid, movePayDay, MOVED, linkOptions, linkPayment,
   _reset
 };

@@ -16,6 +16,7 @@ const K = require('../core').PdfKit;
 const Priority = require('../integrations').Priority;
 const ToPayment = require('./to-payment');
 const Batch = require('./transfer-batch');
+const Letter = require('./transfer-letter');
 const SupplierCards = require('./supplier-cards');
 
 const ORG = 1;
@@ -173,158 +174,52 @@ function summary(doc, f, { companyName, day, items }) {
   rowCells(page, ['', 'סה"כ', `${items.length} העברות`, money(sum('beforeVat')), money(sum('total')), money(sum('wtax')), money(sum('net')), '', '', '', ''], cols, { right, y, size: 9, font: f.bold });
 }
 
-// ---------------------------------------------------------------------------
-// סכום במילים — כמו במכתב ההעברה לבנק ("שמונה עשר אלף ושמונה מאות ש"ח")
-// ---------------------------------------------------------------------------
-
-const ONES_F = ['', 'אחת', 'שתיים', 'שלוש', 'ארבע', 'חמש', 'שש', 'שבע', 'שמונה', 'תשע'];
-const TEENS_F = ['עשר', 'אחת עשרה', 'שתים עשרה', 'שלוש עשרה', 'ארבע עשרה', 'חמש עשרה', 'שש עשרה', 'שבע עשרה', 'שמונה עשרה', 'תשע עשרה'];
-const ONES_M = ['', 'אחד', 'שניים', 'שלושה', 'ארבעה', 'חמישה', 'שישה', 'שבעה', 'שמונה', 'תשעה'];
-const TEENS_M = ['עשרה', 'אחד עשר', 'שנים עשר', 'שלושה עשר', 'ארבעה עשר', 'חמישה עשר', 'שישה עשר', 'שבעה עשר', 'שמונה עשר', 'תשעה עשר'];
-const TENS = ['', '', 'עשרים', 'שלושים', 'ארבעים', 'חמישים', 'שישים', 'שבעים', 'שמונים', 'תשעים'];
-const HUNDREDS = ['', 'מאה', 'מאתיים', 'שלוש מאות', 'ארבע מאות', 'חמש מאות', 'שש מאות', 'שבע מאות', 'שמונה מאות', 'תשע מאות'];
-const THOUSANDS = ['', 'אלף', 'אלפיים', 'שלושת אלפים', 'ארבעת אלפים', 'חמשת אלפים', 'ששת אלפים', 'שבעת אלפים', 'שמונת אלפים', 'תשעת אלפים', 'עשרת אלפים'];
-const joinVav = (parts) => (parts.length > 1 ? [...parts.slice(0, -1), `ו${parts[parts.length - 1]}`] : parts).join(' ');
-
-/** 0–999 ← החלקים (בלי ה-ו); ‎male‎ — זכר (למספר האלפים: "שמונה עשר אלף") */
-function partsUnder1000(n, male = false) {
-  const [ones, teens] = male ? [ONES_M, TEENS_M] : [ONES_F, TEENS_F];
-  const out = [];
-  if (Math.floor(n / 100)) out.push(HUNDREDS[Math.floor(n / 100)]);
-  const r = n % 100;
-  if (r >= 10 && r < 20) out.push(teens[r - 10]);
-  else {
-    if (Math.floor(r / 10)) out.push(TENS[Math.floor(r / 10)]);
-    if (r % 10) out.push(ones[r % 10]);
-  }
-  return out;
-}
-
-/** סכום בשקלים במילים: ‎18800‎ ← "שמונה עשר אלף ושמונה מאות ש"ח"; עם אגורות — "… ש"ח ו-45 אג'" */
-function inWords(amount) {
-  const v = Math.round(Math.abs(Number(amount) || 0) * 100);
-  let n = Math.floor(v / 100);
-  const ag = v % 100;
-  if (!n) return ag ? `${ag} אג'` : 'אפס ש"ח';
-  const parts = [];
-  const mil = Math.floor(n / 1e6);
-  if (mil) parts.push(mil === 1 ? 'מיליון' : `${joinVav(partsUnder1000(mil, true))} מיליון`);
-  n %= 1e6;
-  const th = Math.floor(n / 1000);
-  if (th) parts.push(th <= 10 ? THOUSANDS[th] : `${joinVav(partsUnder1000(th, true))} אלף`);
-  parts.push(...partsUnder1000(n % 1000));
-  return `${joinVav(parts)} ש"ח${ag ? ` ו-${ag} אג'` : ''}`;
-}
-
-/** "לאומי 24332039 שוטף" (‎CASHDES‎) ← ‎{ bank: 'לאומי', account: '24332039' }‎ — החשבון שלנו, שממנו יוצאת ההעברה */
-function ourAccount(cashdes, cashname) {
-  const s = String(cashdes ?? '').trim();
-  const m = /(\d{4,})/.exec(s);
-  return { bank: m ? s.slice(0, m.index).trim() : s, account: m?.[1] ?? String(cashname ?? '') };
-}
-
 /**
- * דף חוצץ — **מכתב ההעברה לבנק**, כמו שהנהלת החשבונות מכינה היום (הדוגמה מ-07.12.26): "לכבוד בנק …, הנדון: העברה בנקאית — נא להעביר
- * סך של … (במילים), מח-ן מס' … לחן מספר … בנק … סניף … ע"ש …", פרוט לרישום בהנה"ח (מאושר לתשלום, ניכוי במקור ואחוז, סה"כ
- * להעברה), הכינה, וחתימות. ובראשו "העברה מספר N"; בסופו המסמכים והנספחים שאחריו בקובץ.
+ * דף חוצץ — **מכתב ההעברה לבנק** (‎transfer-letter.js‎ — אותו מכתב כמו כפתור "הוראת העברה" בלוח), ובראשו "העברה מספר N";
+ * אחרי פרוט התשלום: הפרטים, המסמכים ורשימת הנספחים שבאים אחריו בקובץ; ובסוף — החתימות.
  */
-function divider(doc, f, { n, of, companyName, day, x, files }) {
-  let page = doc.addPage(A4);
-  const right = A4[0] - M - 10;
-  const left = M + 10;
-  const mid = A4[0] / 2;
-  const T = (str, o) => K.text(page, str, { size: 11.5, font: f.regular, ...o });
-  const U = (str, o) => { const w = T(str, o); const x0 = (o.align === 'left' ? o.x : o.align === 'center' ? o.x - w / 2 : o.x - w); page.drawLine({ start: { x: x0, y: o.y - 2.5 }, end: { x: x0 + w, y: o.y - 2.5 }, thickness: 0.7, color: K.color('#1a1a1a') }); return w; };
-  let y = A4[1] - M;
-
-  // "העברה מספר N"
-  K.roundRect(page, { x: M, y: y - 30, width: A4[0] - M * 2, height: 34, radius: 8, color: '#1f4e79' });
-  T(`העברה מספר ${n}`, { x: right, y: y - 19, size: 16, font: f.bold, color: '#ffffff' });
-  T(`מתוך ${of} · תשלום ל-${dmy(day)}`, { x: left, y: y - 18, size: 10, color: '#dce6f2', align: 'left' });
-  y -= 70;
-
-  const ours = ourAccount(x.cashdes, x.cashname);
-  T(companyName, { x: mid, y, size: 18, font: f.bold, align: 'center' });
-  y -= 40;
-  U('לכבוד', { x: right, y });
-  y -= 20;
-  T(`בנק: ${ours.bank}`, { x: right, y });
-  T(`תאריך:  ${dmy(x.final && x.paidAt ? x.paidAt : day)}`, { x: left + 150, y, align: 'left' });
-  y -= 20;
-  T('א.ג.נ.,', { x: right, y });
-  y -= 28;
-  U(`הנדון: ${x.kind === 'ch' ? 'המחאה' : 'העברה בנקאית'}`, { x: mid, y, size: 13, font: f.bold, align: 'center' });
-  y -= 30;
-
-  const num = (k, yy) => T(k, { x: right + 4, y: yy, font: f.bold, align: 'left' });
-  num('1', y);
-  T('נא להעביר סך של:', { x: right - 18, y });
-  U(`${money(x.net ?? x.total)} ש"ח`, { x: right - 160, y, font: f.bold });
-  y -= 18;
-  T('במילים:', { x: right - 18, y });
-  U(fit(f.regular, inWords(x.net ?? x.total), 11.5, 360), { x: right - 160, y });
+async function divider(doc, f, { n, of, company, day, x, files }) {
+  const ours = Letter.ourAccount(x.cashdes, x.cashname);
+  const pct = x.wtaxPercent ?? (x.wtax && x.total ? Math.round((x.wtax / x.total) * 1000) / 10 : 0);
+  const r = await Letter.draw(doc, f, {
+    band: { title: `העברה מספר ${n}`, sub: `מתוך ${of} · תשלום ל-${dmy(day)}` },
+    company, bank: ours.bank, ourAccount: ours.account, date: x.final && x.paidAt ? x.paidAt : day,
+    approved: x.total, pct, wtax: x.wtax ?? 0, net: x.net ?? x.total, supplier: { name: x.supplier.name || x.supplier.code, code: x.supplier.code },
+    supplierBank: x.bank, preparedBy: x.by, kind: x.kind
+  });
+  let { page, y } = r;
+  const { T, right, left } = r;
+  const num = (k) => T(k, { page, x: right + 4, y, font: f.bold, align: 'left' });
+  num('3');
+  T(r.fit(`פרטים: ${x.details || ''}`, 11.5, right - left - 18), { page, x: right - 18, y });
+  y -= 16;
+  T(r.fit(`${x.kindLabel || 'העברה'} בפריוריטי: ${stateText(x)} · לפני מע"מ ${money(x.beforeVat)} ש"ח`, 10, right - left - 18), { page, x: right - 18, y, size: 10, color: GRAY });
   y -= 24;
-  T(fit(f.regular, `מח-ן מס' ${ours.account} המנוהל בסניפכם ע"ש ${companyName}`, 11.5, right - left - 18), { x: right - 18, y });
-  y -= 24;
-  T('לחן מספר:', { x: right - 18, y });
-  T(x.bank?.account || '—', { x: right - 160, y, font: f.bold });
-  T(`בנק: ${x.bank ? `${x.bank.bank}${x.bank.bankName ? ` (${x.bank.bankName})` : ''}` : '—'}`, { x: right - 260, y });
-  T(`סניף: ${x.bank?.branch || '—'}`, { x: left + 70, y, align: 'left' });
-  y -= 20;
-  T('ע"ש:', { x: right - 18, y });
-  T(fit(f.bold, `${x.supplier.name || ''}${x.supplier.code ? ` (ספק ${x.supplier.code})` : ''}`, 11.5, 340), { x: right - 160, y, font: f.bold });
-  if (!x.bank) { y -= 16; T('חשבון הבנק של הספק לא נמצא בכרטיס הספק בפריוריטי — להשלים לפני השליחה', { x: right - 18, y, size: 9.5, color: '#a33333' }); }
-  y -= 30;
-
-  num('2', y);
-  T('פרוט התשלום לצורך רישום בהנה"ח:', { x: right - 18, y });
-  y -= 22;
-  const pct = x.wtaxPercent ?? (x.wtax && x.total ? Math.round((x.wtax / x.total) * 1000) / 10 : null);
-  for (const [k, v, extra] of [['מאושר לתשלום:', x.total], ['ניכוי במקור:', x.wtax, pct === null ? '' : `אחוז ${pct}%`], ['סה"כ להעברה:', x.net ?? x.total]]) {
-    T(k, { x: right - 40, y });
-    U(`${money(v ?? 0)} ש"ח`, { x: right - 160, y, font: k.startsWith('סה') ? f.bold : f.regular });
-    if (extra) T(extra, { x: right - 260, y });
-    y -= 20;
-  }
-  T(`לפני מע"מ: ${money(x.beforeVat)} ש"ח`, { x: right - 40, y, size: 10, color: GRAY });
-  y -= 28;
-
-  num('3', y);
-  T(fit(f.regular, `פרטים: ${x.details || ''}`, 11.5, right - left - 18), { x: right - 18, y });
-  y -= 18;
-  T(fit(f.regular, `${x.kindLabel || 'העברה'} בפריוריטי: ${stateText(x)}`, 10.5, right - left - 18), { x: right - 18, y, size: 10.5, color: GRAY });
-  y -= 26;
-
-  num('4', y);
-  T('המסמכים בתשלום, ואחרי הדף הזה — הנספחים שלהם מפריוריטי:', { x: right - 18, y });
-  y -= 18;
+  num('4');
+  T('המסמכים בתשלום, ואחרי הדף הזה — הנספחים שלהם מפריוריטי:', { page, x: right - 18, y });
+  y -= 17;
   for (const d of x.docs) {
-    T(`${DOC_LABEL[d.type] ?? d.type} ${d.docno}`, { x: right - 30, y, size: 10 });
-    T(`${money(d.amount)} ש"ח`, { x: left + 200, y, size: 10, align: 'left' });
+    T(`${DOC_LABEL[d.type] ?? d.type} ${d.docno}`, { page, x: right - 30, y, size: 10 });
+    T(`${money(d.amount)} ש"ח`, { page, x: left + 200, y, size: 10, align: 'left' });
     y -= 14;
   }
   y -= 4;
-  const sign = () => {
-    const yy = M + 70;
-    T('הכינה', { x: left + 230, y: yy + 40, size: 10.5 });
-    U(x.by || '', { x: left + 150, y: yy + 40, size: 10.5 });
-    for (const [lx, label] of [[right - 140, 'מנכ"ל'], [left + 20, 'סנכ"ל כספים']]) {
-      page.drawLine({ start: { x: lx, y: yy }, end: { x: lx + 140, y: yy }, thickness: 0.7, color: K.color('#1a1a1a') });
-      T(label, { x: lx + 70, y: yy - 14, size: 10.5, align: 'center' });
-    }
-  };
-  const room = M + 130;   // מקום לחתימות
-  if (!files.length) { T('אין נספחים בפריוריטי למסמכים של ההעברה הזו', { x: right - 30, y, size: 10, color: GRAY }); sign(); return; }
+  const room = 36 + 130;   // מקום לחתימות
+  if (!files.length) { T('אין נספחים בפריוריטי למסמכים של ההעברה הזו', { page, x: right - 30, y, size: 10, color: GRAY }); r.sign(page); return; }
   let signed = false;
   for (const z of files) {
-    if (y < room && !signed) { sign(); signed = true; page = doc.addPage(A4); y = A4[1] - M - 10; T(`העברה מספר ${n} — המשך רשימת הנספחים`, { x: right, y, font: f.bold }); y -= 22; }
-    if (y < M + 14) { page = doc.addPage(A4); y = A4[1] - M - 10; }
+    if (y < room && !signed) {
+      r.sign(page); signed = true;
+      page = doc.addPage(Letter.A4); y = Letter.A4[1] - 46;
+      T(`העברה מספר ${n} — המשך רשימת הנספחים`, { page, x: right, y, font: f.bold }); y -= 22;
+    }
+    if (y < 50) { page = doc.addPage(Letter.A4); y = Letter.A4[1] - 46; }
     const what = z.note || (z.included ? (z.pages ? `${z.pages} עמ'` : '') : `לא נכלל בקובץ${z.suffix ? ` (${z.suffix})` : ''}`);
-    T(fit(f.regular, `${z.label}${z.des ? ` — ${z.des}` : ''}`, 9.5, 330), { x: right - 30, y, size: 9.5, color: z.included ? '#1a1a1a' : '#a33333' });
-    T(what, { x: left, y, size: 9, color: GRAY, align: 'left' });
+    T(r.fit(`${z.label}${z.des ? ` — ${z.des}` : ''}`, 9.5, 330), { page, x: right - 30, y, size: 9.5, color: z.included ? '#1a1a1a' : '#a33333' });
+    T(what, { page, x: left, y, size: 9, color: GRAY, align: 'left' });
     y -= 13;
   }
-  if (!signed) sign();
+  if (!signed) r.sign(page);
 }
 
 /** פס קטן בתחתית כל דף של נספח: לאיזו העברה ולאיזה מסמך הוא שייך */
@@ -417,7 +312,7 @@ async function build(actor, { company, day } = {}) {
       z.included = true;
       z.pages = z.opened.pages;
     }
-    divider(doc, f, { n: i + 1, of: items.length, companyName, day: dd, x, files });
+    await divider(doc, f, { n: i + 1, of: items.length, company: Letter.companyOf(c), day: dd, x, files });
     for (const z of files.filter((q) => q.included)) {
       for (const p of await z.opened.add()) tag(p, f, `העברה ${i + 1} · ${x.supplier.name || x.supplier.code} · ${z.source}`);
     }
@@ -430,4 +325,4 @@ async function build(actor, { company, day } = {}) {
   return { buf, fileName: `העברות-${companyName}-${dmy(dd)}.pdf`, count: items.length, files: included, skipped };
 }
 
-module.exports = { options, transfers, build, inWords, PackageError, DOC_LABEL, _sniff: sniff, _ourAccount: ourAccount };
+module.exports = { options, transfers, build, PackageError, DOC_LABEL, _sniff: sniff };

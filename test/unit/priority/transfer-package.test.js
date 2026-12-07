@@ -93,18 +93,3 @@ test('_sniff — לפי התוכן ולא לפי הסיומת', () => {
   assert.equal(P._sniff(Buffer.from([0xff, 0xd8, 0xff])), 'jpg');
   assert.equal(P._sniff(Buffer.from('PK')), '');
 });
-
-test('inWords — הסכום במילים כמו במכתב לבנק', () => {
-  assert.equal(P.inWords(18800), 'שמונה עשר אלף ושמונה מאות ש"ח');
-  assert.equal(P.inWords(20000), 'עשרים אלף ש"ח');
-  assert.equal(P.inWords(1200), 'אלף ומאתיים ש"ח');
-  assert.equal(P.inWords(123), 'מאה עשרים ושלוש ש"ח');
-  assert.equal(P.inWords(3015), 'שלושת אלפים וחמש עשרה ש"ח');
-  assert.equal(P.inWords(21000.45), 'עשרים ואחד אלף ש"ח ו-45 אג\'');
-  assert.equal(P.inWords(1250000), 'מיליון ומאתיים וחמישים אלף ש"ח');
-});
-
-test('_ourAccount — החשבון שלנו מתוך CASHDES', () => {
-  assert.deepEqual(P._ourAccount('לאומי 24332039 שוטף', '924332039'), { bank: 'לאומי', account: '24332039' });
-  assert.deepEqual(P._ourAccount('', '91012742'), { bank: '', account: '91012742' });
-});

@@ -1408,6 +1408,23 @@ const payDeals = async (company) => rows(await call(company, 'GET',
   `DINVOICES?$filter=${enc(`STATDES eq '${PAY_STATUS.deal}'`)}`
   + `&$select=IVNUM,IVDATE,SUPNAME,SUPDES,BOOKNUM,PROJDOCNO,PROJDES,DISPRICE,TOTPRICE,CODE,PAYDATE,OWNERLOGIN&$top=${PAY_TOP}`)).map(strip);
 
+/**
+ * 🧾 חשבוניות ספק פתוחות ללוח (07.12.26, הנהלת החשבונות: "חשבוניות ספק שטרם בוצע עליהן BT — יופיעו בלוח, כי צריך לסגור אותן").
+ * הרשימה עצמה — מהדוח "חשבוניות פתוחות" (‎SUPNOTRECON‎); כאן הכותרות של החשבוניות האלה (סופיות, לא מבוטלות) והמסמכים שבהן
+ * (‎PIVDOC_SUBFORM‎ — GR / PC), בקבוצות של 20. קריאה בלבד.
+ */
+async function payOpenInvoices(company, ivnums) {
+  const list = [...new Set((ivnums ?? []).map(String).filter(Boolean))];
+  const out = [];
+  for (let i = 0; i < list.length; i += 20) {
+    const part = list.slice(i, i + 20);
+    out.push(...rows(await call(company, 'GET', `PINVOICES?$filter=${enc(`FINAL eq 'Y' and (${part.map((x) => `IVNUM eq '${q(x)}'`).join(' or ')})`)}`
+      + '&$select=IVNUM,IVDATE,SUPNAME,SUPDES,BOOKNUM,PROJDOCNO,PROJDES,DISPRICE,TOTPRICE,CODE,PAYDATE,OWNERLOGIN,STATDES'
+      + '&$expand=PIVDOC_SUBFORM($select=DOCNO)')).map(strip));
+  }
+  return out.filter((r) => !/מבוטל/.test(r.STATDES ?? ''));
+}
+
 /*
  * שלב 2 — "שולם" (‎payments-paid.js‎; "אפיון — מעקב אישורים ותשלומים.md" סעיף 5, נבדק 24.11.26):
  *   מסמך ← GI (‎PINVOICES‎ — חשבונית ספק מרכזת; ‎PIVDOC_SUBFORM‎ — המסמכים שבה: GR, PC) ← תשלום.
@@ -1457,7 +1474,8 @@ async function payDocStatus(company, type, docno) {
   const path = {
     receipt: `DOCUMENTS_P?$filter=${enc(`DOCNO eq '${q(docno)}'`)}&$select=STATDES,IVALL&$top=1`,
     partial: `MED_DOCUMENTS_P?$filter=${enc(`DOCNO eq '${q(docno)}'`)}&$select=STATDES,IVALL&$top=1`,
-    deal: `DINVOICES?$filter=${enc(`IVNUM eq '${q(docno)}'`)}&$select=STATDES&$top=1`
+    deal: `DINVOICES?$filter=${enc(`IVNUM eq '${q(docno)}'`)}&$select=STATDES&$top=1`,
+    invoice: `PINVOICES?$filter=${enc(`IVNUM eq '${q(docno)}'`)}&$select=STATDES&$top=1`
   }[type];
   if (!path) return null;
   const r = rows(await call(company, 'GET', path))[0];
@@ -1890,7 +1908,7 @@ module.exports = {
   receiptLines, finalOrders, ordersSince, ordersByName, orderForNotice, demandInitiator, demandForNotice, projectManager, priorityUser,
   readDialog, createReceipt, addOrderLine, addFreeLine, setLineQty, setLineDes, setHeader, attach, deleteAttachment, setDialog, finalizeReceipt, cancelReceipt, receiptStatus, deleteLines,
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
-  PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
+  PAY_STATUS, payReceipts, payPartials, payDeals, payOpenInvoices, payDocStatus, payInvoices, payLedger,
   createSupplierInvoice, pullToInvoice, supplierInvoice, attachToInvoice, setInvoiceAccount, lastExpenseAccount, suppliersIndex, supplierVat,
   paymentBanks, createPayment, paymentDoc, paymentDraft, setPaymentDate, paymentRefInfo, docFiles, FILE_KEYS, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart, openPriceList, ordersOfOwner, priceListNames,
