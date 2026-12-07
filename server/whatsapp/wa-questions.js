@@ -75,8 +75,9 @@ function markAnsweredKey(userId, key, answer = '') {
 function decide(q, currentDraft, { text = '', alertOpen = () => false, today = Workdays.todayIL() } = {}) {
   if (!q || q.owner !== 'chat' || !q.awaiting || !q.draft) return 'free';
   if (draftKey(currentDraft) === q.key) return 'current';
-  // 🌙 סיכום הערב ("להעביר למחר?") שנדחק בשאלה אחרת (מייל לאישור) — חוזר כל עוד לא נענה, ורק לפני היום שאליו מעבירים (סקירה 1.12.26)
-  if (q.draft.kind === 'day_evening') return !q.answered && String(q.draft.to ?? '') > String(today) ? 'restore' : 'closed';
+  // 🌙 סיכום הערב ("להעביר למחר?") שנדחק בשאלה אחרת (מייל לאישור) — חוזר כל עוד לא נענה (סקירה 1.12.26), עד סוף היום שאליו
+  // מעבירים: לחיצה בבוקר על הסיכום של אמש מעבירה להיום (סקירה 3.12.26 — נענתה "כבר לא פתוחה")
+  if (q.draft.kind === 'day_evening') return !q.answered && String(q.draft.to ?? '') >= String(today) ? 'restore' : 'closed';
   if (RESTORABLE.has(q.draft.kind) && (!q.answered || (!ONCE.has(q.draft.kind) && q.answer && q.answer !== String(text ?? '').trim()))) return 'restore';
   if (q.draft.alert && q.draft.suggestionIds?.length && alertOpen(q.draft)) return 'restore';
   return 'closed';
@@ -99,6 +100,24 @@ function replyToOf(m) {
 const CLOSED_TEXT = 'ℹ️ השאלה הזו כבר לא פתוחה, אז לא עשיתי כלום. אם עדיין צריך — כתבו לי מה לעשות.';
 /** "לא" / "התעלם" / "ביטול" על שאלה שכבר לא פתוחה — זה בדיוק מה שקרה (כלום), אז עונים כך ולא "לא פתוחה" (סקירה 12.11) */
 const CLOSED_NO_TEXT = 'בסדר 👍 לא שלחתי ולא שיניתי כלום.';
+const fmtDay = (ymd) => {
+  const d = new Date(`${ymd}T12:00:00Z`);
+  return Number.isNaN(d.getTime()) ? '' : new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', weekday: 'long', day: 'numeric', month: 'numeric' }).format(d);
+};
+
+/**
+ * מה עונים על לחיצה על שאלה סגורה. "לא" — "לא שיניתי כלום". סיכום ערב שעבר — של איזה יום הוא היה, ומה לכתוב אם עדיין צריך
+ * (סקירה 3.12.26: "השאלה כבר לא פתוחה" לא אמר לעובדת כלום).
+ */
+function closedText(q, { text = '', today = Workdays.todayIL() } = {}) {
+  if (isNo(text)) return CLOSED_NO_TEXT;
+  if (q?.draft?.kind === 'day_evening' && !q.answered && String(q.draft.to ?? '') < String(today)) {
+    const day = fmtDay(q.draft.to);
+    return `ℹ️ סיכום הערב הזה הציע להעביר את המשימות ל${day || 'יום שכבר עבר'}, ולכן לא העברתי כלום. אם עדיין צריך — כתבו *להעביר למחר*.`;
+  }
+  return CLOSED_TEXT;
+}
+
 const isNo = (text) => /^(לא|התעלם|ביטול|בטל|עזוב|👎)(?=[\s,.!❌🙈🗑️]|$)/u.test(String(text ?? '').trim());
 
-module.exports = { record, find, latest, markAnswered, markAnsweredKey, decide, draftKey, replyToOf, isNo, RESTORABLE, CLOSED_TEXT, CLOSED_NO_TEXT };
+module.exports = { record, find, latest, markAnswered, markAnsweredKey, decide, closedText, draftKey, replyToOf, isNo, RESTORABLE, CLOSED_TEXT, CLOSED_NO_TEXT };

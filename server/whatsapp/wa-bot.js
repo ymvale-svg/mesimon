@@ -1367,7 +1367,7 @@ async function handleDirectAs(msg) {
     const how = WaQuestions.decide(pressed, cur.awaiting ? cur.draft : null, { text, alertOpen });
     if (how === 'closed') {
       const no = WaQuestions.isNo(text);
-      const reply = no ? WaQuestions.CLOSED_NO_TEXT : WaQuestions.CLOSED_TEXT;
+      const reply = WaQuestions.closedText(pressed, { text });
       log({ ...base, text, action: 'other', status: no ? 'ok' : 'unclear', result: `כפתור על שאלה שכבר לא פתוחה: ${pressed.draft?.kind ?? ''}${no ? ' (תשובה שלילית)' : ''}`, reply });
       await sendText(msg.chatId, reply);
       return;
