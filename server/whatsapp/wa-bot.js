@@ -1484,6 +1484,8 @@ async function handleDirectAs(msg) {
     log({ ...base, text: shown || '[קובץ]', action: 'goods_receipt', status: r.status, result: r.result, reply: flowReply(r) });
     grPassed = Boolean(r.pass);
     grNotice = r.note ?? '';
+    // 📎 הצעת קבלת סחורה על קבצים ירדה, וההודעה היא בקשה אחרת ("לאחד אותם לקובץ אחד") — הקבצים זמינים לה (סקירה 7.12.26)
+    if (grPassed && r.offerFiles?.length && Instinct.allowed(actor)) for (const f of r.offerFiles) Instinct.offerFile(user.id, f);
     if (!grPassed) {
       await notice;
       // קובץ (ה-PDF לבדיקה) — לפני הטקסט, כדי שהשאלה "מאשר?" תהיה ההודעה האחרונה
