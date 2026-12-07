@@ -605,7 +605,9 @@ const json = (s, fb) => { try { return JSON.parse(s); } catch { return fb; } };
 const stageInfo = (r) => {
   const info = json(r.paid_info, {});
   return { invoices: json(r.invoices, []), paidAt: r.paid_at || '', paymentRef: r.payment_ref || '', paidHow: r.paid_how || '',
-    payKind: info.kind || '', checkNo: info.check || '', checkCleared: info.cleared ?? null, checkClearedOn: info.clearedOn || '', ambiguous: Boolean(info.ambiguous), payOptions: info.options ?? [], exVat: Boolean(info.exVat), payGroup: info.group ?? [], linked: Boolean(info.linked) };
+    payKind: info.kind || '', checkNo: info.check || '', checkCleared: info.cleared ?? null, checkClearedOn: info.clearedOn || '', ambiguous: Boolean(info.ambiguous), payOptions: info.options ?? [], exVat: Boolean(info.exVat), payGroup: info.group ?? [], linked: Boolean(info.linked),
+    // 📅 הצעה (תשלום עד חודש לפני הוראת ההעברה — עוד לא "שולם") · 🏦 שולם מחברה אחרת (אשל)
+    paySuggest: Boolean(info.suggest), payOrder: Boolean(info.order), payVia: info.via || '', payViaName: info.via ? Settings.companies().find((c) => c.code === info.via)?.name ?? info.via : '' };
 };
 
 /**
@@ -695,7 +697,7 @@ async function report(actor, f = {}) {
   const byBucket = Object.fromEntries(keys.map((b) => [b, totals(filtered.filter((i) => i.bucket === b)).all]));
   // ‎unpaid‎ — "טרם שולם": המועד עבר (לפני ה-15 הקרוב) ולא נמצא לו תשלום. עודכן 06.12.26 — היה "בלי קשר למועד", וכך ₪3.5 מיליון
   //   מתוך ₪5.6 מיליון היו מסמכים שמועדם עוד לא הגיע; עתידי — ב"לתשלום ב-15", חסר תנאי — בפס האזהרה
-  const unpaid = (i) => !i.paidAt && i.bucket === 'late';
+  const unpaid = (i) => (!i.paidAt || i.paySuggest) && i.bucket === 'late';
   if (view === 'pending') byBucket.unpaid = totals(filtered.filter(unpaid)).all;
   // ‎next‎ — ה-15 הקרוב (ברירת המחדל של המסך)
   const bucket = view !== 'pending' ? '' : f.bucket === 'next' ? run : f.bucket || '';
@@ -869,10 +871,11 @@ function moneyRows() {
   return (i) => { const d = made[i.ref]; return moneyOf(i, { made: d, alone: Boolean(d) && count[`${d.company}:${d.kind}:${d.iv}`] === 1 }); };
 }
 
-/** עמודת "תשלום": שולם / נראה ששולם / בחשבונית / ממתין */
+/** עמודת "תשלום": שולם / הצעה / בחשבונית / ממתין */
 function payText(i) {
-  if (i.paidHow === 'guess') return `שולם ${dmy(i.paidAt)} (${i.paymentRef}) — לפי סכום, עוד בלי חשבונית ספק${i.ambiguous ? ' — שיוך לבדיקה' : ''}`;
-  if (i.paidAt || i.paymentRef) return `שולם ${dmy(i.paidAt)}${i.paymentRef ? ` (${i.paymentRef})` : ''}${i.paidHow === 'amount' ? ' — לפי סכום' : i.paidHow === 'board' ? ' — עוד בלי חשבונית מס' : i.paidHow === 'manual' ? ' — סומן ביד' : ''}`;
+  if (i.paidHow === 'guess' && i.paySuggest) return `הצעה: שולם ${dmy(i.paidAt)} (${i.paymentRef}${i.payVia ? ` — מ${i.payViaName}` : ''}) — לפני הוראת ההעברה, לבדיקה`;
+  if (i.paidHow === 'guess') return `שולם ${dmy(i.paidAt)} (${i.paymentRef}${i.payVia ? ` — מ${i.payViaName}` : ''}) — לפי סכום, עוד בלי חשבונית ספק${i.ambiguous ? ' — שיוך לבדיקה' : ''}`;
+  if (i.paidAt || i.paymentRef) return `שולם ${dmy(i.paidAt)}${i.paymentRef ? ` (${i.paymentRef})` : ''}${i.paidHow === 'amount' ? ' — לפי סכום' : i.paidHow === 'board' ? ' — עוד בלי חשבונית מס' : i.paidHow === 'manual' ? (i.payOrder ? ` — לפי הוראת העברה${i.payVia ? `, מ${i.payViaName}` : ''}` : ' — סומן ביד') : ''}`;
   if (i.invoices?.length && !i.partialInvoiced) return `בחשבונית ${i.invoices.join(', ')}`;
   return 'ממתין';
 }
