@@ -168,7 +168,7 @@ function guessPaid({ items, payments }) {
         if (!p) continue;
         used.add(p.ref);
         pairs.push([it.ref, p.ref]);
-        paid.set(it.ref, { date: p.date, ref: p.ref, kind: p.kind || '', check_no: p.check_no || '', cleared: p.cleared ?? null, ambiguous: false, options: [], ...(exVat(p) ? { exVat: true } : {}) });
+        paid.set(it.ref, { date: p.date, ref: p.ref, kind: p.kind || '', check_no: p.check_no || '', cleared: p.cleared ?? null, ...(p.cleared_on ? { clearedOn: p.cleared_on } : {}), ambiguous: false, options: [], ...(exVat(p) ? { exVat: true } : {}) });
       }
       if (cands.length !== g.items.length) {
         const options = cands.map((c) => c.ref);
@@ -187,7 +187,7 @@ function guessPaid({ items, payments }) {
       const sure = found.every((f) => f.map((x) => x.ref).join() === pick.map((x) => x.ref).join());
       used.add(p.ref);
       const group = pick.map((x) => x.ref);
-      for (const it of pick) paid.set(it.ref, { date: p.date, ref: p.ref, kind: p.kind || '', check_no: p.check_no || '', cleared: p.cleared ?? null, ambiguous: !sure, options: sure ? [] : [p.ref], group });
+      for (const it of pick) paid.set(it.ref, { date: p.date, ref: p.ref, kind: p.kind || '', check_no: p.check_no || '', cleared: p.cleared ?? null, ...(p.cleared_on ? { clearedOn: p.cleared_on } : {}), ambiguous: !sure, options: sure ? [] : [p.ref], group });
       if (!sure) ambiguous.push({ supplier: sup, amount: Number(p.gross) || 0, items: group, payments: [p.ref], pairs: group.map((r) => [r, p.ref]) });
     }
   }
@@ -420,15 +420,15 @@ async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) 
     for (const d of spare) if (!taken.has(d.ref) && sups.has(d.supplier)) byRef.set(d.ref, { ref: d.ref, supplier: d.supplier, date: d.date, gross: d.debit, net: d.debit, kind: kindOf(d.ref), check_no: '' });
     // 🔒 תשלום שכבר משויך לחשבונית ספק (‎invoiced‎) — שילם חשבונית אחרת, לא מסמך שעוד בלי חשבונית (06.12.26: התשלומים מתחילת 2026 —
     //    בלי זה העברה ישנה של חשבונית שנסגרה הייתה "נתפסת" לקבלה באותו סכום)
-    for (const p of D.all('SELECT ref, supname, kind, check_no, gross, net, pay_date, cleared FROM supplier_payments WHERE company = ? AND invoiced = 0', company)) {
+    for (const p of D.all('SELECT ref, supname, kind, check_no, gross, net, pay_date, cleared, cleared_on FROM supplier_payments WHERE company = ? AND invoiced = 0', company)) {
       if (taken.has(p.ref) || !sups.has(p.supname)) continue;
-      byRef.set(p.ref, { ref: p.ref, supplier: p.supname, date: p.pay_date, gross: p.gross, net: p.net, kind: p.kind, check_no: p.check_no, cleared: p.cleared });
+      byRef.set(p.ref, { ref: p.ref, supplier: p.supname, date: p.pay_date, gross: p.gross, net: p.net, kind: p.kind, check_no: p.check_no, cleared: p.cleared, cleared_on: p.cleared_on });
     }
     const g = guessPaid({ items: open3.map((x) => x.item), payments: [...byRef.values()] });
     for (const { row: r } of open3) {
       const p = g.paid.get(r.ref);
       if (p) {
-        const info = JSON.stringify({ kind: p.kind, check: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, ambiguous: p.ambiguous, options: p.options, ...(p.exVat ? { exVat: true } : {}), ...(p.group ? { group: p.group } : {}) });
+        const info = JSON.stringify({ kind: p.kind, check: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, ...(p.kind === 'CH' && p.clearedOn ? { clearedOn: p.clearedOn } : {}), ambiguous: p.ambiguous, options: p.options, ...(p.exVat ? { exVat: true } : {}), ...(p.group ? { group: p.group } : {}) });
         D.run("UPDATE payment_items SET paid_at = ?, payment_ref = ?, paid_how = 'guess', paid_info = ? WHERE ref = ?", p.date, p.ref, info, r.ref);
         // "שולם" לעובד — כשהשיוך חד-משמעי (לא חד-משמעי — קודם הנהלת החשבונות)
         if (!p.ambiguous && (r.paid_how !== 'guess' || r.payment_ref !== p.ref)) newlyPaid.push(r.ref);

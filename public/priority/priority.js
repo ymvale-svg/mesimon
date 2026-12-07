@@ -1024,13 +1024,13 @@
     const views = Object.entries(VIEW_LABEL).map(([k, label]) => segBtn('pay-v', 'data-v', k, r.view === k, esc(label), r.viewCounts?.[k] ?? 0)).join('');
     // שולם (ירוק, עם התאריך) או לא שולם (פס אדום בצד) — לכל שורה. תשלום באותו סכום לאותו ספק (עד ₪2) — שולם, בירוק (02.12.26)
     const isPaid = (i) => r.view === 'paid' || Boolean(i.paidAt);
-    // המחאה: המספר, ונפרעה / טרם נפרעה (לפי "צ'קים לפירעון")
+    // המחאה: המספר, ונפרעה (מתי) / טרם נפרעה — לפי "משיכת שק" בדפי הבנק (07.12.26)
     // אמצעי התשלום — מהדוח "תשלומים לספקים", ובלעדיו לפי הקידומת של מספר התשלום
     const kindOf = (i) => i.payKind || (/^CH/i.test(i.paymentRef) ? 'CH' : /^BT/i.test(i.paymentRef) ? 'BT' : '');
     // המחאה (אייקון, המספר, נפרעה / טרם נפרעה) או העברה (אייקון); שולם בלי מע"מ — מסומן
     const checkLine = (i) => {
       const k = kindOf(i);
-      const how = k === 'CH' ? `<span class="pay-how">${ui('cheque')}המחאה${i.checkNo ? ` <span class="ltr-inline">${esc(i.checkNo)}</span>` : ''}${i.checkCleared === true ? ' · נפרעה' : i.checkCleared === false ? ' · טרם נפרעה' : ''}</span>`
+      const how = k === 'CH' ? `<span class="pay-how">${ui('cheque')}המחאה${i.checkNo ? ` <span class="ltr-inline">${esc(i.checkNo)}</span>` : ''}${i.checkCleared === true ? ` · נפרעה${i.checkClearedOn ? ` ${dm(i.checkClearedOn)}` : ''}` : i.checkCleared === false ? ' · טרם נפרעה' : ''}</span>`
         : k === 'BT' ? `<span class="pay-how">${ui('transfer')}העברה</span>` : '';
       return how || i.exVat ? `<div class="muted small">${how}${i.exVat ? `${how ? ' · ' : ''}<span title="התשלום בסכום שלפני המע״מ — המע״מ ישולם עם חשבונית המס">ללא מע״מ</span>` : ''}</div>` : '';
     };
@@ -1850,12 +1850,11 @@
     const tg = (on, f, i) => `<button type="button" class="tg" role="switch" aria-checked="${Boolean(on)}" data-f="${f}" data-i="${i}" aria-label="${F[f]} — ${esc(companies[i].name || companies[i].code || 'חברה חדשה')}"></button>`;
     function drawCompanies() {
       const codes = companies.map((c) => c.code);
-      $('#co').innerHTML = '<tr><th>קוד</th><th>שם</th><th>ח.פ.</th><th title="החשבון שההמחאות לספקים נרשמות אליו עד שנפרעות — לסימון ״נפרעה״ בלוח התשלומים">חשבון צ׳קים לפירעון</th><th>עותק בדיקה</th><th>סביבת בדיקה</th><th>כתיבה</th><th>התראות הזמנות</th><th>התראה לחותם</th><th></th></tr>' +
+      $('#co').innerHTML = '<tr><th>קוד</th><th>שם</th><th>ח.פ.</th><th>עותק בדיקה</th><th>סביבת בדיקה</th><th>כתיבה</th><th>התראות הזמנות</th><th>התראה לחותם</th><th></th></tr>' +
         companies.map((c, i) => `<tr>
           <td><input type="text" class="ltr" data-k="code" data-i="${i}" value="${esc(c.code)}" aria-label="קוד"></td>
           <td><input type="text" data-k="name" data-i="${i}" value="${esc(c.name)}" aria-label="שם" class="co-name"></td>
           <td><input type="text" class="ltr num" data-k="vat" data-i="${i}" value="${esc(c.vat)}" aria-label="ח.פ."></td>
-          <td><input type="text" class="ltr num" data-k="checksAccount" data-i="${i}" value="${esc(c.checksAccount ?? '')}" aria-label="חשבון צ'קים לפירעון" placeholder="—"></td>
           <td><select data-k="sandbox" data-i="${i}" aria-label="עותק בדיקה"><option value="">—</option>${codes.filter((x) => x !== c.code).map((x) => `<option ${x === c.sandbox ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></td>
           <td>${tg(c.test, 'test', i)}</td><td>${tg(c.write, 'write', i)}</td><td>${tg(c.poNotify, 'poNotify', i)}</td><td>${tg(c.pdNotify, 'pdNotify', i)}</td>
           <td><button class="btn small" data-del="${i}" aria-label="הסרת ${esc(c.name || c.code || 'השורה')}">${ui('x')}</button></td></tr>`).join('');

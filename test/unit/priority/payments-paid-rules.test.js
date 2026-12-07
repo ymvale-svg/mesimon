@@ -1,7 +1,7 @@
 'use strict';
 /**
  * 💰 כללי "שולם" (הוחלט 02.12.26, "אפיון — מעקב אישורים ותשלומים.md" סעיף 5): תשלום באותו סכום עד חצי שקל — ירוק; ריטיינר אחד
- * מול אחד לפי התאריך; המחאה כמו העברה, ונפרעה / טרם נפרעה לפי "צ'קים לפירעון"; שיוך לא חד-משמעי — התראה להנהלת החשבונות;
+ * מול אחד לפי התאריך; המחאה כמו העברה, ונפרעה / טרם נפרעה לפי "משיכת שק" בדפי הבנק; שיוך לא חד-משמעי — התראה להנהלת החשבונות;
  * הסינון "שולם וטרם יצאה חשבונית ספק"; "לא שולם" — ביום הבדיקה, ה-18.
  */
 const test = require('node:test');
@@ -172,29 +172,39 @@ test('הסינון "שולם וטרם יצאה חשבונית ספק" — בוט
   assert.equal(Payments.filterItems(items, { noinv: true }).length, 2);
 });
 
-test('"המחאה נפרעה": ‎ACCNOTRECON_CURR‎ על החשבון שבהגדרות — המחאה שעוד בו טרם נפרעה; בלי חשבון — לא ידוע', async (t) => {
-  D.run('DELETE FROM supplier_payments');
-  sp('CH26000001', 100, '2026-11-01');
-  sp('CH26000002', 200, '2026-11-02');
+test('"המחאה נפרעה" (07.12.26): לפי "משיכת שק" בדפי הבנק — מכל החשבונות, לפי המספר; עד שנקראו — לא ידוע; גם בשורה ששויכה', async (t) => {
+  D.run('DELETE FROM supplier_payments'); D.run('DELETE FROM bank_checks');
+  D.setSetting(SupplierPayments.STATE, {});
+  sp('CH26000001', 100, '2026-11-01', { check: '31545' });
+  sp('CH26000002', 200, '2026-11-02', { check: '31546' });
+  sp('CH26000003', 300, '2026-11-02', { check: '31547' });
   sp('BT3', 300, '2026-11-03');
-  const runs = [];
-  t.mock.method(Reports, 'run', async (c, name, o) => { runs.push([name, o.fields]); return { html: '<td>31414 CH26000001 הת 100.00</td>', empty: false }; });
-  assert.equal(await SupplierPayments.syncCleared('a160226', '', TODAY), null, 'בלי חשבון — לא מריצים');
-  assert.equal(runs.length, 0);
-  assert.equal(await SupplierPayments.syncCleared('a160226', '405017', '2026-12-02T08:00:00Z'), 1);
-  assert.deepEqual(runs, [['ACCNOTRECON_CURR', { 'עד תאריך': '2026-12-02', 'חשבון': '405017' }]]);
-  const c = Object.fromEntries(D.all('SELECT ref, cleared FROM supplier_payments').map((r) => [r.ref, r.cleared]));
-  assert.deepEqual(c, { CH26000001: 0, CH26000002: 1, BT3: null });
-  assert.deepEqual([...SupplierPayments.openChecks('CH26000011 x CH26000161 BT26000001')], ['CH26000011', 'CH26000161']);
+  SupplierPayments.applyCleared('a160226');
+  assert.deepEqual(D.all("SELECT cleared FROM supplier_payments").map((r) => r.cleared), [null, null, null, null], 'דפי הבנק עוד לא נקראו — לא ידוע');
+  // שורה בלוח ששויכה ל-CH26000001 כשעוד לא נפרעה
+  D.run('DELETE FROM payment_items');
+  row('a160226:receipt:GR90');
+  D.run("UPDATE payment_items SET stage = 'paid', paid_how = 'manual', payment_ref = 'CH26000001', paid_info = ? WHERE ref = 'a160226:receipt:GR90'", JSON.stringify({ kind: 'CH', check: '31545', cleared: false, linked: true }));
+  const calls = [];
+  t.mock.method(Reports, 'bankChecks', async (c, from) => { calls.push(from); return [
+    { check: '31545', date: '2026-11-19', amount: 100, account: '91012742' },
+    { check: '0031547', date: '2026-11-25', amount: 300, account: '9106212043' }
+  ]; });
+  assert.equal(await SupplierPayments.syncBank('a160226', '2026-12-07T08:00:00Z'), 2);
+  SupplierPayments.applyCleared('a160226');
+  assert.deepEqual(calls, ['2026-01-01'], 'בפעם הראשונה — מתחילת החלון');
+  const c = Object.fromEntries(D.all('SELECT ref, cleared, cleared_on FROM supplier_payments').map((r) => [r.ref, [r.cleared, r.cleared_on]]));
+  assert.deepEqual(c, { CH26000001: [1, '2026-11-19'], CH26000002: [0, ''], CH26000003: [1, '2026-11-25'], BT3: [null, ''] });
+  assert.deepEqual(info('a160226:receipt:GR90'), { kind: 'CH', check: '31545', cleared: true, linked: true, clearedOn: '2026-11-19' });
+  await SupplierPayments.syncBank('a160226', '2026-12-08T08:00:00Z');
+  assert.equal(calls[1], '2026-11-30', 'אחר כך — מהקריאה האחרונה, שבוע אחורה');
 });
 
-test('הגדרות: "חשבון צ\'קים לפירעון" לכל חברה — נשמר ומוחזר', () => {
+test('הגדרות: "חשבון צ\'קים לפירעון" הוסר (07.12.26) — לא נשמר ולא מוחזר', () => {
   const admin = user({ role: 'admin' });
   const cur = Settings.forDisplay();
-  const companies = cur.companies.map((c, i) => ({ ...c, checksAccount: i === 0 ? '405017' : '' }));
-  Settings.save({ companies }, { by: admin.id });
-  assert.equal(Settings.companies()[0].checksAccount, '405017');
-  assert.equal(Settings.companies()[1]?.checksAccount ?? '', '');
+  Settings.save({ companies: cur.companies.map((c) => ({ ...c, checksAccount: '405017' })) }, { by: admin.id });
+  assert.equal('checksAccount' in Settings.companies()[0], false);
 });
 
 test('סדר העדיפויות: הוראת תשלום (מהלוח) ← חשבוניות ← העברה לפי סכום — תשלום של הוראה לא נתפס לשורה אחרת באותו סכום (06.12.26)', async (t) => {

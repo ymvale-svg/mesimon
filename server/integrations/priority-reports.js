@@ -25,7 +25,6 @@ const REPORTS = Object.freeze({
   SUPNOTRECON: 'R',          // חשבוניות פתוחות (ספקים) — "שולם"
   QINVOICES2: 'P',           // העברות בנקאיות — דו"ח מפורט — "שולם": מתי ובאיזו העברה
   WTAX3: 'P',                // ניכוי מס במקור (למילוי 0856 ב') — "מס. זהות/תיק" (ח.פ.) לכל ספק ששולם בשנה — אינדקס הספקים (02.12.26)
-  ACCNOTRECON_CURR: 'P',     // תנועות לא מותאמות — לחשבון "צ'קים לפירעון": המחאה שעוד בו — טרם נפרעה (02.12.26)
   SUPPAYMENT2: 'P',          // תשלומים לספקים — פירוט: העברות (BT) וגם המחאות (CH), סכום כולל, ניכוי במקור (נבדק 01.12.26)
   RESTUSE: 'P',              // ספירת טרנזקציות API
   PROJLIST: 'R',             // רשימת פרויקטים — בלי המבוטלים (נבדק 01.12.26: a160226 — 38, בלי 2 המבוטלים)
@@ -191,6 +190,63 @@ function activate(company, formName, keyField, keyValue, ename) {
 }
 
 // ---------------------------------------------------------------------------
+// 🏦 דפי הבנק — "משיכת שק" (07.12.26): המחאה שנפרעה
+// ---------------------------------------------------------------------------
+
+/**
+ * מסכי הבנק סגורים ל-API ("לא ניתן להפעיל API למסך זה"), אבל נפתחים ב-Web SDK — **לקריאה בלבד**: אין כאן ‎setFieldValue‎ / ‎saveRow‎.
+ * דפי הבנק (‎BANKPAGES‎) נטענים מבזק זהב, לכל חשבון בנק; בשורות (‎BANKLINES‎) המחאה שנפרעה — "משיכת שק 31492", והאסמכתא (‎REF‎)
+ * — מספר ההמחאה (‎0031492‎). נבדק ב-a160226, 07.12.26: 28 המחאות (CH) מ-01.10 — 16 נמצאו בבנק, באותו סכום.
+ * קריאת מסך נספרת במכסת הטרנזקציות — לכן מסננים בפריוריטי: דפים מ-‎from‎, ובכל דף רק השורות "משיכת ש…".
+ */
+const CHECK_LINE = /משיכת\s*(?:שק|שיק|צ['׳]?ק)/;
+/** מספר ההמחאה — מהאסמכתא, ובלעדיה מהתיאור; בלי אפסים מובילים. ‎''‎ — לא שורת המחאה */
+function checkOfLine(l) {
+  if (!CHECK_LINE.test(String(l?.DETAILS ?? ''))) return '';
+  const n = String(l.REF ?? '').replace(/\D/g, '') || (/(\d{3,})/.exec(String(l.DETAILS))?.[1] ?? '');
+  return n.replace(/^0+/, '');
+}
+
+/** כל השורות של מסך (‎getRows‎ מחזיר קבוצה; ממשיכים עד שאין שורות חדשות) — ‎[[מספר שורה, שורה]]‎ */
+async function allRows(form, name) {
+  const out = new Map();
+  for (let from = 1; from < 100000;) {
+    const got = Object.entries((await form.getRows(from))?.[name] ?? {}).filter(([k]) => !out.has(k));
+    if (!got.length) break;
+    for (const [k, v] of got) out.set(k, v);
+    from += got.length;
+  }
+  return [...out];
+}
+
+async function bankChecksNow(company, from) {
+  await ensureLogin(company);
+  const page = await loadSdk().formStart('BANKPAGES', () => {}, () => {}, company, 0);
+  const out = [];
+  try {
+    await page.setSearchFilter({ or: 0, ignorecase: 1, QueryValues: [{ field: 'CURDATE', fromval: from, op: '>=', sort: 1, isdesc: 0 }] });
+    for (const [i, p] of await allRows(page, 'BANKPAGES')) {
+      await page.setActiveRow(Number(i));
+      const lines = await page.startSubForm('BANKLINES', () => {}, () => {});
+      try {
+        await lines.setSearchFilter({ or: 0, ignorecase: 1, QueryValues: [{ field: 'DETAILS', fromval: 'משיכת ש*', op: '=', sort: 0, isdesc: 0 }] });
+        for (const [, l] of await allRows(lines, 'BANKLINES')) {
+          const check = checkOfLine(l);
+          if (check) out.push({ check, date: String(l.CURDATE || p.CURDATE || '').slice(0, 10), amount: number(l.DEBIT), account: String(p.CASHNAME ?? '') });
+        }
+      } finally { await lines.endCurrentForm?.().catch(() => {}); }
+    }
+  } finally { await page.endCurrentForm?.().catch(() => {}); }
+  return out;
+}
+
+/** ההמחאות שנפרעו בכל חשבונות הבנק של החברה, מדפי הבנק מ-‎from‎ (‎YYYY-MM-DD‎). ‎[{ check, date, amount, account }]‎ */
+function bankChecks(company, from) {
+  if (!available()) return Promise.reject(new ReportError('ה-Web SDK של פריוריטי אינו זמין'));
+  return serial(() => withTimeout(bankChecksNow(company, String(from)), 2 * TIMEOUT_MS, 'דפי הבנק').catch((e) => { session = null; throw errorOf(e); }));
+}
+
+// ---------------------------------------------------------------------------
 // פענוח — טבלת הדוח (‎HTML‎) לשורות
 // ---------------------------------------------------------------------------
 
@@ -234,4 +290,4 @@ function isoDate(s) {
   return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
 }
 
-module.exports = { REPORTS, ACTIONS, available, run, activate, table, number, isoDate, ReportError, _setSdk: (s) => { sdk = s; session = null; }, _fromDataUri: fromDataUri };
+module.exports = { REPORTS, ACTIONS, available, run, activate, bankChecks, checkOfLine, table, number, isoDate, ReportError, _setSdk: (s) => { sdk = s; session = null; }, _fromDataUri: fromDataUri };
