@@ -344,7 +344,7 @@ test('✍️ החותמת — בטבלת החברות ליד הלוגו (07.12.2
   assert.match(st, /kind === 'stamp' \? await window\.Stamp\.fromFile\(file\)/);
   assert.match(st, /id="co-stamps"[^>]*multiple/);
   assert.doesNotMatch(st, /data-stamp=/, 'לא באזור מורשי החתימה');
-  assert.match(fs.readFileSync(path.join(DIR, 'index.html'), 'utf8'), /<script src="\/priority\/stamp\.js"><\/script>\s*<script src="\/priority\/priority\.js">/);
+  assert.match(fs.readFileSync(path.join(DIR, 'index.html'), 'utf8'), /<script src="\/priority\/stamp\.js"><\/script>\s*<script src="\/priority\/logo\.js"><\/script>\s*<script src="\/priority\/priority\.js">/);
 });
 
 test('כל מסכי פריוריטי — לכל רוחב המסך (07.12.26), גם ההגדרות', () => {
@@ -356,4 +356,10 @@ test('לוגו / חותמת בטבלת החברות — תצוגה מקדימה 
   assert.match(js, /<a class="co-img" href="\$\{src\}" target="_blank"[^>]*><img src="\$\{src\}"/);
   assert.match(css, /\.co-img \{[^}]*width: 110px; height: 40px;/, 'גודל קבוע — תמונה צרה לא נעלמת');
   assert.match(css, /\.co-img img \{[^}]*object-fit: contain;/);
+});
+
+test('🖼 הלוגו ממלא את הריבוע ואת ראש המכתב (07.12.26): השוליים הריקים נחתכים בהעלאה (logo.js), ולוגו ישן — פעם אחת כשנכנסים להגדרות', () => {
+  const st = js.slice(js.indexOf('  async function settings() {'), js.indexOf('// ---------------------------------------------------------------- הרשאות'));
+  assert.match(st, /: \(await window\.Logo\.fromFile\(file\)\)\.data/, 'העלאה — דרך החיתוך');
+  assert.match(st, /window\.Logo\.fromBlob\(blob\)[\s\S]{0,80}if \(!r\.trimmed\) continue;[\s\S]{0,120}api\('PUT', `\/api\/priority\/settings\/logo\//, 'לוגו ישן — נחתך ונשמר רק כשיש מה לחתוך');
 });

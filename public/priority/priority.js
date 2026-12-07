@@ -2074,10 +2074,25 @@
     drawCompanies();
     // 🖼 לוגו / ✍️ חותמת — נשמרים מיד; החותמת: הסריקה ← PNG שקוף בדפדפן (‎stamp.js‎). חברה שעוד לא נשמרה — קודם לשמור
     const putImage = async (kind, c, file) => {
-      const data = kind === 'stamp' ? await window.Stamp.fromFile(file) : await readAsDataUrl(file);
+      const data = kind === 'stamp' ? await window.Stamp.fromFile(file) : (await window.Logo.fromFile(file)).data;
       const r = await api('PUT', `/api/priority/settings/${kind}/${encodeURIComponent(c.code)}`, { data });
       c[kind] = r.companies.find((x) => x.code === c.code)?.[kind] ?? '';
     };
+    // 🖼 לוגו שהועלה עוד לפני החיתוך (07.12.26) — השוליים הריקים נחתכים פעם אחת כשנכנסים להגדרות, כדי שימלא את הריבוע ואת ראש המכתב
+    (async () => {
+      let n = 0;
+      for (const c of companies.filter((x) => x.logo && saved.has(x.code))) {
+        try {
+          const blob = await (await fetch(`/api/priority/settings/logo/${encodeURIComponent(c.code)}?v=${encodeURIComponent(c.logo)}`)).blob();
+          const r = await window.Logo.fromBlob(blob);
+          if (!r.trimmed) continue;
+          const res = await api('PUT', `/api/priority/settings/logo/${encodeURIComponent(c.code)}`, { data: r.data });
+          c.logo = res.companies.find((x) => x.code === c.code)?.logo ?? c.logo;
+          n += 1;
+        } catch { /* לוגו שלא נקרא — נשאר כמו שהוא */ }
+      }
+      if (n) { drawCompanies(); toast(`השוליים הריקים סביב ${n === 1 ? 'לוגו אחד' : `${n} לוגואים`} נחתכו — הלוגו ממלא את הריבוע ואת ראש המכתב`); }
+    })();
     $('#co').addEventListener('change', async (e) => {
       const el = e.target.closest('input[data-img]');
       if (!el?.files?.[0]) return;
