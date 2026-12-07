@@ -44,6 +44,7 @@ const GrLines = require('./gr-lines');
 const Ports = require('../core').Ports;
 const GrStamp = require('./gr-stamp');
 const Priority = require('../integrations').Priority;
+const Settings = require('./priority-settings');
 const WhatsApp = require('../integrations').Whatsapp;
 const { receiptPdf } = require('./gr-pdf');
 const Auth = require('../core').Auth;
@@ -67,7 +68,14 @@ function alertAdmins(user, s, title, details) {
 }
 
 const SKILL = Paths.skill('goods-receipt.md');
-const TTL = 24 * 60 * 60 * 1000;
+// ⚙️ ברירות המחדל לקליטה — ממסך ההגדרות (‎priority-settings.js‎, נפתחו לעריכה 07.12.26), לא קבועים בקוד
+const Defs = () => Settings.defaults();
+const defPay = () => Defs().payCode;
+const noVat = () => Defs().noVatCode;
+const mainWh = () => Defs().warehouse;
+const ttlHours = () => Defs().draftTtlHours;
+/** טיוטא שלא אושרה מתבטלת אחרי — "טיוטא שלא אושרה מתבטלת אחרי" במסך */
+const ttl = () => ttlHours() * 60 * 60 * 1000;
 const TZ = 'Asia/Jerusalem';
 const FILES_DIR = () => path.join(D.UPLOADS_DIR, 'goods-receipt');
 
@@ -183,7 +191,7 @@ function clear(userId, s) {
   for (const f of s?.files ?? []) { try { fs.unlinkSync(f.path); } catch { /* כבר נמחק */ } }
   D.run('DELETE FROM settings WHERE key = ?', key(userId));
 }
-const fresh = (s) => s && Date.now() - (s.at ?? 0) < TTL;
+const fresh = (s) => s && Date.now() - (s.at ?? 0) < ttl();
 
 /**
  * העובד באמצע שיחה עם קבלת הסחורה — ההודעה הבאה שלו הולכת אליה.
@@ -936,8 +944,8 @@ async function askHeader(s) {
     s.via === 'sandbox' ? `   (המסמך מופנה ל${companyMatch(d).matched?.name ?? 'חברה אחרת'} — נקלט לעותק הבדיקה)` : null,
     `🚚 ספק: *${s.supplier.name}* (${s.supplier.code})${s.supplierBy === 'vat' ? ` — לפי ח.פ. ${String(d.supplier_vat).replace(/\D/g, '')}` : s.supplierBy === 'name' ? (d.supplier_vat ? ` — לפי שם: ח.פ. ${String(d.supplier_vat).replace(/\D/g, '')} שבמסמך לא נמצא בכרטיסי הספקים` : ' — לפי שם, אין ח.פ. במסמך') : s.supplierBy === 'user' ? ' — נבחר ע"י המקבל' : s.supplierBy === 'alias' ? ' — כמו בפעם הקודמת (נבחר ע"י המקבל לשם שבמסמך)' : ['vat_near', 'vat_fuzzy'].includes(s.supplierBy) ? ` — לפי שם וח.פ. דומה (במסמך נקרא ${String(d.supplier_vat).replace(/\D/g, '')})` : ''}`,
     d.date ? `📅 ${ymdHe(d.date)}${d.delivery_place ? ` · ${d.delivery_place}` : ''}` : null,
-    `💳 תנאי תשלום: *${Priority.payLabel(s.payCode ?? Priority.DEFAULT_PAY)}*${(s.payCode ?? Priority.DEFAULT_PAY) === Priority.DEFAULT_PAY ? ' (ברירת מחדל)' : ''}${dueText(s, s.payCode ?? Priority.DEFAULT_PAY)}`,
-    s.noVat ? `🧾 מע"מ: *ללא מע"מ* — קוד ${Priority.NO_VAT_CODE} ${Priority.TAX_CODES[Priority.NO_VAT_CODE]}${s.noVatBy === 'user' ? ' (נבחר)' : ' — במסמך אין מע"מ'}` : null,
+    `💳 תנאי תשלום: *${Priority.payLabel(s.payCode ?? defPay())}*${(s.payCode ?? defPay()) === defPay() ? ' (ברירת מחדל)' : ''}${dueText(s, s.payCode ?? defPay())}`,
+    s.noVat ? `🧾 מע"מ: *ללא מע"מ* — קוד ${noVat()} ${(Priority.TAX_CODES[noVat()] ?? '')}${s.noVatBy === 'user' ? ' (נבחר)' : ' — במסמך אין מע"מ'}` : null,
     d.warnings?.length ? `⚠️ ${d.warnings.join('\n⚠️ ')}` : null,
     '', `נכון? *כן* 👍 להמשך, או *ביטול*. ספק אחר — "ספק …". לתנאי תשלום אחר — כתבו אותו ("שוטף 60"). ${s.noVat ? 'יש מע"מ — *עם מע"מ*.' : 'אין מע"מ — *ללא מע"מ*.'}`
   ];
@@ -1373,11 +1381,11 @@ async function chooseWarehouse(s, note = '') {
   if (opts.length === 1) { s.warehouse = opts[0].code; return go(`🏬 מחסן: *${opts[0].name || opts[0].code}* (${opts[0].code})`); }
   if (opts.length > 1) {
     // כמה מחסנים — המחסן הראשי אם הוא ביניהם, אחרת הנפוץ בקבלות הפרויקט. לא עוצרים לשאלה
-    const w = opts.find((x) => x.code === 'Main') ?? opts[0];
+    const w = opts.find((x) => x.code === mainWh()) ?? opts[0];
     s.warehouse = w.code;
     return go(`🏬 מחסן: *${w.name || w.code}* (${w.code})`);
   }
-  s.warehouse = await Priority.warehouseOf(s.company, s.project?.code);
+  s.warehouse = await Priority.warehouseOf(s.company, s.project?.code, mainWh());
   const name = ((await Priority.warehouses(s.company).catch(() => null)) ?? []).find((w) => w.code === s.warehouse)?.name;
   return go(`🏬 מחסן: *${name || s.warehouse}* (${s.warehouse})`);
 }
@@ -1468,8 +1476,8 @@ async function createDraft(user, s) {
   // החברה נסגרה לכתיבה (PRIORITY_COMPANIES) מאז שהקליטה התחילה — לא כותבים כלום, וגם לא מנסים מחסנים אחרים
   if (!Priority.allowed().includes(c) || !Access.filterForUser(s.uid, [c]).length) return { closed: true };
   // המחסן — נבדק מול מסך המחסנים לפני הקליטה; פריוריטי בכל זאת דוחה אותו — Main
-  if (!s.warehouse || !(await Priority.warehouseExists(c, s.warehouse).catch(() => true))) s.warehouse = await Priority.warehouseOf(c, s.project?.code);
-  const head = { supname: s.supplier.code, booknum: s.doc.doc_number, date: s.doc.date || null, project: s.project?.code, warehouse: s.warehouse, payCode: s.payCode ?? Priority.DEFAULT_PAY };
+  if (!s.warehouse || !(await Priority.warehouseExists(c, s.warehouse).catch(() => true))) s.warehouse = await Priority.warehouseOf(c, s.project?.code, mainWh());
+  const head = { supname: s.supplier.code, booknum: s.doc.doc_number, date: s.doc.date || null, project: s.project?.code, warehouse: s.warehouse, payCode: s.payCode ?? defPay() };
   let docno;
   // בנייה מחדש של השורות (טבלה שנשלחה בבדיקת הטיוטא): אותו GR — מוחקים את השורות וכותבים מחדש
   if (s.docno && s.rebuild) {
@@ -1483,7 +1491,7 @@ async function createDraft(user, s) {
     const first = s.warehouse;
     const alt = [...new Set([
       ...(await Priority.projectWarehouses(c, s.project?.code).catch(() => [])).map((w) => w.code),
-      await Priority.defaultWarehouse(c).catch(() => 'Main'),
+      await Priority.defaultWarehouse(c, mainWh()).catch(() => mainWh()),
       ...((await Priority.warehouses(c).catch(() => null)) ?? []).map((w) => w.code)
     ])].filter((w) => w && w !== first).slice(0, 3);
     for (const w of alt) {
@@ -1506,8 +1514,8 @@ async function createDraft(user, s) {
   save(user.id, s);
   const problems = [];
   if (s.noVat) {
-    await Priority.setHeader(c, docno, { TAXCODE: Priority.NO_VAT_CODE })
-      .catch((err) => problems.push({ what: 'הקבלה נקלטה עם מע"מ — שנו בפריוריטי ל"ללא מע"מ"', err: `קוד מס ${Priority.NO_VAT_CODE}: ${err.message}` }));
+    await Priority.setHeader(c, docno, { TAXCODE: noVat() })
+      .catch((err) => problems.push({ what: 'הקבלה נקלטה עם מע"מ — שנו בפריוריטי ל"ללא מע"מ"', err: `קוד מס ${noVat()}: ${err.message}` }));
   }
   // כמות 0 — לא התקבל; כמות במינוס — שורת הנחה / זיכוי מהמסמך, נקלטת כמו שהיא
   for (const l of s.lines.filter((x) => Number(x.qty) !== 0 && Number.isFinite(Number(x.qty)))) {
@@ -1560,7 +1568,7 @@ async function createDraft(user, s) {
         qty: whole ? l.qty : 1, price: whole ? l.price : net, discount: whole ? l.discount : 0 };
       let used = null, last = null;
       // 📍 האזור נשאר — קודם על תת הפרק של האזור, ורק אחר כך הקידוד הכללי כמו שהוא
-      const codings = [err.known, Priority.GENERAL, await GrLines.generalCoding(c).catch(() => null)].filter(Boolean);
+      const codings = [err.known, Settings.generalCoding(), await GrLines.generalCoding(c).catch(() => null)].filter(Boolean);
       for (const g of s.area && !isCredit(l) ? codings.flatMap((x) => [{ ...x, chapter: s.area.chapter, chapterDes: s.area.chapterDes }, x]) : codings) {
         try { await Priority.addFreeLine(c, docno, { ...line, chapter: g.chapter, topic: g.topic }); used = g; break; } catch (e) { last = e; }
       }
@@ -1615,8 +1623,8 @@ function writeDialog(user, s) {
     d.detail ? `פירוט השורות: מתוך ${detailName(d.detail)}` : null,
     d.date || d.delivery_place ? `אספקה: ${[ymdHe(d.date), d.delivery_place].filter(Boolean).join(', ')}` : null,
     d.purchase_type !== 'unknown' ? `סוג רכש: ${d.purchase_type === 'site' ? 'אתרי' : 'משרדי'}` : null,
-    s.noVat ? `מע"מ: קוד ${Priority.NO_VAT_CODE} ${Priority.TAX_CODES[Priority.NO_VAT_CODE]}${s.noVatBy === 'user' ? ' — נבחר ע"י המקבל' : ' — במסמך אין מע"מ'}` : null,
-    `תנאי תשלום: ${Priority.payLabel(s.payCode ?? Priority.DEFAULT_PAY)}${(s.payCode ?? Priority.DEFAULT_PAY) === Priority.DEFAULT_PAY ? ' (ברירת מחדל)' : ' (נבחר ע"י המקבל)'}${dueText(s, s.payCode ?? Priority.DEFAULT_PAY)}`,
+    s.noVat ? `מע"מ: קוד ${noVat()} ${(Priority.TAX_CODES[noVat()] ?? '')}${s.noVatBy === 'user' ? ' — נבחר ע"י המקבל' : ' — במסמך אין מע"מ'}` : null,
+    `תנאי תשלום: ${Priority.payLabel(s.payCode ?? defPay())}${(s.payCode ?? defPay()) === defPay() ? ' (ברירת מחדל)' : ' (נבחר ע"י המקבל)'}${dueText(s, s.payCode ?? defPay())}`,
     ...(s.corrections ?? []).map((c) => `תיקון המקבל: ${c}`),
     ...short.map((x) => `קבלה חלקית — ${x}. היתרה נשארת פתוחה`),
     ...extraLines(s).map((l) => `שורה ${l.n} (${l.description}) — לא בהזמנה ${s.order.ordname}; לבדיקת הרכש`),
@@ -1983,19 +1991,19 @@ async function sweep(send, { force = false } = {}) {
     const age = Date.now() - (s.at ?? 0);
     const user = D.get('SELECT id, full_name FROM users WHERE id = ?', userId) ?? { id: userId, full_name: '' };
     try {
-      if (age >= TTL) {
+      if (age >= ttl()) {
         if (s.docno) {
           let ok = true;
           const r = await Priority.cancelReceipt(s.company, s.docno).catch((err) => { ok = false; alertAdmins(user, s, 'טיוטא נטושה לא בוטלה', [err.message]); });
           if (r?.skipped) ok = false;   // אושרה או בוטלה במחשב — לא נוגעים ולא מודיעים על ביטול
           if (ok) {
-            send(userId, `⏱ *${s.docno}* (${s.supplier?.name ?? ''}) חיכתה לאישור יותר מ-24 שעות, ובוטלה. אם הסחורה התקבלה — שלחו את המסמך שוב.`);
-            alertAdmins(user, s, 'טיוטא נטושה בוטלה', ['חיכתה לאישור יותר מ-24 שעות.']);
+            send(userId, `⏱ *${s.docno}* (${s.supplier?.name ?? ''}) חיכתה לאישור יותר מ-${ttlHours()} שעות, ובוטלה. אם הסחורה התקבלה — שלחו את המסמך שוב.`);
+            alertAdmins(user, s, 'טיוטא נטושה בוטלה', [`חיכתה לאישור יותר מ-${ttlHours()} שעות.`]);
           }
         }
         clear(userId, s);
       } else if (s.docno && s.step === 'review' && !s.reminded && age >= REMIND_AFTER) {
-        send(userId, `⏳ *${s.docno}* (${s.supplier?.name ?? ''}) מחכה לאישור שלך. *מאשר* 👍 — להפוך לסופי, או *ביטול*. בלי תשובה — תבוטל מחר.`);
+        send(userId, `⏳ *${s.docno}* (${s.supplier?.name ?? ''}) מחכה לאישור שלך. *מאשר* 👍 — להפוך לסופי, או *ביטול*. בלי תשובה — תבוטל ${ttlHours() === 24 ? 'מחר' : `${ttlHours()} שעות אחרי שנפתחה`}.`);
         D.setSetting(row.key, { ...s, reminded: true });   // בלי לגעת ב-at
       }
     } catch (err) {

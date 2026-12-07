@@ -35,6 +35,7 @@ const LineCmd = require('./line-commands');
 const Approvals = require('./priority-approvals');
 const Return = require('./pd-return');
 const Parts = require('./pd-parts');
+const Settings = require('./priority-settings');
 const { BTN, YES, NO, CANCEL, normalize, label, labels, sameLabel } = require('../whatsapp').WaUi;
 
 const SKILL = Paths.skill('purchase-demand.md');
@@ -320,7 +321,7 @@ async function inBatches(list, n, fn) {
 
 async function generalPair(s) {
   const g = await Priority.generalCoding(s.company).catch(() => null);
-  return g ?? Priority.GENERAL;
+  return g ?? Settings.generalCoding();
 }
 
 /*
@@ -1260,8 +1261,9 @@ async function chooseWarehouse(s) {
   const nameOf = (code) => all.find((w) => w.code === code)?.name || '';
   if (last && (!all.length || all.some((w) => w.code === last))) { s.warehouse = last; s.warehouseName = nameOf(last); s.warehouseFrom = 'pref'; return; }
   const opts = await Priority.projectWarehouses(s.company, s.project?.code).catch(() => []);
-  const w = opts.find((x) => x.code === 'Main') ?? opts[0];
-  s.warehouse = w?.code ?? await Priority.warehouseOf(s.company, s.project?.code).catch(() => 'Main');
+  const main = Settings.defaults().warehouse;
+  const w = opts.find((x) => x.code === main) ?? opts[0];
+  s.warehouse = w?.code ?? await Priority.warehouseOf(s.company, s.project?.code, main).catch(() => main);
   s.warehouseName = w?.name || nameOf(s.warehouse);
   s.warehouseFrom = 'project';
 }
@@ -1741,7 +1743,7 @@ async function submit(user, s) {
    * פריוריטי דוחה כותרת — מנסים שוב בלי מה שנדחה: קודם בלי הבעלים (משתמש פריוריטי לא פעיל — למשל ShazarN, PD26000052),
    * אחר כך גם בלי המחסן (פריוריטי ממלא את מחסן הפרויקט). מה שירד — בדו-שיח הפנימי; העובד לא צריך לטפל בזה.
    */
-  const head = { date: s.date, project: s.project?.code, details: detailsOf(user), approvalCode: s.demandCode?.code ?? null };
+  const head = { date: s.date, project: s.project?.code, details: detailsOf(user), approvalCode: s.demandCode?.code ?? null, ordType: Settings.defaults().pdType };
   const tries = [
     { warehouse: s.warehouse, owner },
     owner ? { warehouse: s.warehouse, owner: null, drop: `בלי בעלים — ${owner} לא התקבל כבעלים בפריוריטי` } : null,

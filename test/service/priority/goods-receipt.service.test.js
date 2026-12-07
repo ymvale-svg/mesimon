@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const H = require('./helpers');
 const Prefs = require('../../../server/priority/priority-prefs');
 const { BTN } = require('../../../server/whatsapp/wa-ui');
+const GR = require('../../../server/priority/goods-receipt');
 
 H.setup();
 
@@ -1316,4 +1317,30 @@ test('באג (סקירה 2.12): "פרויקט נהריה" בטיוטא — לא 
   assert.doesNotMatch(r.text, /רשמתי/);
   assert.match(r.text, /אלעד 49 צפון/);
   assert.match(r.text, /ביטול/);
+});
+
+
+/** ברירות המחדל לקליטה כאילו נשמרו במסך — ישר להגדרה, בלי ‎Settings.save‎ (שמחבר מחדש את פריוריטי המזויף) */
+const setDefaults = (d) => H.D.setSetting(Settings._key(Settings.DEFAULT_ORG), { ...Settings._raw(), defaults: { ...Settings.defaults(), ...d } });
+
+test('⚙️ ברירות המחדל לקליטה מהמסך (07.12.26): תנאי התשלום מההגדרות נכתבים לקבלה, והטיוטא מתבטלת אחרי השעות שנקבעו', async (t) => {
+  H.companies(t, 'test11');
+  setDefaults({ payCode: '03', draftTtlHours: 2 });
+  t.after(() => H.D.run('DELETE FROM settings WHERE key LIKE ?', 'priority_settings%'));
+  const u = H.worker();
+  const pr = priority(t);
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  await say('אלעד 49 צפון');
+  await say(BTN.done);
+  assert.equal(pr.wrote('createReceipt')[0].args[1].payCode, '03');
+
+  // שלוש שעות בלי אישור — יותר מ-2 שנקבעו: מתבטלת, וההודעה אומרת כמה שעות
+  const key = `goods_receipt:${u.id}`;
+  H.D.setSetting(key, { ...H.D.getSetting(key), at: Date.now() - 3 * 3600 * 1000 });
+  const sent = [];
+  await GR.sweep(async (id, text) => { sent.push(text); }, { force: true });
+  assert.deepEqual(pr.wrote('cancelReceipt').map((w) => w.args), [['test11', 'GR26000123']]);
+  assert.match(sent.join('\n'), /יותר מ-2 שעות, ובוטלה/);
 });

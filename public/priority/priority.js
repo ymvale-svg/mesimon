@@ -1911,7 +1911,6 @@
     const [s, log] = await Promise.all([api('GET', '/api/priority/settings'), api('GET', '/api/priority/log')]);
     let companies = s.companies.map((c) => ({ ...c }));
     const initialWrite = new Set(s.companies.filter((c) => c.write).map((c) => c.code));
-    const pay = (code) => s.payTerms.find((p) => p.code === code)?.name ?? code;
     const conn = s.connection;
 
     pane().innerHTML = `
@@ -1993,17 +1992,21 @@
       </section>
 
       <section class="panel" data-set="defaults">
-        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('sliders')}</span>ברירות מחדל לקליטה</h2><p>מה שהמערכת ממלאת כשהמסמך לא אומר. כרגע לקריאה בלבד; יהיו ניתנות לעריכה כשקבלת הסחורה ודרישת הרכש יעברו למסך.</p></div>
+        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('sliders')}</span>ברירות מחדל לקליטה</h2><p>מה שהבוט ממלא בקבלת הסחורה ובדרישת הרכש כשהמסמך לא אומר. <b>שינוי חל מיד על כל מה שנכתב לפריוריטי</b> — ונרשם ביומן השינויים.</p></div>
+        <div class="grid-form">
+          <label for="d-pay">תנאי תשלום<select id="d-pay">${s.payTerms.map((p) => `<option value="${esc(p.code)}"${p.code === s.defaults.payCode ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+          <label for="d-wh">מחסן, כשלפרויקט אין<input id="d-wh" class="ltr" value="${esc(s.defaults.warehouse)}" maxlength="32" required></label>
+          <label for="d-chap">תת פרק לשורה כללית<input id="d-chap" class="ltr" value="${esc(s.defaults.chapter)}" maxlength="20" required></label>
+          <label for="d-topic">משאב לשורה כללית<input id="d-topic" class="ltr" value="${esc(s.defaults.topic)}" maxlength="20" required></label>
+          <label for="d-pd">סוג דרישת רכש<select id="d-pd">${Object.entries(s.pdTypes ?? {}).map(([c, n]) => `<option value="${esc(c)}"${c === s.defaults.pdType ? ' selected' : ''}>${esc(c)} · ${esc(n)}</option>`).join('')}</select></label>
+          <label for="d-final">הזמנה נחשבת סופית כשהיא (מופרד בפסיקים)<input id="d-final" value="${esc(s.defaults.poFinalStatuses.join(', '))}"></label>
+          <label for="d-vat">קוד מע"מ למסמך בלי מע"מ<select id="d-vat">${Object.entries(s.taxCodes ?? {}).map(([c, n]) => `<option value="${esc(c)}"${c === s.defaults.noVatCode ? ' selected' : ''}>${esc(c)} · ${esc(n)}</option>`).join('')}</select></label>
+          <label for="d-ttl">טיוטא שלא אושרה מתבטלת אחרי (שעות)<input id="d-ttl" class="ltr num" type="number" min="1" max="168" value="${esc(s.defaults.draftTtlHours)}"></label>
+        </div>
         <div class="scroll"><table class="t defs">
-          <tr><td>תנאי תשלום</td><td>${esc(pay(s.defaults.payCode))}</td></tr>
-          <tr><td>מחסן, כשלפרויקט אין</td><td class="ltr">${esc(s.defaults.warehouse)}</td></tr>
           <tr><td>פריט כללי לשורה בלי מק"ט</td><td class="ltr">${esc(s.defaults.generalPart)}</td></tr>
-          <tr><td>תת פרק · משאב לשורה כללית</td><td class="ltr">${esc(s.defaults.chapter)} · ${esc(s.defaults.topic)}</td></tr>
-          <tr><td>סוג דרישת רכש</td><td class="ltr">${esc(s.defaults.pdType)}</td></tr>
-          <tr><td>הזמנה נחשבת סופית כשהיא</td><td>${esc(s.defaults.poFinalStatuses.join(' · '))}</td></tr>
-          <tr><td>קוד מע"מ למסמך בלי מע"מ</td><td class="ltr">${esc(s.defaults.noVatCode)}</td></tr>
-          <tr><td>טיוטא שלא אושרה מתבטלת אחרי</td><td>${esc(s.defaults.draftTtlHours)} שעות</td></tr>
         </table></div>
+        <p class="muted">הפריט הכללי קבוע: לפיו הבוט מזהה שורות כלליות גם במסמכים שכבר בפריוריטי.</p>
       </section>
 
       <div class="row-actions savebar">
@@ -2167,7 +2170,9 @@
       }
       const body = { connection: { host: $('#c-host').value, ini: $('#c-ini').value, user: $('#c-user').value }, companies, defaults: { buyerUserId: Number($('#b-user').value) || null, paidCc,
         invoiceNag: { enabled: $('#n-on').checked, mailbox: $('#n-box').value, senderUserId: Number($('#n-user').value) || null, day: Number($('#n-day').value), everyDays: Number($('#n-every').value), maxTimes: Number($('#n-max').value) },
-        readQuota: $('#q-read').value, writeQuota: $('#q-write').value, alertPct: Number($('#q-pct').value) } };
+        readQuota: $('#q-read').value, writeQuota: $('#q-write').value, alertPct: Number($('#q-pct').value),
+        payCode: $('#d-pay').value, warehouse: $('#d-wh').value, chapter: $('#d-chap').value, topic: $('#d-topic').value, pdType: $('#d-pd').value,
+        poFinalStatuses: $('#d-final').value, noVatCode: $('#d-vat').value, draftTtlHours: Number($('#d-ttl').value) } };
       if ($('#c-pass').value) body.connection.password = $('#c-pass').value;
       try {
         await api('PUT', '/api/priority/settings', body);

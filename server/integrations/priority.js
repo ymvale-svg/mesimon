@@ -848,11 +848,12 @@ async function warehouseExists(company, code) {
 }
 
 /** מחסן ברירת המחדל של החברה: ‎Main‎ אם קיים, אחרת המחסן היחיד שאינו של פרויקט */
-async function defaultWarehouse(company) {
+/** ‎main‎ — המחסן הראשי מההגדרות ("מחסן, כשלפרויקט אין"; ‎priority-settings.js‎) */
+async function defaultWarehouse(company, main = 'Main') {
   const list = await warehouses(company);
-  if (!list || list.some((w) => w.code === 'Main')) return 'Main';
+  if (!list || list.some((w) => w.code === main)) return main;
   const free = list.filter((w) => !w.project);
-  return (free.length === 1 ? free[0] : list.length === 1 ? list[0] : null)?.code ?? 'Main';
+  return (free.length === 1 ? free[0] : list.length === 1 ? list[0] : null)?.code ?? main;
 }
 
 /**
@@ -888,16 +889,16 @@ async function projectWarehouses(company, project) {
  * (‎BUD_WARHSNAME‎) — רק אם הוא קיים במסך המחסנים (בדניה הירוקה "01" אינו קיים); אחרת מחסן
  * ברירת המחדל של החברה (‎Main‎).
  */
-async function warehouseOf(company, project) {
+async function warehouseOf(company, project, main = 'Main') {
   try {
     const opts = await projectWarehouses(company, project);
     if (opts.length) return opts[0].code;
     const pw = project && (await projects(company)).find((x) => x.code === project)?.warehouse;
     if (pw && await warehouseExists(company, pw)) return pw;
-    return await defaultWarehouse(company);
+    return await defaultWarehouse(company, main);
   } catch (err) {
     console.error(`[משימון] מחסן לפרויקט ${project} (${company}):`, err.message);
-    return 'Main';
+    return main;
   }
 }
 

@@ -142,6 +142,26 @@ test('🛒 מנהלת הרכש — הגדרה ישנה (שם ומייל שהוק
   assert.equal(Settings.forDisplay().defaults.buyerUserId, u.id);
 });
 
+test('⚙️ ברירות המחדל לקליטה (נפתחו לעריכה 07.12.26): נשמרות, קוד לא מוכר נדחה, והקידוד הכללי מההגדרות', () => {
+  reset();
+  assert.deepEqual(Settings.generalCoding(), Priority.GENERAL, 'בלי שמירה — הקידוד המקורי, עם התיאור "כללי"');
+  Settings.save({ defaults: { payCode: '03', warehouse: 'W9', chapter: '102', topic: '98-20', pdType: '01', noVatCode: '007', draftTtlHours: 48, poFinalStatuses: 'אושרה, סגורה' } });
+  const d = Settings.defaults();
+  assert.deepEqual([d.payCode, d.warehouse, d.chapter, d.topic, d.pdType, d.noVatCode, d.draftTtlHours], ['03', 'W9', '102', '98-20', '01', '007', 48]);
+  assert.deepEqual(d.poFinalStatuses, ['אושרה', 'סגורה']);
+  assert.deepEqual(Settings.generalCoding(), { chapter: '102', chapterDes: '', topic: '98-20', topicDes: '' });
+
+  assert.throws(() => Settings.save({ defaults: { payCode: '99' } }), /תנאי תשלום לא מוכרים/);
+  assert.throws(() => Settings.save({ defaults: { noVatCode: '555' } }), /קוד מע"מ לא מוכר/);
+  assert.throws(() => Settings.save({ defaults: { pdType: '07' } }), /סוג דרישת רכש לא מוכר/);
+  assert.throws(() => Settings.save({ defaults: { warehouse: 'מחסן ראשי' } }), /קוד מחסן לא תקין/);
+  assert.throws(() => Settings.save({ defaults: { chapter: "1'; x" } }), /תת פרק לא תקין/);
+  assert.equal(Settings.defaults().payCode, '03', 'שמירה שנדחתה לא שינתה כלום');
+  // שדה ריק — חוזר לברירת המחדל המקורית
+  Settings.save({ defaults: { warehouse: '' } });
+  assert.equal(Settings.defaults().warehouse, 'Main');
+});
+
 test('✉️ פרטי החברה למכתבים (כתובת, טלפון): מהרשימה הקבועה עד שנשמרים, ונשמרים מהמסך; פקס — אין', () => {
   reset();
   const seeded = Settings.companies().find((c) => c.code === 'a160226');
