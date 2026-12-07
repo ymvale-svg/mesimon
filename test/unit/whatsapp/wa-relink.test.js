@@ -14,6 +14,12 @@ const Bot = require('../../../server/whatsapp/wa-bot');
 const WhatsApp = require('../../../server/integrations/whatsapp');
 
 boot();
+// 🔇 "חובר מחדש" נכתב ללוג, והניקוי של Green API רץ ברקע: פלט שיוצא אחרי שהבדיקה נגמרה משבש את הערוץ למריץ
+// הבדיקות ("Unable to deserialize cloned data", לסירוגין בריצה המלאה — 07.12.26). לכן: בלי לוג, ומחכים לניקוי
+console.log = () => {};
+console.error = () => {};
+/** הניקוי שברקע (‎clearMessagesQueue‎) — מסתיים כל עוד הזיוף של וואטסאפ פעיל */
+const settle = () => new Promise((r) => setImmediate(r)).then(() => new Promise((r) => setImmediate(r)));
 Bot.save({ apiUrl: 'http://localhost:9', instanceId: '1', apiToken: 'tok', phone: '0509999999' });
 
 test('מנותק — לא קוראים ל-sendMessage בכלל (שלא ייכנס לתור של Green API)', async (t) => {
@@ -29,7 +35,7 @@ test('חיבור מחדש — מנקה את התור של Green API ואת הה�
   Base.setState('notAuthorized');
   D.run('INSERT INTO wa_outbox (user_id, chat_id, text, created_at) VALUES (?,?,?,?)', 1, '972501111111@c.us', 'קיבלת משימה', D.nowIso());
   Base.setState('authorized');
-  await new Promise((r) => setImmediate(r));
+  await settle();
   assert.ok(wa.calls.some((c) => c.method === 'clearMessagesQueue'));
   assert.equal(D.get('SELECT COUNT(*) AS n FROM wa_outbox').n, 0);
   assert.ok(await Base.sendText('972501111111@c.us', 'שלום'));
@@ -38,13 +44,15 @@ test('חיבור מחדש — מנקה את התור של Green API ואת הה�
 test('מצב לא ידוע (לפני בדיקה) — לא חוסם; מחובר שוב ושוב — לא מנקה כל פעם', async (t) => {
   const wa = Fakes.whatsapp(t);
   Base.setState('authorized');
+  await settle();
   wa.clear();
   Base.setState('authorized');
-  await new Promise((r) => setImmediate(r));
+  await settle();
   assert.ok(!wa.calls.some((c) => c.method === 'clearMessagesQueue'));
   Base.setState('unknown');
   assert.ok(await Base.sendText('972501111111@c.us', 'שלום'));
   Base.setState('authorized');
+  await settle();                                // הניקוי של החיבור מחדש — לפני שהזיוף מוסר
 });
 
 test('הודעה נכנסת ישנה (נכתבה כשהבוט היה מנותק) — לא נענית', () => {
