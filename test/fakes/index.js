@@ -48,7 +48,7 @@ function claude(t, responder = () => ({})) {
 const WRITES = ['createReceipt', 'addOrderLine', 'addFreeLine', 'setLineQty', 'setLineDes', 'setHeader', 'attach', 'deleteAttachment',
   'setDialog', 'finalizeReceipt', 'cancelReceipt', 'deleteLines', 'createDemand', 'addDemandLine', 'setDemand', 'submitDemand',
   'cancelDemand', 'setDemandDialog', 'attachDemand', 'appendDemandDialog', 'setDemandLine', 'deleteDemandLine', 'reopenDemand',
-  'addPriceListItem', 'deletePriceListItem', 'openPriceList', 'addSupplierPart', 'deleteSupplierPart', 'createSupplierInvoice', 'pullToInvoice', 'attachToInvoice', 'setInvoiceAccount', 'createPayment', 'setPaymentDate', 'setInvoiceAllocation', 'linkInvoicePayment', 'setSupplierEmail'];
+  'addPriceListItem', 'deletePriceListItem', 'openPriceList', 'addSupplierPart', 'deleteSupplierPart', 'createSupplierInvoice', 'pullToInvoice', 'attachToInvoice', 'attachFile', 'setInvoiceAccount', 'createPayment', 'setPaymentDate', 'setInvoiceAllocation', 'linkInvoicePayment', 'setSupplierEmail'];
 
 /**
  * פריוריטי: ‎reads‎ — מימושים לקריאות; ‎writes‎ — מימושים לכתיבות (ברירת מחדל: נרשם ומחזיר ‎{}‎).

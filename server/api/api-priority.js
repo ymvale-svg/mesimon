@@ -16,6 +16,8 @@
  *   • ‎GET /api/priority/payments?format=pdf‎ — 📦 ייצוא עם נספחים (כספים): לפי הסינון — הטבלה, דף חוצץ לכל שורה והסריקות מפריוריטי.
  *   • ‎GET /api/priority/payments/transfers‎ — 🏦 מוכנות להעברה (כספים): הטיוטות, אקסל; ‎POST …/transfers/close‎ — הפיכה לפקודה.
  *     ‎GET …/payments/letter?ref=‎ — ✉️ הוראת העברה: החלון; ‎POST …/payments/letter‎ — ה-PDF (מכתב לבנק, ממולא ומחושב).
+ *     ✍️ ‎POST …/payments/letter/sign‎ — שליחה למורשי החתימה; ‎DELETE …/letter/sign/:id‎ — ביטול. ‎/api/priority/sign/:token‎ (+‎/pdf‎, ‎/reject‎) —
+ *     הדף לחתימה, בלי התחברות.
  *     ‎GET …/payments/missing-banks‎ — ספקים בלוח בלי חשבון בנק בכרטיס (להשלמה בפריוריטי).
  *   • ‎POST /api/priority/payments/move‎ — 📅 להעביר שורה ל-15 אחר (כספים). ‎POST …/payments/closing/nag‎ — תזכורת לספק: לשלוח / להפסיק / מייל.
  *   • טור המיילים והגרירה (‎priority-docs.js‎): ‎/api/priority/inbox‎, ‎/api/priority/docs‎ — כל עובד, רק שלו.
@@ -42,6 +44,7 @@ const ToPayment = require('../priority').ToPayment;
 const TransferBatch = require('../priority').TransferBatch;
 const TransferPackage = require('../priority').TransferPackage;
 const TransferLetter = require('../priority').TransferLetter;
+const TransferSign = require('../priority').TransferSign;
 const MailInvoices = require('../priority').MailInvoices;
 const Closing = require('../priority').InvoiceClosing;
 const InvoiceInbox = require('../priority').InvoiceInbox;
@@ -377,11 +380,50 @@ function register(router) {
   router.get('/api/priority/payments/letter', async (req, res, ctx) => {
     const actor = userOnly(ctx);
     try {
-      sendJson(res, 200, await TransferLetter.options(actor, parseUrl(req).searchParams.get('ref')));
+      const ref = parseUrl(req).searchParams.get('ref');
+      const o = await TransferLetter.options(actor, ref);
+      const co = Settings.companies().find((c) => c.code === o.company);
+      sendJson(res, 200, { ...o, sign: TransferSign.statusOf(ref), signers: (co?.signers ?? []).length, signMode: co?.signMode ?? 'all' });
     } catch (err) {
       if (!(err instanceof TransferLetter.LetterError)) throw err;
       sendJson(res, err.status ?? 400, { error: err.message });
     }
+  });
+  // ✍️ שליחה לחתימה (‎transfer-sign.js‎): ‎POST …/letter/sign‎ — מה שבחלון ועוד ‎channel‎; ‎DELETE …/letter/sign/:id‎ — ביטול
+  const signErr = (res, err) => {
+    if (!(err instanceof TransferLetter.LetterError) && !(err instanceof TransferSign.SignError)) throw err;
+    sendJson(res, err.status ?? 400, { error: err.message });
+  };
+  router.post('/api/priority/payments/letter/sign', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try { sendJson(res, 200, { sign: await TransferSign.start(actor, b ?? {}) }); } catch (err) { signErr(res, err); }
+  });
+  router.delete('/api/priority/payments/letter/sign/:id', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    if (!ToPayment.allowed(actor)) throw forbidden('רק מחלקת כספים, ההנהלה ומנהל המערכת');
+    try { sendJson(res, 200, { sign: TransferSign.cancel(actor, ctx.params.id) }); } catch (err) { signErr(res, err); }
+  });
+  // הדף לחתימה (‎/sign.html?t=…‎) — בלי התחברות, מוגן באסימון של מורשה החתימה
+  router.get('/api/priority/sign/:token', async (req, res, ctx) => {
+    const v = TransferSign.view(ctx.params.token);
+    if (!v) throw notFound('הקישור אינו תקין או שפג תוקפו');
+    sendJson(res, 200, v);
+  });
+  router.get('/api/priority/sign/:token/pdf', async (req, res, ctx) => {
+    const f = await TransferSign.pdfOf(ctx.params.token);
+    if (!f) throw notFound('הקישור אינו תקין או שפג תוקפו');
+    res.writeHead(200, { 'content-type': 'application/pdf', 'content-length': f.buf.length, 'cache-control': 'no-store',
+      'content-disposition': `inline; filename="transfer-order.pdf"; filename*=UTF-8''${encodeURIComponent(f.fileName)}` });
+    res.end(f.buf);
+  });
+  router.post('/api/priority/sign/:token', async (req, res, ctx) => {
+    const b = await readJson(req);
+    try { sendJson(res, 200, await TransferSign.sign(ctx.params.token, b ?? {})); } catch (err) { signErr(res, err); }
+  });
+  router.post('/api/priority/sign/:token/reject', async (req, res, ctx) => {
+    const b = await readJson(req);
+    try { sendJson(res, 200, await TransferSign.reject(ctx.params.token, b ?? {})); } catch (err) { signErr(res, err); }
   });
   router.post('/api/priority/payments/letter', async (req, res, ctx) => {
     const actor = userOnly(ctx);

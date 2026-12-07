@@ -228,6 +228,19 @@ test('💬 מק"טים לבנייה: דף התשובה של הרכש מוגש ב
   assert.equal(p.status, 404);
 });
 
+test('✍️ הוראת העברה לחתימה: הדף מוגש בלי התחברות; אסימון לא תקין — 404; שליחה וביטול — רק לכספים', async () => {
+  const page = await srv.api('GET', '/sign.html?t=abc');
+  assert.equal(page.status, 200);
+  assert.match(page.text, /הוראת העברה לחתימה/);
+  for (const p of ['abc', '0'.repeat(36), `${'0'.repeat(36)}/pdf`]) assert.equal((await srv.api('GET', `/api/priority/sign/${p}`)).status, 404, p);
+  assert.equal((await srv.api('POST', `/api/priority/sign/${'0'.repeat(36)}`, { body: { image: 'x' } })).status, 404);
+  assert.equal((await srv.api('POST', `/api/priority/sign/${'0'.repeat(36)}/reject`, { body: {} })).status, 404);
+  assert.equal((await as(emp)('POST', '/api/priority/payments/letter/sign', { ref: 'raba:receipt:X', approved: 100 })).status, 403);
+  assert.equal((await as(emp)('DELETE', '/api/priority/payments/letter/sign/1')).status, 403);
+  assert.equal((await as(admin)('POST', '/api/priority/payments/letter/sign', { ref: 'raba:receipt:X', approved: 100 })).status, 404);
+  assert.equal((await as(admin)('DELETE', '/api/priority/payments/letter/sign/99999')).status, 404);
+});
+
 test('🏷️ פריטים למחירון: עובד — 403 ו-me.pricelist ריק; מנהל מערכת — רואה; מנהלת הרכש — רואה', async () => {
   const me = await as(emp)('GET', '/api/priority/me');
   assert.equal(me.json.pricelist, null);

@@ -159,7 +159,7 @@
   const SETTINGS_ROUTES = new Set(['settings', 'access', 'approvals', 'projects']);
   const SETTINGS_NAV = [
     ['פריוריטי', [['usage', 'צריכת טרנזקציות', 'chart'], ['connection', 'חיבור לפריוריטי', 'plug'], ['companies', 'חברות', 'building'], ['defaults', 'ברירות מחדל לקליטה', 'sliders']]],
-    ['רכש ותשלומים', [['purchase', 'רכש — מק"טים לבנייה', 'cart'], ['paid', 'תשלומים — מי מקבל "שולם"', 'users'], ['closing', 'סגירת חשבוניות', 'mail'], ['invoice-box', 'תיבת חשבוניות', 'invoice']]],
+    ['רכש ותשלומים', [['purchase', 'רכש — מק"טים לבנייה', 'cart'], ['paid', 'תשלומים — מי מקבל "שולם"', 'users'], ['signers', 'מורשי חתימה — הוראות העברה', 'transfer'], ['closing', 'סגירת חשבוניות', 'mail'], ['invoice-box', 'תיבת חשבוניות', 'invoice']]],
     ['גישה ואישורים', [['/access', 'הרשאות', 'shield'], ['/approvals', 'סוגי אישורים', 'check'], ['/projects', 'פרויקטים ומנהלים', 'home']]],
     ['מעקב', [['log', 'יומן שינויים', 'history']]],
   ];
@@ -1538,6 +1538,11 @@
             ${o.blocked ? `<p class="note warn" role="alert">${esc(o.blocked)}</p>` : ''}</fieldset>
           <div class="pay-inv-row"><label>תאריך<input name="date" type="date" value="${esc(o.date)}"></label><label>הכינה<input name="preparedBy" value="${esc(o.preparedBy)}" maxlength="40"></label></div>
           <label>פרטים<input name="details" value="${esc(o.details)}" maxlength="120"></label>
+          <fieldset class="pay-sign"><legend>שליחה לחתימה</legend><div class="pay-sign-st" aria-live="polite"></div>
+            ${o.signers ? `<div class="pay-inv-row"><label>לשלוח ב<select name="channel"><option value="both">וואטסאפ ומייל</option><option value="wa">וואטסאפ</option><option value="mail">מייל</option></select></label>
+              <button class="btn" type="submit" value="sign" ${o.blocked ? 'disabled' : ''}>${ui('transfer')}<span>שליחה ל${o.signers === 1 ? 'מורשה החתימה' : `${o.signers} מורשי החתימה`}</span></button></div>
+              <p class="muted small">${o.signMode === 'any' ? 'נשלח לכולם — הראשון שחותם מאשר.' : 'לפי הסדר — חתם אחד, עובר לבא.'} בסוף — מייל עם ה-PDF החתום, ומקבלת סחורה, חשבון חלקי או חשבונית ספק — גם לנספחים בפריוריטי.</p>`
+    : '<p class="muted small">לא הוגדרו מורשי חתימה לחברה — בהגדרות פריוריטי ← מורשי חתימה.</p>'}</fieldset>
           <div class="row-actions"><button class="btn pri" type="submit" value="ok" ${o.blocked ? 'disabled' : ''}>${ui('download')}<span>הורדת המכתב (PDF)</span></button><button class="btn" type="submit" value="cancel" formnovalidate>ביטול</button></div>
         </form>`;
       document.body.append(dlg);
@@ -1552,7 +1557,38 @@
       calc();
       f.addEventListener('input', calc);
       dlg.addEventListener('close', () => dlg.remove());
+      const SIGN_ST = { signed: 'חתם/ה', sent: 'נשלח — ממתין', waiting: 'בתור', skipped: 'לא נדרש', rejected: 'לא אישר/ה' };
+      const SIGN_ALL = { pending: 'בסבב חתימות', approved: 'אושרה', rejected: 'לא אושרה', cancelled: 'בוטלה' };
+      const drawSign = (sg) => {
+        const box = f.querySelector('.pay-sign-st');
+        if (!sg) { box.innerHTML = ''; return; }
+        box.innerHTML = `<p><span class="pill ${sg.status === 'approved' ? 'p-ok' : sg.status === 'pending' ? '' : 'p-bad'}">${SIGN_ALL[sg.status] ?? sg.status}</span> <span class="muted small">נשלחה ${esc(dm(String(sg.createdAt).slice(0, 10)))}${sg.by ? ` על ידי ${esc(sg.by)}` : ''} · ₪${shekel(sg.net)}</span>
+          ${sg.status === 'pending' ? `<button type="button" class="btn small" data-sign-cancel="${sg.id}">ביטול הבקשה</button>` : ''}</p>
+          <ul class="small">${sg.signers.map((x) => `<li>${esc(x.name)}${x.title ? ` — ${esc(x.title)}` : ''}: ${SIGN_ST[x.state] ?? ''}${x.reason ? ` ("${esc(x.reason)}")` : ''}${x.state === 'sent' && !x.via.length ? ' <span class="p-bad pill">לא נשלח — אין וואטסאפ או מייל</span>' : ''}</li>`).join('')}</ul>
+          ${sg.attached ? `<p class="small ${sg.attached.ok ? '' : 'warn'}">${sg.attached.ok ? 'צורפה לנספחים בפריוריטי.' : `לא צורפה לנספחים בפריוריטי: ${esc(sg.attached.error)}`}</p>` : ''}`;
+      };
+      drawSign(o.sign);
+      f.addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-sign-cancel]');
+        if (!b) return;
+        try { drawSign((await api('DELETE', `/api/priority/payments/letter/sign/${b.dataset.signCancel}`)).sign); toast('הבקשה בוטלה'); } catch (err) { toast(err.message, true); }
+      });
+      const body = () => ({ ref: o.ref, approved: Number(f.approved.value), pct: Number(f.pct.value) || 0, cashname: f.cashname.value,
+        cashdes: f.cashname.selectedOptions[0]?.dataset.des ?? '', date: f.date.value, details: f.details.value.trim(), preparedBy: f.preparedBy.value.trim() });
       f.addEventListener('submit', async (e) => {
+        if (e.submitter?.value === 'sign') {
+          e.preventDefault();
+          if (!f.cashname.value) { f.cashname.focus(); return; }
+          if (o.sign?.status === 'pending' && !confirm('יש כבר בקשה בסבב חתימות. לבטל אותה ולשלוח חדשה?')) return;
+          const btn = e.submitter;
+          btn.disabled = true;
+          try {
+            const r = await api('POST', '/api/priority/payments/letter/sign', { ...body(), channel: f.channel.value });
+            o.sign = r.sign; drawSign(r.sign); toast('נשלח לחתימה');
+          } catch (err) { toast(err.message, true); }
+          btn.disabled = false;
+          return;
+        }
         if (e.submitter?.value !== 'ok') return;
         e.preventDefault();
         if (!f.cashname.value) { f.cashname.focus(); return; }
@@ -1560,8 +1596,7 @@
         btn.disabled = true;
         try {
           const res = await fetch('/api/priority/payments/letter', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ ref: o.ref, approved: Number(f.approved.value), pct: Number(f.pct.value) || 0, cashname: f.cashname.value,
-              cashdes: f.cashname.selectedOptions[0]?.dataset.des ?? '', date: f.date.value, details: f.details.value.trim(), preparedBy: f.preparedBy.value.trim() }) });
+            body: JSON.stringify(body()) });
           if (!res.ok) { const j = await res.json().catch(() => null); throw new Error(j?.error ?? `שגיאה ${res.status}`); }
           const url = URL.createObjectURL(await res.blob());
           const a = document.createElement('a');
@@ -1915,6 +1950,11 @@
         <div class="row-actions"><button class="btn small" id="co-add">${ui('plus')}<span>חברה</span></button></div>
       </section>
 
+      <section class="panel" data-set="signers">
+        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('transfer')}</span>מורשי חתימה — הוראות העברה</h2><p>לכל חברה בנפרד: מי חותם על הוראת העברה (משתמשי משימון, עם התפקיד שמופיע מתחת לחתימה במכתב). "שליחה לחתימה" בחלון הוראת העברה שולחת לכל אחד קישור בוואטסאפ או במייל, עם המסמך ומקום לחתימה. כולם לפי הסדר — או הראשון שחותם. בסוף, מי שמקבל/ת את ההוראה החתומה מקבל/ת מייל עם ה-PDF (אין — מי ששלח). נשמר בכפתור "שמירה".</p></div>
+        <div id="sg-list"></div>
+      </section>
+
       <section class="panel" data-set="purchase">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('cart')}</span>רכש — מק"טים לבנייה</h2><p>פריט בדרישת רכש שאין לו מק"ט נשלח במייל לבניית מק"ט (דרישה לא יוצאת עם מק"ט כללי), והיוזם מקבל הודעה כשהמק"ט נבנה. בקבלת סחורה — הבוט שואל אם לשלוח. היא מקבלת גם דרישה שנשארה טיוטא כי פריוריטי דחה שורה (למשל אין תקציב בפרויקט לתת הפרק). היא גם מקבלת בבוט את הפריטים מהזמנות סופיות שאינם במחירון הספק (פריטים למחירון). ריק — הכל למנהלי המערכת, ובדרישה: רק המזוהים.</p></div>
         <div class="grid-form">
@@ -2048,6 +2088,43 @@
       if (t) { const c = companies[+t.dataset.i]; c[t.dataset.f] = !c[t.dataset.f]; t.setAttribute('aria-checked', String(c[t.dataset.f])); return; }
       const d = e.target.closest('[data-del]');
       if (d) { companies.splice(+d.dataset.del, 1); drawCompanies(); }
+    });
+    // ✍️ מורשי חתימה לכל חברה — נשמרים עם החברות (‎signers / signMode / signNotify‎)
+    const signUsers = s.signUsers ?? [];
+    const suOpts = (sel, empty) => `<option value="">${empty}</option>${signUsers.map((u) => `<option value="${u.id}" ${Number(sel) === u.id ? 'selected' : ''}>${esc(u.name)}${u.wa ? '' : ' (מייל בלבד)'}${u.mail ? '' : ' (וואטסאפ בלבד)'}</option>`).join('')}`;
+    function drawSigners() {
+      $('#sg-list').innerHTML = companies.filter((c) => c.code && !c.test).map((c) => {
+        const i = companies.indexOf(c);
+        const list = c.signers ?? [];
+        return `<fieldset class="sg-co"><legend>${esc(c.name || c.code)}</legend>
+          ${list.length ? `<ol class="sg-rows">${list.map((x, j) => `<li><select data-sg="${i}:${j}:userId" aria-label="מורשה חתימה ${j + 1} — ${esc(c.name)}">${suOpts(x.userId, 'לבחור…')}</select>
+            <input type="text" data-sg="${i}:${j}:title" value="${esc(x.title ?? '')}" placeholder="תפקיד (מנכ״ל, סמנכ״ל כספים…)" maxlength="30" aria-label="תפקיד">
+            <button type="button" class="btn small icon-only" data-sg-del="${i}:${j}" aria-label="הסרה" title="הסרה">${ui('x')}</button></li>`).join('')}</ol>` : '<p class="muted small">אין מורשי חתימה — אי אפשר לשלוח לחתימה בחברה הזו.</p>'}
+          <div class="row-actions"><button type="button" class="btn small" data-sg-add="${i}">${ui('plus')}<span>מורשה חתימה</span></button></div>
+          <div class="grid-form"><label>מי צריך לחתום<select data-sgf="${i}:signMode"><option value="all" ${c.signMode !== 'any' ? 'selected' : ''}>כולם, לפי הסדר</option><option value="any" ${c.signMode === 'any' ? 'selected' : ''}>אחד מהם — הראשון שחותם</option></select></label>
+            <label>מקבל/ת את ההוראה החתומה (מייל עם PDF)<select data-sgf="${i}:signNotify">${suOpts(c.signNotify, 'מי ששלח לחתימה')}</select></label></div>
+        </fieldset>`;
+      }).join('') || '<p class="muted">אין חברות.</p>';
+    }
+    drawSigners();
+    $('#sg-list').addEventListener('change', (e) => {
+      const el = e.target.closest('[data-sg],[data-sgf]');
+      if (!el) return;
+      if (el.dataset.sgf) { const [i, k] = el.dataset.sgf.split(':'); companies[+i][k] = k === 'signNotify' ? (Number(el.value) || null) : el.value; return; }
+      const [i, j, k] = el.dataset.sg.split(':');
+      companies[+i].signers[+j][k] = k === 'userId' ? Number(el.value) || null : el.value;
+    });
+    $('#sg-list').addEventListener('input', (e) => {
+      const el = e.target.closest('input[data-sg]');
+      if (!el) return;
+      const [i, j, k] = el.dataset.sg.split(':');
+      companies[+i].signers[+j][k] = el.value;
+    });
+    $('#sg-list').addEventListener('click', (e) => {
+      const a = e.target.closest('[data-sg-add]');
+      if (a) { const c = companies[+a.dataset.sgAdd]; c.signers = [...(c.signers ?? []), { userId: null, title: '' }]; drawSigners(); return; }
+      const d = e.target.closest('[data-sg-del]');
+      if (d) { const [i, j] = d.dataset.sgDel.split(':'); companies[+i].signers.splice(+j, 1); drawSigners(); }
     });
     $('#co-add').addEventListener('click', () => { companies.push({ code: '', name: '', vat: '', sandbox: '', test: false, write: false, poNotify: true, pdNotify: true }); drawCompanies(); });
 

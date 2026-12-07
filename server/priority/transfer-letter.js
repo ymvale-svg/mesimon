@@ -252,10 +252,27 @@ async function draw(doc, f, d) {
   const pw = T('הכינה', { x: right, y });
   if (d.preparedBy) U(d.preparedBy, { x: right - pw - 10, y });
   else line(right - pw - 130, right - pw - 8, y);
-  const ys = Math.min(y - 60, M + 110);
-  for (const [lx, label] of [[right - 160, 'מנכ"ל'], [left + 10, 'סמנכ"ל כספים']]) {
-    page.drawLine({ start: { x: lx, y: ys }, end: { x: lx + 150, y: ys }, thickness: 0.7, color: K.color(INK) });
-    T(label, { x: lx + 75, y: ys - 14, size: 10.5, align: 'center' });
+  // חתימות: מורשי החתימה של החברה (בהגדרות), או מנכ"ל וסמנכ"ל כספים כמו בטופס. חתם — החתימה מעל הקו, השם והתאריך מתחת
+  const signers = d.signers?.length ? d.signers : [{ title: 'מנכ"ל' }, { title: 'סמנכ"ל כספים' }];
+  const per = Math.min(3, signers.length);
+  const slot = (right - left) / per;
+  const lineW = Math.min(150, slot - 20);
+  let ys = Math.min(y - 70, M + 120);
+  for (let i = 0; i < signers.length; i += 1) {
+    const s = signers[i];
+    if (i && i % per === 0) ys -= 80;
+    const cx = right - slot * (i % per) - slot / 2;
+    if (s.sig) {
+      const im = await K.image(doc, s.sig).catch(() => null);
+      if (im) {
+        const h = Math.min(44, (lineW / im.width) * im.height);
+        const w = (h / im.height) * im.width;
+        page.drawImage(im, { x: cx - w / 2, y: ys + 2, width: w, height: h });
+      }
+    }
+    page.drawLine({ start: { x: cx - lineW / 2, y: ys }, end: { x: cx + lineW / 2, y: ys }, thickness: 0.7, color: K.color(INK) });
+    T(s.title || s.name || '', { x: cx, y: ys - 14, size: 10.5, align: 'center' });
+    if (s.sig && s.name) T(fit(f.regular, `${s.name}${s.at ? ` · ${dmy(s.at)}` : ''}`, 9, lineW), { x: cx, y: ys - 26, size: 9, color: GRAY, align: 'center' });
   }
 
   // תחתית: הכתובת
@@ -347,7 +364,7 @@ function rememberBank(userId, company, cashname) {
  * ה-PDF: ‎b‎ — מה שבחלון: ‎{ ref, approved, pct, cashname, cashdes, date, details, preparedBy }‎. חשבון הספק — מהכרטיס בלבד (לא מהחלון);
  * אין בכרטיס — 409. ‎{ buf, fileName, approved, pct, wtax, net }‎.
  */
-async function build(actor, b = {}) {
+async function prepare(actor, b = {}) {
   const row = rowOf(b.ref);
   check(actor, row);
   const approved = Number(b.approved);
@@ -362,14 +379,30 @@ async function build(actor, b = {}) {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(String(b.date ?? '')) ? b.date : today();
   const ours = ourAccount(b.cashdes, b.cashname);
   const m = calc(approved, pct);
-  const buf = await pdf({
-    company: companyOf(row.company), bank: ours.bank, ourAccount: ours.account, date, ...m,
+  const d = {
+    bank: ours.bank, ourAccount: ours.account, date, ...m,
     supplier: { name: sup.name || sup.code, code: sup.code }, supplierBank: { bank: sb.bank, bankName: sb.bankName ?? '', branch: sb.branch, account: sb.account },
     details: String(b.details ?? '').slice(0, 120), preparedBy: String(b.preparedBy ?? actor.name ?? '').slice(0, 40), kind: 'bt'
-  });
+  };
   rememberBank(actor.id, row.company, b.cashname);
+  return { row, d, m, fileName: `הוראת העברה — ${sup.name || sup.code} — ${dmy(date)}.pdf` };
+}
+
+/** המכתב מנתונים שנשמרו (‎prepare‎) — עם הלוגו והפרטים העדכניים של החברה, והחתימות (‎signers: [{ title, name, sig, at }]‎) */
+const render = (company, d, signers = null) => pdf({ ...d, company: companyOf(company), ...(signers ? { signers } : {}) });
+
+async function build(actor, b = {}) {
+  const { row, d, m, fileName } = await prepare(actor, b);
+  const buf = await render(row.company, d, defaultSigners(row.company));
   console.log(`[משימון] הוראת העברה — ${row.ref}: ${m.net} (משתמש ${actor.id})`);
-  return { buf, fileName: `הוראת העברה — ${sup.name || sup.code} — ${dmy(date)}.pdf`, ...m };
+  return { buf, fileName, ...m };
+}
+
+/** קווי החתימה לפי מורשי החתימה של החברה (בלי חתימות) — ‎null‎ כשלא הוגדרו (מנכ"ל וסמנכ"ל כספים) */
+function defaultSigners(company) {
+  const c = Settings.companies().find((x) => x.code === company);
+  if (!c?.signers?.length) return null;
+  return c.signers.map((x) => ({ title: x.title || D.get('SELECT full_name FROM users WHERE id = ?', x.userId)?.full_name || '' }));
 }
 
 /**
@@ -396,4 +429,4 @@ function missingBanks(items) {
   return [...m.values()].sort((a, b) => b.rows - a.rows || b.total - a.total);
 }
 
-module.exports = { letterFonts, missingBanks, inWords, ourAccount, calc, companyOf, logoFor, draw, pdf, options, build, supplierBankOf, LetterError, NO_BANK, A4 };
+module.exports = { prepare, render, defaultSigners, dmy, money, rowOf, letterFonts, missingBanks, inWords, ourAccount, calc, companyOf, logoFor, draw, pdf, options, build, supplierBankOf, LetterError, NO_BANK, A4 };

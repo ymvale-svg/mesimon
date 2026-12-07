@@ -121,7 +121,8 @@ const defaults = (org = DEFAULT_ORG) => raw(org).defaults;
 // ‎address / phone‎ — לתחתית המכתבים (הוראת העברה, 07.12.26; פקס — לא רלוונטי). לא נשמר עדיין — מהרשימה הקבועה (‎Priority.COMPANIES‎).
 // ‎logo‎ — שם קובץ הלוגו של החברה (‎uploads/logos‎), מועלה בהגדרות; לא נקבע מהמסך הכללי אלא ב-‎setLogo / clearLogo‎
 const seedOf = (code) => SEED_COMPANIES.find((x) => x.code === code) ?? {};
-const letterOf = (c) => ({ address: c.address || seedOf(c.code).address || '', phone: c.phone || seedOf(c.code).phone || '', logo: c.logo || '' });
+const letterOf = (c) => ({ address: c.address || seedOf(c.code).address || '', phone: c.phone || seedOf(c.code).phone || '', logo: c.logo || '',
+  signers: Array.isArray(c.signers) ? c.signers : [], signMode: c.signMode === 'any' ? 'any' : 'all', signNotify: c.signNotify ?? null });
 const companies = (org = DEFAULT_ORG) => raw(org).companies.map((c) => ({ code: c.code, name: c.name, vat: c.vat, sandbox: c.sandbox || '', test: Boolean(c.test), checksAccount: c.checksAccount || '',
   ...letterOf(c) }));
 
@@ -149,6 +150,9 @@ function forDisplay(org = DEFAULT_ORG) {
     defaults: { ...r.defaults, buyerUserId: buyerOf(r.defaults)?.id ?? null },
     // לבחירת מנהלת הרכש — משתמשי משימון פעילים עם מייל
     users: D.all("SELECT id, full_name AS name, email, department FROM users WHERE status = 'active' AND email LIKE '%@%' ORDER BY full_name"),
+    // ✍️ מורשי חתימה — משתמשים פעילים שאפשר לשלוח להם קישור (וואטסאפ או מייל)
+    signUsers: D.all("SELECT id, full_name AS name, (phone <> '') AS wa, (email LIKE '%@%') AS mail FROM users WHERE status = 'active' AND role <> 'vendor' AND (email LIKE '%@%' OR phone <> '') ORDER BY full_name")
+      .map((u) => ({ id: u.id, name: u.name, wa: Boolean(u.wa), mail: Boolean(u.mail) })),
     // 💰 "שולם" — מי עוד מקבל, לפי מחלקה
     departments: D.all("SELECT id, name FROM departments WHERE status = 'active' ORDER BY name"),
     testLock: testLock(),
@@ -159,6 +163,32 @@ function forDisplay(org = DEFAULT_ORG) {
 
 const str = (v, max = 200) => String(v ?? '').trim().slice(0, max);
 const CODE = /^[A-Za-z0-9_-]{1,32}$/;
+
+/**
+ * ✍️ מורשי החתימה של החברה על הוראות העברה (07.12.26): ‎signers: [{ userId, title }]‎ — משתמשי משימון פעילים, לפי הסדר;
+ * ‎signMode‎: all (כולם, אחד אחרי השני) / any (הראשון שחותם); ‎signNotify‎ — מי מקבל את ההוראה החתומה (מנהלת הנהלת החשבונות).
+ */
+const SIGNERS_MAX = 6;
+function signersOf(c, code) {
+  const user = (id, what) => {
+    const u = D.get("SELECT id, full_name FROM users WHERE id = ? AND status = 'active' AND role <> 'vendor'", id);
+    if (!u) throw new Error(`${code}: ${what} — המשתמש אינו פעיל במשימון`);
+    return u;
+  };
+  const list = (Array.isArray(c.signers) ? c.signers : []).filter((x) => Number(x?.userId));
+  if (list.length > SIGNERS_MAX) throw new Error(`${code}: עד ${SIGNERS_MAX} מורשי חתימה`);
+  const seen = new Set();
+  const signers = list.map((x) => {
+    const id = Number(x.userId);
+    if (seen.has(id)) throw new Error(`${code}: מורשה חתימה מופיע פעמיים`);
+    seen.add(id);
+    user(id, 'מורשה חתימה');
+    return { userId: id, title: str(x.title, 30) };
+  });
+  const notify = Number(c.signNotify) || null;
+  if (notify) user(notify, 'מקבל/ת ההוראה החתומה');
+  return { signers, signMode: c.signMode === 'any' ? 'any' : 'all', signNotify: notify };
+}
 
 /**
  * שמירה מהמסך. ‎password‎ — רק כשהוקלדה סיסמה חדשה (ריק = להשאיר את הקיימת; ‎clearPassword‎ — למחוק).
@@ -187,6 +217,7 @@ function save(input, { org = DEFAULT_ORG, by = null } = {}) {
         code, name: str(c.name) || code, vat: str(c.vat, 20).replace(/\D/g, ''),
         sandbox: str(c.sandbox, 32), test: Boolean(c.test), checksAccount: str(c.checksAccount, 20).replace(/[^\w-]/g, ''),
         address: str(c.address, 120), phone: str(c.phone, 30), logo: cur.companies.find((x) => x.code === code)?.logo || '',
+        ...signersOf(c, code),
         write: Boolean(c.write), poNotify: Boolean(c.poNotify), pdNotify: Boolean(c.pdNotify)
       };
     });
@@ -281,6 +312,10 @@ function log(org, by, before, after) {
       if (Boolean(o[f]) !== Boolean(c[f])) changes.push(`${c.code}: ${label} ${c[f] ? 'נפתחה' : 'נסגרה'}`);
     }
     if (o.name !== c.name || o.vat !== c.vat || (o.sandbox || '') !== (c.sandbox || '') || (o.checksAccount || '') !== (c.checksAccount || '') || (o.address || '') !== (c.address || '') || (o.phone || '') !== (c.phone || '')) changes.push(`${c.code}: פרטי החברה עודכנו`);
+  }
+  for (const c of after.companies) {
+    const o = bc.get(c.code);
+    if (o && JSON.stringify([o.signers ?? [], o.signMode ?? 'all', o.signNotify ?? null]) !== JSON.stringify([c.signers ?? [], c.signMode ?? 'all', c.signNotify ?? null])) changes.push(`${c.code}: מורשי חתימה עודכנו`);
   }
   for (const c of before.companies) if (!after.companies.some((x) => x.code === c.code)) changes.push(`חברה הוסרה: ${c.code}`);
   for (const k of Object.keys(after.defaults)) if (JSON.stringify(before.defaults[k]) !== JSON.stringify(after.defaults[k])) changes.push(`ברירת מחדל: ${k}`);
