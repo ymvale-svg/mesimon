@@ -1711,13 +1711,16 @@ async function docFiles(company, kind, docno) {
 
 /**
  * ✍️ קובץ לנספחים של מסמך לפי הסוג (‎FILE_KEYS‎: קבלת סחורה, חשבון חלקי, חשבונית ספק …) — הוראת העברה חתומה (‎transfer-sign.js‎, 07.12.26).
- * כתיבה — רק לחברה פתוחה לכתיבה (‎call‎ חוסם). מחזיר את מספר הנספח
+ * כתיבה — רק לחברה פתוחה לכתיבה (‎call‎ חוסם). מחזיר את מספר הנספח.
+ * נבדק ב-test11 (07.12.26, חשבון חלקי ‎PC260000020‎ סופי): נוסף, נקרא חזרה זהה, ונמחק. התיאור (‎EXTFILEDES‎) — עד 32 תווים: ארוך יותר
+ * פריוריטי קוצץ **מההתחלה** ("בדיקה — …" נשמר "יקה — …"). במסמך מבוטל — הצירוף נשמר, אבל אי אפשר למחוק אותו.
  */
+const EXTFILEDES_MAX = 32;
 async function attachFile(company, kind, docno, { buf, mime, description }) {
   const key = FILE_KEYS[kind];
   if (!key) throw new PriorityError(`סוג מסמך לא מוכר לנספחים: ${kind}`);
   const uri = `data:${mime || 'application/pdf'};base64,${buf.toString('base64')}`;
-  const r = await call(company, 'POST', `${key(docno)}/EXTFILES_SUBFORM`, { EXTFILEDES: String(description ?? '').slice(0, 80), EXTFILENAME: uri });
+  const r = await call(company, 'POST', `${key(docno)}/EXTFILES_SUBFORM`, { EXTFILEDES: String(description ?? '').slice(0, EXTFILEDES_MAX), EXTFILENAME: uri });
   return r?.EXTFILENUM ?? null;
 }
 

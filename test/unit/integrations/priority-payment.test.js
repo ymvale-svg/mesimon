@@ -104,3 +104,14 @@ test('docFiles — הנספחים עם התוכן (‎data:‎ ← Buffer) לפ�
   }
   await assert.rejects(() => Priority.docFiles('raba', 'nope', 'X'), /לא מוכר/);
 });
+
+test('attachFile — לנספחים של המסמך לפי הסוג (חשבון חלקי — נבדק ב-test11); תיאור עד 32 תווים (פריוריטי קוצץ מההתחלה); סוג לא מוכר — שגיאה', async (t) => {
+  const calls = api(t, () => json({ EXTFILENUM: 4 }));
+  const num = await Priority.attachFile('test11', 'partial', 'PC260000020', { buf: Buffer.from('%PDF-1.4'), mime: 'application/pdf', description: 'הוראת העברה חתומה — תיאור ארוך מאוד שחורג מהמותר' });
+  assert.equal(num, 4);
+  assert.match(calls[0].url, /\/test11\/MED_DOCUMENTS_P\(DOCNO='PC260000020',TYPE='P'\)\/EXTFILES_SUBFORM$/);
+  assert.equal(calls[0].body.EXTFILEDES.length, 32);
+  assert.ok(calls[0].body.EXTFILEDES.startsWith('הוראת העברה חתומה'));
+  assert.match(calls[0].body.EXTFILENAME, /^data:application\/pdf;base64,/);
+  await assert.rejects(() => Priority.attachFile('test11', 'nope', 'X', { buf: Buffer.from('x') }), /לא מוכר/);
+});
