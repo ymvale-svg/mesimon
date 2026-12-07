@@ -352,10 +352,18 @@ test('כל מסכי פריוריטי — לכל רוחב המסך (07.12.26), ג
   assert.match(css, /\.main\.wide-set \{ max-width: none; \}/, 'ההגדרות — לכל הרוחב');
 });
 
-test('לוגו / חותמת בטבלת החברות — תצוגה מקדימה בתיבה קבועה, לחיצה — בגודל מלא (באג 07.12.26: החותמת לא נראתה)', () => {
-  assert.match(js, /<a class="co-img" href="\$\{src\}" target="_blank"[^>]*><img src="\$\{src\}"/);
-  assert.match(css, /\.co-img \{[^}]*width: 110px; height: 40px;/, 'גודל קבוע — תמונה צרה לא נעלמת');
-  assert.match(css, /\.co-img img \{[^}]*object-fit: contain;/);
+test('לוגו / חותמת בטבלת החברות — אריח בגודל קבוע (07.12.26): גרירה או לחיצה מעלים / מחליפים; בפינה — בגודל מלא והסרה', () => {
+  const st = js.slice(js.indexOf('  async function settings() {'), js.indexOf('// ---------------------------------------------------------------- הרשאות'));
+  assert.match(st, /<div class="co-drop\$\{src \? ' has' : ''\}" data-drop="\$\{kind\}:\$\{i\}">/);
+  assert.match(st, /<label class="co-pick"[^>]*>\$\{src \? `<img src="\$\{src\}"/, 'לחיצה על התמונה — בחירת קובץ');
+  assert.match(st, /<input type="file" class="sr-only"/, 'נגיש במקלדת (לא hidden)');
+  assert.match(st, /<a class="co-act" href="\$\{src\}" target="_blank"/);
+  assert.match(st, /class="co-act" data-img-del=/);
+  assert.doesNotMatch(st, /'החלפה'/, 'בלי כפתור "החלפה" נפרד');
+  assert.match(st, /addEventListener\('drop'[\s\S]{0,200}uploadImage\(z\.dataset\.drop, f\)/, 'גרירה');
+  assert.match(css, /\.co-drop \{[^}]*width: 132px; height: 52px;/, 'גודל קבוע — תמונה צרה לא נעלמת');
+  assert.match(css, /\.co-pick img \{[^}]*object-fit: contain;/);
+  assert.match(css, /\.co-drop:hover \.co-acts, \.co-drop:focus-within \.co-acts \{ opacity: 1; \}/);
 });
 
 test('🖼 הלוגו ממלא את הריבוע ואת ראש המכתב (07.12.26): השוליים הריקים נחתכים בהעלאה (logo.js), ולוגו ישן — פעם אחת כשנכנסים להגדרות', () => {
