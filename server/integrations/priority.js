@@ -1664,6 +1664,32 @@ async function paymentRefInfo(company, kind, ivnum) {
   return r ? { booknum: r.BOOKNUM ?? '', cashname: r.CASHNAME ?? '', cashdes: r.CASHDES ?? '' } : null;
 }
 
+/*
+ * 📎 הנספחים של מסמך (‎EXTFILES_SUBFORM‎), עם התוכן — לחבילת ההעברות לבנק המלווה (‎transfer-package.js‎, 07.12.26). נבדק ב-raba:
+ * ‎EXTFILENAME‎ מגיע כ-‎data:<mime>;base64,…‎ (התוכן המלא) — בקבלת סחורה, בחשבון חלקי, בחשבונית ספק ובהעברה. ערך שאינו ‎data:‎
+ * (קישור לשרת הקבצים) — ‎data: null‎, ומופיע ברשימה בלי התוכן. קריאה בלבד.
+ */
+const FILE_KEYS = Object.freeze({
+  receipt: (no) => grKey(no),
+  partial: (no) => `MED_DOCUMENTS_P(DOCNO='${q(no)}',TYPE='P')`,
+  deal: (no) => `DINVOICES(IVNUM='${q(no)}',DEBIT='D',IVTYPE='D')`,
+  invoice: (no) => pivKey(no),
+  bt: (no) => `QINVOICES(IVNUM='${q(no)}',DEBIT='D',IVTYPE='Q')`,
+  ch: (no) => `HINVOICES(IVNUM='${q(no)}',DEBIT='D',IVTYPE='H')`
+});
+
+/** ‎[{ num, des, suffix, mime, data: Buffer | null }]‎ — לפי סדר הנספחים במסמך */
+async function docFiles(company, kind, docno) {
+  const key = FILE_KEYS[kind];
+  if (!key) throw new PriorityError(`סוג מסמך לא מוכר לנספחים: ${kind}`);
+  return rows(await call(company, 'GET', `${key(docno)}/EXTFILES_SUBFORM`))
+    .sort((a, b) => Number(a.EXTFILENUM) - Number(b.EXTFILENUM))
+    .map((r) => {
+      const m = /^data:([^;,]+)?(?:;[^,]*)?;base64,(.*)$/s.exec(String(r.EXTFILENAME ?? ''));
+      return { num: Number(r.EXTFILENUM) || 0, des: r.EXTFILEDES ?? '', suffix: String(r.SUFFIX ?? '').toLowerCase(), mime: m?.[1] ?? '', data: m ? Buffer.from(m[2], 'base64') : null };
+    });
+}
+
 /** פריט ל"מוצרים לספק". מחזיר ‎{ KLINE }‎ — המפתח למחיקה */
 async function addSupplierPart(company, supname, part) {
   const r = await call(company, 'POST', `SUPPLIERS('${q(supname)}')/SUPPART_SUBFORM`, { PARTNAME: part });
@@ -1866,7 +1892,7 @@ module.exports = {
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
   PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
   createSupplierInvoice, pullToInvoice, supplierInvoice, attachToInvoice, setInvoiceAccount, lastExpenseAccount, suppliersIndex, supplierVat,
-  paymentBanks, createPayment, paymentDoc, paymentDraft, setPaymentDate, paymentRefInfo, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
+  paymentBanks, createPayment, paymentDoc, paymentDraft, setPaymentDate, paymentRefInfo, docFiles, FILE_KEYS, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart, openPriceList, ordersOfOwner, priceListNames,
   parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docHistory, docLink, tenantOf,
   printOrder,

@@ -990,6 +990,9 @@
     if (!payViews) await api('GET', '/api/priority/payments').then((r) => { payViews = { labels: { pending: 'ממתין לתשלום', invoiced: 'בחשבונית', paid: 'שולם', ...(r.viewCounts && 'closing' in r.viewCounts ? { closing: 'סגירת חשבוניות' } : {}), transfers: 'מוכנות להעברה' }, counts: { ...r.viewCounts, transfers: r.transfers ?? 0 } }; }).catch(() => {});
     let t;
     try { t = await api('GET', `/api/priority/payments/transfers${refresh ? '?refresh=1' : ''}`); } catch (err) { main.innerHTML = `<div class="note">${esc(err.message)}</div>`; return; }
+    // 📦 חבילה לבנק המלווה / לשותפים (07.12.26): חברה + מועד ← PDF אחד — ריכוז, ולכל העברה דף חוצץ וכל הנספחים מפריוריטי
+    const pk = await api('GET', '/api/priority/payments/transfers/package').then((r) => r.options ?? []).catch(() => []);
+    const pkUrl = (o) => `/api/priority/payments/transfers/package?${new URLSearchParams({ company: o.company, day: o.day })}`;
     if (payViews) payViews.counts.transfers = t.items.length;
     const labels = payViews?.labels ?? { pending: 'ממתין לתשלום', transfers: 'מוכנות להעברה' };
     const views = Object.entries(labels).map(([k, label]) => `<button type="button" role="radio" class="seg-o pay-v" data-v="${k}" aria-checked="${k === 'transfers'}" tabindex="${k === 'transfers' ? 0 : -1}"><span>${esc(label)}</span><span class="seg-n num">${payViews?.counts?.[k] ?? 0}</span></button>`).join('');
@@ -1018,7 +1021,12 @@
           <button type="button" class="btn pri tr-close" disabled>${ui('check')}<span>הפיכה לפקודה</span></button>
           <span class="muted small">${t.canClose ? 'נסגרות בפריוריטי ונרשמות בכרטסת בתאריך הזה. תאריך עתידי — פריוריטי לא מאפשרת.' : 'הסגירה מכאן לא זמינה כרגע — אפשר לסגור במסך בפריוריטי.'}</span></div>`
         : '<p class="muted">אין כרגע העברות מוכנות. מכינים העברה מהלשונית "ממתין לתשלום" — כפתור "העברה" או "המחאה" בשורה.</p>'}
-      </section></div>`;
+      </section>
+      ${pk.length ? `<section class="panel tr-pkg"><div class="panel-h"><h2>חבילה לבנק המלווה</h2><p>לחברה ולמועד: קובץ PDF אחד — טבלת ההעברות, ולכל העברה דף חוצץ ואחריו כל הנספחים שלה מפריוריטי (קבלות, חשבוניות, ההעברה עצמה). גם להעברות שכבר נסגרו.</p></div>
+        <div class="row-actions"><label>חברה ומועד <select class="tr-pkg-pick">${pk.map((o, i) => `<option value="${i}">${esc(o.companyName)} · ${esc(dm(o.day))} · ${o.count} ${o.count === 1 ? 'העברה' : 'העברות'}</option>`).join('')}</select></label>
+          <a class="btn tr-pkg-go" download href="${esc(pkUrl(pk[0]))}" title="נאסף מפריוריטי — יכול לקחת כמה שניות">${ui('download')}<span>הורדת החבילה (PDF)</span></a></div></section>` : ''}
+      </div>`;
+    main.querySelector('.tr-pkg-pick')?.addEventListener('change', (e) => { main.querySelector('.tr-pkg-go').href = pkUrl(pk[Number(e.target.value)]); });
     const picks = () => [...main.querySelectorAll('.tr-pick:checked')].map((c) => c.closest('tr').dataset.key);
     const sync = () => {
       const n = picks().length;

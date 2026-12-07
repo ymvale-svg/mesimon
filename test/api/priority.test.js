@@ -156,6 +156,15 @@ test('🏦 מוכנות להעברה: עובד — 403; מנהל — רשימה 
   assert.equal((await as(emp)('POST', '/api/priority/payments/transfers/close', { keys: ['x'] })).status, 403);
 });
 
+test('📦 חבילה לבנק המלווה: עובד — 403; מנהל — החברות והמועדים; בלי מועד — 400; אין העברות — 404', async () => {
+  assert.equal((await as(emp)('GET', '/api/priority/payments/transfers/package')).status, 403);
+  const o = await as(admin)('GET', '/api/priority/payments/transfers/package');
+  assert.equal(o.status, 200, o.text);
+  assert.ok(Array.isArray(o.json.options));
+  assert.equal((await as(admin)('GET', '/api/priority/payments/transfers/package?company=raba')).status, 400);
+  assert.equal((await as(admin)('GET', '/api/priority/payments/transfers/package?company=raba&day=2026-12-15')).status, 404);
+});
+
 test('מסך השרשרת הוסר (24.11.26) — אין נקודת קצה', async () => {
   assert.notEqual((await as(admin)('GET', '/api/priority/chain')).status, 200);
 });

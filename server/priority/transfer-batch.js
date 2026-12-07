@@ -43,11 +43,14 @@ function check(actor) {
   if (!ToPayment.allowed(actor)) throw new BatchError('רק מחלקת כספים, ההנהלה ומנהל המערכת רואים את ההעברות המוכנות', { status: 403 });
 }
 
-/** הטיוטות שהוכנו מהלוח ועוד לא נסגרו — לפי התשלום (כמה שורות בתשלום אחד — רשומה אחת) */
-function drafts() {
+/**
+ * הטיוטות שהוכנו מהלוח ועוד לא נסגרו — לפי התשלום (כמה שורות בתשלום אחד — רשומה אחת). ‎all‎ — גם מה שכבר נסגר לפקודה
+ * (לחבילה לבנק המלווה, ‎transfer-package.js‎).
+ */
+function drafts({ all = false } = {}) {
   const groups = new Map();
   for (const [ref, d] of Object.entries(ToPayment.made())) {
-    if (d.final || !d.iv) continue;
+    if ((d.final && !all) || !d.iv) continue;
     const k = keyOf(d);
     if (!groups.has(k)) groups.set(k, { d, refs: [] });
     groups.get(k).refs.push(ref);
@@ -78,7 +81,7 @@ function rowOf({ d, refs }) {
     beforeVat, total, wtax, net: d.net === null || d.net === undefined ? (wtax === null ? null : round2(total - wtax)) : round2(d.net),
     bank: bank ? { bank: bank.bank, bankName: bank.bankName ?? '', branch: bank.branch, account: bank.account } : null, bankKnown: Boolean(card || d.bank?.account),
     details: d.details || ToPayment.detailsOf(d.kind, supplier.name || supplier.code), cashname: d.cashname ?? '', checknum: d.checknum ?? '',
-    by: nameOf(d.by), at: d.at ?? '', writable: Priority.allowed().includes(d.company), error: d.closeError ?? ''
+    by: nameOf(d.by), at: d.at ?? '', final: Boolean(d.final), paidAt: d.paidAt ?? '', writable: Priority.allowed().includes(d.company), error: d.closeError ?? ''
   };
 }
 
@@ -185,4 +188,4 @@ function toXlsx(r) {
   ].concat(r.items.length ? [] : [sheet('מוכנות להעברה', [])]));
 }
 
-module.exports = { list, refresh, close, toXlsx, BatchError, CLOSE };
+module.exports = { list, refresh, close, toXlsx, drafts, rowOf, keyOf, companyName, BatchError, CLOSE };

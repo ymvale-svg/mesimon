@@ -13,6 +13,7 @@
  *   • ‎GET /api/priority/payments‎ — 💰 תשלומים ל-15: הנהלה ומחלקת כספים — הכל; מנהל מחלקה — המחלקה שלו; עובד — מה שיזם.
  *     ‎?format=xlsx‎ — אותו סינון, כקובץ אקסל. ‎?view=closing‎ — 🔗 סגירת חשבוניות (כספים): שולם ועוד בלי חשבונית ספק.
  *   • ‎GET /api/priority/payments/transfers‎ — 🏦 מוכנות להעברה (כספים): הטיוטות, אקסל; ‎POST …/transfers/close‎ — הפיכה לפקודה.
+ *     ‎GET …/transfers/package‎ — 📦 חבילה לבנק המלווה: בלי פרמטרים — החברות והמועדים; ‎?company=&day=‎ — ה-PDF (ריכוז, חוצץ ונספחים).
  *   • ‎POST /api/priority/payments/move‎ — 📅 להעביר שורה ל-15 אחר (כספים). ‎POST …/payments/closing/nag‎ — תזכורת לספק: לשלוח / להפסיק / מייל.
  *   • טור המיילים והגרירה (‎priority-docs.js‎): ‎/api/priority/inbox‎, ‎/api/priority/docs‎ — כל עובד, רק שלו.
  *   • ✍️ "ממתין לאישורך" (‎priority-waiting.js‎): ‎GET /api/priority/waiting‎, ‎POST …/waiting/refresh‎, ‎GET …/waiting/:id/check‎ —
@@ -36,6 +37,7 @@ const Payments = require('../priority').Payments;
 const ToInvoice = require('../priority').ToInvoice;
 const ToPayment = require('../priority').ToPayment;
 const TransferBatch = require('../priority').TransferBatch;
+const TransferPackage = require('../priority').TransferPackage;
 const MailInvoices = require('../priority').MailInvoices;
 const Closing = require('../priority').InvoiceClosing;
 const InvoiceInbox = require('../priority').InvoiceInbox;
@@ -320,6 +322,25 @@ function register(router) {
       sendJson(res, 200, await TransferBatch.close(actor, b?.keys, { date: b?.date }));
     } catch (err) {
       if (!(err instanceof TransferBatch.BatchError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message });
+    }
+  });
+
+  router.get('/api/priority/payments/transfers/package', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const sp = parseUrl(req).searchParams;
+    try {
+      if (!sp.get('company')) return sendJson(res, 200, { options: TransferPackage.options(actor) });
+      const r = await TransferPackage.build(actor, { company: sp.get('company'), day: sp.get('day') });
+      res.writeHead(200, {
+        'content-type': 'application/pdf',
+        'content-length': r.buf.length,
+        'content-disposition': `attachment; filename="transfers-${sp.get('company')}-${sp.get('day')}.pdf"; filename*=UTF-8''${encodeURIComponent(r.fileName)}`,
+        'cache-control': 'private, no-cache'
+      });
+      res.end(r.buf);
+    } catch (err) {
+      if (!(err instanceof TransferPackage.PackageError)) throw err;
       sendJson(res, err.status ?? 400, { error: err.message });
     }
   });
