@@ -141,3 +141,16 @@ test('🛒 מנהלת הרכש — הגדרה ישנה (שם ומייל שהוק
   Settings.save({ defaults: { buyerName: 'רותי', buyerEmail: 'ruti.old@example.com' } });
   assert.equal(Settings.forDisplay().defaults.buyerUserId, u.id);
 });
+
+test('✉️ פרטי החברה למכתבים (כתובת, טלפון, פקס): מהרשימה הקבועה עד שנשמרים, ונשמרים מהמסך', () => {
+  reset();
+  const seeded = Settings.companies().find((c) => c.code === 'a160226');
+  assert.equal(seeded.address, 'התעשייה 51 נשר');
+  assert.equal(seeded.fax, '04-8214343');
+  assert.equal(Settings.forDisplay().companies.find((c) => c.code === 'a160226').phone, '04-8217171');
+  const list = Settings.companies().map((c) => (c.code === 'a160226' ? { ...c, address: 'הנשיא 1 חיפה', phone: '04-1111111', fax: '' } : c));
+  Settings.save({ companies: list });
+  const saved = Settings.companies().find((c) => c.code === 'a160226');
+  assert.equal(saved.address, 'הנשיא 1 חיפה');
+  assert.equal(saved.phone, '04-1111111');
+});

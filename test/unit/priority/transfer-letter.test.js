@@ -108,3 +108,20 @@ test('missingBanks — ספקים בלוח בלי חשבון בנק בכרטיס
   assert.deepEqual(r.map((x) => [x.code, x.rows, x.total, x.reason]), [['3', 2, 10, 'הכרטיס עוד לא נקרא'], ['2', 1, 100, 'אין חשבון בנק בכרטיס']]);
   assert.match(r[0].link, /FNCSUP/);
 });
+
+test('המכתב בפורמט הטופס: הסכומים, חשבון הספק, עותק לפקס ולטלפון שלנו והכתובת בתחתית', async () => {
+  const doc = await K.L().PDFDocument.create();
+  const f = await K.fonts(doc);
+  const d = { company: { name: 'אשל הירדן', vat: '511234567', address: 'התעשייה 51 נשר', phone: '04-8217171', fax: '04-8214343' },
+    bank: 'הבינלאומי', ourAccount: '12742', date: '2026-12-07', ...L.calc(20000, 6), supplier: { name: 'שרית' },
+    supplierBank: { bank: '11', branch: '58', account: '133584' }, kind: 'bt' };
+  const r = await L.draw(doc, f, d);
+  assert.equal(r.sections, 4);
+  // בלי פקס וטלפון — אין סעיף "עותק למשרדנו", והמספור ממשיך ברצף
+  const r2 = await L.draw(doc, f, { ...d, company: { name: 'רבה' } });
+  assert.equal(r2.sections, 3);
+  assert.equal(doc.getPageCount(), 2);
+  assert.equal(L.companyOf('a160226').fax, '04-8214343');
+  const buf = await L.pdf(d);
+  assert.equal(buf.subarray(0, 4).toString(), '%PDF');
+});

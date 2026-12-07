@@ -117,7 +117,7 @@ function logoFor(companyName) {
 /** ‎{ code, name, vat, logo }‎ */
 function companyOf(code) {
   const c = Settings.companies().find((x) => x.code === code) ?? { code, name: code, vat: '' };
-  return { code, name: c.name || code, vat: c.vat || '', logo: logoFor(c.name) };
+  return { code, name: c.name || code, vat: c.vat || '', logo: logoFor(c.name), address: c.address || '', phone: c.phone || '', fax: c.fax || '' };
 }
 
 // ---------------------------------------------------------------------------
@@ -132,96 +132,144 @@ function fit(font, s, size, max) {
   return `${t}…`;
 }
 
+const BOX = '#d9d9d9';
+
 /**
- * המכתב על דף חדש. ‎d‎: ‎{ company: { name, vat, logo }, bank, ourAccount, date, approved, pct, wtax, net, supplier: { name, code },
- * supplierBank: { bank, bankName, branch, account }, kind, band }‎ — ‎band‎: פס בראש הדף ("העברה מספר 3" בחבילה).
- * מחזיר ‎{ page, y, T, right, left, sign }‎ — כדי שהחבילה תוסיף אחרי סעיף 2 (פרטים, מסמכים, נספחים) ותחתום בסוף.
+ * המכתב — בדיוק בפורמט הטופס של אשל הירדן (07.12.26): לוגו, שם החברה וח.פ.; לכבוד / בנק / תאריך / פקס / לידי; הנדון: העברה בנקאית;
+ * 1. הסכום, במילים, החשבון שלנו, חשבון הספק (לחן / בנק / סניף / ע"ש / IBAN); 2. עותק לפקס ולטלפון שלנו; 3. פרוט לרישום בהנה"ח;
+ * 4. סוג הפעולה; הכינה, חתימות מנכ"ל וסמנכ"ל כספים; בתחתית — הכתובת, הטלפון והפקס.
+ * ‎d‎: ‎{ company: { name, vat, logo, address, phone, fax }, bank, ourAccount, date, approved, pct, wtax, net, supplier: { name, code },
+ * supplierBank: { bank, bankName, branch, account, iban }, kind, preparedBy }‎
  */
 async function draw(doc, f, d) {
   const page = doc.addPage(A4);
-  const right = A4[0] - M - 10;
-  const left = M + 10;
+  const right = A4[0] - M - 14;
+  const left = M + 14;
   const mid = A4[0] / 2;
-  const T = (str, o) => K.text(o.page ?? page, String(str ?? ''), { size: 11.5, font: f.regular, color: INK, ...o });
+  const T = (str, o) => K.text(page, String(str ?? ''), { size: 11.5, font: f.regular, color: INK, ...o });
   const U = (str, o) => {
     const w = T(str, o);
     const x0 = o.align === 'left' ? o.x : o.align === 'center' ? o.x - w / 2 : o.x - w;
-    (o.page ?? page).drawLine({ start: { x: x0, y: o.y - 2.5 }, end: { x: x0 + w, y: o.y - 2.5 }, thickness: 0.7, color: K.color(INK) });
+    page.drawLine({ start: { x: x0, y: o.y - 2.5 }, end: { x: x0 + w, y: o.y - 2.5 }, thickness: 0.7, color: K.color(INK) });
     return w;
   };
+  const line = (x1, x2, yy) => page.drawLine({ start: { x: x1, y: yy - 3 }, end: { x: x2, y: yy - 3 }, thickness: 0.6, color: K.color(INK) });
+  /** תיבה אפורה שקצה הימני שלה ב-‎xr‎; מחזיר את הקצה השמאלי */
+  const box = (xr, yy, w, str, o = {}) => {
+    page.drawRectangle({ x: xr - w, y: yy - 5, width: w, height: 17, color: K.color(BOX) });
+    const s = fit(o.font ?? f.regular, str ?? '', o.size ?? 11.5, w - 8);
+    if (s) T(s, { x: xr - w / 2, y: yy, align: 'center', ...o });
+    return xr - w;
+  };
+  /** תווית ואחריה (משמאל) תיבה; מחזיר את הקצה השמאלי של התיבה */
+  const field = (xr, yy, label, w, str, o) => box(xr - T(label, { x: xr, y: yy }) - 6, yy, w, str, o);
+  const company = d.company ?? {};
+  const legal = `${company.name ?? ''}${/בע"?מ/.test(company.name ?? '') ? '' : ' בע"מ'}`;
+
   let y = A4[1] - M;
-  if (d.band) {
-    K.roundRect(page, { x: M, y: y - 30, width: A4[0] - M * 2, height: 34, radius: 8, color: '#1f4e79' });
-    T(d.band.title, { x: right, y: y - 19, size: 16, font: f.bold, color: '#ffffff' });
-    if (d.band.sub) T(d.band.sub, { x: left, y: y - 18, size: 10, color: '#dce6f2', align: 'left' });
-    y -= 46;
-  }
-  // ראש המכתב: לוגו, שם החברה, ח.פ.
-  const img = d.company.logo ? await K.image(doc, d.company.logo) : null;
+  // ראש: לוגו, שם החברה, ח.פ.
+  const img = company.logo ? await K.image(doc, company.logo) : null;
   if (img) {
-    const h = 80;
-    const w = Math.min(300, (img.width / img.height) * h);
-    page.drawImage(img, { x: mid - w / 2, y: y - h, width: w, height: (w / img.width) * img.height });
-    y -= (w / img.width) * img.height + 14;
-  } else y -= 8;
-  T(`${d.company.name}${/בע"?מ/.test(d.company.name) ? '' : ' בע"מ'}`, { x: mid, y, size: 16, font: f.bold, align: 'center' });
+    const h = 90;
+    const w = Math.min(320, (img.width / img.height) * h);
+    const hh = (w / img.width) * img.height;
+    page.drawImage(img, { x: mid - w / 2, y: y - hh, width: w, height: hh });
+    y -= hh + 14;
+  } else y -= 6;
+  T(company.name ?? '', { x: mid, y, size: 15, font: f.bold, align: 'center' });
   y -= 16;
-  if (d.company.vat) T(`ח.פ. ${d.company.vat}`, { x: mid, y, size: 11, align: 'center' });
+  if (company.vat) T(`ח.פ. ${company.vat}`, { x: mid, y, size: 11, font: f.bold, align: 'center' });
   y -= 34;
 
+  // לכבוד
   U('לכבוד', { x: right, y });
-  y -= 22;
-  T(`בנק: ${d.bank || ''}`, { x: right, y });
-  T(`תאריך:  ${dmy(d.date)}`, { x: left + 150, y, align: 'left' });
+  y -= 20;
+  T(`בנק: ${d.bank || ''}`, { x: right, y, font: f.bold });
+  T(`תאריך: ${dmy(d.date)}`, { x: left + 40, y, align: 'left' });
+  y -= 20;
+  const fw = T('פקס:', { x: right, y });
+  line(right - fw - 140, right - fw - 6, y);
+  y -= 20;
+  const lw = T('לידי:', { x: right, y });
+  line(right - lw - 140, right - lw - 6, y);
   y -= 22;
   T('א.ג.נ.,', { x: right, y });
-  y -= 30;
+  y -= 28;
   U(`הנדון: ${d.kind === 'ch' ? 'המחאה' : 'העברה בנקאית'}`, { x: mid, y, size: 13, font: f.bold, align: 'center' });
-  y -= 32;
+  y -= 30;
 
-  const num = (k, yy) => T(k, { x: right + 4, y: yy, font: f.bold, align: 'left' });
-  num('1', y);
-  T('נא להעביר סך של:', { x: right - 18, y });
-  U(`${money(d.net)} ש"ח`, { x: right - 160, y, font: f.bold });
-  y -= 18;
-  T('במילים:', { x: right - 18, y });
-  U(fit(f.regular, inWords(d.net), 11.5, 360), { x: right - 160, y });
-  y -= 26;
-  T(fit(f.regular, `מח-ן מס' ${d.ourAccount || ''} המנוהל בסניפכם ע"ש ${d.company.name}`, 11.5, right - left - 18), { x: right - 18, y });
-  y -= 26;
-  const sb = d.supplierBank ?? null;
-  T('לחן מספר:', { x: right - 18, y });
-  U(sb?.account || '          ', { x: right - 160, y, font: f.bold });
-  T(`בנק: ${sb?.bank ?? ''}${sb?.bankName ? ` (${sb.bankName})` : ''}`, { x: right - 260, y });
-  T(`סניף: ${sb?.branch ?? ''}`, { x: left + 70, y, align: 'left' });
+  const ind = right - 20;
+  let n = 0;
+  const num = (yy) => { n += 1; T(`.${n}`, { x: right, y: yy, font: f.bold }); };
+
+  // 1. הסכום והחשבונות
+  num(y);
+  const xs = field(ind, y, 'נא להעביר סך של:', 120, money(d.net), { font: f.bold });
+  T('ש"ח', { x: xs - 6, y });
   y -= 22;
-  T('ע"ש:', { x: right - 18, y });
-  T(fit(f.bold, d.supplier?.name || '', 11.5, 340), { x: right - 160, y, font: f.bold });
-  if (!sb?.account) { y -= 16; T('חשבון הבנק של הספק לא נמצא בכרטיס הספק בפריוריטי — להשלים לפני השליחה', { x: right - 18, y, size: 9.5, color: '#a33333' }); }
-  y -= 32;
+  const xw = ind - T('במילים:', { x: ind, y }) - 6;
+  box(xw, y, xw - left, `${inWords(d.net)}`);
+  y -= 22;
+  T(fit(f.regular, `מח-ן מס' ${d.ourAccount || ''} המנוהל בסניפכם ע"ש ${legal}`, 11.5, ind - left), { x: ind, y });
+  y -= 22;
+  const sb = d.supplierBank ?? null;
+  let x = field(ind, y, 'לחן מספר:', 110, sb?.account ?? '', { font: f.bold });
+  x = field(x - 14, y, 'בנק:', 46, sb?.bank ?? '', { font: f.bold });
+  field(x - 14, y, 'סניף', 56, sb?.branch ?? '', { font: f.bold });
+  y -= 22;
+  const xn = ind - T('ע"ש', { x: ind, y }) - 6;
+  box(xn, y, xn - left, d.supplier?.name ?? '', { font: f.bold });
+  y -= 22;
+  const xi = ind - T('IBAN:', { x: ind, y }) - 6;
+  if (sb?.iban) box(xi, y, 200, sb.iban);
+  else line(xi - 200, xi, y);
+  if (!sb?.account) { y -= 16; T('חשבון הבנק של הספק לא נמצא בכרטיס הספק בפריוריטי — להשלים לפני השליחה', { x: ind, y, size: 9.5, color: '#a33333' }); }
+  y -= 30;
 
-  num('2', y);
-  T('פרוט התשלום לצורך רישום בהנה"ח:', { x: right - 18, y });
-  y -= 24;
-  for (const [k, v, extra, bold] of [['מאושר לתשלום:', d.approved], ['ניכוי במקור:', d.wtax, d.pct ? `אחוז ${d.pct}%` : ''], ['סה"כ להעברה:', d.net, '', true]]) {
-    T(k, { x: right - 40, y });
-    U(`${money(v ?? 0)} ש"ח`, { x: right - 160, y, font: bold ? f.bold : f.regular });
-    if (extra) T(extra, { x: right - 260, y });
-    y -= 22;
+  // 2. עותק אלינו
+  if (company.fax || company.phone) {
+    num(y);
+    const parts = [company.fax ? `לפקס מס' ${company.fax}` : '', company.phone ? `טלפון: ${company.phone}` : ''].filter(Boolean);
+    T(`נא להעביר עותק למשרדנו - ${parts.join('   ')}`, { x: ind, y });
+    y -= 30;
   }
-  y -= 10;
 
-  const sign = (pg = page) => {
-    const yy = M + 70;
-    T('הכינה', { page: pg, x: left + 230, y: yy + 42, size: 10.5 });
-    if (d.preparedBy) U(d.preparedBy, { page: pg, x: left + 150, y: yy + 42, size: 10.5 });
-    else pg.drawLine({ start: { x: left + 60, y: yy + 40 }, end: { x: left + 150, y: yy + 40 }, thickness: 0.7, color: K.color(INK) });
-    for (const [lx, label] of [[right - 140, 'מנכ"ל'], [left + 20, 'סמנכ"ל כספים']]) {
-      pg.drawLine({ start: { x: lx, y: yy }, end: { x: lx + 140, y: yy }, thickness: 0.7, color: K.color(INK) });
-      T(label, { page: pg, x: lx + 70, y: yy - 14, size: 10.5, align: 'center' });
-    }
-  };
-  return { page, y, T, right, left, sign, fit: (s, size, max) => fit(f.regular, s, size, max) };
+  // 3. פרוט לרישום בהנה"ח
+  num(y);
+  U('פרוט התשלום לצורך רישום בהנה"ח:', { x: ind, y });
+  y -= 24;
+  const col = ind - 110;
+  for (const [k, v, bold] of [['מאושר לתשלום', d.approved], ['ניכוי במקור', d.wtax], ['סה"כ להעברה', d.net, true]]) {
+    T(k, { x: ind, y, font: bold ? f.bold : f.regular });
+    const xb = box(col, y, 110, money(v ?? 0), { font: bold ? f.bold : f.regular });
+    T('₪', { x: xb - 6, y });
+    if (k === 'ניכוי במקור') field(xb - 40, y, 'אחוז', 46, d.pct ? `${d.pct}%` : '0%');
+    y -= 24;
+  }
+  y -= 8;
+
+  // 4. סוג הפעולה
+  num(y);
+  box(ind, y, 110, d.kind === 'ch' ? 'המחאה' : 'העברה', { font: f.bold });
+  y -= 40;
+
+  // הכינה וחתימות
+  const pw = T('הכינה', { x: right, y });
+  if (d.preparedBy) U(d.preparedBy, { x: right - pw - 10, y });
+  else line(right - pw - 130, right - pw - 8, y);
+  const ys = Math.min(y - 60, M + 110);
+  for (const [lx, label] of [[right - 160, 'מנכ"ל'], [left + 10, 'סמנכ"ל כספים']]) {
+    page.drawLine({ start: { x: lx, y: ys }, end: { x: lx + 150, y: ys }, thickness: 0.7, color: K.color(INK) });
+    T(label, { x: lx + 75, y: ys - 14, size: 10.5, align: 'center' });
+  }
+
+  // תחתית: הכתובת
+  const foot = [company.address ? `כתובתנו: ${company.address}` : '', company.phone ? `טל: ${company.phone}` : '', company.fax ? `פקס: ${company.fax}` : ''].filter(Boolean);
+  if (foot.length) {
+    page.drawLine({ start: { x: left, y: M + 22 }, end: { x: right, y: M + 22 }, thickness: 0.5, color: K.color(GRAY) });
+    T(fit(f.regular, foot.join('   '), 10, right - left), { x: mid, y: M + 8, size: 10, color: GRAY, align: 'center' });
+  }
+  return { page, y, sections: n };
 }
 
 /** המכתב לבד — ‎Buffer‎ */
@@ -229,14 +277,7 @@ async function pdf(d) {
   const doc = await K.L().PDFDocument.create();
   doc.setTitle(`הוראת העברה — ${d.supplier?.name ?? ''}`);
   const f = await K.fonts(doc);
-  const r = await draw(doc, f, d);
-  let { y } = r;
-  if (d.details) {
-    r.T('3', { x: r.right + 4, y, font: f.bold, align: 'left' });
-    r.T(r.fit(`פרטים: ${d.details}`, 11.5, r.right - r.left - 18), { x: r.right - 18, y });
-    y -= 22;
-  }
-  r.sign();
+  await draw(doc, f, d);
   return Buffer.from(await doc.save());
 }
 

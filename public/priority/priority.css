@@ -915,3 +915,6 @@ th[aria-sort="ascending"] .pay-sort span, th[aria-sort="descending"] .pay-sort s
 .tr-go { margin-top: 12px; align-items: center; flex-wrap: wrap; gap: 10px; }
 .tr-go label { display: inline-flex; align-items: center; gap: 6px; }
 .tr-err { color: var(--bad, #b42318); }
+
+/* פרטי החברה למכתבים (הוראת העברה) — שלושה שדות קטנים בתא אחד */
+.co-letter { display: flex; flex-direction: column; gap: 3px; min-width: 150px; }
