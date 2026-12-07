@@ -2048,14 +2048,17 @@
     const F = { test: 'סביבת בדיקה', write: 'כתיבה', poNotify: 'התראות הזמנות רכש', pdNotify: 'התראה לחותם' };
     const tg = (on, f, i) => `<button type="button" class="tg" role="switch" aria-checked="${Boolean(on)}" data-f="${f}" data-i="${i}" aria-label="${F[f]} — ${esc(companies[i].name || companies[i].code || 'חברה חדשה')}"></button>`;
     const saved = new Set(companies.map((c) => c.code));
-    // 🖼 לוגו ו-✍️ חותמת: אותו תא — תמונה, העלאה / החלפה, הסרה. נשמרים מיד (לא בכפתור "שמירה")
+    // 🖼 לוגו ו-✍️ חותמת: אריח אחד — גרירת קובץ או לחיצה מעלים / מחליפים; בפינה (במעבר עכבר / פוקוס): בגודל מלא והסרה. נשמרים מיד
     const IMG = { logo: 'הלוגו', stamp: 'החותמת' };
     const imgCell = (kind, c, i) => {
       if (!saved.has(c.code)) return '<span class="muted">אחרי שמירה</span>';
       const nm = esc(c.name || c.code);
-      return `${c[kind] ? (() => { const src = `/api/priority/settings/${kind}/${encodeURIComponent(c.code)}?v=${encodeURIComponent(c[kind])}`; return `<a class="co-img" href="${src}" target="_blank" rel="noopener" title="${IMG[kind]} בגודל מלא"><img src="${src}" alt="${IMG[kind]} של ${nm}"></a>`; })() : '<span class="muted">אין</span>'}
-        <label class="btn small">${c[kind] ? 'החלפה' : kind === 'stamp' ? 'סריקה' : 'העלאה'}<input type="file" accept="image/png,image/jpeg" data-img="${kind}:${i}" hidden aria-label="${IMG[kind]} ל${nm}"></label>
-        ${c[kind] ? `<button type="button" class="btn small icon-only" data-img-del="${kind}:${i}" aria-label="הסרת ${IMG[kind]} של ${nm}" title="הסרה">${ui('x')}</button>` : ''}`;
+      const src = c[kind] ? `/api/priority/settings/${kind}/${encodeURIComponent(c.code)}?v=${encodeURIComponent(c[kind])}` : '';
+      const tip = `${c[kind] ? 'החלפת' : kind === 'stamp' ? 'סריקה של' : 'העלאת'} ${IMG[kind]} — גרירה לכאן או לחיצה`;
+      return `<div class="co-drop${src ? ' has' : ''}" data-drop="${kind}:${i}">
+        <label class="co-pick" title="${tip}">${src ? `<img src="${src}" alt="${IMG[kind]} של ${nm}">` : `${ui('upload')}<span>${kind === 'stamp' ? 'סריקה' : 'העלאה'}</span>`}<input type="file" class="sr-only" accept="image/png,image/jpeg" data-img="${kind}:${i}" aria-label="${tip} (${nm})"></label>
+        ${src ? `<div class="co-acts"><a class="co-act" href="${src}" target="_blank" rel="noopener" aria-label="${IMG[kind]} של ${nm} בגודל מלא" title="בגודל מלא">${ui('ext')}</a><button type="button" class="co-act" data-img-del="${kind}:${i}" aria-label="הסרת ${IMG[kind]} של ${nm}" title="הסרה">${ui('x')}</button></div>` : ''}
+      </div>`;
     };
     function drawCompanies() {
       const codes = companies.map((c) => c.code);
@@ -2093,12 +2096,29 @@
       }
       if (n) { drawCompanies(); toast(`השוליים הריקים סביב ${n === 1 ? 'לוגו אחד' : `${n} לוגואים`} נחתכו — הלוגו ממלא את הריבוע ואת ראש המכתב`); }
     })();
-    $('#co').addEventListener('change', async (e) => {
-      const el = e.target.closest('input[data-img]');
-      if (!el?.files?.[0]) return;
-      const [kind, i] = el.dataset.img.split(':');
+    const uploadImage = async (key, file, el = null) => {
+      const [kind, i] = key.split(':');
       const c = companies[+i];
-      try { await putImage(kind, c, el.files[0]); drawCompanies(); toast(`${IMG[kind]} של ${c.name || c.code} נשמר${kind === 'stamp' ? 'ה' : ''}`); } catch (err) { toast(err.message, true); el.value = ''; }
+      if (!/^image\/(png|jpeg)$/.test(file.type)) { toast('צריך תמונה מסוג PNG או JPG', true); return; }
+      try { await putImage(kind, c, file); drawCompanies(); toast(`${IMG[kind]} של ${c.name || c.code} נשמר${kind === 'stamp' ? 'ה' : ''}`); } catch (err) { toast(err.message, true); if (el) el.value = ''; }
+    };
+    $('#co').addEventListener('change', (e) => {
+      const el = e.target.closest('input[data-img]');
+      if (el?.files?.[0]) uploadImage(el.dataset.img, el.files[0], el);
+    });
+    // גרירת קובץ אל האריח
+    $('#co').addEventListener('dragover', (e) => {
+      const z = e.target.closest('[data-drop]');
+      if (!z || !e.dataTransfer?.types?.includes('Files')) return;
+      e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; z.classList.add('over');
+    });
+    $('#co').addEventListener('dragleave', (e) => { const z = e.target.closest('[data-drop]'); if (z && !z.contains(e.relatedTarget)) z.classList.remove('over'); });
+    $('#co').addEventListener('drop', (e) => {
+      const z = e.target.closest('[data-drop]');
+      if (!z) return;
+      e.preventDefault(); z.classList.remove('over');
+      const f = e.dataTransfer?.files?.[0];
+      if (f) uploadImage(z.dataset.drop, f);
     });
     $('#co').addEventListener('click', async (e) => {
       const b = e.target.closest('[data-img-del]');
