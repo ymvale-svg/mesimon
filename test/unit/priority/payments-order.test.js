@@ -64,7 +64,7 @@ const order = (ref, net, at, status = 'approved') => {
 const sp = (company, ref, gross, date, sup = 'S1') => D.run(`INSERT OR REPLACE INTO supplier_payments (company, ref, supname, kind, check_no, gross, wtax, net, pay_date, updated_at)
   VALUES (?, ?, ?, ?, '', ?, 0, ?, ?, ?)`, company, ref, sup, ref.slice(0, 2), gross, gross, date, TODAY);
 const supIdx = (company, supname, vat, des = 'ספק') => D.run(`INSERT OR REPLACE INTO priority_suppliers (company, supname, des, vat, sup, updated_at) VALUES (?, ?, ?, ?, 0, ?)`, company, supname, des, vat, TODAY);
-const get = (ref) => { const r = D.get('SELECT paid_how, payment_ref, paid_at, paid_info FROM payment_items WHERE ref = ?', ref); return { how: r.paid_how, pay: r.payment_ref, at: r.paid_at, info: JSON.parse(r.paid_info || '{}') }; };
+const get = (ref) => { const r = D.get('SELECT stage, paid_how, payment_ref, paid_at, paid_info FROM payment_items WHERE ref = ?', ref); return { stage: r.stage, how: r.paid_how, pay: r.payment_ref, at: r.paid_at, info: JSON.parse(r.paid_info || '{}') }; };
 const clean = () => { for (const t of ['payment_items', 'supplier_payments', 'transfer_signs', 'priority_suppliers']) D.run(`DELETE FROM ${t}`); };
 
 test('resolvePaid: הוראת העברה ברבץ — אין תשלום ברבץ; באשל (אותו ח.פ., קוד ספק אחר) העברה 3 ימים אחרי — "שולם מאשל", והיוזם מקבל "שולם"', async (t) => {
@@ -77,12 +77,19 @@ test('resolvePaid: הוראת העברה ברבץ — אין תשלום ברבץ
   Fakes.priority(t, { payInvoices: async () => [], payLedger: async () => [] });
   const r = await Paid.resolvePaid(['raba', 'a160226'], { today: TODAY, pool });
   const g = get('raba:receipt:GR1');
-  assert.equal(g.how, 'guess');
+  assert.equal(g.stage, 'paid', 'שולם — לא "נראה ששולם" (08.12.26)');
+  assert.equal(g.how, 'manual');
   assert.equal(g.pay, 'BT26000900');
   assert.equal(g.at, '2026-12-04');
   assert.equal(g.info.via, 'a160226');
-  assert.equal(g.info.ambiguous, false);
+  assert.equal(g.info.order, true);
   assert.deepEqual(r.newlyPaid, ['raba:receipt:GR1']);
+  // ריצה נוספת — אותה העברה של אשל לא נתפסת לשורה אחרת של רבץ באותו סכום
+  row('raba:receipt:GR1b', 19375.6, { sup: '700100' });
+  order('raba:receipt:GR1b', 19375.6, '2026-12-02');
+  await Paid.resolvePaid(['raba', 'a160226'], { today: TODAY, pool });
+  assert.equal(get('raba:receipt:GR1b').how, '');
+  assert.equal(get('raba:receipt:GR1').pay, 'BT26000900');
 });
 
 test('resolvePaid: התשלום ברבץ עצמו — קודם לאשל; תשלום של אשל שכבר שויך לשורה של אשל — לא מוצע לרבץ', async (t) => {
@@ -134,4 +141,32 @@ test('payText (אקסל): הצעה — "הצעה … לבדיקה"; שולם מ�
   const base = { paidHow: 'guess', paidAt: '2026-12-04', paymentRef: 'BT26000900' };
   assert.match(Payments.payText({ ...base, paySuggest: true }), /^הצעה: שולם 04\.12\.2026 \(BT26000900\) — לפני הוראת ההעברה, לבדיקה$/);
   assert.match(Payments.payText({ ...base, payVia: 'a160226', payViaName: 'אשל הירדן יזום ובנין' }), /\(BT26000900 — מאשל הירדן יזום ובנין\)/);
+});
+
+test('שולם לפי הוראת העברה: מי שיזם (ומנהל המחלקה) מקבל "שולם — ההעברה בוצעה", עם "מחשבון אשל"', async (t) => {
+  clean();
+  const { user } = require('../../helpers/db');
+  const Mailer = require('../../../server/integrations/mailer');
+  const Notify = require('../../../server/priority/payments-notify');
+  const emp = user({ role: 'employee' });
+  row('raba:receipt:GR7', 4200, { sup: '700100' });
+  const d = JSON.parse(D.get("SELECT data FROM payment_items WHERE ref = 'raba:receipt:GR7'").data);
+  D.run("UPDATE payment_items SET data = ? WHERE ref = 'raba:receipt:GR7'", JSON.stringify({ ...d, owners: [emp.id] }));
+  order('raba:receipt:GR7', 4200, '2026-12-01');
+  supIdx('raba', '700100', '512345678');
+  supIdx('a160226', '600555', '512345678');
+  sp('a160226', 'BT26000950', 4200, '2026-12-03', '600555');
+  const mails = [];
+  t.mock.method(Mailer, 'isEnabled', () => true);
+  t.mock.method(Mailer, 'send', async (m) => { mails.push(m); });
+  Fakes.priority(t, { payInvoices: async () => [], payLedger: async () => [] });
+  const r = await Paid.resolvePaid(['raba', 'a160226'], { today: TODAY, pool });
+  D.setSetting(Notify.FROM_KEY, '2026-01-01');
+  await Notify.paid(r.newlyPaid);
+  D.setSetting(Notify.FROM_KEY, null);
+  const mine = mails.filter((m) => m.to === emp.email);
+  assert.equal(mine.length, 1);
+  assert.match(mine[0].subject, /^💰 שולם:/);
+  assert.match(mine[0].text, /ההעברה בוצעה, לפי הוראת ההעברה — מחשבון אשל הירדן יזום ובנין/);
+  assert.doesNotMatch(mine[0].text, /נראה ששולם/);
 });

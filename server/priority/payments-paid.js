@@ -19,7 +19,9 @@
  *
  *   4. **לפי הוראת ההעברה** (07.12.26; ‎orderPaid‎) — לפני 3, לשורה שהופקה לה הוראת העברה (‎transfer-sign.js‎; התאריך — כשנחתמה,
  *      ועד אז — כשנשלחה לחתימה; הסכום — גם הנטו שבהוראה). שורה בלי הוראה — כמו קודם (3):
- *        • תשלום לאותו ספק באותו סכום **עד 10 ימים אחרי המועד** — "שולם", אחד מול אחד (ודאי);
+ *        • תשלום לאותו ספק באותו סכום **עד 10 ימים אחרי המועד** — **"שולם"** (08.12.26: "זה לא נראה ששולם, זה שולם"): השורה יוצאת
+ *          מ"ממתין לתשלום" (‎stage = paid‎, ‎paid_how = manual‎ + ‎order‎ — כמו שיוך ביד, ואפשר "להחזיר לממתין"), ומי שיזם (ומנהל המחלקה)
+ *          מקבל "שולם — ההעברה בוצעה";
  *        • אין — **חודש אחורה** (אולי שולם מוקדם) — **הצעה** לבדיקה (לא "שולם" עד שמאשרים);
  *        • אין בחברה עצמה (כל חברה חוץ מאשל) — **באשל** (‎PAYER‎): לפעמים משלמים מחשבון אשל ומתקזזים אחר כך. אותו ספק לפי ח.פ.
  *          (‎priority_suppliers‎), אותו סכום, אותם חלונות ← "שולם מאשל" / הצעה. אשל עצמה — קודם (תשלום של שורה של אשל לא מוצע לאחרת).
@@ -164,7 +166,7 @@ function orderPaid({ items, payments }) {
     used.add(p.ref);
     const exVat = !hits(p, Number(it.amount)) && !hits(p, Number(it.orderNet) || 0);
     paid.set(it.ref, { date: p.date, ref: p.ref, kind: p.kind || '', check_no: p.check_no || '', cleared: p.cleared ?? null, ...(p.cleared_on ? { clearedOn: p.cleared_on } : {}),
-      ambiguous: suggest, ...(suggest ? { suggest: true } : {}), options: suggest ? [p.ref] : [], ...(exVat ? { exVat: true } : {}) });
+      ambiguous: suggest, ...(suggest ? { suggest: true } : { order: true }), options: suggest ? [p.ref] : [], ...(exVat ? { exVat: true } : {}) });
   };
   const pass = (from, to, suggest) => {
     for (const it of list) {
@@ -200,7 +202,8 @@ function payerPaid(cross) {
   const out = new Map();
   if (!cross.length) return out;
   const taken = new Set();
-  for (const x of D.all("SELECT payment_ref FROM payment_items WHERE org_id = ? AND company = ? AND payment_ref <> ''", ORG, PAYER)) for (const ref of x.payment_ref.split(', ')) taken.add(ref);
+  // תפוס: שורה של אשל, או שורה של חברה אחרת שכבר שולמה מאשל
+  for (const x of D.all("SELECT payment_ref FROM payment_items WHERE org_id = ? AND payment_ref <> '' AND (company = ? OR paid_info LIKE ?)", ORG, PAYER, `%"via":"${PAYER}"%`)) for (const ref of x.payment_ref.split(', ')) taken.add(ref);
   const sups = D.all('SELECT supname, des, vat FROM priority_suppliers WHERE company = ?', PAYER);
   const byVat = new Map(sups.filter((x) => x.vat).map((x) => [x.vat, x.supname]));
   const byName = new Map(sups.filter((x) => x.des).map((x) => [x.des.trim(), x.supname]));
@@ -535,8 +538,17 @@ async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) 
   return { newlyPaid, errors, ambiguous };
 }
 
-/** "שולם" לפי סכום / מועד ← השורה (‎paid_how = guess‎). "שולם" ליוזם — כשהשיוך ודאי וחדש */
+/**
+ * "שולם" ← השורה. לפי הוראת ההעברה (‎order‎) — "שולם" (‎stage = paid‎, ‎manual‎ + ‎order‎); לפי סכום / הצעה — ‎paid_how = guess‎.
+ * "שולם" ליוזם — כשהשיוך ודאי וחדש
+ */
 function writeGuess(r, p, newlyPaid) {
+  if (p.order) {
+    const info = JSON.stringify({ kind: p.kind, check: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, ...(p.kind === 'CH' && p.clearedOn ? { clearedOn: p.clearedOn } : {}), order: true, ...(p.exVat ? { exVat: true } : {}), ...(p.via ? { via: p.via } : {}) });
+    D.run("UPDATE payment_items SET stage = 'paid', paid_how = 'manual', paid_at = ?, payment_ref = ?, paid_info = ?, stage_at = ? WHERE ref = ?", p.date, p.ref, info, D.nowIso(), r.ref);
+    newlyPaid.push(r.ref);
+    return;
+  }
   const info = JSON.stringify({ kind: p.kind, check: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, ...(p.kind === 'CH' && p.clearedOn ? { clearedOn: p.clearedOn } : {}), ambiguous: p.ambiguous, options: p.options, ...(p.exVat ? { exVat: true } : {}), ...(p.group ? { group: p.group } : {}), ...(p.suggest ? { suggest: true } : {}), ...(p.via ? { via: p.via } : {}) });
   D.run("UPDATE payment_items SET paid_at = ?, payment_ref = ?, paid_how = 'guess', paid_info = ? WHERE ref = ?", p.date, p.ref, info, r.ref);
   const was = parse(r.paid_info, {}) ?? {};
