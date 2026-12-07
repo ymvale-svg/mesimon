@@ -102,7 +102,7 @@ test('דרישת רכש מלאה בכפתורים: פרויקט, רשימת מא
 
   assert.ok(pr.writes.every((w) => w.args[0] === 'test11'), 'כל הכתיבות ל-test11');
   const [head] = pr.wrote('createDemand');
-  assert.deepEqual(head.args[1], { date: today(), project: 'PR1', warehouse: 'W1', details: `בוט: ${u.full_name}`.slice(0, 24), owner: null, approvalCode: '01' });
+  assert.deepEqual(head.args[1], { date: today(), project: 'PR1', warehouse: 'W1', details: `בוט: ${u.full_name}`.slice(0, 24), owner: null, approvalCode: '01', ordType: '02' });
   assert.deepEqual(pr.wrote('addDemandLine').map((w) => w.args.slice(1)), [
     ['PRD26000007', { part: 'M-1', qty: 10, chapter: '20', topic: '20-10' }],
     ['PRD26000007', { part: 'C-30', qty: 5, chapter: '20', topic: '20-10' }]
@@ -2099,4 +2099,22 @@ test('📍 התרחיש של 06.12.26: משאבות (לא בקטלוג) + קפה
   r = await say(BTN.done);
   r = await say('רק המזוהים ✅');
   assert.deepEqual(pr.wrote('addDemandLine').map((w) => w.args[2]), [{ part: '150-40-096', qty: 20, chapter: 'B1', topic: '150-40' }]);
+});
+
+
+/** ברירות המחדל לקליטה כאילו נשמרו במסך — ישר להגדרה, בלי ‎Settings.save‎ (שמחבר מחדש את פריוריטי המזויף) */
+const setDefaults = (d) => H.D.setSetting(Settings._key(Settings.DEFAULT_ORG), { ...Settings._raw(), defaults: { ...Settings.defaults(), ...d } });
+
+test('⚙️ ברירות המחדל לקליטה מהמסך (07.12.26): סוג הדרישה שנבחר בהגדרות — הוא שנפתח בפריוריטי', async (t) => {
+  H.companies(t, 'test11');
+  setDefaults({ pdType: '01' });
+  t.after(() => H.D.run('DELETE FROM settings WHERE key LIKE ?', 'priority_settings%'));
+  const u = H.worker();
+  const pr = priority(t);
+  ai(t);
+  const { say } = H.chat(t, u);
+  await toItems(say);
+  await toReview(say);
+  await say('👍');
+  assert.equal(pr.wrote('createDemand')[0].args[1].ordType, '01');
 });

@@ -35,7 +35,8 @@ const TIMEOUT = 120000;
 const COMPANIES = [
   // קוד ושם — מהמייל של Medatech; ח.פ. — מרשימת אגרת החברות 2026. שם זהה בשתי הרשימות, או
   // שאושר (a040626, esah1, hatali1, isdat1 = הטלי ניהול פרויקטים — 04.11.26)
-  { code: 'a160226', name: 'אשל הירדן יזום ובנין', vat: '512061185', sandbox: 'test11' },
+  // ‎address / phone‎ — למכתבים (הוראת העברה, 07.12.26 — מהטופס של אשל הירדן)
+  { code: 'a160226', name: 'אשל הירדן יזום ובנין', vat: '512061185', sandbox: 'test11', address: 'התעשייה 51 נשר', phone: '04-8217171' },
   { code: 'a040626', name: 'אשל הירדן 1994 בניה ופיתוח', vat: '512061193' },
   { code: 'mordot', name: 'מורדות הכרמל נכסים', vat: '513537613' },
   { code: 'raba', name: 'רבץ רכסים', vat: '516941705' },
@@ -847,11 +848,12 @@ async function warehouseExists(company, code) {
 }
 
 /** מחסן ברירת המחדל של החברה: ‎Main‎ אם קיים, אחרת המחסן היחיד שאינו של פרויקט */
-async function defaultWarehouse(company) {
+/** ‎main‎ — המחסן הראשי מההגדרות ("מחסן, כשלפרויקט אין"; ‎priority-settings.js‎) */
+async function defaultWarehouse(company, main = 'Main') {
   const list = await warehouses(company);
-  if (!list || list.some((w) => w.code === 'Main')) return 'Main';
+  if (!list || list.some((w) => w.code === main)) return main;
   const free = list.filter((w) => !w.project);
-  return (free.length === 1 ? free[0] : list.length === 1 ? list[0] : null)?.code ?? 'Main';
+  return (free.length === 1 ? free[0] : list.length === 1 ? list[0] : null)?.code ?? main;
 }
 
 /**
@@ -887,16 +889,16 @@ async function projectWarehouses(company, project) {
  * (‎BUD_WARHSNAME‎) — רק אם הוא קיים במסך המחסנים (בדניה הירוקה "01" אינו קיים); אחרת מחסן
  * ברירת המחדל של החברה (‎Main‎).
  */
-async function warehouseOf(company, project) {
+async function warehouseOf(company, project, main = 'Main') {
   try {
     const opts = await projectWarehouses(company, project);
     if (opts.length) return opts[0].code;
     const pw = project && (await projects(company)).find((x) => x.code === project)?.warehouse;
     if (pw && await warehouseExists(company, pw)) return pw;
-    return await defaultWarehouse(company);
+    return await defaultWarehouse(company, main);
   } catch (err) {
     console.error(`[משימון] מחסן לפרויקט ${project} (${company}):`, err.message);
-    return 'Main';
+    return main;
   }
 }
 
@@ -1406,7 +1408,24 @@ const payPartials = async (company, docno = null) => rows(await call(company, 'G
 
 const payDeals = async (company) => rows(await call(company, 'GET',
   `DINVOICES?$filter=${enc(`STATDES eq '${PAY_STATUS.deal}'`)}`
-  + `&$select=IVNUM,IVDATE,SUPNAME,SUPDES,BOOKNUM,PROJDOCNO,PROJDES,TOTPRICE,CODE,PAYDATE,OWNERLOGIN&$top=${PAY_TOP}`)).map(strip);
+  + `&$select=IVNUM,IVDATE,SUPNAME,SUPDES,BOOKNUM,PROJDOCNO,PROJDES,DISPRICE,TOTPRICE,CODE,PAYDATE,OWNERLOGIN&$top=${PAY_TOP}`)).map(strip);
+
+/**
+ * 🧾 חשבוניות ספק פתוחות ללוח (07.12.26, הנהלת החשבונות: "חשבוניות ספק שטרם בוצע עליהן BT — יופיעו בלוח, כי צריך לסגור אותן").
+ * הרשימה עצמה — מהדוח "חשבוניות פתוחות" (‎SUPNOTRECON‎); כאן הכותרות של החשבוניות האלה (סופיות, לא מבוטלות) והמסמכים שבהן
+ * (‎PIVDOC_SUBFORM‎ — GR / PC), בקבוצות של 20. קריאה בלבד.
+ */
+async function payOpenInvoices(company, ivnums) {
+  const list = [...new Set((ivnums ?? []).map(String).filter(Boolean))];
+  const out = [];
+  for (let i = 0; i < list.length; i += 20) {
+    const part = list.slice(i, i + 20);
+    out.push(...rows(await call(company, 'GET', `PINVOICES?$filter=${enc(`FINAL eq 'Y' and (${part.map((x) => `IVNUM eq '${q(x)}'`).join(' or ')})`)}`
+      + '&$select=IVNUM,IVDATE,SUPNAME,SUPDES,BOOKNUM,PROJDOCNO,PROJDES,DISPRICE,TOTPRICE,CODE,PAYDATE,OWNERLOGIN,STATDES'
+      + '&$expand=PIVDOC_SUBFORM($select=DOCNO)')).map(strip));
+  }
+  return out.filter((r) => !/מבוטל/.test(r.STATDES ?? ''));
+}
 
 /*
  * שלב 2 — "שולם" (‎payments-paid.js‎; "אפיון — מעקב אישורים ותשלומים.md" סעיף 5, נבדק 24.11.26):
@@ -1461,7 +1480,8 @@ async function payDocStatus(company, type, docno) {
   const path = {
     receipt: `DOCUMENTS_P?$filter=${enc(`DOCNO eq '${q(docno)}'`)}&$select=STATDES,IVALL&$top=1`,
     partial: `MED_DOCUMENTS_P?$filter=${enc(`DOCNO eq '${q(docno)}'`)}&$select=STATDES,IVALL&$top=1`,
-    deal: `DINVOICES?$filter=${enc(`IVNUM eq '${q(docno)}'`)}&$select=STATDES&$top=1`
+    deal: `DINVOICES?$filter=${enc(`IVNUM eq '${q(docno)}'`)}&$select=STATDES&$top=1`,
+    invoice: `PINVOICES?$filter=${enc(`IVNUM eq '${q(docno)}'`)}&$select=STATDES&$top=1`
   }[type];
   if (!path) return null;
   const r = rows(await call(company, 'GET', path))[0];
@@ -1633,6 +1653,32 @@ async function paymentDoc(company, kind, iv) {
 }
 
 /**
+ * 🏦 טיוטת תשלום שהוכנה מהלוח — לרשימת "מוכנות להעברה" (06.12.26): הסכום, הניכוי במקור, הנטו, וחשבון הבנק של הספק שפריוריטי
+ * שתלה בתשלום (‎BANKCODE / BRANCH / PAYACCOUNT‎ — מחשבון ברירת המחדל בכרטיס; ריק כשאין בכרטיס). ‎null‎ — נמחקה במסך.
+ */
+async function paymentDraft(company, kind, iv) {
+  const { form } = payForm(kind);
+  const r = rows(await call(company, 'GET', `${form}?$filter=${enc(`IV eq ${Number(iv)}`)}&$select=IVNUM,FINAL,STATDES,IVDATE,PAYDATE,QPRICE,TOTPRICE,WTAX,AFTERWTAX,CASHNAME,CASHDES,DETAILS,BANKCODE,BRANCH,PAYACCOUNT&$top=1`))[0];
+  if (!r) return null;
+  const n = (v) => (v === undefined || v === null || v === '' ? null : Number(v));
+  return {
+    IVNUM: r.IVNUM, final: r.FINAL === 'Y', status: r.STATDES ?? '', date: String(r.IVDATE ?? '').slice(0, 10), payDate: String(r.PAYDATE ?? '').slice(0, 10),
+    amount: n(r.TOTPRICE) || n(r.QPRICE), wtax: n(r.WTAX), net: n(r.AFTERWTAX), cashname: r.CASHNAME ?? '', cashdes: r.CASHDES ?? '', details: r.DETAILS ?? '',
+    bank: { code: r.BANKCODE ?? '', branch: r.BRANCH ?? '', account: r.PAYACCOUNT ?? '' }
+  };
+}
+
+/**
+ * תאריך התשלום בטיוטא, לפני הסגירה לפקודה (‎IVDATE‎ + ‎PAYDATE‎). נבדק ב-test11 (06.12.26): **פריוריטי לא סוגרת העברה בתאריך עתידי**
+ * ("חורג מהתאריך המקסימלי לרישום פקודות יומן" — ‎TransMaxDays‎) — לכן סוגרים ביום שבו ההעברה יוצאת, בתאריך של אותו יום.
+ */
+async function setPaymentDate(company, kind, ivnum, date) {
+  const { form, type } = payForm(kind);
+  const d = `${String(date).slice(0, 10)}T00:00:00Z`;
+  await call(company, 'PATCH', `${form}(IVNUM='${q(ivnum)}',DEBIT='D',IVTYPE='${type}')`, { IVDATE: d, PAYDATE: d });
+}
+
+/**
  * מה שהספק צריך לדעת על תשלום (לפי המספר שלו, ‎BT…‎ / ‎CH…‎): ‎{ booknum, cashname, cashdes }‎ או ‎null‎. ‎BOOKNUM‎ — האסמכתא של התשלום:
  * בהעברה — אסמכתת ההעברה, בהמחאה — מספר ההמחאה. ‎CASHDES‎ — החשבון שממנו שולם.
  */
@@ -1640,6 +1686,47 @@ async function paymentRefInfo(company, kind, ivnum) {
   const { form } = payForm(kind);
   const r = rows(await call(company, 'GET', `${form}?$filter=${enc(`IVNUM eq '${q(ivnum)}'`)}&$select=IVNUM,BOOKNUM,CASHNAME,CASHDES&$top=1`))[0];
   return r ? { booknum: r.BOOKNUM ?? '', cashname: r.CASHNAME ?? '', cashdes: r.CASHDES ?? '' } : null;
+}
+
+/*
+ * 📎 הנספחים של מסמך (‎EXTFILES_SUBFORM‎), עם התוכן — לחבילת ההעברות לבנק המלווה (‎transfer-package.js‎, 07.12.26). נבדק ב-raba:
+ * ‎EXTFILENAME‎ מגיע כ-‎data:<mime>;base64,…‎ (התוכן המלא) — בקבלת סחורה, בחשבון חלקי, בחשבונית ספק ובהעברה. ערך שאינו ‎data:‎
+ * (קישור לשרת הקבצים) — ‎data: null‎, ומופיע ברשימה בלי התוכן. קריאה בלבד.
+ */
+const FILE_KEYS = Object.freeze({
+  receipt: (no) => grKey(no),
+  partial: (no) => `MED_DOCUMENTS_P(DOCNO='${q(no)}',TYPE='P')`,
+  deal: (no) => `DINVOICES(IVNUM='${q(no)}',DEBIT='D',IVTYPE='D')`,
+  invoice: (no) => pivKey(no),
+  bt: (no) => `QINVOICES(IVNUM='${q(no)}',DEBIT='D',IVTYPE='Q')`,
+  ch: (no) => `HINVOICES(IVNUM='${q(no)}',DEBIT='D',IVTYPE='H')`
+});
+
+/** ‎[{ num, des, suffix, mime, data: Buffer | null }]‎ — לפי סדר הנספחים במסמך */
+async function docFiles(company, kind, docno) {
+  const key = FILE_KEYS[kind];
+  if (!key) throw new PriorityError(`סוג מסמך לא מוכר לנספחים: ${kind}`);
+  return rows(await call(company, 'GET', `${key(docno)}/EXTFILES_SUBFORM`))
+    .sort((a, b) => Number(a.EXTFILENUM) - Number(b.EXTFILENUM))
+    .map((r) => {
+      const m = /^data:([^;,]+)?(?:;[^,]*)?;base64,(.*)$/s.exec(String(r.EXTFILENAME ?? ''));
+      return { num: Number(r.EXTFILENUM) || 0, des: r.EXTFILEDES ?? '', suffix: String(r.SUFFIX ?? '').toLowerCase(), mime: m?.[1] ?? '', data: m ? Buffer.from(m[2], 'base64') : null };
+    });
+}
+
+/**
+ * ✍️ קובץ לנספחים של מסמך לפי הסוג (‎FILE_KEYS‎: קבלת סחורה, חשבון חלקי, חשבונית ספק …) — הוראת העברה חתומה (‎transfer-sign.js‎, 07.12.26).
+ * כתיבה — רק לחברה פתוחה לכתיבה (‎call‎ חוסם). מחזיר את מספר הנספח.
+ * נבדק ב-test11 (07.12.26, חשבון חלקי ‎PC260000020‎ סופי): נוסף, נקרא חזרה זהה, ונמחק. התיאור (‎EXTFILEDES‎) — עד 32 תווים: ארוך יותר
+ * פריוריטי קוצץ **מההתחלה** ("בדיקה — …" נשמר "יקה — …"). במסמך מבוטל — הצירוף נשמר, אבל אי אפשר למחוק אותו.
+ */
+const EXTFILEDES_MAX = 32;
+async function attachFile(company, kind, docno, { buf, mime, description }) {
+  const key = FILE_KEYS[kind];
+  if (!key) throw new PriorityError(`סוג מסמך לא מוכר לנספחים: ${kind}`);
+  const uri = `data:${mime || 'application/pdf'};base64,${buf.toString('base64')}`;
+  const r = await call(company, 'POST', `${key(docno)}/EXTFILES_SUBFORM`, { EXTFILEDES: String(description ?? '').slice(0, EXTFILEDES_MAX), EXTFILENAME: uri });
+  return r?.EXTFILENUM ?? null;
 }
 
 /** פריט ל"מוצרים לספק". מחזיר ‎{ KLINE }‎ — המפתח למחיקה */
@@ -1842,9 +1929,9 @@ module.exports = {
   receiptLines, finalOrders, ordersSince, ordersByName, orderForNotice, demandInitiator, demandForNotice, projectManager, priorityUser,
   readDialog, createReceipt, addOrderLine, addFreeLine, setLineQty, setLineDes, setHeader, attach, deleteAttachment, setDialog, finalizeReceipt, cancelReceipt, receiptStatus, deleteLines,
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
-  PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
+  PAY_STATUS, payReceipts, payPartials, payDeals, payOpenInvoices, payDocStatus, payInvoices, payLedger,
   createSupplierInvoice, pullToInvoice, supplierInvoice, attachToInvoice, setInvoiceAccount, lastExpenseAccount, suppliersIndex, supplierVat,
-  paymentBanks, createPayment, paymentDoc, paymentRefInfo, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
+  paymentBanks, createPayment, paymentDoc, paymentDraft, setPaymentDate, paymentRefInfo, docFiles, attachFile, FILE_KEYS, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart, openPriceList, ordersOfOwner, priceListNames,
   parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docHistory, docLink, tenantOf,
   printOrder,

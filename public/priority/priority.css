@@ -61,7 +61,7 @@ code, .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px;
 .tabs a:hover { background: var(--surface-2); }
 .tabs a[aria-current="page"] { background: var(--brand-light); color: var(--brand-ink); }
 .who { margin-inline-start: auto; color: var(--soft); font-size: 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.main { max-width: 1200px; margin: 0 auto; padding: 20px max(16px, env(safe-area-inset-right)) 48px max(16px, env(safe-area-inset-left)); display: flex; flex-direction: column; gap: 18px; }
+.main { max-width: none; margin: 0 auto; padding: 20px max(16px, env(safe-area-inset-right)) 48px max(16px, env(safe-area-inset-left)); display: flex; flex-direction: column; gap: 18px; }
 
 /* pills & buttons */
 .pill { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 1px 9px; font-size: 12.5px; font-weight: 700; white-space: nowrap; }
@@ -588,6 +588,8 @@ table.defs td.ltr { text-align: right; direction: ltr; unicode-bidi: isolate; }
 .pay-inv-opt a { margin-inline-start: 6px; }
 /* 💸 תשלום: שני כפתורים בשורה (העברה / המחאה) */
 .pay-pay-btns { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.pay-letter-go { margin-inline-start: 6px; }
+.pay-letter-calc { margin: 4px 0 10px; }
 .pay-inv-f select { font: inherit; padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--text); }
 .pay-inv-f [hidden] { display: none !important; }
 /* 📄 סריקה שנגררת לחלון "חשבונית ספק" */
@@ -884,7 +886,7 @@ th[aria-sort="ascending"] .pay-sort span, th[aria-sort="descending"] .pay-sort s
 @media (max-width: 640px) { .pl-cur { padding: 0 5px; font-size: 11.5px; } .pl-offer table.t td { padding-block: 9px; } }
 
 /* ---------------------------------------------------------------- ⚙️ הגדרות: כרטסת קבועה מימין (06.12.26, לפי Settings sidebar ב-21st.dev) */
-.main.wide-set { max-width: 1360px; }
+.main.wide-set { max-width: none; }
 .set-shell { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 22px; align-items: start; }
 .set-rail { position: sticky; top: 78px; max-height: calc(100vh - 96px); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 14px 10px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow); }
 .set-rail-h { display: flex; align-items: center; gap: 8px; padding: 2px 8px 10px; border-bottom: 1px solid var(--border); font-weight: 800; font-size: 16px; color: var(--text); }
@@ -908,3 +910,24 @@ th[aria-sort="ascending"] .pay-sort span, th[aria-sort="descending"] .pay-sort s
   .set-item { white-space: nowrap; min-height: 34px; }
   .set-item[aria-current="page"]::before { display: none; }
 }
+
+/* 🏦 מוכנות להעברה — שורת הסגירה מתחת לטבלה */
+.tr-go { margin-top: 12px; align-items: center; flex-wrap: wrap; gap: 10px; }
+.tr-go label { display: inline-flex; align-items: center; gap: 6px; }
+.tr-err { color: var(--bad, #b42318); }
+
+/* פרטי החברה למכתבים (הוראת העברה) — שלושה שדות קטנים בתא אחד */
+.co-letter { display: flex; flex-direction: column; gap: 3px; min-width: 150px; }
+.co-logo { white-space: nowrap; }
+/* תצוגה מקדימה בתיבה קבועה (07.12.26): תמונה צרה מאוד (חותמת) לא מתכווצת לאפס; לחיצה — בגודל מלא */
+.co-img { display: inline-flex; align-items: center; justify-content: center; width: 110px; height: 40px; vertical-align: middle; margin-inline-end: 6px; padding: 2px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+.co-img img { width: 100%; height: 100%; object-fit: contain; display: block; }
+
+/* ✍️ מורשי חתימה (הגדרות) והסבב בחלון הוראת העברה */
+.sg-co { border: 1px solid var(--line, #e2e8f0); border-radius: 10px; padding: 10px 14px; margin: 0 0 12px; }
+.sg-co legend { font-weight: 700; padding: 0 6px; }
+.sg-rows { margin: 0 0 6px; padding-inline-start: 22px; }
+.sg-rows li { display: flex; gap: 6px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
+.sg-rows input { width: 200px; }
+.pay-sign ul { margin: 4px 0; padding-inline-start: 18px; }
+#co input[data-k="vat"] { min-width: 100px; }

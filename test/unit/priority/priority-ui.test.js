@@ -295,7 +295,7 @@ test('🎨 מחירונים (02.12.26): שם הפריט הוא תווית לתי
 test('🎨 הגדרות (02.12.26): כותרת למסך, אייקון לכל אזור, אייקונים בכפתורים, הסרה באייקון עם שם, ויומן מתי · מי · מה', () => {
   const st = js.slice(js.indexOf('  async function settings() {'), js.indexOf('// ---------------------------------------------------------------- הרשאות'));
   assert.match(st, /<h1>הגדרות פריוריטי<\/h1>/);
-  assert.equal((st.match(/<h2 class="sec-h"><span class="sec-ic">\$\{ui\('/g) ?? []).length, 9, 'אייקון לכל אחד מתשעת האזורים (03.12.26 — נוספו 📎 תיבת החשבוניות ו"סגירת חשבוניות — תזכורות לספקים")');
+  assert.equal((st.match(/<h2 class="sec-h"><span class="sec-ic">\$\{ui\('/g) ?? []).length, 10, 'אייקון לכל אחד מעשרת האזורים (03.12.26 — נוספו 📎 תיבת החשבוניות ו"סגירת חשבוניות — תזכורות לספקים"; 07.12.26 — ✍️ מורשי חתימה)');
   for (const k of ['chart', 'plug', 'building', 'cart', 'users', 'sliders', 'history', 'save']) assert.match(js, new RegExp(`^    ${k}: '`, 'm'), k);
   assert.match(st, /id="c-test">\$\{ui\('plug'\)\}<span>בדיקת חיבור<\/span>/);
   assert.match(st, /id="save">\$\{ui\('save'\)\}<span>שמירה<\/span>/);
@@ -326,4 +326,34 @@ test('🎨 הרשאות, סוגי אישורים ומסך העבודה (02.12.26
 test('"בדוק עכשיו" בלשונית סוגי אישורים (03.12.26) — גילוי מחדש וסבב, למנהלים', () => {
   assert.match(js, /id="wt-recheck">\$\{ui\('refresh'\)\}<span>בדוק עכשיו<\/span>/);
   assert.match(js, /api\('POST', '\/api\/priority\/waiting\/recheck'\)/);
+});
+
+test('⚙️ ברירות מחדל לקליטה (07.12.26): שדות עריכה שנשלחים בשמירה; הפריט הכללי נשאר לקריאה', () => {
+  for (const id of ['d-pay', 'd-wh', 'd-chap', 'd-topic', 'd-pd', 'd-final', 'd-vat', 'd-ttl']) {
+    assert.match(js, new RegExp(`<label for="${id}">`), `תווית ל-${id}`);
+    assert.match(js, new RegExp(`\\$\\('#${id}'\\)\\.value`), `${id} נשלח בשמירה`);
+  }
+  assert.doesNotMatch(js, /כרגע לקריאה בלבד/);
+  assert.match(js, /הפריט הכללי קבוע/);
+});
+
+test('✍️ החותמת — בטבלת החברות ליד הלוגו (07.12.26): סריקה ← PNG שקוף בדפדפן (stamp.js) לפני ההעלאה; כמה קבצים — לפי שם הקובץ', () => {
+  const st = js.slice(js.indexOf('  async function settings() {'), js.indexOf('// ---------------------------------------------------------------- הרשאות'));
+  assert.match(st, /<th[^>]*>לוגו<\/th><th[^>]*>חותמת<\/th>/);
+  assert.match(st, /imgCell\('logo', c, i\)[\s\S]{0,80}imgCell\('stamp', c, i\)/);
+  assert.match(st, /kind === 'stamp' \? await window\.Stamp\.fromFile\(file\)/);
+  assert.match(st, /id="co-stamps"[^>]*multiple/);
+  assert.doesNotMatch(st, /data-stamp=/, 'לא באזור מורשי החתימה');
+  assert.match(fs.readFileSync(path.join(DIR, 'index.html'), 'utf8'), /<script src="\/priority\/stamp\.js"><\/script>\s*<script src="\/priority\/priority\.js">/);
+});
+
+test('כל מסכי פריוריטי — לכל רוחב המסך (07.12.26), גם ההגדרות', () => {
+  assert.match(css, /^\.main \{ max-width: none;/m, 'בלי תקרת רוחב');
+  assert.match(css, /\.main\.wide-set \{ max-width: none; \}/, 'ההגדרות — לכל הרוחב');
+});
+
+test('לוגו / חותמת בטבלת החברות — תצוגה מקדימה בתיבה קבועה, לחיצה — בגודל מלא (באג 07.12.26: החותמת לא נראתה)', () => {
+  assert.match(js, /<a class="co-img" href="\$\{src\}" target="_blank"[^>]*><img src="\$\{src\}"/);
+  assert.match(css, /\.co-img \{[^}]*width: 110px; height: 40px;/, 'גודל קבוע — תמונה צרה לא נעלמת');
+  assert.match(css, /\.co-img img \{[^}]*object-fit: contain;/);
 });

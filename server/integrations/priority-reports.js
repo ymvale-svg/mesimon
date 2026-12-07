@@ -144,7 +144,11 @@ function run(company, name, opts = {}) {
  */
 const ACTIONS = Object.freeze({
   // "קבלת/אימות הקצאה לחשבונית רכש" — שואלת "לקבל פירוט לחשבונית" (1 = לא). נבדק ב-test11 על טיוטא עם ‎SDINUMIT‎ (02.12.26)
-  'PINVOICES:GETCONFNUMPUR': { option: 1 }
+  'PINVOICES:GETCONFNUMPUR': { option: 1 },
+  // "סגירת העברה בנקאית" / "סגירת המחאה" — טיוטא ← פקודה (‎T…‎ ← ‎BT…‎ / ‎CH…‎). נבדק ב-test11 (06.12.26): בלי שאלות, "ההעברה הבנקאית
+  // נסגרה בהצלחה"; תאריך עתידי — נדחה (‎TransMaxDays‎). "מוכנות להעברה" (‎priority/transfer-batch.js‎)
+  'QINVOICES:CLOSEQIV': {},
+  'HINVOICES:CLOSEHIV': {}
 });
 
 async function activateNow(company, formName, keyField, keyValue, ename) {
@@ -196,7 +200,7 @@ function activate(company, formName, keyField, keyValue, ename) {
 /**
  * מסכי הבנק סגורים ל-API ("לא ניתן להפעיל API למסך זה"), אבל נפתחים ב-Web SDK — **לקריאה בלבד**: אין כאן ‎setFieldValue‎ / ‎saveRow‎.
  * דפי הבנק (‎BANKPAGES‎) נטענים מבזק זהב, לכל חשבון בנק; בשורות (‎BANKLINES‎) המחאה שנפרעה — "משיכת שק 31492", והאסמכתא (‎REF‎)
- * — מספר ההמחאה (‎0031492‎). נבדק ב-a160226, 07.12.26: 28 המחאות (CH) מ-01.10 — 16 נמצאו בבנק, באותו סכום.
+ * — מספר ההמחאה (‎0031492‎). נבדק ב-a160226, 07.12.26: 28 המחאות (CH) מ-01.10 — 20 נמצאו בבנק, באותו סכום.
  * קריאת מסך נספרת במכסת הטרנזקציות — לכן מסננים בפריוריטי: דפים מ-‎from‎, ובכל דף רק השורות "משיכת ש…".
  */
 const CHECK_LINE = /משיכת\s*(?:שק|שיק|צ['׳]?ק)/;
@@ -247,6 +251,43 @@ function bankChecks(company, from) {
 }
 
 // ---------------------------------------------------------------------------
+// 🏦 כרטיס ספק — הכספים (‎FNCSUP‎): חשבונות הבנק והניכוי במקור. קריאה בלבד (06.12.26)
+// ---------------------------------------------------------------------------
+
+/*
+ * המסך "ספקים - כספים" סגור ל-REST ("לא ניתן להפעיל API למסך זה") — וגם תת-המסך "חשבונות בנק" (‎ACCOUNTBANK‎). דרך ה-Web SDK הוא
+ * נקרא (נבדק ב-a160226, 06.12.26: 603117 ← הפועלים 12, סניף 736, חשבון 595558, ברירת מחדל). קריאה בלבד — בלי ‎activate‎.
+ */
+async function supplierCardNow(company, supname) {
+  await ensureLogin(company);
+  const form = await loadSdk().formStart('FNCSUP', () => {}, () => {}, company, 1);
+  try {
+    await form.setSearchFilter({ or: 0, ignorecase: 1, QueryValues: [{ field: 'SUPNAME', fromval: String(supname), op: '=', sort: 0, isdesc: 0 }] });
+    const row = (await form.getRows(1))?.FNCSUP?.[1];
+    if (!row) return null;
+    await form.setActiveRow(1);
+    let banks = [];
+    const sub = await form.startSubForm('ACCOUNTBANK', () => {}, () => {});
+    try {
+      banks = Object.values((await sub.getRows(1))?.ACCOUNTBANK ?? {}).map((b) => ({
+        bank: String(b.BANKCODE ?? ''), bankName: String(b.BANKNAME ?? ''), branch: String(b.BRANCH ?? ''), account: String(b.PAYACCOUNT ?? ''), main: b.DEFAULTFLAG === 'Y'
+      })).filter((b) => b.account);
+    } finally {
+      await sub.endCurrentForm?.().catch(() => {});
+    }
+    return { supname: String(supname), wtax: Number(row.WTAXPERCENT) || 0, wtaxUntil: String(row.WTAXEDATE ?? '').slice(0, 10), banks };
+  } finally {
+    await form.endCurrentForm?.().catch(() => {});
+  }
+}
+
+/** הכרטיס של ספק: ‎{ supname, wtax (%), wtaxUntil, banks: [{ bank, bankName, branch, account, main }] }‎, או ‎null‎ — אין כזה */
+function supplierCard(company, supname) {
+  if (!available()) return Promise.reject(new ReportError('ה-Web SDK של פריוריטי אינו זמין'));
+  return serial(() => withTimeout(supplierCardNow(company, supname), TIMEOUT_MS, 'FNCSUP').catch((e) => { session = null; throw errorOf(e); }));
+}
+
+// ---------------------------------------------------------------------------
 // פענוח — טבלת הדוח (‎HTML‎) לשורות
 // ---------------------------------------------------------------------------
 
@@ -290,4 +331,4 @@ function isoDate(s) {
   return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
 }
 
-module.exports = { REPORTS, ACTIONS, available, run, activate, bankChecks, checkOfLine, table, number, isoDate, ReportError, _setSdk: (s) => { sdk = s; session = null; }, _fromDataUri: fromDataUri };
+module.exports = { REPORTS, ACTIONS, available, run, activate, bankChecks, checkOfLine, supplierCard, table, number, isoDate, ReportError, _setSdk: (s) => { sdk = s; session = null; }, _fromDataUri: fromDataUri };
