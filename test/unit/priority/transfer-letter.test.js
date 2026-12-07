@@ -109,18 +109,16 @@ test('missingBanks — ספקים בלוח בלי חשבון בנק בכרטיס
   assert.match(r[0].link, /FNCSUP/);
 });
 
-test('המכתב בפורמט הטופס, בגופן David: הסכומים, חשבון הספק, עותק למשרדנו (טלפון) והכתובת בתחתית; בלי פקס', async () => {
+test('המכתב בפורמט הטופס, בגופן David: הסכומים, חשבון הספק, הכתובת בתחתית; בלי פקס ובלי "עותק למשרדנו"', async () => {
   const doc = await K.L().PDFDocument.create();
   const f = await L.letterFonts(doc);
   const d = { company: { name: 'אשל הירדן', vat: '511234567', address: 'התעשייה 51 נשר', phone: '04-8217171' },
     bank: 'הבינלאומי', ourAccount: '12742', date: '2026-12-07', ...L.calc(20000, 6), supplier: { name: 'שרית' },
     supplierBank: { bank: '11', branch: '58', account: '133584' }, kind: 'bt' };
+  // שלושה סעיפים: הסכום והחשבונות, פרוט לרישום, סוג הפעולה — בלי "עותק למשרדנו" (הוסר 07.12.26), גם כשיש טלפון
   const r = await L.draw(doc, f, d);
-  assert.equal(r.sections, 4);
-  // בלי טלפון — אין סעיף "עותק למשרדנו", והמספור ממשיך ברצף
-  const r2 = await L.draw(doc, f, { ...d, company: { name: 'רבה' } });
-  assert.equal(r2.sections, 3);
-  assert.equal(doc.getPageCount(), 2);
+  assert.equal(r.sections, 3);
+  assert.equal(doc.getPageCount(), 1);
   const buf = await L.pdf(d);
   assert.equal(buf.subarray(0, 4).toString(), '%PDF');
   assert.match(f.regular.name, /David/);
