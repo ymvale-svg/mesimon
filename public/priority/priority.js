@@ -2053,7 +2053,7 @@
     const imgCell = (kind, c, i) => {
       if (!saved.has(c.code)) return '<span class="muted">אחרי שמירה</span>';
       const nm = esc(c.name || c.code);
-      return `${c[kind] ? `<img src="/api/priority/settings/${kind}/${encodeURIComponent(c.code)}?v=${encodeURIComponent(c[kind])}" alt="${IMG[kind]} של ${nm}">` : '<span class="muted">אין</span>'}
+      return `${c[kind] ? (() => { const src = `/api/priority/settings/${kind}/${encodeURIComponent(c.code)}?v=${encodeURIComponent(c[kind])}`; return `<a class="co-img" href="${src}" target="_blank" rel="noopener" title="${IMG[kind]} בגודל מלא"><img src="${src}" alt="${IMG[kind]} של ${nm}"></a>`; })() : '<span class="muted">אין</span>'}
         <label class="btn small">${c[kind] ? 'החלפה' : kind === 'stamp' ? 'סריקה' : 'העלאה'}<input type="file" accept="image/png,image/jpeg" data-img="${kind}:${i}" hidden aria-label="${IMG[kind]} ל${nm}"></label>
         ${c[kind] ? `<button type="button" class="btn small icon-only" data-img-del="${kind}:${i}" aria-label="הסרת ${IMG[kind]} של ${nm}" title="הסרה">${ui('x')}</button>` : ''}`;
     };
