@@ -40,8 +40,8 @@ const INVOICES_FULL_DAYS = 7;
 const INVOICES_BACK_DAYS = 14;                // חשבונית שהוקלדה כטיוטה והפכה לסופית מאוחר יותר — עד שבועיים
 
 const near = (a, b) => Math.abs(a - b) <= TOL;
-// "שולם" לפי סכום, למסמך שעוד בלי חשבונית — חצי שקל לכאן או לכאן (הוחלט 02.12.26)
-const GUESS_TOL = 0.5;
+// "שולם" לפי סכום, למסמך שעוד בלי חשבונית — סובלנות עיגול של ₪2 (היה חצי שקל; 06.12.26: נורה יזמות ₪25,213.85 מול ₪25,212.67)
+const GUESS_TOL = 2;
 const VAT = 0.18;   // מע"מ מ-1.1.2025 — רק כשאין לחשבון החלקי סכום לפני מע"מ
 const nearG = (a, b) => Math.abs(Number(a) - Number(b)) <= GUESS_TOL;
 // תשלום עד 3 ימים לפני תאריך המסמך עוד נחשב (תשלום מקדים)
@@ -176,8 +176,60 @@ function guessPaid({ items, payments }) {
         ambiguous.push({ supplier: sup, amount: g.amount, items: g.items.map((x) => x.ref), payments: options, pairs });
       }
     }
+    // 🔗 העברה אחת לכמה מסמכים (06.12.26): תשלום שלא נקשר, שסכומו = סכום של 2–4 מסמכים של הספק שעוד לא שולמו (עד ₪2) —
+    //    כולם "שולם" באותו תשלום. יותר מצירוף אחד — לא חד-משמעי (השיוך הראשון מוצע, הנהלת החשבונות מקבלת התראה)
+    for (const p of pays) {
+      if (used.has(p.ref)) continue;
+      const free = its.filter((it) => !paid.has(it.ref) && Number(it.amount) > 0 && p.date >= addDays(String(it.date || '0000-01-01').slice(0, 10), -GUESS_EARLY_DAYS));
+      const found = [p.gross, p.net].filter((a, k, xs) => a > 0 && xs.indexOf(a) === k).flatMap((a) => itemsFor(free, a));
+      if (!found.length) continue;
+      const pick = found[0];
+      const sure = found.every((f) => f.map((x) => x.ref).join() === pick.map((x) => x.ref).join());
+      used.add(p.ref);
+      const group = pick.map((x) => x.ref);
+      for (const it of pick) paid.set(it.ref, { date: p.date, ref: p.ref, kind: p.kind || '', check_no: p.check_no || '', cleared: p.cleared ?? null, ambiguous: !sure, options: sure ? [] : [p.ref], group });
+      if (!sure) ambiguous.push({ supplier: sup, amount: Number(p.gross) || 0, items: group, payments: [p.ref], pairs: group.map((r) => [r, p.ref]) });
+    }
   }
   return { paid, ambiguous };
+}
+
+/** הצירופים (2–4 מסמכים, עד שניים) שסכומם ‎amount‎ (עד ₪2) — לתשלום אחד על כמה מסמכים */
+function itemsFor(items, amount) {
+  const pool = items.slice(0, SUBSET_POOL);
+  const out = [];
+  const pick = [];
+  const walk = (start, sum) => {
+    if (out.length >= 2) return;
+    if (pick.length >= 2 && nearG(sum, amount)) { out.push([...pick]); return; }
+    if (pick.length === MAX_SUBSET || sum > amount + GUESS_TOL) return;
+    for (let i = start; i < pool.length; i++) { pick.push(pool[i]); walk(i + 1, sum + Number(pool[i].amount)); pick.pop(); }
+  };
+  walk(0, 0);
+  return out;
+}
+
+/**
+ * 🔒 כל שעה (06.12.26: "בדוח ההעברות — לרענן כל שעה, זה קריאה אחת"): הדוח "העברות בנקאיות" (‎QINVOICES2‎, Web SDK) ← ההעברות
+ * שכבר משויכות לחשבונית ספק יוצאות מרשימת השיוך. קריאה בלבד; חברה שנכשלה — לא עוצרת את האחרות. ‎{ [company]: n | error }‎
+ */
+async function refreshInvoiced(companies) {
+  const out = {};
+  if (!reportsOn()) return out;
+  for (const c of companies) {
+    try {
+      const refs = (await FromReports.transfers(c)).filter((x) => /^[A-Z]{2}\d/.test(x.ivnum ?? '')).map((x) => x.ref);
+      markInvoiced(c, refs);
+      out[c] = uniq(refs).length;
+    } catch (err) { out[c] = { error: err.message }; console.error(`[משימון] העברות ← חשבוניות — ${c}:`, err.message); }
+  }
+  return out;
+}
+
+/** 🔒 התשלומים האלה משויכים לחשבונית ספק — ‎invoiced = 1‎ (לא חוזר ל-0) */
+function markInvoiced(company, refs) {
+  const list = uniq(refs);
+  if (list.length) D.run('UPDATE supplier_payments SET invoiced = 1 WHERE company = ? AND ref IN (SELECT value FROM json_each(?))', company, JSON.stringify(list));
 }
 
 /** הקוד של התשלום לפי הקידומת: ‎BT‎ — העברה, ‎CH‎ — המחאה */
@@ -275,6 +327,8 @@ async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) 
       try {
         const open = await FromReports.openInvoices(company);
         const trs = await FromReports.transfers(company);
+        // 🔒 העברה שמשויכת בדוח לחשבונית ספק — "משויך לחשבונית" (סטטוס סופי; לא מוצע לשיוך ביד, 06.12.26)
+        markInvoiced(company, trs.filter((x) => /^[A-Z]{2}\d/.test(x.ivnum ?? '')).map((x) => x.ref));
         const need = scopeOf(list.filter((r) => !parse(r.invoices, []).length), { today, floor });
         invoices = [];
         if (need.suppliers.length) {
@@ -324,6 +378,8 @@ async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) 
       gisOf.get(p.DOCNO).add(g.IVNUM);
     }
     const { paid, left } = matched;
+    // ההתאמה בכרטיס / בדוחות — התשלומים שסגרו חשבונית ספק (גם המחאות)
+    markInvoiced(company, [...paid.values()].flatMap((p) => String(p.ref).split(', ')));
     const spare = [...left];
     const open3 = [];
     const now = D.nowIso();
@@ -362,7 +418,9 @@ async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) 
     const sups = new Set(open3.map((x) => x.item.supplier));
     const byRef = new Map();
     for (const d of spare) if (!taken.has(d.ref) && sups.has(d.supplier)) byRef.set(d.ref, { ref: d.ref, supplier: d.supplier, date: d.date, gross: d.debit, net: d.debit, kind: kindOf(d.ref), check_no: '' });
-    for (const p of D.all('SELECT ref, supname, kind, check_no, gross, net, pay_date, cleared FROM supplier_payments WHERE company = ?', company)) {
+    // 🔒 תשלום שכבר משויך לחשבונית ספק (‎invoiced‎) — שילם חשבונית אחרת, לא מסמך שעוד בלי חשבונית (06.12.26: התשלומים מתחילת 2026 —
+    //    בלי זה העברה ישנה של חשבונית שנסגרה הייתה "נתפסת" לקבלה באותו סכום)
+    for (const p of D.all('SELECT ref, supname, kind, check_no, gross, net, pay_date, cleared FROM supplier_payments WHERE company = ? AND invoiced = 0', company)) {
       if (taken.has(p.ref) || !sups.has(p.supname)) continue;
       byRef.set(p.ref, { ref: p.ref, supplier: p.supname, date: p.pay_date, gross: p.gross, net: p.net, kind: p.kind, check_no: p.check_no, cleared: p.cleared });
     }
@@ -370,7 +428,7 @@ async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) 
     for (const { row: r } of open3) {
       const p = g.paid.get(r.ref);
       if (p) {
-        const info = JSON.stringify({ kind: p.kind, check: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, ambiguous: p.ambiguous, options: p.options, ...(p.exVat ? { exVat: true } : {}) });
+        const info = JSON.stringify({ kind: p.kind, check: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, ambiguous: p.ambiguous, options: p.options, ...(p.exVat ? { exVat: true } : {}), ...(p.group ? { group: p.group } : {}) });
         D.run("UPDATE payment_items SET paid_at = ?, payment_ref = ?, paid_how = 'guess', paid_info = ? WHERE ref = ?", p.date, p.ref, info, r.ref);
         // "שולם" לעובד — כשהשיוך חד-משמעי (לא חד-משמעי — קודם הנהלת החשבונות)
         if (!p.ambiguous && (r.paid_how !== 'guess' || r.payment_ref !== p.ref)) newlyPaid.push(r.ref);
@@ -383,4 +441,4 @@ async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) 
   return { newlyPaid, errors, ambiguous };
 }
 
-module.exports = { INVOICES_KEY, invoicesPlan, LEDGER_KEY, LEDGER_RECHECK_DAYS, ledgerPlan, matchLedger, matchReports, guessPaid, subsetFor, resolvePaid, scopeOf, LOOKBACK_DAYS, EARLY_DAYS, GUESS_TOL };
+module.exports = { refreshInvoiced, INVOICES_KEY, invoicesPlan, LEDGER_KEY, LEDGER_RECHECK_DAYS, ledgerPlan, matchLedger, matchReports, guessPaid, subsetFor, resolvePaid, scopeOf, LOOKBACK_DAYS, EARLY_DAYS, GUESS_TOL };

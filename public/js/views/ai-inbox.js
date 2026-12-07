@@ -642,14 +642,14 @@ const AiInboxView = (() => {
    */
   function mailPreview(s) {
     const box = el('div', { style: { marginTop: '6px', padding: '8px 10px', border: '1px solid var(--border, #e2e8f0)', borderRadius: '8px', background: 'var(--surface-2, transparent)' } }, [
-      el('div.mute-sm', { text: 'טוען את המייל…' })
+      el('div.mute-sm', {}, [el('span.spinner-sm'), ' טוען את המייל…'])
     ]);
     let state = 'idle';
     const details = el('details.source-mail', { style: { marginTop: '6px' } }, [el('summary', { text: '📧 המייל עצמו' }), box]);
     details.addEventListener('toggle', async () => {
       if (!details.open || state === 'loading' || state === 'done') return;
       state = 'loading';
-      UI.mount(box, el('div.mute-sm', { text: 'טוען את המייל…' }));
+      UI.mount(box, el('div.mute-sm', {}, [el('span.spinner-sm'), ' טוען את המייל…']));
       try {
         const m = await API.get(`/api/ai/suggestions/${s.id}/mail`);
         const when = m.date ? new Date(m.date).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';

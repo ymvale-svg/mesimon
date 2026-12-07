@@ -1208,22 +1208,29 @@ let usersCache = null;
  */
 const USERS_KEY = 'priority_users_cache';
 const USERS_TTL = 24 * 3600000;
+// רק השדות שבשימוש — הרשימה נשמרת במסד (צמצום מידע: בלי הטלפון הנייד של העובדים)
+const USER_FIELDS = ['USERLOGIN', 'SNAME', 'FIRSTNAME', 'FAMILYNAME', 'EMAIL', 'STATDES', 'POSITIONDES'];
+const userFields = (u) => Object.fromEntries(USER_FIELDS.filter((k) => u[k] !== undefined).map((k) => [k, u[k]]));
 async function priorityUsers() {
   if (!usersCache) {
     const saved = D.getSetting(USERS_KEY, null);
-    if (saved?.at && Array.isArray(saved.list) && saved.list.length) usersCache = { at: Date.parse(saved.at), list: saved.list };
+    if (saved?.at && Array.isArray(saved.list) && saved.list.length) {
+      usersCache = { at: Date.parse(saved.at), list: saved.list.map(userFields) };
+      // מטמון מלפני 03.12.26 — עם הטלפון הנייד: נשמר מחדש בלעדיו
+      if (saved.list.some((u) => 'CELLPHONE' in u)) D.setSetting(USERS_KEY, { at: saved.at, list: usersCache.list });
+    }
   }
   if (usersCache && Date.now() - usersCache.at < USERS_TTL) return usersCache.list;
   const from = [...new Set([...allowed(), ...COMPANIES.filter((c) => !c.test).map((c) => c.code)])];
   let list = null, last = null;
   for (const c of from) {
     try {
-      list = rows(await call(c, 'GET', 'USERSB?$select=USERLOGIN,SNAME,FIRSTNAME,FAMILYNAME,EMAIL,CELLPHONE,STATDES,POSITIONDES&$top=2000'));
+      list = rows(await call(c, 'GET', 'USERSB?$select=${USER_FIELDS.join(',')}&$top=2000'));
       break;
     } catch (err) { last = err; }
   }
   if (!list) throw last ?? new PriorityError('מסך המשתמשים אינו זמין');
-  usersCache = { at: Date.now(), list: list.filter((u) => u.USERLOGIN) };
+  usersCache = { at: Date.now(), list: list.filter((u) => u.USERLOGIN).map(userFields) };
   D.setSetting(USERS_KEY, { at: new Date(usersCache.at).toISOString(), list: usersCache.list });
   return usersCache.list;
 }
@@ -1327,6 +1334,45 @@ async function addPriceListItem(company, list, { part, price, quant = 1 }) {
 
 const deletePriceListItem = (company, list, { PART, QUANT = 1 }) =>
   call(company, 'DELETE', `${priceListKey(list.name, list.date)}/SPARTPRICE_SUBFORM(QUANT=${Number(QUANT)},PART=${Number(PART)})`);
+
+/**
+ * 🏷️ פתיחת מחירון לספק (מהמסך "פריטים למחירון", הוחלט 06.12.26 — עד אז רק הודענו). מחירון כללי, בלי פרויקטים, מהיום.
+ * נבדק ב-test11 (06.12.26): פריוריטי **לא** ממספר מחירון לבד ("חסר קוד מחירון ספק"). ‎SUPPLNAME‎ — עד 8 תווים, ‎SUPPLDES‎ — עד 16.
+ * הקוד: קוד הספק (כמו ‎0004‎ / ‎0004-1‎ ב-a160226); תפוס או ארוך מ-8 — ‎-1‎, ‎-2‎… על 8 התווים האחרונים שנכנסים.
+ * מחזיר ‎{ name, date }‎ — המפתח של המחירון.
+ */
+const PL_NAME_MAX = 8;
+const PL_DES_MAX = 16;
+function priceListNames(supname, taken) {
+  const code = String(supname ?? '').trim();
+  const out = [];
+  if (code && code.length <= PL_NAME_MAX) out.push(code);
+  for (let i = 1; i <= 9; i++) {
+    const tail = `-${i}`;
+    const base = (code.length + tail.length <= PL_NAME_MAX ? code : code.slice(-(PL_NAME_MAX - tail.length))).trim();
+    out.push(`${base}${tail}`);
+  }
+  return out.filter((n) => n && !taken.has(n));
+}
+async function openPriceList(company, { supname, des = '', code = '' }) {
+  const today = `${new Date().toISOString().slice(0, 10)}T00:00:00Z`;
+  const taken = new Set(rows(await call(company, 'GET', 'SUPPRICELIST?$select=SUPPLNAME&$top=5000')).map((l) => l.SUPPLNAME));
+  const name = priceListNames(supname, taken)[0];
+  if (!name) throw new PriorityError(`אין קוד פנוי למחירון של ${supname}`);
+  const body = { SUPPLNAME: name, SUPNAME: supname, SUPPLDATE: today, ...(des ? { SUPPLDES: String(des).trim().slice(0, PL_DES_MAX) } : {}), ...(code ? { CODE: code } : {}) };
+  const r = await call(company, 'POST', 'SUPPRICELIST', body);
+  return { name: r?.SUPPLNAME ?? name, date: r?.SUPPLDATE ?? today };
+}
+
+/**
+ * 🏷️ סריקה לאחור (06.12.26): הזמנות בסטטוס סופי מתאריך, של משתמש אחד בפריוריטי (‎OWNERLOGIN‎ — מי שהפיקה את ההזמנה).
+ * ‎[{ ORDNAME, CURVERSION, CURDATE }]‎ — הישנה קודם.
+ */
+async function ordersOfOwner(company, { since, owner, statuses, top = 1000 }) {
+  const st = (statuses ?? []).length ? ` and (${statuses.map((x) => `STATDES eq '${q(x)}'`).join(' or ')})` : '';
+  const f = `CURDATE ge ${String(since).slice(0, 10)}T00:00:00Z and OWNERLOGIN eq '${q(owner)}'${st}`;
+  return rows(await call(company, 'GET', `PORDERS?$filter=${enc(f)}&$select=ORDNAME,CURVERSION,CURDATE,SUPNAME&$orderby=CURDATE&$top=${top}`));
+}
 
 /** המק"טים ב"מוצרים לספק" */
 async function supplierParts(company, supname) {
@@ -1586,6 +1632,16 @@ async function paymentDoc(company, kind, iv) {
   return r ? { IVNUM: r.IVNUM, STATDES: r.STATDES ?? '', final: r.FINAL === 'Y', date: String(r.PAYDATE || r.IVDATE || '').slice(0, 10), amount: Number(r.QPRICE) || 0 } : null;
 }
 
+/**
+ * מה שהספק צריך לדעת על תשלום (לפי המספר שלו, ‎BT…‎ / ‎CH…‎): ‎{ booknum, cashname, cashdes }‎ או ‎null‎. ‎BOOKNUM‎ — האסמכתא של התשלום:
+ * בהעברה — אסמכתת ההעברה, בהמחאה — מספר ההמחאה. ‎CASHDES‎ — החשבון שממנו שולם.
+ */
+async function paymentRefInfo(company, kind, ivnum) {
+  const { form } = payForm(kind);
+  const r = rows(await call(company, 'GET', `${form}?$filter=${enc(`IVNUM eq '${q(ivnum)}'`)}&$select=IVNUM,BOOKNUM,CASHNAME,CASHDES&$top=1`))[0];
+  return r ? { booknum: r.BOOKNUM ?? '', cashname: r.CASHNAME ?? '', cashdes: r.CASHDES ?? '' } : null;
+}
+
 /** פריט ל"מוצרים לספק". מחזיר ‎{ KLINE }‎ — המפתח למחיקה */
 async function addSupplierPart(company, supname, part) {
   const r = await call(company, 'POST', `SUPPLIERS('${q(supname)}')/SUPPART_SUBFORM`, { PARTNAME: part });
@@ -1788,8 +1844,8 @@ module.exports = {
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
   PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
   createSupplierInvoice, pullToInvoice, supplierInvoice, attachToInvoice, setInvoiceAccount, lastExpenseAccount, suppliersIndex, supplierVat,
-  paymentBanks, createPayment, paymentDoc, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
-  supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart,
+  paymentBanks, createPayment, paymentDoc, paymentRefInfo, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
+  supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart, openPriceList, ordersOfOwner, priceListNames,
   parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docHistory, docLink, tenantOf,
   printOrder,
   _call: call

@@ -218,6 +218,8 @@ function rememberRejected(c, project, code, used, why) {
   D.setSetting(rejectKey(c, project), all);
 }
 const docId = (userId) => { const s = load(userId); return fresh(s) && s.step !== 'menu' ? String(s.docno || s.startedAt || '') || null : null; };
+/** 🔒 החברה של המסמך שהשאלה עליו — נשמרת בכפתור, כי מספרי GR רצים בנפרד בכל חברה (סריקת אבטחה 01.12.26) */
+const docCompany = (userId) => { const s = load(userId); return fresh(s) && s.step !== 'menu' ? s.company || null : null; };
 /**
  * הודעה שנכנסת לפריוריטי — רק במפורש: "קבלת סחורה", "פריוריטי",
  * או קובץ בלי טקסט (הבוט אינו מטפל בקבצים אחרת, ושואל קודם).
@@ -870,13 +872,16 @@ function everOpened(userId) {
  * אחר. ‎oldDraft‎ — באיזו חברה (מאלה שהעובד מורשה) ובאיזה מצב; ‎finalizeOld‎ — סגירה אחרי שאלה חדשה ("כן" שלו).
  */
 const writableFor = (uid) => Access.filterForUser(uid, Priority.allowed().filter((c) => Priority.COMPANIES.some((x) => x.code === c)));
-async function oldDraft(userId, docno) {
+// 🔒 מספרי GR רצים בנפרד בכל חברה: עם ‎company‎ (מהכפתור) — רק בה. שאלה ישנה בלי חברה — רק כשהמספר נמצא בחברה אחת בלבד
+async function oldDraft(userId, docno, company = null) {
   if (!/^GR\d+$/.test(String(docno ?? ''))) return null;
-  for (const c of writableFor(userId)) {
+  const companies = company ? writableFor(userId).filter((c) => c === company) : writableFor(userId);
+  const hits = [];
+  for (const c of companies) {
     const st = await Priority.receiptStatus(c, docno).catch(() => null);
-    if (st) return { company: c, docno, status: st };
+    if (st) hits.push({ company: c, companyName: Priority.COMPANIES.find((x) => x.code === c)?.name ?? c, docno, status: st });
   }
-  return null;
+  return hits.length === 1 ? hits[0] : null;
 }
 async function finalizeOld(user, company, docno) {
   if (!writableFor(user.id).includes(company)) return { text: 'החברה הזו כבר לא פתוחה לך לכתיבה מהבוט.', status: 'denied', result: `${docno}: חברה סגורה` };
@@ -1003,6 +1008,35 @@ function askLines(s) {
 async function understandReply(s, text) {
   const shown = s.lines.map((l) => ({ line: l.n, description: l.description, qty: l.qty, options: l.unclear ? l.options : [] }));
   return ai.reply(shown, text);
+}
+
+/*
+ * ✍️ כמות שהעובד כתב בשלב השורות — בלי AI (סקירה 6.12.26: "קפה עלית 8", "8", "כמות 8" נענו שש פעמים "20 או 2?").
+ * המספר שהעובד כתב גובר על האפשרויות שהבוט הציע:
+ *   • מספר לבד / "כמות 8" — לשורה הפתוחה (לא ברורה, עם כמה אפשרויות) — הראשונה, שעליה הבוט שואל;
+ *   • "<שם פריט> <מספר>" — לשורה היחידה שכל מילות השם מופיעות בתיאור שלה.
+ * ‎null‎ — לא כזו (ממשיכים ל-AI כרגיל).
+ */
+const QTY_ONLY = /^(?:ה?כמות\s*(?:היא|הנכונה|:)?\s*)?(\d+(?:\.\d+)?)$/;
+const NAME_QTY = /^(.+?)\s+(?:ה?כמות\s*:?\s*)?(\d+(?:\.\d+)?)\s*(?:יח['׳]?|יחידות)?$/;
+const nameWords = (x) => String(x ?? '').replace(/["'׳״()\-,.:]/g, ' ').split(/\s+/).filter((w) => w.length > 1);
+
+function typedQty(s, text) {
+  const t = String(text ?? '').trim();
+  const only = QTY_ONLY.exec(t);
+  if (only) {
+    const open = s.lines.find((l) => l.unclear && (l.options?.length ?? 0) > 1);
+    return open ? { updates: [{ line: open.n, qty: Number(only[1]) }], note: 'כמות שהמקבל כתב' } : null;
+  }
+  const m = NAME_QTY.exec(t);
+  if (!m || /\d/.test(m[1]) || /^(?:שורה|שורות|בשורה)(?:\s|$)/.test(m[1])) return null;
+  const words = nameWords(m[1]);
+  if (!words.length) return null;
+  const hits = s.lines.filter((l) => {
+    const des = nameWords(l.description);
+    return words.every((w) => des.some((d) => d === w || d.includes(w)));
+  });
+  return hits.length === 1 ? { updates: [{ line: hits[0].n, qty: Number(m[2]) }], note: 'כמות שהמקבל כתב' } : null;
 }
 
 function applyUpdates(s, out) {
@@ -1391,8 +1425,10 @@ function askArea(s, head = '📍 *לאיזה אזור בפרויקט שייכת 
 /** תשובה ל"לאיזה אזור?" — כפתור, קוד, שם; כמה התאמות — כפתורים */
 async function onArea(s, t) {
   const list = s.areas ?? [];
-  const byBtn = (s.areaOptions ?? []).find((x) => sameLabel(t, x.btn));
   const n = String(t ?? '').trim();
+  // כפתור שנלחץ מגיע לכאן כמספר האפשרות ("2" — ‎s.choices‎ בראש ‎step‎; סקירה 6.12.26: "לא מצאתי אזור כזה" על הכפתור עצמו)
+  const byNum = /^\d{1,2}$/.test(n) && !list.some((x) => x.chapter === n) ? (s.areaOptions ?? [])[Number(n) - 1] : null;
+  const byBtn = byNum ?? (s.areaOptions ?? []).find((x) => sameLabel(t, x.btn));
   let a = byBtn ? list.find((x) => x.chapter === byBtn.chapter) : list.find((x) => x.chapter === n || areaName(x) === n);
   if (!a) {
     const hits = Lists.matchAreas(list, n);
@@ -2402,6 +2438,9 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
         if (l) l.order = null;
         return askLines(s);
       }
+      // ✍️ "8" / "כמות 8" על השורה הפתוחה, "קפה עלית 8" — הכמות שהעובד כתב, בלי AI
+      const typed = typedQty(s, t);
+      if (typed && applyUpdates(s, typed).length) return askLines(s);
       // "שורה 2 כמות 100" — עריכה ישירה מהמסך (או מוקלדת): בלי AI, אותו מסלול
       const exact = LineCmd.parse(t);
       const out = (exact && LineCmd.asReceiptReply(exact)) || await understandReply(s, t);
@@ -2565,9 +2604,22 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
       return askProject(s);
     }
 
-    case 'area':
+    case 'area': {
       if (file) return reply(s, 'קודם האזור בפרויקט — ואז הנספחים.');
+      // 🏬 "מחסן" בשאלת האזור — רשימת המחסנים, ואחרי הבחירה חוזרים לאזור (סקירה 6.12.26: נקלט כשם של אזור)
+      if (/^(מחסן|מחסנים|שנה מחסן|לשנות מחסן|החלף מחסן|פירוט מחסנים|רשימת מחסנים)([\s,.!?]|$)/.test(t.trim())) return listWarehouses(s);
+      if (s.warehouseChoices) {
+        const choices = s.warehouseChoices;
+        s.warehouseChoices = null;
+        const w = (/^\d{1,2}$/.test(t.trim()) && choices[Number(t) - 1])
+          || (t.trim().length >= 2 ? choices.find((x) => x.code === t.trim() || (x.name ?? '').includes(t.trim())) : null);
+        if (w) {
+          s.warehouse = w.code;
+          return askArea(s, `🏬 המחסן שונה ל*${w.name || w.code}* (${w.code}).\n\n📍 *לאיזה אזור בפרויקט שייכת הסחורה?* (תת פרק)`);
+        }
+      }
       return onArea(s, t);
+    }
 
     case 'project': {
       t = t.replace(/^\s*(?:פרו+י+קט|פרוקט)(?:\s+אחר)?\s*[:\-–]?\s*/, '').trim() || t;
@@ -2837,4 +2889,4 @@ function view(userId) {
   };
 }
 
-module.exports = { _supplierAnswer: supplierAnswer, oldDraft, finalizeOld, view, everOpened, markOpened, inMenu, dropMenu, isTrigger, isPriority, opens, active, pending, docId, pausedNote, abandon, switchCancels, wantsUndoFinal, handle, sweep, _jpegToPdf: jpegToPdf, _codeLines: codeLines, _orderDiffs: orderDiffs, _similarLines: similarLines, _askParts: askParts, _projectsOf: projectsOf, _findProjects: findProjects, _ai: ai, _load: load, _clear: (userId) => clear(userId, load(userId)) };
+module.exports = { _supplierAnswer: supplierAnswer, oldDraft, docCompany, finalizeOld, view, everOpened, markOpened, inMenu, dropMenu, isTrigger, isPriority, opens, active, pending, docId, pausedNote, abandon, switchCancels, wantsUndoFinal, handle, sweep, _jpegToPdf: jpegToPdf, _codeLines: codeLines, _orderDiffs: orderDiffs, _similarLines: similarLines, _askParts: askParts, _projectsOf: projectsOf, _findProjects: findProjects, _ai: ai, _load: load, _clear: (userId) => clear(userId, load(userId)) };

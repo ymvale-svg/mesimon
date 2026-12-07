@@ -141,7 +141,11 @@ function answer(userId, d, text) {
   if (WaUi.sameLabel(t, BTN.keep) || /^(להשאיר|לא|👎)([\s,.!]|$)/.test(n)) return { text: 'בסדר, נשארות כמו שהן 👍', result: 'להשאיר' };
   if (!(WaUi.sameLabel(t, BTN.move) || /^(להעביר|כן|העבר|👍)([\s,.!]|$)/.test(n))) return null;
   const n2 = moveTo(userId, d.taskIds ?? [], d.to, 'מסיכום סוף היום בבוט');
-  return { text: `➡️ הועברו ${n2 === 1 ? 'משימה אחת' : `${n2} משימות`} למחר. ערב טוב! 🌙`, result: `הועברו ${n2} למחר` };
+  // לחיצה בבוקר על הסיכום של אמש — המשימות עוברות להיום (סקירה 3.12.26)
+  const today = d.to === W.todayIL();
+  return today
+    ? { text: `➡️ הועברו ${n2 === 1 ? 'משימה אחת' : `${n2} משימות`} להיום. יום טוב! ☀️`, result: `הועברו ${n2} להיום` }
+    : { text: `➡️ הועברו ${n2 === 1 ? 'משימה אחת' : `${n2} משימות`} למחר. ערב טוב! 🌙`, result: `הועברו ${n2} למחר` };
 }
 
 /**

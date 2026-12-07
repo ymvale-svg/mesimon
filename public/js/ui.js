@@ -958,7 +958,9 @@ const UI = (() => {
   const empty = (message, icon = '📭') =>
     el('div.empty', {}, [el('div.e-icon', {}, [icon]), el('div', { text: message })]);
 
-  const spinner = () => el('div.spinner');
+  // ⏳ טוען — טבעת מסתובבת עם כיתוב (לפי Loader של Kokonut UI ב-21st.dev, כמו במשימון פריוריטי). ‎loaderRing‎ — הטבעת לבד
+  const loaderRing = () => el('span.loader-ring', { 'aria-hidden': 'true' }, [el('i'), el('i'), el('i'), el('i')]);
+  const spinner = (text = 'טוען…') => el('div.loader', { role: 'status', 'aria-live': 'polite' }, [loaderRing(), el('span.loader-t', { text })]);
 
   // התווית מקושרת לשדה (for/id), כדי שקורא מסך יקריא את שם השדה כשמגיעים אליו
   let fieldSeq = 0;
@@ -1929,7 +1931,7 @@ const UI = (() => {
     formatDate, formatDateTime, relative, dueLabel, toInputDate, fromInputDate,
     initials, avatar, priorityTag, statusTag, taskTags,
     modal, modalOrInline, sheet, openLayers, confirm, prompt, pickDueDate, toast, undoToast, error, success, taskCreated, notifyPop, clearNotifyPops,
-    empty, spinner, field, select, phone, projectPicker, rankProjects,
+    empty, spinner, loaderRing, field, select, phone, projectPicker, rankProjects,
     renderMentions, fileSize, fileIcon, announceAutoStatus,
     usersByDepartment,
     preview, previewUrls, canPreview, PROJECT_COLORS, commentThread, icon, lineIcon,

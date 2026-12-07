@@ -1383,9 +1383,10 @@ CREATE TABLE IF NOT EXISTS ai_suggestions (
   user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   -- task | duplicate (המייל כבר הפך למשימה אצל מישהו אחר)
   -- task_close | task_update — הודעה שעונה על משימה שפתחתי / מעדכנת אותה (‎ai/task-sync.js‎)
+  -- task_thread (applied) — מייל בשרשור של משימה שנכנס אליה כהערה לבד (‎tasks/task-sync.js‎ ‎followThread‎). לא מוצג
   -- task_merge — שתי משימות במחלקה שנראות אותה עבודה (‎ai/task-dupes.js‎)
   kind          TEXT    NOT NULL DEFAULT 'task',
-  -- pending | approved | rejected | auto (נוצרה בלי אישור) | undone | joined | skipped
+  -- pending | approved | rejected | auto (נוצרה בלי אישור) | undone | joined | skipped | read | replied | applied
   status        TEXT    NOT NULL DEFAULT 'pending',
   gmail_id      TEXT    NOT NULL DEFAULT '',
   header_id     TEXT,
@@ -2450,6 +2451,8 @@ function migrate() {
   // "שולם" לפי סכום: ‎{ kind: BT/CH, check, ambiguous, options }‎ — המחאה, ושיוך שאינו חד-משמעי (02.12.26)
   // המחאה: 1 — נפרעה, 0 — עוד בחשבון "צ'קים לפירעון", ‎NULL‎ — לא ידוע (לא הוגדר חשבון)
   addColumn('supplier_payments', 'cleared', 'INTEGER');
+  // 🔒 1 — התשלום משויך לחשבונית ספק (מהדוח "העברות בנקאיות" / ההתאמה בכרטיס): סטטוס סופי, לא מוצע לשיוך ביד (06.12.26)
+  addColumn('supplier_payments', 'invoiced', 'INTEGER NOT NULL DEFAULT 0');
   addColumn('payment_items', 'paid_info', "TEXT NOT NULL DEFAULT '{}'");
   // 📎 חשבונית מהמייל — מה שנקרא ממנה (‎mail-actions.js‎), לשיוך לשורה בלוח התשלומים לפי הח.פ. (‎priority/mail-invoices.js‎)
   addColumn('mail_goods_docs', 'vat', "TEXT NOT NULL DEFAULT ''");
@@ -2467,6 +2470,11 @@ function migrate() {
   addColumn('pd_part_requests', 'token', 'TEXT');
   // 🏷️ הוספה למחירון — למי ההצעה כבר יצאה (מזהי משתמשים), כדי לשלוח למנהלת הרכש מה שיצא לאחר (באג 25.11.26)
   addColumn('po_pricelist_offers', 'sent_to', "TEXT NOT NULL DEFAULT '[]'");
+  // 🏷️ סריקה לאחור ומייל בוקר (06.12.26): מי הפיקה את ההזמנה (‎OWNERLOGIN‎), תאריך ההזמנה, ומאיפה ההצעה (‎live‎ / ‎backfill‎ —
+  //    מהסריקה לאחור: לא נשלחת בבוט, רק במסך ובמייל הבוקר)
+  addColumn('po_pricelist_offers', 'owner', 'TEXT');
+  addColumn('po_pricelist_offers', 'po_date', 'TEXT');
+  addColumn('po_pricelist_offers', 'source', "TEXT NOT NULL DEFAULT 'live'");
   // 🛒 פנייה לספקים — הדמיה / קובץ שנשלחו עם הבקשה, מצורפים למייל לספקים (‎priority/rfq.js‎, 22.11.26)
   addColumn('rfq', 'file', 'TEXT');
   // 🎙 הקלטת פגישה ארוכה מוואטסאפ — הועלתה ל-Timeless, והתמליל משם (‎meetings/meeting-audio.js‎, 18.11.26)

@@ -1948,20 +1948,48 @@ const AdminView = (() => {
       };
       more.addEventListener('click', () => load().catch(UI.error));
 
+      // כל רשומה בשורה אחת; לחיצה על השורה פותחת את השיחה המלאה — ההודעה, תשובת הבוט, הפעולה והתוצאה
+      const line = (text, cls = '') => el(`div.wa-log-line${cls}`, { text });
+
+      function openEntry(e) {
+        const [statusLabel, statusClass] = WA_STATUS[e.status] ?? [e.status, ''];
+        const block = (title, text) => (text ? el('div.wa-log-block', {}, [el('div.mute-sm', { text: title }), el('div.rv-text', { text })]) : null);
+        const m = UI.modal({
+          title: `${e.who || '—'} · ${UI.formatDateTime(e.at)}`,
+          size: 'wide',
+          body: el('div', {}, [
+            el('div.flex.mb', { style: { flexWrap: 'wrap', gap: '6px', alignItems: 'center' } }, [
+              el('span.ai-chip', { text: WA_CHANNELS[e.channel] ?? e.channel }),
+              e.chatName ? el('span.ai-chip', { text: e.chatName }) : null,
+              e.forwarded ? el('span.ai-chip', { text: '↪ הועברה' }) : null,
+              el('b', { text: actionLabel(e.action) }),
+              el(`span.ai-chip${statusClass ? `.${statusClass}` : ''}`, { text: statusLabel })
+            ]),
+            block('💬 ההודעה', e.text || '—'),
+            block('🤖 תשובת הבוט', e.reply),
+            block('📋 תוצאה', e.result)
+          ]),
+          footer: [
+            e.taskId ? el('button.btn.btn-primary', { type: 'button', onclick: () => { m.close(); TaskCardView.open(e.taskId); } }, [`פתיחת משימה #${e.taskId}`]) : null,
+            el('div.spacer'),
+            el('button.btn', { type: 'button', onclick: () => m.close() }, ['סגירה'])
+          ]
+        });
+      }
+
       function logRow(e) {
         const [statusLabel, statusClass] = WA_STATUS[e.status] ?? [e.status, ''];
-        return el('tr', { onclick: e.taskId ? () => TaskCardView.open(e.taskId) : null, style: { cursor: e.taskId ? 'pointer' : 'default' } }, [
+        return el('tr.wa-log-row', { onclick: () => openEntry(e), title: 'לחיצה — השיחה המלאה' }, [
           el('td', { title: UI.formatDateTime(e.at), text: UI.relative(e.at) }),
-          el('td', {}, [WA_CHANNELS[e.channel] ?? e.channel, e.chatName ? el('div.mute-sm', { text: e.chatName }) : null]),
-          el('td', { text: e.who || '—' }),
-          el('td.wrap', {}, [
-            e.forwarded ? el('span.ai-chip', { text: '↪ הועברה', style: { marginInlineEnd: '6px' } }) : null,
-            e.text || '—',
-            // מה הבוט ענה — כך רואים ביומן אם התשובה התאימה לבקשה
-            e.reply ? el('div.mute-sm.rv-reply', { title: e.reply, text: `🤖 ${e.reply.length > 220 ? `${e.reply.slice(0, 220)}…` : e.reply}` }) : null
+          el('td', {}, [line(WA_CHANNELS[e.channel] ?? e.channel), e.chatName ? line(e.chatName, '.mute-sm') : null]),
+          el('td', {}, [line(e.who || '—')]),
+          el('td', {}, [
+            line(`${e.forwarded ? '↪ ' : ''}${e.text || '—'}`),
+            // מה הבוט ענה — שורה אחת; המלא בלחיצה
+            e.reply ? line(`🤖 ${e.reply}`, '.mute-sm') : null
           ]),
           el('td', {}, [actionLabel(e.action), ' ', el(`span.ai-chip${statusClass ? `.${statusClass}` : ''}`, { text: statusLabel })]),
-          el('td.wrap', {}, [e.result, e.taskId ? el('span.mute-sm', { text: ` · #${e.taskId}` }) : null])
+          el('td', {}, [line(`${e.result ?? ''}${e.taskId ? ` · #${e.taskId}` : ''}`)])
         ]);
       }
 
@@ -1974,7 +2002,7 @@ const AdminView = (() => {
           ])
         ]),
         el('div.mt', {}, [more]),
-        el('div.mute-sm.mt', { text: 'היומן נשמר 90 יום. לחיצה על שורה עם משימה פותחת אותה.' })
+        el('div.mute-sm.mt', { text: 'היומן נשמר 90 יום. לחיצה על שורה פותחת את השיחה המלאה (ומשם — את המשימה, אם נפתחה).' })
       );
       await load();
     }

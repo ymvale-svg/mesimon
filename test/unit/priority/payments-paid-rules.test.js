@@ -22,13 +22,13 @@ const pool = async (jobs) => { for (const j of jobs) await j(); };
 const it = (ref, amount, date, supplier = 'S1') => ({ ref, supplier, amount, date });
 const p = (ref, gross, date, o = {}) => ({ ref, supplier: 'S1', date, gross, net: gross, kind: ref.slice(0, 2), check_no: '', ...o });
 
-test('‎guessPaid‎: עד חצי שקל — כן, יותר — לא; מול הסכום לתשלום (ניכוי במקור); לא תשלום שקדם ביותר מ-3 ימים', () => {
+test('‎guessPaid‎: סובלנות עיגול ₪2 — כן, יותר — לא; מול הסכום לתשלום (ניכוי במקור); לא תשלום שקדם ביותר מ-3 ימים (06.12.26)', () => {
   const { paid, ambiguous } = Paid.guessPaid({
-    items: [it('A', 1000, '2026-11-01'), it('B', 2000, '2026-11-01'), it('C', 3000, '2026-11-01'), it('D', 4000, '2026-11-10')],
-    payments: [p('BT1', 1000.5, '2026-11-05'), p('BT2', 2000.6, '2026-11-05'), p('BT3', 3300, '2026-11-05', { net: 2999.7 }), p('BT4', 4000, '2026-11-06')]
+    items: [it('A', 25213.85, '2026-11-01'), it('B', 2000, '2026-11-01'), it('C', 3000, '2026-11-01'), it('D', 4000, '2026-11-10')],
+    payments: [p('BT1', 25212.67, '2026-11-05'), p('BT2', 2002.1, '2026-11-05'), p('BT3', 3300, '2026-11-05', { net: 2999.7 }), p('BT4', 4000, '2026-11-06')]
   });
-  assert.equal(paid.get('A')?.ref, 'BT1', 'חצי שקל');
-  assert.equal(paid.has('B'), false, '60 אגורות — לא');
+  assert.equal(paid.get('A')?.ref, 'BT1', '₪1.18 — עיגול (נורה יזמות, 06.12.26)');
+  assert.equal(paid.has('B'), false, '₪2.10 — לא');
   assert.equal(paid.get('C')?.ref, 'BT3', 'הסכום לתשלום (אחרי ניכוי)');
   assert.equal(paid.has('D'), false, 'התשלום 4 ימים לפני המסמך');
   assert.deepEqual(ambiguous, []);
@@ -60,6 +60,27 @@ test('‎guessPaid‎: שתי העברות למסמך אחד / מסמך שני �
   assert.equal(one.paid.get('A')?.ref, 'BT1', 'המוקדם למוקדם');
   assert.equal(one.paid.has('B'), false);
   assert.deepEqual(one.ambiguous[0].items, ['A', 'B']);
+});
+
+test('‎guessPaid‎: העברה אחת לכמה מסמכים — סכום של 2–4 מסמכים של הספק (עד ₪2), כולם "שולם" באותה העברה (עובדיה כהן גד, 06.12.26)', () => {
+  const one = Paid.guessPaid({
+    items: [it('GR231', 8850, '2026-10-01'), it('GR232', 1726.08, '2026-10-02'), it('GR233', 500, '2026-10-03')],
+    payments: [p('BT268', 10576.08, '2026-10-19')]
+  });
+  assert.equal(one.paid.get('GR231')?.ref, 'BT268');
+  assert.equal(one.paid.get('GR232')?.ref, 'BT268');
+  assert.equal(one.paid.has('GR233'), false);
+  assert.deepEqual(one.paid.get('GR231').group, ['GR231', 'GR232']);
+  assert.equal(one.paid.get('GR231').ambiguous, false);
+  assert.deepEqual(one.ambiguous, []);
+  // סכום מדויק למסמך אחד — אחד מול אחד קודם (לא צירוף)
+  const exact = Paid.guessPaid({ items: [it('X', 1000, '2026-10-01'), it('Y', 400, '2026-10-01'), it('Z', 600, '2026-10-01')], payments: [p('BT1', 1000, '2026-10-10')] });
+  assert.equal(exact.paid.get('X')?.ref, 'BT1');
+  assert.equal(exact.paid.has('Y'), false);
+  // שני צירופים אפשריים — לא חד-משמעי
+  const two = Paid.guessPaid({ items: [it('A', 300, '2026-10-01'), it('B', 700, '2026-10-01'), it('C', 400, '2026-10-01'), it('D', 600, '2026-10-01')], payments: [p('BT9', 1000, '2026-10-10')] });
+  assert.equal(two.ambiguous.length, 1);
+  assert.equal([...two.paid.values()][0].ambiguous, true);
 });
 
 // ---------------------------------------------------------------- resolvePaid + הדוח "תשלומים לספקים" (העברות והמחאות)
@@ -174,4 +195,77 @@ test('הגדרות: "חשבון צ\'קים לפירעון" לכל חברה — �
   Settings.save({ companies }, { by: admin.id });
   assert.equal(Settings.companies()[0].checksAccount, '405017');
   assert.equal(Settings.companies()[1]?.checksAccount ?? '', '');
+});
+
+test('סדר העדיפויות: הוראת תשלום (מהלוח) ← חשבוניות ← העברה לפי סכום — תשלום של הוראה לא נתפס לשורה אחרת באותו סכום (06.12.26)', async (t) => {
+  D.run('DELETE FROM payment_items');
+  D.run('DELETE FROM supplier_payments');
+  row('a160226:receipt:GR50', { data: { amount: 5000 } });
+  row('a160226:receipt:GR51', { data: { amount: 5000, date: '2026-09-01' } });
+  D.run("UPDATE payment_items SET paid_how = 'board', paid_at = '2026-10-20', payment_ref = 'BT500' WHERE ref = 'a160226:receipt:GR50'");
+  sp('BT500', 5000, '2026-10-20');
+  Fakes.priority(t, { payInvoices: async () => [], payLedger: async () => [] });
+  await Paid.resolvePaid(['a160226'], { today: TODAY, pool });
+  assert.equal(D.get("SELECT paid_how FROM payment_items WHERE ref = 'a160226:receipt:GR50'").paid_how, 'board', 'ההוראה נשארת');
+  assert.equal(D.get("SELECT paid_how FROM payment_items WHERE ref = 'a160226:receipt:GR51'").paid_how, '', 'ה-BT של ההוראה — לא לשורה אחרת');
+  // בסבב היומי — ההוראות (‎ToPayment.track‎) לפני "שולם" לפי סכום
+  const src = require('fs').readFileSync(require.resolve('../../../server/priority/payments.js'), 'utf8');
+  const body = src.slice(src.indexOf('async function stage2Now'));
+  assert.ok(body.indexOf('ToPayment.track()') < body.indexOf('Paid.resolvePaid('), 'track לפני resolvePaid');
+});
+
+test('🔗 שיוך רטרואקטיבי: הוראת תשלום (השורה) ← העברה שכבר יצאה — "שולם" בה, יוצא מהממתין; התשלומים של הספק עם "תואם" ו"משויך ל-"; רק כספים (06.12.26)', async () => {
+  D.run('DELETE FROM payment_items');
+  D.run('DELETE FROM supplier_payments');
+  const fin = user({ role: 'admin' });
+  const someone = user({ full_name: 'עובד' });
+  row('a160226:receipt:GR60', { data: { amount: 1180 } });
+  row('a160226:receipt:GR61', { data: { amount: 900 } });
+  D.run("UPDATE payment_items SET paid_how = 'guess', paid_at = '2026-10-05', payment_ref = 'BT1' WHERE ref = 'a160226:receipt:GR61'");
+  sp('BT1', 900, '2026-10-05');
+  sp('BT2', 1180, '2026-10-12');
+  sp('CH3', 1181.5, '2026-10-14', { check: '777' });
+  sp('BT9', 1180, '2026-10-12', { sup: 'OTHER' });
+  const act = (u) => ({ type: 'user', id: u.id, role: u.role, name: u.full_name });
+  assert.throws(() => Payments.linkOptions(act(someone), 'a160226:receipt:GR60'), (e) => e.status === 403);
+  // 🔒 משויך לחשבונית ספק — סטטוס סופי: לא מוצע, ואי אפשר לשייך אליו (06.12.26)
+  sp('BT4', 1180, '2026-10-13');
+  D.run("UPDATE supplier_payments SET invoiced = 1 WHERE ref = 'BT4'");
+  sp('BT5', 1180, '2026-10-13');
+  row('a160226:receipt:GR62', { stage: 'paid', data: { amount: 1180 } });
+  D.run("UPDATE payment_items SET paid_how = 'recon', payment_ref = 'BT5' WHERE ref = 'a160226:receipt:GR62'");
+  const o = Payments.linkOptions(act(fin), 'a160226:receipt:GR60');
+  assert.deepEqual(o.payments.map((x) => [x.ref, x.match]), [['BT2', true], ['CH3', true], ['BT1', false]], 'רק של הספק, רק מה שלא בחשבונית ספק, התואמים קודם');
+  await assert.rejects(() => Payments.linkPayment(act(fin), 'a160226:receipt:GR60', 'BT4'), (e) => e.status === 409);
+  await assert.rejects(() => Payments.linkPayment(act(fin), 'a160226:receipt:GR60', 'BT5'), (e) => e.status === 409);
+  assert.deepEqual(o.payments.find((x) => x.ref === 'BT1').takenBy, ['GR61']);
+  await assert.rejects(() => Payments.linkPayment(act(fin), 'a160226:receipt:GR60', 'BT9'), (e) => e.status === 404, 'תשלום של ספק אחר');
+  const r = await Payments.linkPayment(act(fin), 'a160226:receipt:GR60', 'CH3');
+  assert.deepEqual(r, { ref: 'a160226:receipt:GR60', stage: 'paid', paymentRef: 'CH3', paidAt: '2026-10-14' });
+  assert.deepEqual(info('a160226:receipt:GR60'), { kind: 'CH', check: '777', cleared: null, linked: true });
+  // לתקן: "נראה ששולם" שגוי ← תשלום אחר
+  await Payments.linkPayment(act(fin), 'a160226:receipt:GR61', 'BT2');
+  assert.equal(D.get("SELECT payment_ref FROM payment_items WHERE ref = 'a160226:receipt:GR61'").payment_ref, 'BT2');
+  // יוצא מ"ממתין לתשלום" מיד — גם כשהרשימה בזיכרון עוד מהרענון הקודם
+  Payments._reset();
+  const items = [JSON.parse(D.get("SELECT data FROM payment_items WHERE ref = 'a160226:receipt:GR60'").data)];
+  D.run("UPDATE payment_items SET stage = 'open', paid_how = '', paid_at = '', payment_ref = '' WHERE ref = 'a160226:receipt:GR61'");
+  items.push(JSON.parse(D.get("SELECT data FROM payment_items WHERE ref = 'a160226:receipt:GR61'").data));
+  D.run("UPDATE payment_items SET last_seen = ?", new Date().toISOString());
+  const rep = await Payments.report(act(fin), { today: TODAY });
+  assert.deepEqual(rep.items.map((i) => i.docno), ['GR61']);
+});
+
+test('resolvePaid (06.12.26): העברה מתחילת השנה באותו סכום — "שולם"; תשלום שכבר משויך לחשבונית ספק (‎invoiced‎) — לא נתפס לקבלה', async (t) => {
+  D.run('DELETE FROM payment_items');
+  D.run('DELETE FROM supplier_payments');
+  row('a160226:receipt:GR80', { data: { amount: 3540, date: '2026-01-20' } });
+  row('a160226:receipt:GR81', { data: { amount: 7080, date: '2026-02-01' } });
+  sp('BT26000015', 3540, '2026-02-15');
+  sp('BT26000030', 7080, '2026-03-15');
+  D.run("UPDATE supplier_payments SET invoiced = 1 WHERE ref = 'BT26000030'");   // שילם חשבונית ספק אחרת
+  Fakes.priority(t, { payInvoices: async () => [], payLedger: async () => [] });
+  await Paid.resolvePaid(['a160226'], { today: TODAY, pool });
+  assert.deepEqual({ ...D.get("SELECT paid_how, payment_ref, paid_at FROM payment_items WHERE ref = 'a160226:receipt:GR80'") }, { paid_how: 'guess', payment_ref: 'BT26000015', paid_at: '2026-02-15' });
+  assert.equal(D.get("SELECT paid_how FROM payment_items WHERE ref = 'a160226:receipt:GR81'").paid_how, '');
 });

@@ -189,6 +189,42 @@ test('📍 קבלה בלי הזמנה — "לאיזה אזור בפרויקט?" 
   assert.equal(Prefs.of(u.id, 'test11').buildings.PR2, 'P1');
 });
 
+test('📍 באג (סקירה 6.12.26): לחיצה על כפתור של אזור ("חניון משותף") בוחרת אותו; "מחסן" בשאלת האזור — רשימת המחסנים, ואז חוזרים לאזור', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const Reports = require('../../../server/integrations/priority-reports');
+  const row = (des, code) => `<tr><td></td><td></td><td>${des}</td><td>${code}</td></tr>`;
+  const html = '<table><tr><th>תאור עץ מרכזי רווח</th><th>קוד עץ מרכזי רווח</th><th>תאור מרכז רווח</th><th>מרכז רווח</th></tr>'
+    + '<tr><td>חתך: 3</td></tr>' + row('מבנה A', 'S0') + row('חניון משותף', 'P1') + row('כללי', '101') + '</table>';
+  t.mock.method(Reports, 'available', () => true);
+  t.mock.method(Reports, 'run', async (c, name) => { if (name === 'PROFITCENTERS') return { html, empty: false }; throw new Error('לא בבדיקה'); });
+  t.mock.method(console, 'error', () => {});
+  const gl = (ch) => ({ PARTNAME: 'X-1', PDES: 'פריט', BUD_SUBCHAPTERNAME: ch, BUD_SUBTOPICNAME: '20-10' });
+  const pr = priority(t, { reads: { projectChapters: async () => null,
+    receiptLines: async () => [{ DOC: 1, DOCNO: 'GR1', PROJDOCNO: 'PR2', lines: [gl('S0'), gl('P1')] }] } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  let r = await say('נהריה מגרש 12');
+  assert.match(r.text, /לאיזה אזור בפרויקט/);
+  assert.ok(r.buttons.includes('חניון משותף'), r.buttons.join(','));
+  // "מחסן" — רשימת המחסנים, לא שם של אזור
+  r = await say('מחסן');
+  assert.doesNotMatch(r.text, /לא מצאתי אזור/);
+  assert.match(r.text, /לאיזה מחסן/);
+  r = await say('ראשי');
+  assert.match(r.text, /המחסן שונה ל\*ראשי\*/);
+  assert.match(r.text, /לאיזה אזור בפרויקט/, 'אחרי המחסן — חוזרים לשאלת האזור');
+  // הכפתור עצמו — בדיוק הכיתוב
+  r = await say('חניון משותף');
+  assert.doesNotMatch(r.text, /לא מצאתי אזור/);
+  assert.match(r.text, /📍 אזור בפרויקט: \*חניון משותף\* \(P1\)/);
+  r = await say(BTN.done);
+  const [line] = pr.wrote('addFreeLine');
+  assert.equal(line.args[2].chapter, 'P1');
+  assert.equal(pr.wrote('createReceipt')[0].args[1].warehouse, 'Main');
+});
+
 test('📍 קבלה בלי הזמנה בפרויקט שלא עובד לפי אזורים ("200 בדק"): בלי שאלה — תת הפרק שלו, בטיוטא; "תת פרק …" משנה', async (t) => {
   H.companies(t, 'test11');
   const u = H.worker();
@@ -1197,6 +1233,36 @@ test('"כן, לסגור" על GR ישן שעדיין טיוטא — הבוט ש�
   r = await say(BTN.confirmFinal);
   assert.match(r.text, /GR26000337\* נקלטה כסופית/);
   assert.deepEqual(pr.wrote('finalizeReceipt').map((w) => w.args), [['test11', 'GR26000337']]);
+});
+
+// 🔒 סריקת אבטחה 01.12.26: מספרי GR רצים בנפרד בכל חברה. "כן, לסגור" על שאלה ישנה חיפש את המספר בכל החברות הפתוחות
+// לכתיבה ולקח את הראשונה שנמצאה — טיוטא באותו מספר בחברה אחרת הייתה נסגרת במקומה. עכשיו: רק בחברה של השאלה, ושמה בשאלה.
+test('"כן, לסגור" על GR ישן — נבדק ונסגר רק בחברה שעליה נשאלה השאלה, גם כשבחברה אחרת יש טיוטא באותו מספר', async (t) => {
+  H.companies(t, 'raba,test11');
+  const u = H.worker();
+  const pr = priority(t, { reads: { receiptStatus: async () => 'טיוטא' } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  const Q = require('../../../server/whatsapp/wa-questions');
+  Q.record(u.id, 'OLDGR2', { owner: 'goods_receipt', draft: { doc: 'GR26000338', company: 'test11' } });
+  let r = await say(BTN.confirmFinal, { press: 'OLDGR2' });
+  assert.match(r.text, /GR26000338\* עדיין טיוטא/);
+  assert.match(r.text, /סביבת בדיקה/, 'שם החברה מופיע בשאלה');
+  r = await say(BTN.confirmFinal);
+  assert.deepEqual(pr.wrote('finalizeReceipt').map((w) => w.args), [['test11', 'GR26000338']]);
+});
+
+test('"כן, לסגור" על GR ישן משאלה בלי חברה (לפני התיקון) — לא נסגר כשהמספר קיים ביותר מחברה אחת', async (t) => {
+  H.companies(t, 'raba,test11');
+  const u = H.worker();
+  const pr = priority(t, { reads: { receiptStatus: async () => 'טיוטא' } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  const Q = require('../../../server/whatsapp/wa-questions');
+  Q.record(u.id, 'OLDGR3', { owner: 'goods_receipt', draft: { doc: 'GR26000339' } });
+  const r = await say(BTN.confirmFinal, { press: 'OLDGR3' });
+  assert.doesNotMatch(r.text, /להפוך אותה לסופית/);
+  assert.equal(pr.wrote('finalizeReceipt').length, 0);
 });
 
 test('באג (סקירה 2.12): שם פרויקט לבד בשלב הנספחים ("נהריה") — הפרויקט משתנה, ולא "שלחו נספח"', async (t) => {

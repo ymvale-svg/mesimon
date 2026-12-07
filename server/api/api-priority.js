@@ -95,6 +95,20 @@ function register(router) {
     sendJson(res, 200, await docs(() => PoPricelist.forScreen(actor.id)));
   });
 
+  // 🔙 סריקה לאחור — ההזמנות של מנהלת הרכש מתאריך ‎{ since }‎ (06.12.26)
+  router.post('/api/priority/pricelist/backfill', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    sendJson(res, 200, await docs(() => PoPricelist.startBackfill(actor.id, { since: b?.since })));
+  });
+
+  // 📒 פתיחת מחירון לספק בלי מחירון ‎{ company, supname }‎ (06.12.26)
+  router.post('/api/priority/pricelist/open-list', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    sendJson(res, 200, await docs(() => PoPricelist.openList(actor.id, { company: b?.company, supname: b?.supname })));
+  });
+
   router.post('/api/priority/pricelist/:id', async (req, res, ctx) => {
     const actor = userOnly(ctx);
     const b = await readJson(req);
@@ -232,6 +246,16 @@ function register(router) {
       sendJson(res, err.status ?? 400, { error: err.message });
     }
   });
+  // 🔗 שיוך רטרואקטיבי לתשלום שכבר יצא (כספים): ‎GET ?ref=‎ — התשלומים של הספק; ‎POST { ref, payment }‎ — "שולם" בו
+  router.get('/api/priority/payments/link', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    try { sendJson(res, 200, Payments.linkOptions(actor, parseUrl(req).searchParams.get('ref'))); } catch (err) { if (!err.status) throw err; sendJson(res, err.status, { error: err.message }); }
+  });
+  router.post('/api/priority/payments/link', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try { sendJson(res, 200, await Payments.linkPayment(actor, b?.ref, b?.payment)); } catch (err) { if (!err.status) throw err; sendJson(res, err.status, { error: err.message }); }
+  });
   // 📄 סריקה שנגררה לחלון: ‎{ ref, name, mime, data (base64) }‎ ← מספר, הקצאה, סכום, תאריך, כפילות
   router.post('/api/priority/payments/to-invoice/scan', async (req, res, ctx) => {
     const actor = userOnly(ctx);
@@ -283,7 +307,13 @@ function register(router) {
     const actor = userOnly(ctx);
     if (!ToInvoice.allowed(actor)) throw forbidden('רק מחלקת כספים ומנהל המערכת');
     let f;
-    try { f = await MailInvoices.file(ctx.params.id); } catch (err) { throw new HttpError(502, `לא הצלחתי להוריד את הקובץ מהמייל: ${err.message}`); }
+    try {
+      f = await ToInvoice.mailFile(actor, parseUrl(req).searchParams.get('ref'), ctx.params.id);
+    } catch (err) {
+      if (err instanceof ToInvoice.ToInvoiceError) return sendJson(res, err.status ?? 400, { error: err.message });
+      console.warn('[mail-invoice] הורדת הקובץ מהמייל נכשלה:', err.message);
+      throw new HttpError(502, 'לא הצלחתי להוריד את הקובץ מהמייל — נסו שוב בעוד כמה דקות');
+    }
     if (!f) throw new HttpError(404, 'החשבונית לא נמצאה');
     res.writeHead(200, { 'content-type': f.mime || 'application/octet-stream', 'content-length': f.buf.length,
       'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'cache-control': 'private, no-cache' });

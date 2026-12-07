@@ -65,6 +65,7 @@ const MeetingAudio = require('../meetings').MeetingAudio;
 const MailActions = require('../mail').MailActions;
 const Notice = require('./notice');
 const AiOutage = require('./ai-outage');
+const WaLink = require('./wa-link');
 const WaQuestions = require('./wa-questions');
 const Rfq = require('../priority').Rfq;
 const PriorityAccess = require('../priority').PriorityAccess;
@@ -80,7 +81,7 @@ const Briefing = require('../meetings').Briefing;
 const Calendar = require('../meetings').Calendar;
 const Meetings = require('../meetings').Meetings;
 const Instinct = require('./instinct');
-const { appRoot, buttonReplyText, candidatesOf, chains, channel, checkState, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, HISTORY_TURNS, hooks, inHours, isConfigured, localDate, log, mailAlertUsers, markDone, unmarkDone, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, userByPhone, WALK, workHours } = require('./wa-base');
+const { appRoot, isLinked, refreshState, staleIncoming, buttonReplyText, candidatesOf, chains, channel, checkState: checkStateRaw, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, HISTORY_TURNS, hooks, inHours, isConfigured, localDate, log, mailAlertUsers, markDone, unmarkDone, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, userByPhone, WALK, workHours } = require('./wa-base');
 const { analyzeGroup, bindGroup, listGroups, notifyAdmins, processGroup, processGroups, prune, recipientOf, sanitizeGroup } = require('./wa-groups');
 const { batchDraft, batchText, CANCEL, FORWARD_MAX, LIST_SHOWN, PLAIN_FEATURES, PLAIN_GREETING, PLAIN_HELP, PLAIN_INSIGHTS, PLAIN_LIST, PLAIN_TODAY, RANGES, READ_ALOUD, READ_ALOUD_DOWN, YES, actionOf, addForward, chatOf, checkDraft, clearForwards, draftText, emptyChat, featuresText, findContactCards, formatList, forwardsOf, helpText, localDay, readAloudAllowed, readAloudFile, readAloudText, saveChat, shortDate, sourceOf, understand, unknownReplied, withForwards } = require('./wa-private');
 const { deliver, flushOutbox, messageUser, messageUserNow, notifyAssignment, sendFilesToUser } = require('./wa-tasks');
@@ -88,7 +89,7 @@ const { answerLike, busyFor, meetCoordRun, meetCoordTick, pushToUser, questionTt
 const { businessCommand, closeAlerted, closureDecision, confirmPending, contactOf, createFromDraft, draftEmail, findRecipients, splitNames, mailActionAlerts, mailAlertFor, mailAlerts, parseThreadAdd, resolveCc, solveText, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON } = require('./wa-mail');
 const { MENU, MENU_FREE_HINT, MENU_MORE, PLAIN_AGENTS, agentsText, cut, dayItems, isMenuButton, menuButtonOf, menuButtons, menuOptions, menuPick, menuText, moreMenuGroups, pairsOf, parseClosureCommand, parseSuggestionCommand, recordingReply, todayMessage, walkAction, walkButtons, walkText } = require('./wa-menu');
 const { flowReply, logoIntent, meetingAudioAllowed, meetingAudioTurn, meetingFollowups, processMeetingAudio, receiveMeetingAudio, timelessAudioTick, TRANSLATE } = require('./wa-meeting');
-const { DRAFT_ONLY, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowNoticeToInstinct, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels } = require('./wa-flows');
+const { DRAFT_ONLY, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels } = require('./wa-flows');
 
 const RECENT_FILE_MS = 15 * 60 * 1000;
 // הכפתור הוא בדיוק הבקשה ש-flowBoqFile מבין
@@ -169,6 +170,33 @@ function storeGroupMessage(b) {
 }
 
 
+/*
+ * 🔌 הודעות שנכתבו בזמן ניתוק לא מבוצעות (‎staleIncoming‎) — וזה נכון: לא פועלים באיחור על בקשה ישנה. אבל עד 6.12.26 העובד
+ * לא קיבל שום סימן, וחשב שהבוט קרא (סקירה 6.12.26: 4 הודעות בלי תשובה). עכשיו — הודעה אחת לכל עובד לכל חיבור מחדש,
+ * עם השעה של ההודעה הראשונה שלא טופלה. בשעות הפעילות של הבוט — מיד; מחוץ להן — לתור (‎wa_outbox‎).
+ */
+const staleNoticed = new Map(); // ‎userId‎ → ‎wa_bot_linked_at‎ שעליו כבר הודענו
+const nonTextAnswered = new Map(); // ‎userId‎ → מתי ענינו על הודעה שאינה טקסט (סרטון…)
+const NON_TEXT_QUIET_MS = 2 * 60 * 1000;
+function noteStaleMissed(u, chatId, ts) {
+  if (!u?.id) return;
+  const linked = String(D.getSetting('wa_bot_linked_at', '') ?? '');
+  if (staleNoticed.get(u.id) === linked) return;
+  staleNoticed.set(u.id, linked);
+  const at = new Date(Number(ts) * 1000 || Date.now());
+  const fmt = (o) => new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', ...o }).format(at);
+  const hhmm = fmt({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const when = localDate(at).date === localDate().date ? hhmm : `${fmt({ day: 'numeric', month: 'numeric' })} ב-${hhmm}`;
+  const text = `🔌 היה ניתוק קצר, וההודעות ששלחת מ-${when} לא טופלו — אם עדיין צריך, כתבו שוב 🙏`;
+  const entry = { channel: 'private', chatId, userId: u.id, who: u.full_name ?? '', text: '', action: 'stale', status: 'ok', result: 'הודעה לעובד על ניתוק', reply: text };
+  if (inHours()) {
+    void sendText(chatId, text).then(() => log(entry)).catch((err) => console.error('[משימון] הודעת ניתוק לעובד נכשלה:', err.message));
+  } else {
+    D.run('INSERT INTO wa_outbox (user_id, chat_id, text, task_id, action, created_at) VALUES (?,?,?,?,?,?)', u.id, chatId, text, null, 'stale', D.nowIso());
+    log({ ...entry, result: 'הודעה לעובד על ניתוק — לתור (מחוץ לשעות)' });
+  }
+}
+
 /**
  * התראה אחת מהתור של Green API, בהמתנה ארוכה (long polling): הבקשה נשארת
  * פתוחה עד ‎timeout‎ שניות וחוזרת ברגע שמגיעה הודעה — כך הודעה פרטית נענית
@@ -186,6 +214,12 @@ async function receiveOne(ch, timeout = LISTEN_TIMEOUT) {
     const chatId = b.senderData?.chatId ?? '';
     if (b.typeWebhook === 'incomingMessageReceived' && chatId.endsWith('@g.us')) {
       storeGroupMessage(b);
+    } else if (b.typeWebhook === 'incomingMessageReceived' && chatId.endsWith('@c.us') && staleIncoming(b.timestamp)) {
+      // 🔌 נכתבה כשהבוט היה מנותק — לא עונים באיחור (06.12.26: חיבור מחדש הוציא גל הודעות)
+      const staleUser = userByPhone(chatId.replace(/@c\.us$/, ''));
+      log({ channel: 'private', chatId, userId: staleUser?.id ?? null, who: b.senderData?.senderName ?? '', text: textOf(b.messageData ?? {}).slice(0, 300), action: 'stale', status: 'skipped', result: 'הודעה ישנה (נכתבה כשהבוט היה מנותק) — לא נענתה' });
+      // … אבל העובד יודע: הודעה אחת, לא אחת לכל הודעה (סקירה 6.12.26)
+      noteStaleMissed(staleUser, chatId, b.timestamp);
     } else if (b.typeWebhook === 'incomingMessageReceived' && chatId.endsWith('@c.us')) {
       const m = b.messageData ?? {};
       // מסמך (PDF) מגיע עם שם הקובץ בכיתוב — זה לא טקסט שהעובד כתב
@@ -229,6 +263,7 @@ async function receiveOne(ch, timeout = LISTEN_TIMEOUT) {
       }
     } else if (b.typeWebhook === 'stateInstanceChanged' && b.stateInstance) {
       setState(b.stateInstance);
+      linkNote(b.stateInstance);
     }
   } catch (err) {
     console.error('[משימון] הודעת וואטסאפ לבוט לא נקלטה:', err.message);
@@ -517,6 +552,8 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
   // 🎥 אחרי פגישה מוקלטת: "תפתח אותן" (במילים) על המשימות, ו"כן" / "לא" על שליחת הסיכום
   { const c = { actor, dry, keep, out, state, t }; const r = await flowOnMeetingTasks(c); if (r !== NEXT) return r; state = c.state; }
   { const c = { actor, dry, keep, out, state, t }; const r = await flowOnPlainMail(c); if (r !== NEXT) return r; state = c.state; }
+  // 📎 "לשלוח את הקובץ לאינסטינקט?" — כן / לא
+  { const c = { actor, dry, keep, out, state, t, user }; const r = await flowOnInstinctFile(c); if (r !== NEXT) return r; state = c.state; }
   // 🎥 אחרי פגישה מוקלטת: "סיכום הפגישה", "משימות מהפגישה", "הקלטת הפגישה"
   // 📝 "שבסיום כל פגישה יישלח סיכום" — זו כבר השגרה (הוחלט 23.11.26)
   { const r = flowMeetingSummaryRoutine({ actor, out, t }); if (r !== NEXT) return r; }
@@ -1134,7 +1171,7 @@ async function withFollowUps(r) {
 let buttonShapeLogged = false;
 
 /** 🔒 המסמך שהכפתורים של קבלת סחורה / דרישת רכש שואלים עליו — כפתור של מסמך אחר לא עונה כאן (#171) */
-const docDraft = (doc) => (doc ? { doc } : null);
+const docDraft = (doc, company = null) => (doc ? (company ? { doc, company } : { doc }) : null);
 const quietLocationLog = new Map(); // ‎userId‎ → מתי נרשם עדכון מיקום שקט אחרון
 
 /** הודעה פרטית לבוט — קריאות ל-AI בטיפול בה נרשמות לעובד ששלח (💰 ‎ai-usage.js‎) */
@@ -1315,7 +1352,7 @@ async function handleDirectAs(msg) {
     ? Boolean(pressed.awaiting && pressed.draft)
     : otherDoc || WaQuestions.latest(user.id, pressed.owner)?.id === pressed.id);
   msg = { ...msg, onQuestion };
-  incoming.set(user.id, { reaction });
+  incoming.set(user.id, { reaction, replyTo: msg.replyTo?.id || '' });
   if (reaction && !onQuestion) {
     // 👍 על הודעה אחרת — לא תשובה. יש שאלה פתוחה — אומרים מה לעשות; אין — כלום
     const cur = chatOf(user.id);
@@ -1328,9 +1365,9 @@ async function handleDirectAs(msg) {
   if (otherDoc) {
     // 🔒 "כן, לסגור" / "מאשר" על GR ישן שעדיין טיוטא, כשאין קליטה פתוחה — שואלים שוב על אותה תעודה (סקירה 25.11)
     if (pressed.owner === 'goods_receipt' && !GoodsReceipt.active(user.id, true) && !WaQuestions.isNo(text) && (WaUi.sameLabel(text, WaUi.BTN.confirmFinal) || WaUi.sameLabel(text, WaUi.BTN.approve) || /^(כן|מאשר|מאשרת|👍)/.test(text))) {
-      const od = await GoodsReceipt.oldDraft(user.id, pressed.draft.doc).catch(() => null);
+      const od = await GoodsReceipt.oldDraft(user.id, pressed.draft.doc, pressed.draft.company ?? null).catch(() => null);
       if (od?.status === 'טיוטא') {
-        const ask = `🔒 *${od.docno}* עדיין טיוטא בפריוריטי. להפוך אותה לסופית?\nאחרי הסגירה אי אפשר לבטל מהבוט — רק בפריוריטי.`;
+        const ask = `🔒 *${od.docno}* עדיין טיוטא בפריוריטי (${od.companyName}). להפוך אותה לסופית?\nאחרי הסגירה אי אפשר לבטל מהבוט — רק בפריוריטי.`;
         log({ ...base, text, action: 'goods_receipt', status: 'ok', result: `טיוטא ישנה ${od.docno} — שאלה מחדש`, reply: ask });
         await sendButtons(msg.chatId, ask, [WaUi.BTN.confirmFinal, WaUi.BTN.no], { owner: 'chat', draft: { kind: 'gr_final_old', company: od.company, docno: od.docno }, awaiting: true });
         saveChat(user.id, { ...chatOf(user.id), draft: { kind: 'gr_final_old', company: od.company, docno: od.docno }, awaiting: true });
@@ -1360,7 +1397,7 @@ async function handleDirectAs(msg) {
     const how = WaQuestions.decide(pressed, cur.awaiting ? cur.draft : null, { text, alertOpen });
     if (how === 'closed') {
       const no = WaQuestions.isNo(text);
-      const reply = no ? WaQuestions.CLOSED_NO_TEXT : WaQuestions.CLOSED_TEXT;
+      const reply = WaQuestions.closedText(pressed, { text });
       log({ ...base, text, action: 'other', status: no ? 'ok' : 'unclear', result: `כפתור על שאלה שכבר לא פתוחה: ${pressed.draft?.kind ?? ''}${no ? ' (תשובה שלילית)' : ''}`, reply });
       await sendText(msg.chatId, reply);
       return;
@@ -1462,7 +1499,7 @@ async function handleDirectAs(msg) {
       // כפתורי תשובה — על ההודעה האחרונה בלבד
       const parts = r.replies.flatMap((reply) => splitMessage(reply));
       for (let i = 0; i < parts.length; i++) {
-        if (i === parts.length - 1 && r.buttons?.length) await sendButtons(msg.chatId, parts[i], r.buttons, { owner: 'goods_receipt', draft: docDraft(GoodsReceipt.docId(user.id)) });
+        if (i === parts.length - 1 && r.buttons?.length) await sendButtons(msg.chatId, parts[i], r.buttons, { owner: 'goods_receipt', draft: docDraft(GoodsReceipt.docId(user.id), GoodsReceipt.docCompany(user.id)) });
         else await sendText(msg.chatId, parts[i]);
       }
       return;
@@ -1516,8 +1553,13 @@ async function handleDirectAs(msg) {
     return;
   }
   if (!text) {
-    log({ ...base, text: `[${msg.kind || 'הודעה ללא טקסט'}]`, action: 'other', status: 'unclear', result: 'לא טקסט' });
-    await sendText(msg.chatId, 'כתבו לי בטקסט 🙏');
+    // 🎬 סרטון — הבוט לא יודע לפתוח; כמה ברצף — תשובה אחת (סקירה 6.12.26: שני סרטונים, שתי תשובות כלליות)
+    const reply = /video/i.test(msg.kind ?? '') ? 'אני לא יכול לפתוח סרטון 🎬 — כתבו או הקליטו מה צריך.' : 'כתבו לי בטקסט 🙏';
+    const again = Date.now() - (nonTextAnswered.get(user.id) ?? 0) < NON_TEXT_QUIET_MS;
+    log({ ...base, text: `[${msg.kind || 'הודעה ללא טקסט'}]`, action: 'other', status: 'unclear', result: 'לא טקסט', reply: again ? '' : reply });
+    if (again) return;
+    nonTextAnswered.set(user.id, Date.now());
+    await sendText(msg.chatId, reply);
     return;
   }
 
@@ -1945,7 +1987,33 @@ async function todayMeetings(userId) {
 }
 
 
+/*
+ * 📵 הבוט לא מחובר לוואטסאפ — מייל למנהלי המערכת (‎wa-link.js‎). המצב מגיע מ-Green API (‎stateInstanceChanged‎),
+ * מבדיקה ידנית במסך הניהול, ומהבדיקה התקופתית של הסבב (פעם ב-5 דקות). הבוט כבוי בהגדרות — לא בודקים ולא מתריעים.
+ */
+function linkNote(state) {
+  if (!D.getSetting('wa_bot_enabled', true)) return;
+  WaLink.deliver(WaLink.note(state)).catch((err) => console.error('[משימון] התראה על חיבור הבוט:', err.message));
+}
+
+async function checkState(opts) {
+  const r = await checkStateRaw(opts);
+  linkNote(r.state);
+  return r;
+}
+
+let linkCheckedAt = 0;
+async function linkTick(now = Date.now()) {
+  if (now - linkCheckedAt < WaLink.CHECK_EVERY_MS || !D.getSetting('wa_bot_enabled', true) || !channel()) return;
+  linkCheckedAt = now;
+  await checkState({ configure: false });
+}
+
+let stateCheckedAt = 0;
+const STATE_EVERY_MS = 60 * 1000;
+
 async function tick() {
+  await linkTick().catch((err) => console.error('[משימון] בדיקת החיבור של הבוט:', err.message));
   if (!busy) await personalHousekeeping();
   // קבלות סחורה שלא אושרו — תזכורת וביטול (פעם ב-10 דקות לכל היותר)
   if (!busy && WaActions.byKey('goods_receipt')?.enabled) {
@@ -1960,6 +2028,9 @@ async function tick() {
   if (!ch) return;
   busy = true;
   try {
+    // 🔌 מנותק — לא שולחים כלום: מה שנשלח עכשיו היה נשמר בתור של Green API ויוצא בבת אחת בחיבור (06.12.26)
+    if (Date.now() - stateCheckedAt >= STATE_EVERY_MS) { stateCheckedAt = Date.now(); await refreshState(ch); }
+    if (!isLinked()) return;
     // 🩺 בקשות שנשמרו כשה-AI לא היה זמין — גם מחוץ לשעות: העובד שלח אותן ומחכה
     await retryTick();
     // 🎥 הקלטת פגישה ארוכה שהועלתה ל-Timeless — העובד מחכה לסיכום, גם מחוץ לשעות
@@ -2054,6 +2125,6 @@ module.exports = {
     storeGroupMessage, processGroup, handleDirect, sanitizeGroup, resolveMentions, candidatesOf, converse, turn, withFollowUps, sendSummaries, YES,
     findRecipients, findContactCards, sourceOf, suggestionFeedback, flushOutbox, todayMessage, splitMessage, parseSuggestionCommand, businessCommand, chatOf, saveChat,
     recordingReply, checkDraft, draftText, createFromDraft, mailAlertFor, closeAlerted, logoIntent, busyFor, userLastAt, staleQuestion,
-    READ_ALOUD, READ_ALOUD_DOWN, readAloudText, readAloudFile, hooks, flowReply, retryTick, alertAdminsAi, dispatch, warmInsights
+    READ_ALOUD, READ_ALOUD_DOWN, readAloudText, readAloudFile, hooks, flowReply, retryTick, alertAdminsAi, dispatch, warmInsights, linkTick
   }
 };

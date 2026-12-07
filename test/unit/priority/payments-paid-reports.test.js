@@ -66,7 +66,14 @@ test('resolvePaid מהדוחות: שולם מההעברה, בלי כרטיסי �
   let fail = false;
   t.mock.method(Reports, 'run', async (c, name) => { if (fail) throw new Error('תקלה'); return { html: name === 'SUPNOTRECON' ? OPEN_INVOICES : TRANSFERS, empty: false }; });
   t.mock.method(console, 'error', () => {});
+  D.run("DELETE FROM supplier_payments WHERE company = 'a'");
+  for (const ref of ['BT26000010', 'BT26000011', 'CH26000012']) {
+    D.run("INSERT INTO supplier_payments (company, ref, supname, kind, gross, net, pay_date, updated_at) VALUES ('a', ?, '600001', ?, 1, 1, '2026-11-02', '2026-11-02')", ref, ref.slice(0, 2));
+  }
   const r = await Paid.resolvePaid(['a'], { today: TODAY, pool });
+  // 🔒 תשלום שמשויך לחשבונית ספק (בדוח ההעברות) — מסומן, ולא יוצע לשיוך ביד (06.12.26: "סטטוס סופי")
+  assert.deepEqual(D.all("SELECT ref, invoiced FROM supplier_payments WHERE company = 'a' ORDER BY ref").map((x) => [x.ref, x.invoiced]),
+    [['BT26000010', 1], ['BT26000011', 0], ['CH26000012', 0]]);
   assert.deepEqual(r.newlyPaid, ['a:receipt:GR1']);
   assert.deepEqual({ ...D.get("SELECT stage, paid_at, payment_ref FROM payment_items WHERE ref = 'a:receipt:GR1'") }, { stage: 'paid', paid_at: '2026-11-02', payment_ref: 'BT26000010' });
   assert.deepEqual(calls, [['ledger', ['600009']]], 'הקישור לחשבונית — כבר ידוע; כרטיס — רק של 600009');
@@ -151,4 +158,24 @@ test('resolvePaid: למחרת — חשבוניות הספק רק מה שהוקל
   await Paid.resolvePaid(['a'], { today: '2026-12-03', pool });
   await Paid.resolvePaid(['a'], { today: '2026-12-04', pool });
   assert.deepEqual(calls, [['2026-08-02', ['600001'], null], ['2026-08-02', ['600001'], '2026-11-19']]);
+});
+
+test('🔒 כל שעה — דוח ההעברות בלבד: העברה שמשויכת לחשבונית ספק מסומנת (יוצאת מרשימת השיוך); דוח שנכשל — לא עוצר (06.12.26)', async (t) => {
+  D.run("DELETE FROM supplier_payments WHERE company IN ('a', 'b')");
+  for (const [c, ref] of [['a', 'BT26000010'], ['a', 'BT26000011'], ['b', 'BT26000010']]) {
+    D.run("INSERT INTO supplier_payments (company, ref, supname, kind, gross, net, pay_date, updated_at) VALUES (?, ?, '600001', 'BT', 1, 1, '2026-11-02', '2026-11-02')", c, ref);
+  }
+  t.mock.method(FromReports, 'available', () => true);
+  const names = [];
+  t.mock.method(Reports, 'run', async (c, name) => { names.push(name); if (c === 'b') throw new Error('תקלה'); return { html: TRANSFERS, empty: false }; });
+  t.mock.method(console, 'error', () => {});
+  const r = await Paid.refreshInvoiced(['b', 'a']);
+  assert.deepEqual(names, ['QINVOICES2', 'QINVOICES2'], 'רק דוח ההעברות');
+  assert.equal(r.a, 1);
+  assert.ok(r.b.error);
+  assert.deepEqual(D.all("SELECT company, ref, invoiced FROM supplier_payments WHERE company IN ('a', 'b') ORDER BY company, ref").map((x) => [x.company, x.ref, x.invoiced]),
+    [['a', 'BT26000010', 1], ['a', 'BT26000011', 0], ['b', 'BT26000010', 0]]);
+  const src = require('fs').readFileSync(require.resolve('../../../server/priority/payments.js'), 'utf8');
+  assert.match(src, /const INVOICED_EVERY_MS = 60 \* 60 \* 1000;/);
+  assert.match(src, /Paid\.refreshInvoiced\(realCompanies\(\)\)/);
 });
