@@ -97,3 +97,25 @@ test('"מספיק טיפים" — מפסיק; "תחזיר את הטיפים" —
   assert.equal((await run([u])).length, 1);
   assert.equal(Tips.command(u.id, 'מה שלומך'), null);
 });
+
+test('🛒 "דרישת רכש — קודם הפריטים" (07.12.26): רק למי שמורשה לדרישות רכש — לא למי שמורשה רק לקבלת סחורה', () => {
+  const none = user({ role: 'employee' });
+  const receipts = user({ role: 'employee' });
+  const demands = user({ role: 'employee' });
+  D.setSetting('wa_actions', { goods_receipt: { enabled: true, audience: 'all' }, purchase_demand: { enabled: true, audience: 'all' } });
+  Access.save([{ id: none.id, docs: [] }, { id: receipts.id, docs: ['receipt'] }, { id: demands.id, docs: ['demand'] }]);
+  const all = (u) => {
+    const out = [];
+    D.setUserPref(u.id, 'botPrefs', {});
+    for (let tip = Tips.nextFor(actor(u)); tip; tip = Tips.nextFor(actor(u))) {
+      out.push(tip.id);
+      D.setUserPref(u.id, 'botPrefs', { tipsSent: out });
+    }
+    return out;
+  };
+  assert.ok(!all(none).includes('pd_order'));
+  assert.ok(!all(receipts).includes('pd_order'));
+  assert.ok(all(demands).includes('pd_order'));
+  assert.ok(!all(demands).includes('pd_resource'), 'הטיפ הישן על שאלת המשאב — הוסר');
+  D.setSetting('wa_actions', {});
+});
