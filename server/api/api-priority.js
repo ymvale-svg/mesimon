@@ -118,7 +118,7 @@ function register(router) {
 
   router.get('/api/priority/settings', async (req, res, ctx) => {
     adminOnly(ctx);
-    sendJson(res, 200, { ...Settings.forDisplay(), payTerms: Priority.PAY_TERMS });
+    sendJson(res, 200, { ...Settings.forDisplay(), payTerms: Priority.PAY_TERMS, taxCodes: Priority.TAX_CODES, pdTypes: Priority.PD_TYPES });
   });
 
   router.put('/api/priority/settings', async (req, res, ctx) => {

@@ -114,6 +114,12 @@ function writable(org = DEFAULT_ORG, { ignoreTestLock = false } = {}) {
 const poNotifyCompanies = (org = DEFAULT_ORG) => raw(org).companies.filter((c) => c.poNotify).map((c) => c.code);
 const pdNotifyCompanies = (org = DEFAULT_ORG) => raw(org).companies.filter((c) => c.pdNotify).map((c) => c.code);
 const defaults = (org = DEFAULT_ORG) => raw(org).defaults;
+/** תת פרק ומשאב לשורה כללית — מההגדרות; התיאור "כללי" רק כשזה הקידוד המקורי (אחרת לא ידוע בלי פנייה לפריוריטי) */
+function generalCoding(org = DEFAULT_ORG) {
+  const d = defaults(org);
+  const G = Priority.GENERAL;
+  return { chapter: d.chapter, chapterDes: d.chapter === G.chapter ? G.chapterDes : '', topic: d.topic, topicDes: d.topic === G.topic ? G.topicDes : '' };
+}
 // ‎checksAccount‎ — החשבון שההמחאות לספקים נרשמות אליו עד שנפרעות ("צ'קים לפירעון", או הבנק), לבדיקת "המחאה נפרעה" (02.12.26)
 const companies = (org = DEFAULT_ORG) => raw(org).companies.map((c) => ({ code: c.code, name: c.name, vat: c.vat, sandbox: c.sandbox || '', test: Boolean(c.test), checksAccount: c.checksAccount || '' }));
 
@@ -187,6 +193,13 @@ function save(input, { org = DEFAULT_ORG, by = null } = {}) {
   const defs = { ...cur.defaults };
   if (b.defaults) {
     for (const k of ['payCode', 'warehouse', 'generalPart', 'chapter', 'topic', 'pdType', 'noVatCode']) if (k in b.defaults) defs[k] = str(b.defaults[k], 40) || DEFAULTS[k];
+    // ברירות המחדל לקליטה (נפתחו לעריכה 07.12.26) — רק ערכים שפריוריטי מכיר; קוד לא מוכר נדחה לפני שמגיע לבוט
+    const has = (k) => k in b.defaults;
+    if (has('payCode') && !Priority.PAY_TERMS.some((p) => p.code === defs.payCode)) throw new Error(`תנאי תשלום לא מוכרים: ${defs.payCode}`);
+    if (has('noVatCode') && !(defs.noVatCode in Priority.TAX_CODES)) throw new Error(`קוד מע"מ לא מוכר: ${defs.noVatCode}`);
+    if (has('pdType') && !(defs.pdType in Priority.PD_TYPES)) throw new Error(`סוג דרישת רכש לא מוכר: ${defs.pdType}`);
+    if (has('warehouse') && !CODE.test(defs.warehouse)) throw new Error(`קוד מחסן לא תקין: ${defs.warehouse}`);
+    for (const k of ['chapter', 'topic']) if (has(k) && !/^[\w.-]{1,20}$/.test(defs[k])) throw new Error(`${k === 'chapter' ? 'תת פרק' : 'משאב'} לא תקין: ${defs[k]}`);
     if ('poFinalStatuses' in b.defaults) {
       const v = Array.isArray(b.defaults.poFinalStatuses) ? b.defaults.poFinalStatuses : csv(b.defaults.poFinalStatuses);
       defs.poFinalStatuses = v.map((x) => str(x, 40)).filter(Boolean);
@@ -300,7 +313,7 @@ function apply(org = DEFAULT_ORG) {
 
 module.exports = {
   DEFAULT_ORG, DEFAULTS,
-  credentials, writable, poNotifyCompanies, pdNotifyCompanies, defaults, companies,
+  credentials, writable, poNotifyCompanies, pdNotifyCompanies, defaults, generalCoding, companies,
   forDisplay, save, history, note, apply, buyerOf,
   _raw: raw, _seed: seed, _key: key
 };

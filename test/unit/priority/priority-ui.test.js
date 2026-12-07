@@ -327,3 +327,12 @@ test('"בדוק עכשיו" בלשונית סוגי אישורים (03.12.26) �
   assert.match(js, /id="wt-recheck">\$\{ui\('refresh'\)\}<span>בדוק עכשיו<\/span>/);
   assert.match(js, /api\('POST', '\/api\/priority\/waiting\/recheck'\)/);
 });
+
+test('⚙️ ברירות מחדל לקליטה (07.12.26): שדות עריכה שנשלחים בשמירה; הפריט הכללי נשאר לקריאה', () => {
+  for (const id of ['d-pay', 'd-wh', 'd-chap', 'd-topic', 'd-pd', 'd-final', 'd-vat', 'd-ttl']) {
+    assert.match(js, new RegExp(`<label for="${id}">`), `תווית ל-${id}`);
+    assert.match(js, new RegExp(`\\$\\('#${id}'\\)\\.value`), `${id} נשלח בשמירה`);
+  }
+  assert.doesNotMatch(js, /כרגע לקריאה בלבד/);
+  assert.match(js, /הפריט הכללי קבוע/);
+});
