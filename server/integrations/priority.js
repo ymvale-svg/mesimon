@@ -1225,7 +1225,7 @@ async function priorityUsers() {
   let list = null, last = null;
   for (const c of from) {
     try {
-      list = rows(await call(c, 'GET', 'USERSB?$select=${USER_FIELDS.join(',')}&$top=2000'));
+      list = rows(await call(c, 'GET', `USERSB?$select=${USER_FIELDS.join(',')}&$top=2000`));
       break;
     } catch (err) { last = err; }
   }

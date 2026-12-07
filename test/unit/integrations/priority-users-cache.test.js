@@ -40,6 +40,10 @@ test('משתמשי פריוריטי: הטלפון הנייד לא נקרא ול�
   t.after(() => { P.configure(null); fresh(); });
   const list = await P.priorityUsers();
   assert.ok(urls.length && urls.every((u) => !/CELLPHONE/.test(decodeURIComponent(u))), 'לא מבקשים את הטלפון');
+  // הנתיב נבנה באמת (07.12.26): בלי '${…}' מילולי, ורק השדות שברשימה
+  const sel = new URL(urls[0]).searchParams.get('$select');
+  assert.equal(sel, 'USERLOGIN,SNAME,FIRSTNAME,FAMILYNAME,EMAIL,STATDES,POSITIONDES');
+  assert.equal(new URL(urls[0]).searchParams.get('$top'), '2000');
   assert.equal(list[0].CELLPHONE, undefined);
   assert.equal(D.getSetting('priority_users_cache').list[0].CELLPHONE, undefined);
   // מטמון ישן במסד, מלפני התיקון — הטלפון יורד בטעינה ובמסד
