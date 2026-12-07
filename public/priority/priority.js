@@ -1225,7 +1225,7 @@
         ${r.toInvoice ? `<td class="pay-inv" data-label="חשבונית ספק" data-ref="${esc(i.ref)}">${invCell(i)}</td>` : ''}
         ${r.toPayment ? `<td class="pay-pay" data-label="תשלום" data-ref="${esc(i.ref)}">${payGoCell(i)}</td>` : ''}
       </tr>`).join('');
-    const errs = r.errors.length ? `<p class="note warn">${ui('alert')} לא נקרא מפריוריטי: ${esc([...new Set(r.errors.map((e) => company(e.company) || e.message))].join(', '))}. הרשימה חסרה את מה שבהן. ${esc(r.errors[0].message)}</p>` : '';
+    // תקלת קריאה מפריוריטי — ביומן השרת בלבד, לא על המסך (07.12.26: "מיותר" — העובד לא יכול לפתור אותה)
     const intro = r.view === 'closing'
       ? 'העברות והמחאות שיצאו ועדיין אין עליהן חשבונית ספק. "הצעה" — נמצאה העברה / המחאה מתחילת 2026 באותו סכום לאותו ספק: "שולם" מאשר, "שיוך אחר" מתקן. חשבונית שהגיעה במייל — בכפתור בשורה. אפשר גם לגרור לשורה קובץ של החשבונית (סריקה, PDF או צילום מסך).'
       : r.scope === 'all'
@@ -1236,7 +1236,6 @@
     main.innerHTML = `<div class="pay">
       <div class="chain-h pay-head"><div><h1>${{ all: 'תשלומים', team: 'תשלומים — המחלקה שלי' }[r.scope] ?? 'התשלומים שלי'}</h1><p class="muted">${esc(intro)}</p></div>
         <div class="row-actions"><button class="btn pay-refresh" type="button">${ui('refresh')}<span>רענון מפריוריטי</span></button><a class="btn" download href="/api/priority/payments?${new URLSearchParams([...q].filter(([k]) => k !== 'refresh'))}&format=xlsx" title="מה שמוצג עכשיו — גיליון לכל חברה">${ui('download')}<span>ייצוא לאקסל</span></a>${r.toPayment ? `<button class="btn pay-nobank" type="button" title="ספקים בלוח שאין להם חשבון בנק בכרטיס הספק בפריוריטי — להשלים שם (המקור היחיד להוראת העברה)">ספקים בלי חשבון בנק</button>` : ''}${r.toPayment ? `<a class="btn" download href="/api/priority/payments?${new URLSearchParams([...q].filter(([k]) => k !== 'refresh'))}&format=pdf" title="לבנק המלווה / לשותפים: מה שמוצג עכשיו — הטבלה, ולכל שורה דף חוצץ (העברה מספר N) וכל הסריקות מפריוריטי. נאסף מפריוריטי — יכול לקחת כמה דקות">${ui('download')}<span>ייצוא עם נספחים (PDF)</span></a>` : ''}</div></div>
-      ${errs}
       <div class="pay-bar"><div class="seg pay-views" role="radiogroup" aria-label="סטטוס">${views}</div>${r.view !== 'closing' ? stBoard : ''}</div>
       ${r.view === 'pending' ? kpis : r.view === 'closing' ? nagNote(r.closing) : `<p class="muted small">${r.view === 'paid' ? 'מה ששולם ב-120 הימים האחרונים. "זוהה לפי סכום" — התשלום עוד לא הותאם לחשבונית בכרטיס הספק בפריוריטי.' : 'מסמכים שהפכו לחשבונית ספק (GI) ועוד לא שולמו.'}</p>`}
       <div class="grid-form pay-f">
