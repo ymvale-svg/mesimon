@@ -88,3 +88,20 @@ test('isRequest — "מחירון PO26000123", "לבטל את ההוספה למ�
   assert.equal(PL.isRequest('לבטל את ההוספה למחירון'), true);
   assert.equal(PL.isRequest('מה המחירון של טובול?'), false);
 });
+
+test('desKey (קישור ספק + תיאור ← מק"ט): "ב-30" = "ב30", גרשיים ורווחים לא משנים', () => {
+  const Parts = require('../../../server/priority/pd-parts');
+  assert.equal(Parts.desKey('בטון ב-30'), Parts.desKey('בטון  ב30'));
+  assert.equal(Parts.desKey('צינור 4" PVC'), Parts.desKey('צינור 4 PVC'));
+  assert.notEqual(Parts.desKey('בטון ב-30'), Parts.desKey('בטון ב-40'));
+});
+
+test('priceListNames — קוד הספק (עד 8 תווים); תפוס או ארוך — ‎-1‎, ‎-2‎ על הסוף (נבדק ב-test11, 06.12.26)', () => {
+  const { priceListNames } = require('../../../server/integrations').Priority;
+  assert.equal(priceListNames('200001', new Set())[0], '200001');
+  assert.equal(priceListNames('200001', new Set(['200001']))[0], '200001-1');
+  assert.equal(priceListNames('200001', new Set(['200001', '200001-1']))[0], '200001-2');
+  const long = priceListNames('כרטיס חדש 1', new Set())[0];
+  assert.equal(long, 'חדש 1-1');
+  assert.ok(priceListNames('12345678', new Set(['12345678']))[0].length <= 8);
+});

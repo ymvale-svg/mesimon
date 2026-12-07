@@ -32,7 +32,7 @@ function doc(o = {}) {
 }
 
 /** פריוריטי מזויף: קריאות של חברה עם ספק אחד, שני פרויקטים, בלי הזמנות פתוחות. ‎status‎ — הסטטוס של ה-GR */
-function priority(t, { status = 'טיוטא', reads = {} } = {}) {
+function priority(t, { status = 'טיוטא', reads = {}, writes = {} } = {}) {
   const state = { status, head: null };
   const pr = H.Fakes.priority(t, {
     findSuppliers: async () => ({ list: [{ SUPNAME: 'S100', SUPDES: 'בטון הצפון' }], by: 'name' }),
@@ -67,7 +67,8 @@ function priority(t, { status = 'טיוטא', reads = {} } = {}) {
     writes: {
       createReceipt: async (c, head) => { state.head = head; return 'GR26000123'; },
       finalizeReceipt: async () => { state.status = 'סופית'; return {}; },
-      cancelReceipt: async () => { state.status = 'מבוטלת'; return {}; }
+      cancelReceipt: async () => { state.status = 'מבוטלת'; return {}; },
+      ...writes
     }
   });
   return { ...pr, state };
@@ -151,6 +152,142 @@ test('קבלת סחורה מלאה בכפתורים: כל שאלה עם עד 3 �
   // הבחירה נשמרה — ברירת המחדל לפעם הבאה
   assert.equal(Prefs.of(u.id, 'test11').project.code, 'PR2');
   assert.equal(Prefs.warehouseFor(u.id, 'test11', 'PR2'), 'W2');
+});
+
+test('📍 קבלה בלי הזמנה — "לאיזה אזור בפרויקט?" (תת פרק, מרשימת מרכזי הרווח): השורה על תת הפרק של האזור, המשאב — של הפריט', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const Reports = require('../../../server/integrations/priority-reports');
+  const row = (des, code) => `<tr><td></td><td></td><td>${des}</td><td>${code}</td></tr>`;
+  const html = '<table><tr><th>תאור עץ מרכזי רווח</th><th>קוד עץ מרכזי רווח</th><th>תאור מרכז רווח</th><th>מרכז רווח</th></tr>'
+    + '<tr><td>חתך: 3</td></tr>' + row('שלד', '20') + row('מבנה A', 'S0') + row('מבנה B', 'S11') + row('חניון משותף', 'P1') + row('כללי', '101')
+    + '<tr><td>חתך: 4</td></tr>' + row('בטון', '20-10') + '</table>';
+  t.mock.method(Reports, 'available', () => true);
+  t.mock.method(Reports, 'run', async (c, name) => { if (name === 'PROFITCENTERS') return { html, empty: false }; throw new Error('לא בבדיקה'); });
+  t.mock.method(console, 'error', () => {});
+  // בקבלות של PR2 — אזורים (S0, P1): הפרויקט עובד לפי אזורים
+  const gl = (ch) => ({ PARTNAME: 'X-1', PDES: 'פריט', BUD_SUBCHAPTERNAME: ch, BUD_SUBTOPICNAME: '20-10' });
+  const pr = priority(t, { reads: { projectChapters: async () => null,
+    receiptLines: async () => [{ DOC: 1, DOCNO: 'GR1', PROJDOCNO: 'PR2', lines: [gl('S0'), gl('S0'), gl('P1')] }] } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  let r = await say('נהריה מגרש 12');
+  assert.match(r.text, /לאיזה אזור בפרויקט שייכת הסחורה\?\* \(תת פרק\)/);
+  assert.match(r.text, /• מבנה A \(S0\)\n• חניון משותף \(P1\)\n• כללי \(101\)\n• מבנה B \(S11\)/, 'רק האזורים (של הפרויקט קודם) — בלי "20 שלד"');
+  assert.doesNotMatch(r.text, /• שלד/);
+  H.assertButtons(r.buttons, ['מבנה A', 'חניון משותף', 'כללי'], 'האזורים שבשימוש בפרויקט — ראשונים');
+  assert.equal(pr.writes.length, 0);
+  r = await say('חניון');
+  assert.match(r.text, /📍 אזור בפרויקט: \*חניון משותף\* \(P1\)/);
+  assert.match(r.text, /נספחים/);
+  r = await say(BTN.done);
+  assert.match(r.text, /📍 אזור בפרויקט: חניון משותף \(P1\)/);
+  const [line] = pr.wrote('addFreeLine');
+  assert.deepEqual(line.args[2], { part: 'B-30', qty: 5, price: 200, discount: 0, chapter: 'P1', topic: '20-10' });
+  // האזור נזכר לפרויקט — משותף עם דרישת הרכש
+  assert.equal(Prefs.of(u.id, 'test11').buildings.PR2, 'P1');
+});
+
+test('📍 באג (סקירה 6.12.26): לחיצה על כפתור של אזור ("חניון משותף") בוחרת אותו; "מחסן" בשאלת האזור — רשימת המחסנים, ואז חוזרים לאזור', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const Reports = require('../../../server/integrations/priority-reports');
+  const row = (des, code) => `<tr><td></td><td></td><td>${des}</td><td>${code}</td></tr>`;
+  const html = '<table><tr><th>תאור עץ מרכזי רווח</th><th>קוד עץ מרכזי רווח</th><th>תאור מרכז רווח</th><th>מרכז רווח</th></tr>'
+    + '<tr><td>חתך: 3</td></tr>' + row('מבנה A', 'S0') + row('חניון משותף', 'P1') + row('כללי', '101') + '</table>';
+  t.mock.method(Reports, 'available', () => true);
+  t.mock.method(Reports, 'run', async (c, name) => { if (name === 'PROFITCENTERS') return { html, empty: false }; throw new Error('לא בבדיקה'); });
+  t.mock.method(console, 'error', () => {});
+  const gl = (ch) => ({ PARTNAME: 'X-1', PDES: 'פריט', BUD_SUBCHAPTERNAME: ch, BUD_SUBTOPICNAME: '20-10' });
+  const pr = priority(t, { reads: { projectChapters: async () => null,
+    receiptLines: async () => [{ DOC: 1, DOCNO: 'GR1', PROJDOCNO: 'PR2', lines: [gl('S0'), gl('P1')] }] } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  let r = await say('נהריה מגרש 12');
+  assert.match(r.text, /לאיזה אזור בפרויקט/);
+  assert.ok(r.buttons.includes('חניון משותף'), r.buttons.join(','));
+  // "מחסן" — רשימת המחסנים, לא שם של אזור
+  r = await say('מחסן');
+  assert.doesNotMatch(r.text, /לא מצאתי אזור/);
+  assert.match(r.text, /לאיזה מחסן/);
+  r = await say('ראשי');
+  assert.match(r.text, /המחסן שונה ל\*ראשי\*/);
+  assert.match(r.text, /לאיזה אזור בפרויקט/, 'אחרי המחסן — חוזרים לשאלת האזור');
+  // הכפתור עצמו — בדיוק הכיתוב
+  r = await say('חניון משותף');
+  assert.doesNotMatch(r.text, /לא מצאתי אזור/);
+  assert.match(r.text, /📍 אזור בפרויקט: \*חניון משותף\* \(P1\)/);
+  r = await say(BTN.done);
+  const [line] = pr.wrote('addFreeLine');
+  assert.equal(line.args[2].chapter, 'P1');
+  assert.equal(pr.wrote('createReceipt')[0].args[1].warehouse, 'Main');
+});
+
+test('📍 קבלה בלי הזמנה בפרויקט שלא עובד לפי אזורים ("200 בדק"): בלי שאלה — תת הפרק שלו, בטיוטא; "תת פרק …" משנה', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const Reports = require('../../../server/integrations/priority-reports');
+  const row = (des, code) => `<tr><td></td><td></td><td>${des}</td><td>${code}</td></tr>`;
+  const html = '<table><tr><th>תאור עץ מרכזי רווח</th><th>קוד עץ מרכזי רווח</th><th>תאור מרכז רווח</th><th>מרכז רווח</th></tr>'
+    + '<tr><td>חתך: 3</td></tr>' + row('שלד', '20') + row('כללי', '101') + row('בדק', '200') + row('מבנה A', 'S0')
+    + '<tr><td>חתך: 4</td></tr>' + row('בטון', '20-10') + row('אינסטלציה', '200-07') + '</table>';
+  t.mock.method(Reports, 'available', () => true);
+  t.mock.method(Reports, 'run', async (c, name) => { if (name === 'PROFITCENTERS') return { html, empty: false }; throw new Error('לא בבדיקה'); });
+  t.mock.method(console, 'error', () => {});
+  const gl = (ch, tp) => ({ PARTNAME: 'X-1', PDES: 'פריט', BUD_SUBCHAPTERNAME: ch, BUD_SUBTOPICNAME: tp });
+  const pr = priority(t, { reads: { projectChapters: async () => null,
+    receiptLines: async () => [{ DOC: 1, DOCNO: 'GR1', PROJDOCNO: 'PR2', lines: [gl('200', '200-07'), gl('200', '200-07')] }] } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  let r = await say('נהריה מגרש 12');
+  assert.doesNotMatch(r.text, /לאיזה אזור/);
+  assert.match(r.text, /נספחים/);
+  r = await say('תת פרק כללי');
+  assert.match(r.text, /📍 אזור בפרויקט: \*כללי\* \(101\)/);
+  r = await say('תת פרק בדק');
+  r = await say(BTN.done);
+  assert.match(r.text, /📍 אזור בפרויקט: בדק \(200\)/);
+  assert.equal(pr.wrote('addFreeLine')[0].args[2].chapter, '200');
+});
+
+test('📍 קבלה בלי הזמנה, תת הפרק לפי הפרויקט — מוצג בטיוטא "כמו בקבלות של הפרויקט"', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const Reports = require('../../../server/integrations/priority-reports');
+  const row = (des, code) => `<tr><td></td><td></td><td>${des}</td><td>${code}</td></tr>`;
+  const html = '<table><tr><th>תאור עץ מרכזי רווח</th><th>קוד עץ מרכזי רווח</th><th>תאור מרכז רווח</th><th>מרכז רווח</th></tr>'
+    + '<tr><td>חתך: 3</td></tr>' + row('כללי', '101') + row('מטה', '150') + row('מבנה A', 'S0') + '<tr><td>חתך: 4</td></tr>' + row('הנהלה', '150-10') + '</table>';
+  t.mock.method(Reports, 'available', () => true);
+  t.mock.method(Reports, 'run', async (c, name) => { if (name === 'PROFITCENTERS') return { html, empty: false }; throw new Error('לא בבדיקה'); });
+  t.mock.method(console, 'error', () => {});
+  const pr = priority(t, { reads: { projectChapters: async () => null,
+    receiptLines: async () => [{ DOC: 1, DOCNO: 'GR1', PROJDOCNO: 'PR2', lines: [{ PARTNAME: 'X', PDES: 'x', BUD_SUBCHAPTERNAME: '150', BUD_SUBTOPICNAME: '150-10' }] }] } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  await say('נהריה מגרש 12');
+  const r = await say(BTN.done);
+  assert.match(r.text, /📍 תת פרק: מטה \(150\) — כמו בקבלות של הפרויקט/);
+  assert.equal(pr.wrote('addFreeLine')[0].args[2].chapter, '150');
+});
+
+test('📍 אין אזורים (הדוח ריק) — קבלה בלי הזמנה בלי שאלת אזור, כמו קודם', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const Reports = require('../../../server/integrations/priority-reports');
+  const run = t.mock.method(Reports, 'run', async (c, name) => { if (name === 'PROFITCENTERS') return { html: '', empty: true }; throw new Error('לא בבדיקה'); });
+  t.mock.method(console, 'error', () => {});
+  t.mock.method(Reports, 'available', () => true);
+  priority(t, { reads: { projectChapters: async () => null } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  const r = await say('נהריה מגרש 12');
+  assert.match(r.text, /נספחים/, 'אין אזורים — כמו קודם');
+  assert.ok(run.mock.calls.some((c) => c.arguments[1] === 'PROFITCENTERS'));
 });
 
 test('👍 על הטיוטא = מאשר, ו-👍 על "להפוך לסופית?" = כן: ה-GR הופך לסופי', async (t) => {
@@ -735,39 +872,45 @@ async function toParts(say) {
 }
 const noPart = { findPartExact: async () => null, searchParts: async () => [] };
 
-test('מק"טים לבנייה בקבלת סחורה: "לא נמצא מק"ט — לשלוח לרכש?" ← כן: מייל, והקליטה ממשיכה על 000 עד טיוטא', async (t) => {
+/** מהשאלה "לאיזה פרויקט" — עד "נקלטה כסופית" */
+async function toFinal(say) {
+  let r = await say('נהריה מגרש 12');
+  for (let i = 0; i < 8 && !/נקלטה כסופית/.test(r.text); i++) {
+    const btn = r.buttons.includes(BTN.confirmFinal) ? BTN.confirmFinal : r.buttons.includes(BTN.approve) ? BTN.approve
+      : r.buttons.includes(BTN.done) ? BTN.done : r.buttons.includes(BTN.yes) ? BTN.yes : r.buttons[0];
+    r = await say(btn);
+  }
+  return r;
+}
+
+test('פער 4 (25.11.26): קבלה בלי הזמנה עם 000 — בלי שאלה לעובד; כשהקבלה סופית — לרכש אוטומטית, והמק"ט שנבנה מודיע', async (t) => {
   H.at(t);                                      // שעות העבודה — ההודעות לעובד יוצאות מיד
   H.companies(t, 'test11');
   const u = grWorker();
   let built = false;
   const NEW = { PARTNAME: 'B-31', PARTDES: 'בטון ב-30 מובא', STATDES: 'פעיל', BUD_SUBCHAPTERNAME: '20', BUD_SUBCHAPTERDES: 'שלד', BUD_SUBTOPICNAME: '20-10', BUD_SUBTOPICDES: 'בטון' };
-  const pr = priority(t, { reads: { findPartExact: async () => null, searchParts: async () => (built ? [{ p: NEW, score: 2, full: true }] : []) } });
+  const pr = priority(t, { reads: {
+    findPartExact: async () => null,
+    searchParts: async () => (built ? [{ p: NEW, score: 2, full: true }] : []),
+    newParts: H.Fakes.newParts(() => (built ? [NEW] : []))
+  } });
   ai(t, doc());
   const sent = buyer(t);
   const { say, wa } = H.chat(t, u);
 
   let r = await toParts(say);
-  assert.match(r.text, /לא נמצא מק"ט לשורה/);
-  assert.match(r.text, /בטון ב-30 — 5 קוב/);
-  assert.match(r.text, /לשלוח לרותי רכש \(רכש\) לבניית מק"טים\?/);
-  assert.match(r.text, /הקליטה ממשיכה בכל מקרה על מק"ט כללי 000/);
-  H.assertButtons(r.buttons, [BTN.yes, BTN.no]);
-
-  r = await say(BTN.yes);
-  assert.match(r.text, /נשלח ל\*רותי רכש\* במייל/);
+  assert.doesNotMatch(r.text, /לשלוח ל.* לבניית מק"טים\?/, 'בלי שאלה');
   assert.match(r.text, /לאיזה פרויקט לשייך/);
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0].subject, `❗ מק"טים נדרשים לבנייה בהקדם — לבקשת ${u.full_name}`);
-  assert.equal(sent[0].urgent, true, 'סימן קריאה אדום גם מקבלת הסחורה');
-  assert.match(sent[0].text, /קבלת סחורה מבוט משימון/);
-  assert.match(sent[0].text, /ספק: בטון הצפון \(S100\)/);
-  assert.match(sent[0].text, /1\. בטון ב-30 — 5 קוב/);
-  assert.equal(pr.writes.length, 0);
+  assert.equal(sent.length, 0, 'עוד לא — רק כשהקבלה סופית');
 
-  await say('נהריה מגרש 12');
-  r = await say(BTN.done);
-  assert.match(r.text, /GR26000123\* — טיוטא לבדיקה/);
+  r = await toFinal(say);
+  assert.match(r.text, /נקלטה כסופית/);
   assert.equal(pr.wrote('addFreeLine')[0].args[2].part, '000', 'הקבלה נקלטת על 000 — לא מחכים לרכש');
+  assert.match(r.text, /שורה אחת נקלטה על מק"ט כללי — עבר לרותי רכש \(רכש\) לבניית מק"ט/);
+  const mail = sent.find((m) => /מק"טים נדרשים לבנייה/.test(m.subject));
+  assert.ok(mail);
+  assert.match(mail.text, /קבלת סחורה מבוט משימון/);
+  assert.match(mail.text, /1\. בטון ב-30 — 5 קוב/);
 
   // הרכש בנה — רק הודעה, בלי שאלה על בנייה מחדש
   D.run("UPDATE pd_part_requests SET status = 'expired' WHERE user_id != ?", u.id);
@@ -775,25 +918,23 @@ test('מק"טים לבנייה בקבלת סחורה: "לא נמצא מק"ט —
   wa.clear();
   assert.deepEqual(await Parts.tick(), { checked: 1, told: 1 });
   const note = wa.texts().join('\n');
-  assert.match(note, /המק"טים החסרים נבנו בפריוריטי/);
   assert.match(note, /בטון ב-30 — 5 קוב ← \*בטון ב-30 מובא\* \(B-31\)/);
-  assert.match(note, /הסחורה מבטון הצפון כבר נקלטה על מק"ט כללי 000/);
   assert.doesNotMatch(note, /לבנות/);
-  assert.equal(D.get('SELECT status FROM pd_part_requests WHERE user_id = ?', u.id).status, 'done');
 });
 
-test('מק"טים לבנייה בקבלת סחורה: "לא" — בלי מייל, ממשיכים לפרויקט; בלי מנהלת רכש — בלי השאלה', async (t) => {
+test('פער 4: אגרה / שכר טרחה על 000 — לא נשלחת לבניית מק"ט; בלי מנהלת רכש — כלום', async (t) => {
+  H.at(t);
   H.companies(t, 'test11');
   const u = grWorker();
   priority(t, { reads: noPart });
-  ai(t, doc());
+  ai(t, doc({ lines: [{ ...doc().lines[0], description: 'אגרת שילוט שנתית' }] }));
   const sent = buyer(t);
   const { say } = H.chat(t, u);
   await toParts(say);
-  const r = await say(BTN.no);
-  assert.match(r.text, /ממשיכים על מק"ט כללי 000/);
-  assert.match(r.text, /לאיזה פרויקט לשייך/);
-  assert.equal(sent.length, 0);
+  const r = await toFinal(say);
+  assert.match(r.text, /נקלטה כסופית/);
+  assert.doesNotMatch(r.text, /לבניית מק"ט/);
+  assert.equal(sent.filter((m) => /מק"טים נדרשים לבנייה/.test(m.subject)).length, 0);
 });
 
 test('מק"טים לבנייה בקבלת סחורה: בלי מנהלת רכש מוגדרת — ישר לפרויקט, כמו קודם', async (t) => {
@@ -805,4 +946,374 @@ test('מק"טים לבנייה בקבלת סחורה: בלי מנהלת רכש �
   const r = await toParts(say);
   assert.doesNotMatch(r.text, /לבניית מק"טים/);
   assert.match(r.text, /לאיזה פרויקט לשייך/);
+});
+
+// ---------------------------------------------------------------------------
+// 📣 לרכש מקבלת סחורה (18.11.26): שורה שלא בהזמנה — נקלטת ומסומנת; תעודה בלי מספר הזמנה — לדוח השבועי
+// ---------------------------------------------------------------------------
+
+const BuyerNotices = require('../../../server/priority/buyer-notices');
+const PO = { ORDNAME: 'PO26000050', CURDATE: '2026-11-01', PROJDOCNO: 'PR1', PROJDES: 'אלעד 49 צפון', PAYCODE: '04', WARHSNAME: 'W1',
+  lines: [{ LINE: 1, KLINE: 1, PARTNAME: 'B-30', PDES: 'בטון ב-30', TQUANT: 50, TBALANCE: 45, TUNITNAME: 'קוב', PRICE: 200, PERCENT: 0 }] };
+const WAIT_LINE = { description: 'המתנה במשאבה — שעתיים', supplier_code: '', qty: 2, unit: 'שעה', unit_price: 300, discount_pct: 0, line_total: 600, handwritten: '', unclear: false, options: [] };
+
+/** מהצילום עד "נקלטה כסופית", מול ההזמנה PO26000050 (שורה 1 — בהזמנה, שורה 2 "המתנה" — לא) */
+async function toFinalWithOrder(t, { poNumber = '', reads = {}, writes = {} } = {}) {
+  H.at(t);
+  H.companies(t, 'test11');
+  const u = grWorker();
+  const pr = priority(t, { writes, reads: { openOrders: async () => [PO], getOrder: async (c, n) => (n === PO.ORDNAME ? { ...PO, SUPNAME: 'S100', STATDES: 'אושרה' } : null), ...reads } });
+  H.claude(t, {
+    extract: () => doc({ po_number: poNumber, lines: [doc().lines[0], WAIT_LINE] }),
+    project: () => ({ codes: [], question: '', unrelated: false }),
+    match: () => ({ best_order: PO.ORDNAME, matches: [{ doc_line: 1, order: PO.ORDNAME, line: 1, confidence: 'high' }] })
+  });
+  const sent = buyer(t);
+  const { say } = H.chat(t, u);
+  let r = await say('קבלת סחורה', { file: H.photo() });
+  r = await say('👍');
+  assert.match(r.text, /לפי הזמנה \*PO26000050\*/);
+  assert.match(r.text, /המתנה במשאבה — שעתיים\n {3}התקבל: \*2\* שעה\n {3}⚠️ לא בהזמנה — יסומן לרכש/);
+  const steps = [];
+  for (let i = 0; i < 8 && !/נקלטה כסופית/.test(r.text); i++) {
+    const btn = r.buttons.includes(BTN.confirmFinal) ? BTN.confirmFinal : r.buttons.includes(BTN.approve) ? BTN.approve
+      : r.buttons.includes(BTN.done) ? BTN.done : r.buttons.includes(BTN.yes) ? BTN.yes : r.buttons[0];
+    steps.push(btn);
+    r = await say(btn);
+  }
+  assert.match(r.text, /נקלטה כסופית/, `השלבים: ${steps.join(' → ')}`);
+  return { u, pr, sent, r };
+}
+
+test('שורה שלא בהזמנה: נקלטת, מסומנת בדו-שיח, וכשהקבלה סופית — מייל לרכש שמחליט; העובד יודע', async (t) => {
+  const { u, pr, sent, r } = await toFinalWithOrder(t, { poNumber: 'PO26000050' });
+  assert.match(r.text, /שורה אחת לא בהזמנה — סומנה לרכש, והרכש מחליט אם לקבל/);
+  // נקלטה (לא נעצרה)
+  assert.equal(pr.wrote('addOrderLine').length, 1);
+  assert.equal(pr.wrote('addFreeLine').length, 1);
+  const dialog = pr.wrote('setDialog').at(-1).args[2].join('\n');
+  assert.match(dialog, /שורה 2 \(המתנה במשאבה — שעתיים\) — לא בהזמנה PO26000050; לבדיקת הרכש/);
+  const mail = sent.find((m) => /לא בהזמנה/.test(m.subject));
+  assert.ok(mail, 'מייל לרכש');
+  assert.equal(mail.to, 'ruti@example.com');
+  assert.match(mail.subject, /שורה שלא בהזמנה — GR26000123 · בטון הצפון/);
+  assert.match(mail.text, /1\. המתנה במשאבה — שעתיים — 2 שעה × 300\.00/);
+  assert.match(mail.text, /נקלטה ע"י: /);
+  assert.doesNotMatch(mail.text, /בטון ב-30 — 5/, 'רק מה שלא בהזמנה');
+  // מספר ההזמנה הופיע בתעודה — לא לדוח
+  assert.equal(D.get('SELECT COUNT(*) n FROM gr_no_po WHERE user_id = ?', u.id).n, 0);
+});
+
+test('תעודה בלי מספר הזמנה, שנקלטה מול הזמנה — נרשמת לדוח השבועי; ביום ראשון בבוקר — דוח אחד לרכש, לפי ספק', async (t) => {
+  const { u, sent } = await toFinalWithOrder(t, { poNumber: '' });
+  const row = D.get('SELECT * FROM gr_no_po WHERE user_id = ?', u.id);
+  assert.ok(row);
+  assert.deepEqual([row.supname, row.booknum, row.docno, row.ordname, row.reported_at], ['S100', '5501', 'GR26000123', 'PO26000050', null]);
+  D.run('UPDATE gr_no_po SET reported_at = ? WHERE user_id != ? AND reported_at IS NULL', D.nowIso(), u.id);
+  D.setSetting('gr_no_po_report_last', '');
+  const before = sent.length;
+
+  t.mock.timers.setTime(new Date('2026-11-10T08:00:00Z').getTime());   // שלישי — לא יום הדוח
+  assert.deepEqual(await BuyerNotices.weekly(), { sent: false, rows: 0 });
+  t.mock.timers.setTime(new Date('2026-11-15T05:00:00Z').getTime());   // ראשון 07:00 — לפני סיכום הבוקר
+  assert.deepEqual(await BuyerNotices.weekly(), { sent: false, rows: 0 });
+  t.mock.timers.setTime(new Date('2026-11-15T07:00:00Z').getTime());   // ראשון 09:00
+  assert.deepEqual(await BuyerNotices.weekly(), { sent: true, rows: 1 });
+  const rep = sent.slice(before).find((m) => /בלי מספר הזמנה/.test(m.subject));
+  assert.ok(rep);
+  assert.match(rep.text, /בטון הצפון \(S100, test11\) — 1/);
+  assert.match(rep.text, /תעודה 5501 · .* · GR26000123 · הזמנה PO26000050/);
+  assert.ok(D.get('SELECT reported_at FROM gr_no_po WHERE id = ?', row.id).reported_at);
+  assert.deepEqual(await BuyerNotices.weekly(), { sent: false, rows: 0 }, 'פעם אחת ביום ראשון');
+});
+
+test('קבלה בלי הזמנה — לא נרשמת לדוח, ובלי סימון "לא בהזמנה"', async (t) => {
+  H.at(t);
+  H.companies(t, 'test11');
+  const u = grWorker();
+  priority(t);
+  ai(t, doc());
+  buyer(t);
+  const { say } = H.chat(t, u);
+  const r = await toProject(say);
+  assert.doesNotMatch(r.text, /לא בהזמנה/);
+  await say('נהריה מגרש 12');
+  await say(BTN.done);
+  await say(BTN.approve);
+  const fin = await say(BTN.confirmFinal);
+  assert.match(fin.text, /נקלטה כסופית/);
+  assert.doesNotMatch(fin.text, /לא בהזמנה/);
+  assert.equal(D.get('SELECT COUNT(*) n FROM gr_no_po WHERE user_id = ?', u.id).n, 0);
+});
+
+// ---------------------------------------------------------------------------
+// 📧 חוסר / פגם מול התעודה — מייל לספק, עותק לרכש (23.11.26)
+// ---------------------------------------------------------------------------
+
+/** קבלה בלי הזמנה, בטון 5 קוב בתעודה — "קיבלתי רק 3" — עד "נקלטה כסופית" ושאלת החוסר */
+async function toShortage(t, { supplierEmail = 'orders@beton.example' } = {}) {
+  H.at(t);
+  H.companies(t, 'test11');
+  const u = grWorker();
+  const pr = priority(t, { reads: { supplierContact: async () => ({ email: supplierEmail, phone: '04-1234567', contact: null }) } });
+  H.claude(t, {
+    extract: () => doc(),
+    project: () => ({ codes: [], question: '', unrelated: false }),
+    reply: () => ({ action: 'update', renames: [], updates: [{ line: 1, qty: 3 }], adds: [], note: '2 קוב חזרו — סדוק', question: '', answer: '' })
+  });
+  const sent = buyer(t);
+  const { say } = H.chat(t, u);
+  await say('קבלת סחורה', { file: H.photo() });
+  await say('👍');
+  await say('בלי הזמנה ❌');
+  let r = await say('קיבלתי רק 3 קוב, 2 חזרו סדוקים');
+  assert.match(r.text, /בטון ב-30/);
+  for (let i = 0; i < 8 && !/נקלטה כסופית/.test(r.text); i++) {
+    const btn = r.buttons.includes(BTN.confirmFinal) ? BTN.confirmFinal : r.buttons.includes(BTN.approve) ? BTN.approve
+      : r.buttons.includes(BTN.done) ? BTN.done : r.buttons.includes(BTN.yes) ? BTN.yes : r.buttons[0] ?? 'נהריה מגרש 12';
+    r = await say(btn);
+  }
+  assert.match(r.text, /נקלטה כסופית/);
+  return { u, pr, sent, r, say };
+}
+
+test('📧 חוסר מול התעודה: אחרי "סופית" — "לשלוח לספק ולרכש?" ← כן: מייל לספק, עותק לרכש, עם הקבלה והתמונות', async (t) => {
+  const { sent, r, say } = await toShortage(t);
+  assert.match(r.text, /חוסר \/ פגם מול התעודה:\*\n• בטון ב-30 — בתעודה 5, התקבל 3/);
+  assert.match(r.text, /לשלוח לספק ולרכש\?/);
+  H.assertButtons(r.buttons, [BTN.yes, BTN.no]);
+  const before = sent.length;
+
+  const a = await say(BTN.yes);
+  assert.match(a.text, /נשלח לספק \(orders@beton\.example\), עם עותק לרכש/);
+  const m = sent.slice(before).find((x) => /חוסר \/ פגם/.test(x.subject));
+  assert.ok(m, 'המייל יצא');
+  assert.equal(m.to, 'orders@beton.example');
+  assert.deepEqual(m.cc, ['ruti@example.com']);
+  assert.match(m.subject, /בטון הצפון · תעודה 5501 · GR26000123/);
+  assert.match(m.text, /1\. בטון ב-30 — בתעודה 5, התקבל בפועל 3 קוב \(חסר 2\)/);
+  assert.deepEqual(m.attachments.map((f) => f.fileName), ['GR26000123.pdf', 'תמונה 1.jpg']);
+});
+
+test('📧 חוסר — אין מייל לספק בכרטיס: נשלח לרכש כנמענת ראשית, והעובד יודע', async (t) => {
+  const { sent, say } = await toShortage(t, { supplierEmail: '' });
+  const before = sent.length;
+  const a = await say(BTN.yes);
+  assert.match(a.text, /אין מייל לספק בכרטיס בפריוריטי — נשלח לרכש \(ruti@example\.com\)/);
+  const m = sent.slice(before).find((x) => /חוסר \/ פגם/.test(x.subject));
+  assert.equal(m.to, 'ruti@example.com');
+  assert.deepEqual(m.cc, []);
+});
+
+test('📧 חוסר — "לא": שום מייל לא יוצא; בלי חוסר — בלי שאלה', async (t) => {
+  const { sent, say } = await toShortage(t);
+  const before = sent.length;
+  const a = await say(BTN.no);
+  assert.match(a.text, /לא נשלח/);
+  assert.equal(sent.slice(before).filter((x) => /חוסר/.test(x.subject)).length, 0);
+});
+
+// רעיון מסקירה 24.11 (נבנה 24.11): המק"ט "כמו בקליטות קודמות" נדחה בפריוריטי לפרויקט (תת הפרק לא במהדורת התכנון),
+// והשורה נקלטה על 000 — 4 פעמים ברצף, כל פעם עם תקלה. עכשיו: הדחייה נזכרת לפי חברה ופרויקט, ובקליטה הבאה — ישר
+// לקידוד שעבד, בלי לנסות שוב ובלי תקלה.
+test('מק"ט שנדחה בפרויקט — בקליטה הבאה לאותו פרויקט נקלט ישר על הקידוד שעבד, בלי ניסיון ובלי תקלה', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const tries = [];
+  const pr = priority(t, { writes: { addFreeLine: async (c, docno, line) => {
+    tries.push(line.part);
+    if (line.part === 'B-30') throw Object.assign(new Error('קודתת פרק 20: יש לבחור תת פרק מרשימת הבחירה'), { status: 400 });
+    return {};
+  } } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+
+  // קליטה ראשונה: B-30 נדחה ← 000 (כמו היום)
+  await toProject(say);
+  await say('נהריה מגרש 12');
+  let r = await say(BTN.done);
+  assert.match(r.text, /GR26000123\* — טיוטא לבדיקה/);
+  assert.deepEqual(tries, ['B-30', '000']);
+  await say(BTN.approve);
+  await say(BTN.confirmFinal);
+
+  // קליטה שנייה לאותו פרויקט (ברירת המחדל): ישר 000, בלי לנסות את B-30
+  tries.length = 0;
+  await toProject(say);
+  r = await say(BTN.done);
+  assert.match(r.text, /טיוטא לבדיקה/);
+  assert.deepEqual(tries, ['000'], 'בלי ניסיון נוסף של המק"ט שנדחה');
+  // לדו-שיח הפנימי (כמו כל הערת קליטה) — שהנהלת החשבונות תדע למה 000
+  assert.match(JSON.stringify(pr.wrote('setDialog').at(-1).args), /B-30 לא פתוח בפרויקט הזה/);
+  const line = pr.wrote('addFreeLine').at(-1).args[2];
+  assert.equal(line.part, '000');
+});
+
+test('פער 3 (25.11.26): קבלה מול הזמנה — שורה שלא בהזמנה ובלי מק"ט לא נקלטת על 000, ועוברת לרכש', async (t) => {
+  // "המתנה במשאבה" — אין לה מק"ט בקטלוג (רק הבטון)
+  const { pr, sent, r } = await toFinalWithOrder(t, { poNumber: 'PO26000050', reads: { findPartExact: async (c, des) => (/בטון/.test(des) ? { PARTNAME: 'B-30', PARTDES: des, BUD_SUBCHAPTERNAME: '20', BUD_SUBTOPICNAME: '20-10' } : null) } });
+  assert.equal(pr.wrote('addFreeLine').length, 0, 'אין שורת 000 בקבלה מול הזמנה');
+  assert.equal(pr.wrote('addOrderLine').length, 1);
+  assert.match(r.text, /שורה אחת לא בהזמנה ובלי מק"ט — לא נקלטה ועברה לרכש/);
+  const mail = sent.find((m) => /לא בהזמנה/.test(m.subject));
+  assert.match(mail.text, /לא נקלטו — אין להן מק"ט/);
+  assert.match(mail.text, /המתנה במשאבה — שעתיים — 2 שעה × 300\.00 — לא נקלטה \(בלי מק"ט\)/);
+});
+
+test('פער 5 (25.11.26): קבלה מול הזמנה — שורה עם מק"ט שפריוריטי דחה לא חוזרת ל-000', async (t) => {
+  const { pr, r } = await toFinalWithOrder(t, { poNumber: 'PO26000050', writes: { addFreeLine: async () => { throw new Error('יש לקשר תת פרק'); } } });
+  const written = pr.wrote('addFreeLine').map((w) => w.args[2].part);
+  assert.ok(!written.includes('000'), `לא ניסה 000: ${written.join(', ')}`);
+  assert.match(r.text, /לא בהזמנה/);
+});
+
+test('פער 6 (25.11.26): מק"ט שהרכש בנה לפריט מספק — הקבלה הבאה של אותו פריט נקלטת עליו, לא על 000', async (t) => {
+  H.at(t);
+  H.companies(t, 'test11');
+  const u = grWorker();
+  const NEW = { PARTNAME: 'B-31', PARTDES: 'בטון ב-30 מובא', STATDES: 'פעיל', BUD_SUBCHAPTERNAME: '20', BUD_SUBCHAPTERDES: 'שלד', BUD_SUBTOPICNAME: '20-10', BUD_SUBTOPICDES: 'בטון' };
+  priority(t, { reads: { findPartExact: async () => null, searchParts: async () => [], partByCode: async (c, code) => (code === 'B-31' ? NEW : null) } });
+  ai(t, doc());
+  buyer(t);
+  // הרכש בנה בעבר את B-31 ל"בטון ב30" מהספק S100 (בכתיב קצת אחר)
+  Parts._remember({ company: 'test11', header: { supcode: 'S100' } }, { description: 'בטון ב30', built: { code: 'B-31' } });
+  assert.equal(Parts.aliasOf('test11', 'S100', 'בטון ב-30'), 'B-31');
+  assert.equal(Parts.aliasOf('test11', 'S999', 'בטון ב-30'), null, 'ספק אחר — לא');
+  const { say } = H.chat(t, u);
+  await say('קבלת סחורה', { file: H.photo() });
+  await say('👍');
+  await say('בלי הזמנה ❌');
+  const r = await say(BTN.yes);
+  assert.match(r.text, /B-31/);
+  assert.match(r.text, /המק"ט שהרכש בנה לפריט הזה/);
+  assert.doesNotMatch(r.text, /← 000/);
+});
+
+// סקירה לילית 25.11: במסמך "חברת החשמל לישראל", בפריוריטי "חברת חשמל לישראל" — בכל אחד מ-12 המסמכים הבוט לא
+// מצא, והעובדת כתבה את השם מחדש. עכשיו: הבחירה נזכרת לפי החברה והשם שבמסמך, ובפעם הבאה — הספק נבחר לבד.
+test('ספק שנבחר ידנית לשם שבמסמך — בפעם הבאה, באותה חברה, נבחר לבד ("כמו בפעם הקודמת")', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  priority(t, { reads: {
+    findSuppliers: async (c, { name }) => (name === 'חברת החשמל לישראל'
+      ? { list: [{ SUPNAME: 'S9', SUPDES: 'אן.טי.אס.איי' }], by: 'name', weak: true }
+      : { list: [{ SUPNAME: 'S100', SUPDES: 'חברת חשמל לישראל' }], by: 'name' })
+  } });
+  ai(t, doc({ supplier_name: 'חברת החשמל לישראל' }));
+  const { say } = H.chat(t, u);
+
+  let r = await say('קבלת סחורה', { file: H.photo() });
+  assert.match(r.text, /לא מצאתי בפריוריטי ספק בשם \*חברת החשמל לישראל\*/);
+  r = await say('חברת חשמל לישראל');
+  assert.match(r.text, /ספק: \*חברת חשמל לישראל\* \(S100\) — נבחר ע"י המקבל/);
+  await say(BTN.cancel);
+
+  // מסמך נוסף מאותו ספק — בלי שאלה
+  r = await say('קבלת סחורה', { file: H.photo('b.jpg') });
+  assert.doesNotMatch(r.text, /לא מצאתי בפריוריטי ספק/);
+  assert.match(r.text, /ספק: \*חברת חשמל לישראל\* \(S100\) — כמו בפעם הקודמת/);
+});
+
+// רעיון מסקירה 25.11 (נבנה 26.11): "כן, לסגור ✅" על שאלה מאתמול (GR שעוד טיוטא) — "השאלה כבר לא פתוחה", ו"לסגור תעודת
+// קבלת סחורה" פתח קליטה חדשה; הטיוטא נשארה פתוחה. עכשיו: הבוט שואל שוב על אותה תעודה, ו"כן" סוגר אותה.
+test('"כן, לסגור" על GR ישן שעדיין טיוטא — הבוט שואל שוב "להפוך את GR… לסופית?", ו"כן" סוגר', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const pr = priority(t, { reads: { receiptStatus: async (c, docno) => (docno === 'GR26000337' ? 'טיוטא' : null) } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  // שאלה ישנה על GR אחר (לא זו שבשיחה) — כמו לחיצה על כפתור מאתמול
+  const Q = require('../../../server/whatsapp/wa-questions');
+  Q.record(u.id, 'OLDGR', { owner: 'goods_receipt', draft: { doc: 'GR26000337' } });
+  let r = await say(BTN.confirmFinal, { press: 'OLDGR' });
+  assert.match(r.text, /GR26000337\* עדיין טיוטא/);
+  assert.match(r.text, /להפוך אותה לסופית\?/);
+  H.assertButtons(r.buttons, [BTN.confirmFinal, BTN.no]);
+  assert.equal(pr.wrote('finalizeReceipt').length, 0, 'עוד לא — רק שאלה');
+  r = await say(BTN.confirmFinal);
+  assert.match(r.text, /GR26000337\* נקלטה כסופית/);
+  assert.deepEqual(pr.wrote('finalizeReceipt').map((w) => w.args), [['test11', 'GR26000337']]);
+});
+
+// 🔒 סריקת אבטחה 01.12.26: מספרי GR רצים בנפרד בכל חברה. "כן, לסגור" על שאלה ישנה חיפש את המספר בכל החברות הפתוחות
+// לכתיבה ולקח את הראשונה שנמצאה — טיוטא באותו מספר בחברה אחרת הייתה נסגרת במקומה. עכשיו: רק בחברה של השאלה, ושמה בשאלה.
+test('"כן, לסגור" על GR ישן — נבדק ונסגר רק בחברה שעליה נשאלה השאלה, גם כשבחברה אחרת יש טיוטא באותו מספר', async (t) => {
+  H.companies(t, 'raba,test11');
+  const u = H.worker();
+  const pr = priority(t, { reads: { receiptStatus: async () => 'טיוטא' } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  const Q = require('../../../server/whatsapp/wa-questions');
+  Q.record(u.id, 'OLDGR2', { owner: 'goods_receipt', draft: { doc: 'GR26000338', company: 'test11' } });
+  let r = await say(BTN.confirmFinal, { press: 'OLDGR2' });
+  assert.match(r.text, /GR26000338\* עדיין טיוטא/);
+  assert.match(r.text, /סביבת בדיקה/, 'שם החברה מופיע בשאלה');
+  r = await say(BTN.confirmFinal);
+  assert.deepEqual(pr.wrote('finalizeReceipt').map((w) => w.args), [['test11', 'GR26000338']]);
+});
+
+test('"כן, לסגור" על GR ישן משאלה בלי חברה (לפני התיקון) — לא נסגר כשהמספר קיים ביותר מחברה אחת', async (t) => {
+  H.companies(t, 'raba,test11');
+  const u = H.worker();
+  const pr = priority(t, { reads: { receiptStatus: async () => 'טיוטא' } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  const Q = require('../../../server/whatsapp/wa-questions');
+  Q.record(u.id, 'OLDGR3', { owner: 'goods_receipt', draft: { doc: 'GR26000339' } });
+  const r = await say(BTN.confirmFinal, { press: 'OLDGR3' });
+  assert.doesNotMatch(r.text, /להפוך אותה לסופית/);
+  assert.equal(pr.wrote('finalizeReceipt').length, 0);
+});
+
+test('באג (סקירה 2.12): שם פרויקט לבד בשלב הנספחים ("נהריה") — הפרויקט משתנה, ולא "שלחו נספח"', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  Prefs.remember(u.id, { company: 'test11', project: { code: 'PR1', des: 'אלעד 49 צפון' }, warehouse: 'W1' });
+  const pr = priority(t);
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+
+  let r = await toProject(say);
+  assert.match(r.text, /הבחירה האחרונה שלך/);
+  r = await say('נהריה');
+  assert.doesNotMatch(r.text, /שלחו נספח, או/);
+  assert.match(r.text, /נהריה מגרש 12\* \(PR2\)/);
+  assert.match(r.text, /נספחים/, 'נשארים בשלב הנספחים');
+
+  await say(BTN.done);
+  const [head] = pr.wrote('createReceipt');
+  assert.equal(head.args[1].project, 'PR2');
+  assert.equal(head.args[1].warehouse, 'W2', 'המחסן נבחר מחדש לפי הפרויקט');
+});
+
+test('שלב הנספחים: מילה שאינה פרויקט ("תודה") — כמו קודם, "שלחו נספח, או סיום"', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  Prefs.remember(u.id, { company: 'test11', project: { code: 'PR1', des: 'אלעד 49 צפון' }, warehouse: 'W1' });
+  priority(t);
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  const r = await say('תודה');
+  assert.match(r.text, /שלחו נספח, או/);
+});
+
+test('באג (סקירה 2.12): "פרויקט נהריה" בטיוטא — לא "רשמתי": מוסבר שאי אפשר לשנות פרויקט בטיוטא מהבוט', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  Prefs.remember(u.id, { company: 'test11', project: { code: 'PR1', des: 'אלעד 49 צפון' }, warehouse: 'W1' });
+  priority(t);
+  H.claude(t, {
+    extract: () => doc(),
+    project: () => ({ codes: [], question: '', unrelated: false }),
+    reply: () => ({ action: 'none', question: 'רשמתי את הפרויקט. לאשר?' })
+  });
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  let r = await say(BTN.done);
+  assert.match(r.text, /טיוטא/);
+  r = await say('פרויקט נהריה');
+  assert.doesNotMatch(r.text, /רשמתי/);
+  assert.match(r.text, /אלעד 49 צפון/);
+  assert.match(r.text, /ביטול/);
 });

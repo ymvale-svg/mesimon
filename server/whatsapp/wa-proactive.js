@@ -11,6 +11,7 @@ const ReplyWatch = require('../mail').ReplyWatch;
 const WaUi = require('./wa-ui');
 const MailActions = require('../mail').MailActions;
 const Rfq = require('../priority').Rfq;
+const PurchaseDemand = require('../priority').PurchaseDemand;
 const MeetCoord = require('../meetings').MeetingCoord;
 const { channel, currentMsg, doneEmoji, firstName, hooks, inHours, isConfigured, localDate, log, mailAlertUsers, orgUsers, react, sendButtons, sendText, splitMessage, workHours } = require('./wa-base');
 const { CANCEL, LIST_SHOWN, RANGES, chatOf, formatList, saveChat } = require('./wa-private');
@@ -116,7 +117,6 @@ function freeToAsk(userId, st) {
  * יתעלם"). הצעה לקבלת סחורה / למילוי טופס שלא נענתה — נסגרת כ"התעלם"; הפריט עצמו נשאר ב"היום".
  */
 function releaseQuestion(draft) {
-  if (draft?.kind === 'goods_offer') D.run("UPDATE mail_goods_docs SET status = 'ignored' WHERE id = ? AND status = 'asked'", draft.goodsId);
   if (draft?.kind === 'form_fill' && draft.step === 'offer') D.run("UPDATE mail_forms SET status = 'ignored' WHERE id = ? AND status = 'asked'", draft.formId);
 }
 
@@ -210,18 +210,21 @@ async function replyWatchTick() {
 
 
 /**
- * 🛒 חיפוש ספקים ברשת — במקביל גם דרך אינסטינקט (22.11.26, ישראל), כשהוא פעיל במערכת. זה חיפוש בשביל הקוד, לא
- * בקשה של העובד — לכן לא תלוי בפיילוט שלו: יוצא רק המבוקש, והתשובה חוזרת לפנייה (לא לעובד)
+ * 🛒 חיפוש ספקים ברשת — במקביל גם דרך אינסטינקט (22.11.26, ישראל), כשהוא פעיל במערכת. יוצא רק המבוקש, והתשובה חוזרת
+ * לפנייה (לא לעובד). 🔒 אבטחה #238: רק למי שאינסטינקט פתוח לו (‎Instinct.allowed‎) — לא לכל העובדים
  */
 const instinctOn = () => Boolean(WaActions.byKey('instinct')?.enabled);
-const rfqAsk = (actor) => (instinctOn() ? (text) => Instinct.search(actor.id, text) : null);
+const rfqAsk = (actor) => (instinctOn() && Instinct.allowed(actor) ? (text) => Instinct.search(actor.id, text) : null);
+// 🌐 דרישת רכש — המוצרים של יצרן שלא בקטלוג: אינסטינקט קודם (בלי קרדיטים), ‎purchase-demand.js‎ (29.11.26)
+PurchaseDemand.setHooks({ instinct: (userId) => (instinctOn() ? (text) => Instinct.search(userId, text) : null) });
 
 /**
  * 🛒 לא הסתדרנו לבד (לא נמצאו ספקים / החיפוש נכשל) — הבקשה לאינסטינקט, והתשובה שלו לעובד. בלי "לא מצאתי" ובלי
- * שגיאה (22.11.26, ישראל). ‎false‎ — אינסטינקט לא פעיל: העובד מקבל את ההודעה הרגילה.
+ * שגיאה (22.11.26, ישראל). ‎false‎ — אינסטינקט לא פעיל, או לא פתוח לעובד: העובד מקבל את ההודעה הרגילה.
  */
 function rfqHandoff(actor, text, ref) {
-  if (!instinctOn() || !text) return false;
+  // 🔒 אבטחה #238: רק למי שאינסטינקט פתוח לו
+  if (!instinctOn() || !Instinct.allowed(actor) || !text) return false;
   const user = D.get('SELECT id, full_name FROM users WHERE id = ?', actor.id);
   if (!user) return false;
   Instinct.request(user, text, { ref });

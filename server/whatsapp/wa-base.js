@@ -106,16 +106,59 @@ function save({ apiUrl, instanceId, apiToken, phone }) {
 const remove = () => D.run('DELETE FROM wa_bot WHERE id = 1');
 
 
-const setState = (state) => D.run('UPDATE wa_bot SET state = ?, checked_at = ? WHERE id = 1', state, D.nowIso());
+/*
+ * 🔌 חיבור מחדש — בלי גל הודעות (הוחלט 06.12.26, ישראל: "אם מחברים אותו הוא לא מוציא הודעות רטרואקטיבית, רק קדימה").
+ * כשהטלפון של הבוט לא מקושר, Green API מקבל כל ‎sendMessage‎ (ומחזיר מזהה, כאילו נשלחה) ושומר אותה בתור — וברגע
+ * שמחברים מחדש הכול יוצא בבת אחת, ווואטסאפ עלול לחסום את המספר. לכן:
+ *   • לא מקושר (‎NOT_LINKED‎) — לא שולחים בכלל (‎sendText‎ / ‎sendButtons‎ נכשלים), והסבב היזום לא רץ.
+ *   • ברגע החיבור מחדש — מנקים את התור של Green API (‎clearMessagesQueue‎) ואת ‎wa_outbox‎ (מה שנדחה לשעות העבודה).
+ *   • הודעה נכנסת ישנה (‎STALE_INCOMING_MS‎) — לא נענית: מה שכתבו לבוט כשהיה מנותק לא מקבל תשובה באיחור.
+ */
+const NOT_LINKED = new Set(['notAuthorized', 'blocked', 'sleepMode', 'starting', 'yellowCard']);
+const STALE_INCOMING_MS = 10 * 60 * 1000;
+const NOT_LINKED_ERROR = 'הבוט לא מחובר לוואטסאפ — ההודעה לא נשלחה (ולא נשמרה לשליחה בחיבור)';
+const isLinked = () => !NOT_LINKED.has(botRow()?.state ?? 'unknown');
+
+/** החיבור חזר — מה שהצטבר בזמן הניתוק לא יוצא */
+function onRelink() {
+  const now = D.nowIso();
+  D.setSetting('wa_bot_linked_at', now);
+  const dropped = D.run('DELETE FROM wa_outbox WHERE created_at <= ?', now).changes;
+  console.log(`[משימון] בוט הוואטסאפ חובר מחדש — התור נוקה${dropped ? ` (${dropped} הודעות שנדחו לא יישלחו)` : ''}`);
+  const ch = channel();
+  if (ch) {
+    void Promise.resolve().then(() => WhatsApp.call(ch, 'clearMessagesQueue'))
+      .catch((err) => console.error('[משימון] ניקוי תור ההודעות של הבוט נכשל:', err.message));
+  }
+}
+
+function setState(state) {
+  const prev = botRow()?.state ?? 'unknown';
+  D.run('UPDATE wa_bot SET state = ?, checked_at = ? WHERE id = 1', state, D.nowIso());
+  if (state === 'authorized' && prev !== 'authorized') onRelink();
+}
+
+/** הודעה נכנסת שנכתבה לפני יותר מ-‎STALE_INCOMING_MS‎ (בזמן ניתוק) — לא עונים עליה. ‎ts‎ — שניות, כמו ב-Green API */
+const staleIncoming = (ts, now = Date.now()) => Boolean(ts) && now - Number(ts) * 1000 > STALE_INCOMING_MS;
+
+/** מצב החיבור מ-Green API, בשקט: תקלת רשת לא משנה את המצב (גם השליחה תיכשל אז — ולא תיכנס לתור) */
+async function refreshState(ch = channel()) {
+  if (!ch) return;
+  try {
+    const state = (await WhatsApp.call(ch, 'getStateInstance'))?.stateInstance;
+    if (state) setState(state);
+  } catch { /* נשאר המצב האחרון */ }
+}
 
 
-async function checkState() {
+/** ‎configure: false‎ — בדיקה בלבד (הבדיקה התקופתית של הסבב), בלי להגדיר מחדש את ה-Instance */
+async function checkState({ configure = true } = {}) {
   const ch = channel();
   if (!ch) return { state: 'not_configured' };
   try {
     const state = (await WhatsApp.call(ch, 'getStateInstance'))?.stateInstance ?? 'unknown';
     setState(state);
-    if (state === 'authorized') {
+    if (state === 'authorized' && configure) {
       // הודעות נכנסות, ו-👁 סטטוס של מה שהבוט שלח (נמסרה / נקראה — ‎wa-reads.js‎). בלי ההודעות היוצאות עצמן — הבוט יודע מה כתב
       await WhatsApp.call(ch, 'setSettings', { http: 'POST', body: { incomingWebhook: 'yes', outgoingWebhook: 'yes', outgoingMessageWebhook: 'no', outgoingAPIMessageWebhook: 'no' } })
         .catch((err) => console.error('[משימון] הגדרת בוט הוואטסאפ נכשלה:', err.message));
@@ -139,21 +182,15 @@ async function qr() {
 }
 
 
-/** ההודעה האחרונה שהבוט שלח לכל שיחה — 👍 עליה הוא תשובה לשאלה הפתוחה; 👍 על הודעה ישנה יותר — לא (באג 17.11.26) */
-const lastOut = new Map();
-const lastOutId = (chatId) => lastOut.get(chatId) ?? '';
-
 /** מחזיר את מזהה ההודעה (👁 ‎wa-reads.js‎), או ‎null‎. ‎q‎ — שאלה בלי כפתורים (‎{ owner, draft, awaiting }‎): נרשמת כמו הודעה עם כפתורים, כדי ש-👍 עליה יגיע אליה */
 async function sendText(chatId, message, q = null) {
   const ch = channel();
   if (!ch) return null;
+  if (!isLinked()) throw new Error(NOT_LINKED_ERROR);
   const sent = await WhatsApp.call(ch, 'sendMessage', { http: 'POST', body: { chatId, message } });
-  if (sent?.idMessage) {
-    lastOut.set(chatId, String(sent.idMessage));
-    if (q) {
-      const u = userByPhone(String(chatId).replace(/@c\.us$/, ''));
-      if (u) WaQuestions.record(u.id, sent.idMessage, q);
-    }
+  if (q && sent?.idMessage) {
+    const u = userByPhone(String(chatId).replace(/@c\.us$/, ''));
+    if (u) WaQuestions.record(u.id, sent.idMessage, q);
   }
   return sent?.idMessage ?? null;
 }
@@ -173,6 +210,7 @@ let buttonsOffUntil = 0;
 async function sendButtons(chatId, message, buttons, q = null) {
   const ch = channel();
   if (!ch) return null;
+  if (!isLinked()) throw new Error(NOT_LINKED_ERROR);
   if (!buttons?.length) return sendText(chatId, message);
   // הכפתורים כבויים (נכשלו לאחרונה) — הטקסט, והאפשרויות כשורות, כדי שלא יאבדו
   if (Date.now() < buttonsOffUntil) return sendText(chatId, `${message}\n\n${buttons.slice(0, 3).map((b) => `▫️ ${b}`).join('\n')}`);
@@ -183,7 +221,6 @@ async function sendButtons(chatId, message, buttons, q = null) {
       chatId, body,
       buttons: buttons.slice(0, 3).map((t, i) => ({ buttonId: String(i + 1), buttonText: String(t).slice(0, 20) }))
     } });
-    if (sent?.idMessage) lastOut.set(chatId, String(sent.idMessage));
     if (q && sent?.idMessage) {
       const u = userByPhone(String(chatId).replace(/@c\.us$/, ''));
       if (u) WaQuestions.record(u.id, sent.idMessage, q);
@@ -221,7 +258,7 @@ function buttonReplyText(m) {
  * ניסיון בלבד: תגובה שנכשלה לא עוצרת כלום.
  */
 const currentMsg = new Map(); // ‎userId‎ → ‎{ chatId, id }‎ — ההודעה האחרונה של העובד, שעליה מגיבים
-/** ‎userId‎ → ‎{ reaction }‎ — האם ההודעה שבטיפול היא תגובה (Reaction) על שאלה: 👎 כתגובה = לא, 👎 כהודעה = שלב אחורה */
+/** ‎userId‎ → ‎{ reaction, replyTo }‎ — האם ההודעה שבטיפול היא תגובה (Reaction) על שאלה: 👎 כתגובה = לא, 👎 כהודעה = שלב אחורה; ‎replyTo‎ — מזהה ההודעה שצוטטה */
 const incoming = new Map();
 
 const reacted = new Map();    // ‎messageId‎ → האימוג'י שעליה עכשיו (בלי "להסיר" כשאין מה להסיר)
@@ -243,20 +280,42 @@ const reactNow = (userId, emoji) => { void react(currentMsg.get(userId), emoji);
 const doneEmoji = (text, error = false) => (error ? '⚠️' : /^\s*✅/.test(String(text ?? '')) ? '✅' : '');
 
 
-async function markDone(messageId, chatId = null, { taskId = null, title = '', by = null, groupName = '' } = {}) {
+/**
+ * ✅ על ההודעה בקבוצה: המשימה נפתחה (אישור), או ‎reason: 'rejected'‎ — העובד סימן ✕
+ * ("בוצע / לא צריך") על ההצעה במשימון.
+ */
+async function markDone(messageId, chatId = null, { taskId = null, title = '', by = null, groupName = '', reason = 'approved' } = {}) {
   const chat = chatId ?? D.get('SELECT chat_id FROM wa_messages WHERE message_id = ?', messageId)?.chat_id;
-  const entry = { channel: 'group', chatId: chat ?? '', chatName: groupName, userId: by?.id ?? null, who: by?.name ?? '', action: 'approved', taskId };
+  const entry = { channel: 'group', chatId: chat ?? '', chatName: groupName, userId: by?.id ?? null, who: by?.name ?? '', action: reason, taskId };
+  const what = reason === 'rejected' ? `סומנה כבוצע / לא צריך${by?.name ? ` (${by.name})` : ''}: ${title}` : `אושרה ונפתחה: ${title}`;
   const ch = channel();
   if (!ch || !messageId || !chat) {
-    log({ ...entry, result: `אושרה ונפתחה: ${title}` });
+    log({ ...entry, result: what });
     return;
   }
   try {
     await WhatsApp.call(ch, 'sendReaction', { http: 'POST', body: { chatId: chat, idMessage: messageId, reaction: '✅' } });
-    log({ ...entry, result: `אושרה ונפתחה: ${title} · ✅ על ההודעה` });
+    reacted.set(messageId, '✅');
+    log({ ...entry, result: `${what} · ✅ על ההודעה` });
   } catch (err) {
     console.error('[משימון] סימון ✅ בקבוצה נכשל:', err.message);
-    log({ ...entry, status: 'error', result: `אושרה ונפתחה: ${title} · ה-✅ נכשל: ${err.message}` });
+    log({ ...entry, status: 'error', result: `${what} · ה-✅ נכשל: ${err.message}` });
+  }
+}
+
+/** "ביטול" של ✕ במשימון — ה-✅ יורד מההודעה בקבוצה */
+async function unmarkDone(messageId, chatId = null, { title = '', by = null, groupName = '' } = {}) {
+  const chat = chatId ?? D.get('SELECT chat_id FROM wa_messages WHERE message_id = ?', messageId)?.chat_id;
+  const entry = { channel: 'group', chatId: chat ?? '', chatName: groupName, userId: by?.id ?? null, who: by?.name ?? '', action: 'restored' };
+  const ch = channel();
+  if (!ch || !messageId || !chat) return;
+  try {
+    await WhatsApp.call(ch, 'sendReaction', { http: 'POST', body: { chatId: chat, idMessage: messageId, reaction: '' } });
+    reacted.delete(messageId);
+    log({ ...entry, result: `הדחייה בוטלה, ההצעה חזרה לממתינות: ${title} · ה-✅ הוסר` });
+  } catch (err) {
+    console.error('[משימון] הסרת ✅ בקבוצה נכשלה:', err.message);
+    log({ ...entry, status: 'error', result: `הדחייה בוטלה: ${title} · הסרת ה-✅ נכשלה: ${err.message}` });
   }
 }
 
@@ -359,7 +418,7 @@ function log(entry) {
       D.nowIso(), entry.channel, entry.chatId ?? '', String(entry.chatName ?? '').slice(0, 200), entry.userId ?? null,
       String(entry.who ?? '').slice(0, 120), String(entry.text ?? '').slice(0, 1000), entry.action ?? '',
       String(entry.result ?? '').slice(0, 1000), entry.status ?? 'ok', entry.taskId ?? null,
-      String(entry.reply ?? '').slice(0, 2000), entry.forwarded ? 1 : 0
+      String(entry.reply ?? '').slice(0, 4096), entry.forwarded ? 1 : 0
     );
   } catch (err) {
     console.error('[משימון] יומן הבוט:', err.message);
@@ -656,5 +715,5 @@ function enqueueAs(userId, m) {
 const chains = new Map();
 
 module.exports = {
-  appRoot, BACKLOG_DAYS, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, CHAT_SKILL, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, lastOutId, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, usableClosure, userByPhone, WALK, workHours
+  appRoot, BACKLOG_DAYS, isLinked, NOT_LINKED, refreshState, staleIncoming, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, CHAT_SKILL, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, unmarkDone, usableClosure, userByPhone, WALK, workHours
 };

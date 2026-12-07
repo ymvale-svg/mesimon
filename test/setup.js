@@ -32,6 +32,9 @@ for (const k of SECRET_VARS) delete process.env[k];
 // (דרישת רכש מקבלת גם ערך שאינו קוד חברה — לכן ההגנה האמיתית היא הרשת החסומה כאן והזיופים ב-test/fakes.)
 process.env.PRIORITY_COMPANIES = '__none__';
 process.env.MAIL_MEMORY_OFF = '1';
+// הדוחות מפריוריטי (‎integrations/priority-reports.js‎) — בלי הספרייה האמיתית: היא נתקעת על הרשת החסומה עד תקרת הזמן.
+// בדיקה של הדוחות מזריקה ספרייה מזויפת (‎_setSdk‎)
+process.env.MESIMON_WEB_SDK_OFF = '1';
 
 const LOCAL = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 const blocked = (host) => new Error(`בדיקה ניסתה לפנות לרשת (${host}). השתמשו בזיוף מ-test/fakes.`);

@@ -59,3 +59,10 @@ test('חלק ריק לא מופיע; בלי מיילים — בלי כפתור �
   assert.doesNotMatch(m.text, /📅|📬|⏳|⏰|💡/);
   assert.deepEqual(m.buttons, ['☀️ מה יש לי היום']);
 });
+
+test('🌙 "להעביר למחר" בבוקר על הסיכום של אמש — "הועברו להיום"; בערב — "למחר" (סקירה 3.12.26)', () => {
+  const W = require('../../../server/core').Workdays;
+  const u = user({ role: 'employee' });
+  assert.match(DayDigest.answer(u.id, { kind: 'day_evening', taskIds: [], to: W.todayIL() }, 'להעביר למחר ✅').text, /להיום/);
+  assert.match(DayDigest.answer(u.id, { kind: 'day_evening', taskIds: [], to: '2999-01-01' }, 'להעביר למחר ✅').text, /למחר/);
+});

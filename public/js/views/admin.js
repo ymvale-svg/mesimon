@@ -391,7 +391,7 @@ const AdminView = (() => {
       el('div.flex.mb', { 'data-anchor': 'admin.users-tools' }, [
         statusFilter,
         el('div.spacer'),
-        el('button.btn', { onclick: () => importDialog(data) }, ['⇪ ייבוא מאקסל']),
+        el('button.btn', { onclick: () => importDialog(data) }, [UI.lineIcon('upload'), 'ייבוא מאקסל']),
         el('button.btn.btn-primary', { onclick: () => userDialog(null, data) }, ['＋ משתמש חדש'])
       ]),
       el('div.table-wrap', {}, [
@@ -414,7 +414,7 @@ const AdminView = (() => {
           // עמודת טלפון — כך רואים במבט מי עוד חסר לבוט הוואטסאפ
           u.phone
             ? el('td', { dir: 'ltr', style: { textAlign: 'right' }, text: UI.phone(u.phone) })
-            : el('td.mute-sm', { text: '📱 אין טלפון' }),
+            : el('td.mute-sm', {}, [UI.lineIcon('phone'), ' אין טלפון']),
           data.seesRoles ? el('td', {}, [el('span.tag.tag-internal', {}, [u.roleLabel])]) : null,
           // משתמש יכול להיות ללא שיוך למחלקה (הנהלה, מנהל מערכת) — מסומן במקף ולא בתא ריק
           el('td', { text: u.department || '—' }),
@@ -433,7 +433,7 @@ const AdminView = (() => {
                     showInviteResult(r.invite, u.name);
                   } catch (err) { UI.error(err); }
                 }
-              }, ['✉ הזמנה'])
+              }, [UI.lineIcon('mail'), 'הזמנה'])
             ])
           ])
       ]);
@@ -561,7 +561,7 @@ const AdminView = (() => {
             // עמודה אופציונלית שלא זוהתה פשוט אינה נקלטת — עדיף לומר זאת לפני האישור
             analysis.columns?.phone && !analysis.columns.phone.found
               ? el('div.alert.alert-warn.mb', {}, [
-                  el('span', { text: '📱' }),
+                  UI.lineIcon('phone'),
                   el('div', { text: 'לא זוהתה בקובץ עמודת טלפון, ולכן המשתמשים ייובאו בלי מספר. כדי לייבא טלפונים יש לקרוא לכותרת העמודה "טלפון".' })
                 ])
               : null,
@@ -1141,7 +1141,7 @@ const AdminView = (() => {
                         showInviteResult(r.invite, v.contactName || v.name);
                       } catch (err) { UI.error(err); }
                     }
-                  }, ['✉ הזמנה']),
+                  }, [UI.lineIcon('mail'), 'הזמנה']),
                   v.boardId ? el('button.btn.btn-sm', { onclick: () => App.navigate('vendorBoards', { boardId: v.boardId }) }, ['לבורד']) : null
                 ])
               ])
@@ -1905,7 +1905,7 @@ const AdminView = (() => {
       };
 
       const phones = info.usersWithoutPhone.length ? el('div.alert.alert-info.mt', {}, [
-        el('span', { text: '📱' }),
+        UI.lineIcon('phone'),
         el('div', {}, [
           el('b', { text: 'לעובדים האלה אין טלפון בפרופיל: ' }),
           info.usersWithoutPhone.join(', '),
@@ -1948,20 +1948,48 @@ const AdminView = (() => {
       };
       more.addEventListener('click', () => load().catch(UI.error));
 
+      // כל רשומה בשורה אחת; לחיצה על השורה פותחת את השיחה המלאה — ההודעה, תשובת הבוט, הפעולה והתוצאה
+      const line = (text, cls = '') => el(`div.wa-log-line${cls}`, { text });
+
+      function openEntry(e) {
+        const [statusLabel, statusClass] = WA_STATUS[e.status] ?? [e.status, ''];
+        const block = (title, text) => (text ? el('div.wa-log-block', {}, [el('div.mute-sm', { text: title }), el('div.rv-text', { text })]) : null);
+        const m = UI.modal({
+          title: `${e.who || '—'} · ${UI.formatDateTime(e.at)}`,
+          size: 'wide',
+          body: el('div', {}, [
+            el('div.flex.mb', { style: { flexWrap: 'wrap', gap: '6px', alignItems: 'center' } }, [
+              el('span.ai-chip', { text: WA_CHANNELS[e.channel] ?? e.channel }),
+              e.chatName ? el('span.ai-chip', { text: e.chatName }) : null,
+              e.forwarded ? el('span.ai-chip', { text: '↪ הועברה' }) : null,
+              el('b', { text: actionLabel(e.action) }),
+              el(`span.ai-chip${statusClass ? `.${statusClass}` : ''}`, { text: statusLabel })
+            ]),
+            block('💬 ההודעה', e.text || '—'),
+            block('🤖 תשובת הבוט', e.reply),
+            block('📋 תוצאה', e.result)
+          ]),
+          footer: [
+            e.taskId ? el('button.btn.btn-primary', { type: 'button', onclick: () => { m.close(); TaskCardView.open(e.taskId); } }, [`פתיחת משימה #${e.taskId}`]) : null,
+            el('div.spacer'),
+            el('button.btn', { type: 'button', onclick: () => m.close() }, ['סגירה'])
+          ]
+        });
+      }
+
       function logRow(e) {
         const [statusLabel, statusClass] = WA_STATUS[e.status] ?? [e.status, ''];
-        return el('tr', { onclick: e.taskId ? () => TaskCardView.open(e.taskId) : null, style: { cursor: e.taskId ? 'pointer' : 'default' } }, [
+        return el('tr.wa-log-row', { onclick: () => openEntry(e), title: 'לחיצה — השיחה המלאה' }, [
           el('td', { title: UI.formatDateTime(e.at), text: UI.relative(e.at) }),
-          el('td', {}, [WA_CHANNELS[e.channel] ?? e.channel, e.chatName ? el('div.mute-sm', { text: e.chatName }) : null]),
-          el('td', { text: e.who || '—' }),
-          el('td.wrap', {}, [
-            e.forwarded ? el('span.ai-chip', { text: '↪ הועברה', style: { marginInlineEnd: '6px' } }) : null,
-            e.text || '—',
-            // מה הבוט ענה — כך רואים ביומן אם התשובה התאימה לבקשה
-            e.reply ? el('div.mute-sm.rv-reply', { title: e.reply, text: `🤖 ${e.reply.length > 220 ? `${e.reply.slice(0, 220)}…` : e.reply}` }) : null
+          el('td', {}, [line(WA_CHANNELS[e.channel] ?? e.channel), e.chatName ? line(e.chatName, '.mute-sm') : null]),
+          el('td', {}, [line(e.who || '—')]),
+          el('td', {}, [
+            line(`${e.forwarded ? '↪ ' : ''}${e.text || '—'}`),
+            // מה הבוט ענה — שורה אחת; המלא בלחיצה
+            e.reply ? line(`🤖 ${e.reply}`, '.mute-sm') : null
           ]),
           el('td', {}, [actionLabel(e.action), ' ', el(`span.ai-chip${statusClass ? `.${statusClass}` : ''}`, { text: statusLabel })]),
-          el('td.wrap', {}, [e.result, e.taskId ? el('span.mute-sm', { text: ` · #${e.taskId}` }) : null])
+          el('td', {}, [line(`${e.result ?? ''}${e.taskId ? ` · #${e.taskId}` : ''}`)])
         ]);
       }
 
@@ -1974,7 +2002,7 @@ const AdminView = (() => {
           ])
         ]),
         el('div.mt', {}, [more]),
-        el('div.mute-sm.mt', { text: 'היומן נשמר 90 יום. לחיצה על שורה עם משימה פותחת אותה.' })
+        el('div.mute-sm.mt', { text: 'היומן נשמר 90 יום. לחיצה על שורה פותחת את השיחה המלאה (ומשם — את המשימה, אם נפתחה).' })
       );
       await load();
     }
@@ -2291,7 +2319,7 @@ const AdminView = (() => {
             el('li', {}, ['נרשמים ב-', el('a', { href: 'https://green-api.com', target: '_blank', rel: 'noopener' }, ['green-api.com']), ', יוצרים Instance ומעתיקים לכאן את הפרטים.']),
             el('li', { text: 'שומרים, ואז "הצגת QR לקישור" וסורקים מהטלפון של הבוט.' })
           ]),
-          c?.state === 'notAuthorized' ? el('div.alert.alert-warn', {}, [el('span', { text: '📱' }), el('div', { text: 'יש לסרוק את קוד ה-QR מהטלפון של הבוט: וואטסאפ ← מכשירים מקושרים ← קישור מכשיר.' })]) : null,
+          c?.state === 'notAuthorized' ? el('div.alert.alert-warn', {}, [UI.lineIcon('phone'), el('div', { text: 'יש לסרוק את קוד ה-QR מהטלפון של הבוט: וואטסאפ ← מכשירים מקושרים ← קישור מכשיר.' })]) : null,
           el('div.row', {}, [UI.field('apiUrl', apiUrl), UI.field('idInstance', instanceId)]),
           el('div.row', {}, [UI.field('apiTokenInstance', token), UI.field('מספר הבוט', phone, 'לתצוגה בלבד — כדי שיהיה ברור לאיזה מספר מצרפים')]),
           qrBox,
@@ -2301,7 +2329,7 @@ const AdminView = (() => {
           el('div.alert.alert-info.mt', {}, [
             el('img', { src: '/icons/bot-profile.png', alt: '', width: 40, height: 40, style: { borderRadius: '50%', flex: 'none' } }),
             el('div', { text: 'תמונת הפרופיל של הבוט: מורידים, ובטלפון של הבוט — וואטסאפ ← הגדרות ← לחיצה על התמונה ← החלפה.' }),
-            el('a.btn.btn-sm', { href: '/icons/bot-profile.png', download: 'mesimon-bot.png', style: { flex: 'none' } }, ['⬇ הורדה'])
+            el('a.btn.btn-sm', { href: '/icons/bot-profile.png', download: 'mesimon-bot.png', style: { flex: 'none' } }, [UI.lineIcon('download'), 'הורדה'])
           ])
         ])
       ]));

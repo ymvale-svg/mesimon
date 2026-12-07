@@ -25,6 +25,7 @@
  * עד סוף הקליטה.
  */
 const { notOpening } = require('./opens-guard');
+const MyDocs = require('./my-docs');
 const fs = require('node:fs');
 const Paths = require('../core').Paths;
 const path = require('node:path');
@@ -33,10 +34,14 @@ const D = require('../core').Db;
 const Claude = require('../integrations').Claude;
 const { BTN, labels, sameLabel } = require('../whatsapp').WaUi;
 const Prefs = require('./priority-prefs');
+const Lists = require('./priority-lists');
 const Access = require('./priority-access');
 const Chain = require('./priority-chain');
 const Parts = require('./pd-parts');
+const BuyerNotices = require('./buyer-notices');
 const LineCmd = require('./line-commands');
+const GrLines = require('./gr-lines');
+const Ports = require('../core').Ports;
 const GrStamp = require('./gr-stamp');
 const Priority = require('../integrations').Priority;
 const WhatsApp = require('../integrations').Whatsapp;
@@ -67,7 +72,9 @@ const TZ = 'Asia/Jerusalem';
 const FILES_DIR = () => path.join(D.UPLOADS_DIR, 'goods-receipt');
 
 // גם "קבלות חורה" (התמלול) ו"קליטת תעודות" (סקירה 22.11: עובד כתב אותם, והבוט ענה "כתוב בדיוק 'קבלת סחורה'")
-const TRIGGER = /קבל(?:ת|ות)\s*ס?חורה|קליט(?:ת|ה)\s+(?:ה)?(?:תעוד(?:ה|ות|ת)|סחורה|חשבוני(?:ת|ות))(?=[\s,.!?]|$)/;
+// וגם פועל: "קבל סחורה", "עכשיו לקלוט סחורה חדשה", "תקלוט את החשבונית" (סקירה 2.12: הבוט ענה "כתוב 'קבלת סחורה'").
+// לא "לקבל סחורה" ("צריך לקבל סחורה מחר" — משפט, לא בקשה)
+const TRIGGER = /קבל(?:ת|ות)\s*ס?חורה|קליט(?:ת|ה)\s+(?:ה)?(?:תעוד(?:ה|ות|ת)|סחורה|חשבוני(?:ת|ות))(?=[\s,.!?]|$)|(?:^|[\s,.])(?:קבל|קלוט|לקלוט|תקלוט|תקלטי|קלטי)\s+(?:את\s+)?(?:ה)?(?:סחורה|תעוד(?:ה|ות|ת)|חשבוני(?:ת|ות))(?=[\s,.!?]|$)/;
 // "פריוריטי" לבד — תפריט: מה לעשות בפריוריטי (היום קבלת סחורה; בהמשך חשבוניות חלקיות ועוד)
 const PRIORITY = /פריוריטי|פריורטי|פרויוריטי|(?:^|[\s,.])ריורטי(?=[\s,.!?]|$)|priority/i;
 // שיחה פעילה — רק כל עוד העובד באמת עונה: 15 דקות מההודעה האחרונה (הוחלט 10.11.26; אותה הגדרה של שאר
@@ -80,7 +87,8 @@ const idleMs = () => Math.max(1, Number(D.getSetting('wa_question_ttl_min', 15))
 const switchCancels = () => Boolean(D.getSetting('wa_topic_switch_cancels', true));
 const DROPPED = 'ℹ️ קבלת הסחורה הקודמת בוטלה — עברתי לבקשה החדשה.';
 const YES = /^(כן|נכון|מאשר|מאשרת|אשר|אישור|תקין|יאללה|אוקי|אוקיי|סבבה|ok|yes|👍|👌|✅|✔)([\s,.!]|$)/i;
-const CANCEL = /^(ביטול|בטל|לבטל|עזוב|יציאה|stop)([\s,.!]|$)/i;
+// "מבוטל" / "מבטל" / "תבטל" — רק לבד (סקירה 2.12: "מבוטל" נקלט כשם חברה וכחיפוש מק"ט); "תבטל שורה 2" — לא ביטול של הכול
+const CANCEL = /^(?:(?:ביטול|בטל|לבטל|עזוב|יציאה|stop)(?:[\s,.!]|$)|(?:מבוטל|מבוטלת|מבטל|מבטלת|תבטל|תבטלי)[\s,.!🗑️]*$)/iu;
 /** "תוסיף בדו שיח: ...", "הערה: ...", "תרשום בהערות ...", "להכניס הערה ש...", "לציין בהערות ..." — הערה חופשית של המקבל לדו-שיח הפנימי, בכל שלב */
 const NOTE_CMD = /^\s*(?:תוסיף|תוסיפי|הוסף|להוסיף|תרשום|תרשמי|לרשום|תכתוב|תכתבי|לכתוב|רשום|כתוב|תכניס|תכניסי|להכניס|הכנס|תציין|תצייני|לציין|ציין)?\s*(?:ל|ב)?\s*(?:דו["״]?\s*-?\s*ח?\s*שיח(?:\s*פנימי)?|הערה|הערות)\s*[,:\-–]?\s*([\s\S]+)$/;
 /*
@@ -116,6 +124,7 @@ function buttonsFor(s) {
     case 'lines': return [BTN.yes, BTN.cancel];
     case 'parts': return [BTN.yes, 'כללי'];
     case 'parts_build': return [BTN.yes, BTN.no];
+    case 'shortage': return [BTN.yes, BTN.no];
     case 'files': return [BTN.done];
     case 'review': return [BTN.approve, BTN.cancel];
     default: return [];
@@ -124,6 +133,15 @@ function buttonsFor(s) {
 
 /** "ספק …", "שם ספק: …", "הספק הוא …", "ספק אחר" — ‎[1]‎ השם או המספר */
 const SUPPLIER_CMD = /^\s*(?:שם\s*(?:ה)?ספק|(?:ה)?ספק(?:\s+(?:הוא|זה|נכון|אחר))?|לשנות\s*ספק|תשנה\s*ספק|ספק\s*שגוי)(?=[\s:\-–]|$)\s*[:\-–]?\s*([\s\S]*)$/;
+// "מס' ספק 603143" / "ספק מס׳ 603143" — מספר הספק (סקירה 23.11: חופש כשם)
+const SUPPLIER_NO = /^(?:מס(?:פר|'|׳)?\.?\s*(?:ה)?ספק|מס(?:פר|'|׳)?\.?)?\s*[:\-–]?\s*(\d{3,})\s*$/;
+/** התשובה לשאלת הספק — רק השם או המספר ("ספק …", "שם ספק: …", "מס' ספק …") */
+function supplierAnswer(text) {
+  let t = String(text ?? '').trim();
+  const smc = t.match(SUPPLIER_CMD);
+  if (smc && smc[1].trim()) t = smc[1].replace(/\s+/g, ' ').trim();
+  return t.match(SUPPLIER_NO)?.[1] ?? t;
+}
 const DONE_FILES = /^(סיום|סיימתי|זהו|אין|אין נספחים|בלי נספחים|המשך)([\s,.!]|$)/;
 const NO_ORDER = /^(בלי הזמנה|אין הזמנה|ללא הזמנה|לפי המסמך|אין|בלי|לא)([\s,.!]|$)/;
 
@@ -181,7 +199,27 @@ const pending = (userId) => Boolean(fresh(load(userId)));
  * 🔒 המסמך שהקליטה עליו עכשיו (מספר ה-GR, ולפני הטיוטא — מתי התחילה), ‎null‎ — אין / תפריט. נרשם עם הכפתורים
  * (‎WaQuestions‎), וכפתור או תגובה על הודעה של מסמך אחר — "השאלה כבר לא פתוחה" (#171)
  */
+/*
+ * 🚫 מק"ט שפריוריטי דחה בפרויקט מסוים (למשל תת פרק שלא במהדורת התכנון של הפרויקט) — נזכר לפי חברה ופרויקט, ובקליטה
+ * הבאה השורה נקלטת ישר על הקידוד שעבד (רעיון מסקירה 24.11: אותו מק"ט "כמו בקליטות קודמות" נדחה 4 פעמים ברצף).
+ * נשכח אחרי 30 יום — אולי סידרו את הפרויקט בינתיים.
+ */
+const REJECT_MS = 30 * 86400000;
+const rejectKey = (c, project) => `gr_rejected_part:${c}:${project}`;
+function rejectedPart(c, project, code) {
+  if (!project || !code) return null;
+  const hit = D.getSetting(rejectKey(c, project), null)?.[code];
+  return hit && Date.now() - Date.parse(hit.at) < REJECT_MS ? hit : null;
+}
+function rememberRejected(c, project, code, used, why) {
+  if (!project || !code) return;
+  const all = D.getSetting(rejectKey(c, project), null) ?? {};
+  all[code] = { at: new Date().toISOString(), chapter: used.chapter, chapterDes: used.chapterDes ?? '', topic: used.topic, topicDes: used.topicDes ?? '', why: String(why ?? '').slice(0, 300) };
+  D.setSetting(rejectKey(c, project), all);
+}
 const docId = (userId) => { const s = load(userId); return fresh(s) && s.step !== 'menu' ? String(s.docno || s.startedAt || '') || null : null; };
+/** 🔒 החברה של המסמך שהשאלה עליו — נשמרת בכפתור, כי מספרי GR רצים בנפרד בכל חברה (סריקת אבטחה 01.12.26) */
+const docCompany = (userId) => { const s = load(userId); return fresh(s) && s.step !== 'menu' ? s.company || null : null; };
 /**
  * הודעה שנכנסת לפריוריטי — רק במפורש: "קבלת סחורה", "פריוריטי",
  * או קובץ בלי טקסט (הבוט אינו מטפל בקבצים אחרת, ושואל קודם).
@@ -477,8 +515,9 @@ function projectAliases() {
   return block.split('\n').map((l) => l.match(/^-\s*(.+?)\s*=\s*(.+)$/)).filter(Boolean).map((m) => ({ key: m[1], add: m[2].replace(/,/g, ' ') }));
 }
 
-async function projectsOf(company) {
-  const list = (await Priority.projects(company)).map((p) => ({ ...p }));
+/** הפרויקטים של החברה (מהרשימה השמורה, ‎priority-lists.js‎), עם הכינויים. ‎fresh‎ — פרויקט שלא נמצא: מפריוריטי עכשיו */
+async function projectsOf(company, { fresh = false } = {}) {
+  const list = ((await (fresh ? Lists.freshProjects(company) : Lists.projects(company))) ?? []).map((p) => ({ ...p }));
   for (const a of projectAliases()) {
     for (const p of Priority.matchProjects(list, a.key, { all: true })) {
       const orig = list.find((x) => x.code === p.code);
@@ -514,6 +553,16 @@ async function findProjects(all, text, { strict = true } = {}) {
 
 /** שורת הנחה או זיכוי במסמך ("הנחת לקוח קבוע", כמות או מחיר במינוס) — נקלטת כמו שהיא, ומפחיתה את הסכום */
 const isCredit = (l) => Number(l.qty) < 0 || Number(l.price ?? l.unit_price) < 0;
+/** קבלה מול הזמנה: שורות בתעודה שאין להן שורה בהזמנה (בלי שורות הנחה) — נקלטות ומסומנות לרכש (‎buyer-notices.js‎) */
+/** 📧 חוסר / פגם: שורות שבהן המקבל תיקן את הכמות כלפי מטה מול התעודה (‎buyer-notices.js‎, ב2) */
+const shortLines = (s) => (s.lines ?? []).filter((l) => !isCredit(l) && l.docQty != null && Number(l.qty) < Number(l.docQty));
+const extraLines = (s) => (s.order ? (s.lines ?? []).filter((l) => !l.order && !isCredit(l)) : []);
+/**
+ * 🚫 קבלה מול הזמנה — **בלי 000** (הוחלט 20.11.26, ובפרק 15 באפיון המאוחד: "נקלטת ומסומנת לרכש — רק עם מק"ט אמיתי").
+ * שורה שלא בהזמנה ובלי מק"ט מתאים — לא נקלטת, ועוברת לרכש. גם רשת הביטחון (שורה שנדחתה ← 000) — לא בקבלה מול הזמנה.
+ */
+const noGeneral = (s) => Boolean(s.order);
+const hasPart = (l) => Boolean(l.part?.code && l.part.code !== '000');
 
 function linesTable(s) {
   return s.lines.map((l) => {
@@ -523,7 +572,7 @@ function linesTable(s) {
       : `   התקבל: *${qtyText(l.qty)}*${l.unit ? ` ${l.unit}` : ''}`;
     const ord = l.order
       ? `   בהזמנה ${l.order.ordname}/${l.order.line}: ${l.order.des} · יתרה ${qtyText(l.order.balance)}${l.qty > l.order.balance ? ' ⚠️ יותר מהיתרה' : ''}${l.order.confidence === 'low' ? ' ❓ התאמה לא ודאית' : ''}`
-      : (s.order || s.ordersChecked) ? '   ללא שורת הזמנה' : '';
+      : s.order && !isCredit(l) ? (hasPart(l) || l.part === undefined ? '   ⚠️ לא בהזמנה — יסומן לרכש' : '   ⚠️ לא בהזמנה ובלי מק"ט — לא תיקלט, תעבור לרכש') : (s.order || s.ordersChecked) ? '   ללא שורת הזמנה' : '';
     const hand = l.handwritten ? `   ✍️ ${l.handwritten}` : '';
     const unclear = l.unclear && l.options?.length > 1 ? `   ❓ לא ברור — ${l.options.map(qtyText).join(' או ')}?` : '';
     return [head, got, ord, hand, unclear].filter(Boolean).join('\n');
@@ -539,8 +588,9 @@ function summaryText(s, gr) {
     `🧾 הזמנה: ${s.order ? s.order.ordname : 'ללא הזמנה'}`,
     `📁 פרויקט: ${gr.PROJDOCNO ?? ''} ${gr.PROJDES ?? ''}`.trim(),
     `🏬 מחסן: ${gr.TOWARHSDES ? `${gr.TOWARHSDES} (${gr.TOWARHSNAME})` : gr.TOWARHSNAME ?? ''}`,
+    s.area ? `📍 ${s.areaFrom === 'project' ? 'תת פרק' : 'אזור בפרויקט'}: ${areaName(s.area)} (${s.area.chapter})${s.areaFrom === 'project' ? ' — כמו בקבלות של הפרויקט' : ''}` : null,
     `💳 תנאי תשלום: ${Priority.payLabel(gr.MED_MXPAYCODE) || gr.MED_MXPAYDES || '—'}${dueText(s, gr.MED_MXPAYCODE)}${s.order?.payCode && s.order.payCode !== gr.MED_MXPAYCODE ? ` ⚠️ בהזמנה: ${Priority.payLabel(s.order.payCode)}` : ''}`
-  ];
+  ].filter(Boolean);
   const lines = gr.lines.map((l, i) =>
     `*${i + 1}.* ${l.PDES} (${l.PARTNAME})\n   ${qtyText(l.TQUANT)} ${l.TUNITNAME ?? ''} × ${money(l.PRICE)}${l.PERCENT ? ` −${l.PERCENT}%` : ''} = *${money(l.QPRICE)}*` +
     `${l.ORDNAME ? ` · ${l.ORDNAME}/${l.OLINE}` : ''}${l.BUD_SUBCHAPTERNAME ? ` · תת פרק ${l.BUD_SUBCHAPTERNAME}${l.BUD_SUBCHAPTERDES ? ` ${l.BUD_SUBCHAPTERDES}` : ''}` : ''}`);
@@ -604,7 +654,7 @@ const GR_START = '📦 *קבלת סחורה* — שלחו צילום של תעו
 
 const reply = (s, text, extra = {}) => { if (s && s.step) s.lastPrompt = text; return { s, replies: [text], ...extra }; };
 
-const linesOf = (doc) => (doc.lines ?? []).map((l, i) => ({ n: i + 1, description: l.description, supplierCode: l.supplier_code, qty: l.qty, unit: l.unit,
+const linesOf = (doc) => (doc.lines ?? []).map((l, i) => ({ n: i + 1, description: l.description, supplierCode: l.supplier_code, qty: l.qty, docQty: l.qty, unit: l.unit,
   price: l.unit_price, discount: l.discount_pct, handwritten: l.handwritten, unclear: l.unclear, options: l.options ?? [] }));
 
 /** שם סוג המסמך לתצוגה: "חשבונית", "תעודת משלוח", או כפי שכתוב עליו ("אגרת שלטים", "שובר תשלום") */
@@ -740,11 +790,35 @@ async function resolveCompany(s) {
     'לאיזו חברה לקלוט?', ...open.map((c) => bullet(`${Priority.companyOf(c).name} (${c})`)), '', open.length > 3 ? 'בחרו בכפתור, או כתבו את שם החברה. *ביטול* — לבטל.' : 'בחרו בכפתור, או *ביטול*.'].join('\n'));
 }
 
+/*
+ * 🔁 ספק שהעובד בחר לשם שבמסמך (סקירה 25.11: "חברת החשמל לישראל" במסמך, "חברת חשמל לישראל" בפריוריטי — 12 מסמכים,
+ * ובכל אחד הבוט לא מצא והעובדת כתבה מחדש). נזכר לפי החברה והשם שבמסמך; בפעם הבאה — נבחר לבד. רק כשאין התאמה ודאית.
+ */
+const aliasKey = (c) => `gr_supplier_alias:${c}`;
+const aliasName = (name) => String(name ?? '').replace(/["'״׳.,\-–()]/g, ' ').replace(/\s+/g, ' ').trim();
+function supplierAlias(c, docName) {
+  const k = aliasName(docName);
+  return k ? D.getSetting(aliasKey(c), null)?.[k] ?? null : null;
+}
+function rememberSupplierAlias(c, docName, sup) {
+  const k = aliasName(docName);
+  if (!k || !sup?.code) return;
+  const all = D.getSetting(aliasKey(c), null) ?? {};
+  all[k] = { code: sup.code, name: sup.name, at: new Date().toISOString() };
+  D.setSetting(aliasKey(c), all);
+}
+
 async function resolveSupplier(s) {
   const found = await Priority.findSuppliers(s.company, { vat: s.doc.supplier_vat, name: s.doc.supplier_name });
   s.supplierBy = found.by;
   if (found.list.length === 1 && !found.weak) {
     s.supplier = { code: found.list[0].SUPNAME, name: found.list[0].SUPDES };
+    return askHeader(s);
+  }
+  const alias = supplierAlias(s.company, s.doc.supplier_name);
+  if (alias) {
+    s.supplier = { code: alias.code, name: alias.name };
+    s.supplierBy = 'alias';
     return askHeader(s);
   }
   s.step = 'supplier';
@@ -793,6 +867,38 @@ function everOpened(userId) {
   return Boolean(hit);
 }
 
+/*
+ * 🔒 טיוטא ישנה (רעיון מסקירה 25.11, נבנה 26.11): "כן, לסגור" על שאלה מאתמול — ה-GR עוד טיוטא, אבל השיחה כבר על מסמך
+ * אחר. ‎oldDraft‎ — באיזו חברה (מאלה שהעובד מורשה) ובאיזה מצב; ‎finalizeOld‎ — סגירה אחרי שאלה חדשה ("כן" שלו).
+ */
+const writableFor = (uid) => Access.filterForUser(uid, Priority.allowed().filter((c) => Priority.COMPANIES.some((x) => x.code === c)));
+// 🔒 מספרי GR רצים בנפרד בכל חברה: עם ‎company‎ (מהכפתור) — רק בה. שאלה ישנה בלי חברה — רק כשהמספר נמצא בחברה אחת בלבד
+async function oldDraft(userId, docno, company = null) {
+  if (!/^GR\d+$/.test(String(docno ?? ''))) return null;
+  const companies = company ? writableFor(userId).filter((c) => c === company) : writableFor(userId);
+  const hits = [];
+  for (const c of companies) {
+    const st = await Priority.receiptStatus(c, docno).catch(() => null);
+    if (st) hits.push({ company: c, companyName: Priority.COMPANIES.find((x) => x.code === c)?.name ?? c, docno, status: st });
+  }
+  return hits.length === 1 ? hits[0] : null;
+}
+async function finalizeOld(user, company, docno) {
+  if (!writableFor(user.id).includes(company)) return { text: 'החברה הזו כבר לא פתוחה לך לכתיבה מהבוט.', status: 'denied', result: `${docno}: חברה סגורה` };
+  const st = await Priority.receiptStatus(company, docno);
+  if (st === 'סופית') return { text: `✅ *${docno}* כבר סופית.`, status: 'ok', result: `${docno} כבר סופית` };
+  if (st !== 'טיוטא') return { text: `*${docno}* במצב "${st ?? 'לא נמצא'}" — לא סגרתי.`, status: 'ok', result: `${docno}: ${st ?? 'לא נמצא'}` };
+  try {
+    await Priority.finalizeReceipt(company, docno);
+  } catch (err) {
+    alertAdmins(user, { company, docno }, 'GR לא הפך לסופי', [err.message]);
+    return { text: `*${docno}* נשאר טיוטא — לא הפך לסופי. מנהל המערכת קיבל הודעה ויטפל.`, status: 'error', result: `סופית נכשלה: ${err.message}` };
+  }
+  D.setSetting(doneKey(user.id), { docno, company, supplier: '', at: Date.now() });
+  Chain.progress(user.id, 'receipt', { stage: 'done', docno, company, supplier: '' });
+  return { text: `✅ *קבלת סחורה ${docno}* נקלטה כסופית.`, status: 'ok', result: `GR סופי ${docno} (טיוטא ישנה)` };
+}
+
 async function resumeDraft(s, dup) {
   const gr = await Priority.readReceipt(s.company, dup.DOCNO);
   s.docno = dup.DOCNO;
@@ -828,7 +934,7 @@ async function askHeader(s) {
     `📦 *קבלת סחורה* — ${docName(d)} ${d.doc_number}`,
     companyLine(s),
     s.via === 'sandbox' ? `   (המסמך מופנה ל${companyMatch(d).matched?.name ?? 'חברה אחרת'} — נקלט לעותק הבדיקה)` : null,
-    `🚚 ספק: *${s.supplier.name}* (${s.supplier.code})${s.supplierBy === 'vat' ? ` — לפי ח.פ. ${String(d.supplier_vat).replace(/\D/g, '')}` : s.supplierBy === 'name' ? (d.supplier_vat ? ` — לפי שם: ח.פ. ${String(d.supplier_vat).replace(/\D/g, '')} שבמסמך לא נמצא בכרטיסי הספקים` : ' — לפי שם, אין ח.פ. במסמך') : s.supplierBy === 'user' ? ' — נבחר ע"י המקבל' : ['vat_near', 'vat_fuzzy'].includes(s.supplierBy) ? ` — לפי שם וח.פ. דומה (במסמך נקרא ${String(d.supplier_vat).replace(/\D/g, '')})` : ''}`,
+    `🚚 ספק: *${s.supplier.name}* (${s.supplier.code})${s.supplierBy === 'vat' ? ` — לפי ח.פ. ${String(d.supplier_vat).replace(/\D/g, '')}` : s.supplierBy === 'name' ? (d.supplier_vat ? ` — לפי שם: ח.פ. ${String(d.supplier_vat).replace(/\D/g, '')} שבמסמך לא נמצא בכרטיסי הספקים` : ' — לפי שם, אין ח.פ. במסמך') : s.supplierBy === 'user' ? ' — נבחר ע"י המקבל' : s.supplierBy === 'alias' ? ' — כמו בפעם הקודמת (נבחר ע"י המקבל לשם שבמסמך)' : ['vat_near', 'vat_fuzzy'].includes(s.supplierBy) ? ` — לפי שם וח.פ. דומה (במסמך נקרא ${String(d.supplier_vat).replace(/\D/g, '')})` : ''}`,
     d.date ? `📅 ${ymdHe(d.date)}${d.delivery_place ? ` · ${d.delivery_place}` : ''}` : null,
     `💳 תנאי תשלום: *${Priority.payLabel(s.payCode ?? Priority.DEFAULT_PAY)}*${(s.payCode ?? Priority.DEFAULT_PAY) === Priority.DEFAULT_PAY ? ' (ברירת מחדל)' : ''}${dueText(s, s.payCode ?? Priority.DEFAULT_PAY)}`,
     s.noVat ? `🧾 מע"מ: *ללא מע"מ* — קוד ${Priority.NO_VAT_CODE} ${Priority.TAX_CODES[Priority.NO_VAT_CODE]}${s.noVatBy === 'user' ? ' (נבחר)' : ' — במסמך אין מע"מ'}` : null,
@@ -904,6 +1010,35 @@ async function understandReply(s, text) {
   return ai.reply(shown, text);
 }
 
+/*
+ * ✍️ כמות שהעובד כתב בשלב השורות — בלי AI (סקירה 6.12.26: "קפה עלית 8", "8", "כמות 8" נענו שש פעמים "20 או 2?").
+ * המספר שהעובד כתב גובר על האפשרויות שהבוט הציע:
+ *   • מספר לבד / "כמות 8" — לשורה הפתוחה (לא ברורה, עם כמה אפשרויות) — הראשונה, שעליה הבוט שואל;
+ *   • "<שם פריט> <מספר>" — לשורה היחידה שכל מילות השם מופיעות בתיאור שלה.
+ * ‎null‎ — לא כזו (ממשיכים ל-AI כרגיל).
+ */
+const QTY_ONLY = /^(?:ה?כמות\s*(?:היא|הנכונה|:)?\s*)?(\d+(?:\.\d+)?)$/;
+const NAME_QTY = /^(.+?)\s+(?:ה?כמות\s*:?\s*)?(\d+(?:\.\d+)?)\s*(?:יח['׳]?|יחידות)?$/;
+const nameWords = (x) => String(x ?? '').replace(/["'׳״()\-,.:]/g, ' ').split(/\s+/).filter((w) => w.length > 1);
+
+function typedQty(s, text) {
+  const t = String(text ?? '').trim();
+  const only = QTY_ONLY.exec(t);
+  if (only) {
+    const open = s.lines.find((l) => l.unclear && (l.options?.length ?? 0) > 1);
+    return open ? { updates: [{ line: open.n, qty: Number(only[1]) }], note: 'כמות שהמקבל כתב' } : null;
+  }
+  const m = NAME_QTY.exec(t);
+  if (!m || /\d/.test(m[1]) || /^(?:שורה|שורות|בשורה)(?:\s|$)/.test(m[1])) return null;
+  const words = nameWords(m[1]);
+  if (!words.length) return null;
+  const hits = s.lines.filter((l) => {
+    const des = nameWords(l.description);
+    return words.every((w) => des.some((d) => d === w || d.includes(w)));
+  });
+  return hits.length === 1 ? { updates: [{ line: hits[0].n, qty: Number(m[2]) }], note: 'כמות שהמקבל כתב' } : null;
+}
+
 function applyUpdates(s, out) {
   const changed = [];
   for (const u of out.updates ?? []) {
@@ -959,11 +1094,14 @@ const lineIndex = new Map(); // company → { at, lines }
 async function indexOf(company) {
   const hit = lineIndex.get(company);
   if (hit && Date.now() - hit.at < INDEX_TTL) return hit.lines;
-  const lines = (await Priority.recentLines(company).catch(() => [])).map((l) => ({ ...l, company }));
+  // מהמסד, ומרוענן רק בקבלות חדשות (‎gr-lines.js‎) — היה: 300 הקבלות האחרונות מה-API בכל ריענון
+  const lines = (await GrLines.recent(company).catch(() => [])).map((l) => ({ ...l, company }));
   lineIndex.set(company, { at: Date.now(), lines });
   return lines;
 }
 async function warmIndex() {
+  // 💰 רק בשעות העבודה — מחוץ להן אין קליטה, ואין טעם לקרוא מפריוריטי
+  if (Ports.has('waBot') && !Ports.get('waBot').workHours()) return;
   const stale = Priority.COMPANIES.filter((c) => c.vat && !c.test).find((c) => !lineIndex.has(c.code) || Date.now() - lineIndex.get(c.code).at > INDEX_TTL);
   if (stale) await indexOf(stale.code);
 }
@@ -1006,6 +1144,10 @@ const where = (s, company) => (company && company !== s.company ? ` (ב${Priorit
 async function codeLines(s) {
   const free = s.lines.filter((l) => !l.order);
   for (const l of free) {
+    // 🔗 קודם — המק"ט שהרכש בנה לפריט הזה מהספק הזה (פער 6, פרק 15 באפיון המאוחד), אם הוא עדיין פעיל
+    const alias = Parts.aliasOf(s.company, s.supplier?.code, l.description);
+    const a = alias ? await Priority.partByCode(s.company, alias).catch(() => null) : null;
+    if (a && (a.STATDES ?? 'פעיל') === 'פעיל') { l.part = partOf(a, 'המק"ט שהרכש בנה לפריט הזה'); continue; }
     const p = await Priority.findPartExact(s.company, l.description).catch(() => null);
     l.part = p ? partOf(p, 'תיאור זהה בקטלוג') : null;
   }
@@ -1036,7 +1178,7 @@ async function codeLines(s) {
   }
   valid.sort((a, b) => b.n - a.n);
   const supGen = [...gen.values()].sort((a, b) => b.n - a.n)[0]?.h;
-  const general = await Priority.generalCoding(s.company).catch(() => null);
+  const general = await GrLines.generalCoding(s.company).catch(() => null);
   for (const l of todo) {
     if (valid.length) {
       const best = valid.length === 1 ? valid[0]
@@ -1078,14 +1220,7 @@ function askParts(s) {
  */
 const NO_WORD = /^(לא|אל|ממש לא|no|👎|❌)([\s,.!]|$)/i;
 const unbuilt = (s) => (Parts.contact() ? s.lines.filter((l) => !l.order && l.part?.code === '000' && !l.req) : []);
-function askBuild(s) {
-  const list = unbuilt(s);
-  if (!list.length) return null;
-  s.step = 'parts_build';
-  const to = Parts.contact();
-  return reply(s, [`🆕 *לא נמצא מק"ט ${list.length === 1 ? 'לשורה' : `ל-${list.length} שורות`}:*`, ...list.map((l) => bullet(`${l.description} — ${qtyText(l.qty)} ${l.unit || "יח'"}`)), '',
-    `*לשלוח ל${to.name} (רכש) לבניית מק"טים?* *כן* 👍 / *לא* 👎`, '_הקליטה ממשיכה בכל מקרה על מק"ט כללי 000._'].join('\n'));
-}
+// "לשלוח לרכש?" — הוסר (פער 4, 25.11.26): השורות עוברות אוטומטית כשהקבלה סופית (‎sendToBuild‎). התשובה — לקליטות שכבר עמדו בשאלה
 async function answerBuild(user, s, yes) {
   const list = unbuilt(s);
   let note = 'בסדר — ממשיכים על מק"ט כללי 000.';
@@ -1098,6 +1233,23 @@ async function answerBuild(user, s, yes) {
   const out = await askProject(s);
   if (out?.replies?.length) out.replies[0] = `${note}\n\n${out.replies[0]}`;
   return out;
+}
+
+/*
+ * 🏗️ קבלה בלי הזמנה, שורות על 000 ← "מק"טים לבנייה" למנהלת הרכש, **אוטומטית** כשהקבלה סופית — בלי שאלה לעובד, הודעה
+ * אחת לכל קבלה (הוחלט 20.11.26; פער 4, פרק 15 באפיון המאוחד). שירות קבוע (הובלה, השכרה) — נכנס; אגרות, ארנונה,
+ * שכר דירה, שכר טרחה ושוברי תשלום — לא (אין מה לבנות להם מק"ט).
+ */
+const FEE = /אגר[הות]|ארנונה|שכר\s*דירה|שכ"?ט|שכר\s*טרחה|קנס|ריבית|עמלת?\s*בנק|היטל/;
+const toBuild = (s) => (s.order || s.doc?.doc_type === 'payment' || s.noVat ? []
+  : s.lines.filter((l) => !l.order && !isCredit(l) && Number(l.qty) !== 0 && l.part?.code === '000' && !l.req && !FEE.test(l.description ?? '')));
+async function sendToBuild(user, s) {
+  const list = toBuild(s);
+  if (!list.length || !Parts.contact()) return '';
+  const r = await Parts.requestBuild(user, s, list.map((l) => ({ n: l.n, description: l.description, qty: l.qty, unit: l.unit || "יח'", note: '', general: l.part })), { source: 'receipt' })
+    .catch((err) => ({ ok: false, error: err.message }));
+  for (const l of list) l.req = r.ok ? 'sent' : 'failed';
+  return r.ok ? `🏗️ ${list.length === 1 ? 'שורה אחת נקלטה' : `${list.length} שורות נקלטו`} על מק"ט כללי — עבר ל${r.to.name} (רכש) לבניית מק"ט. בפעם הבאה הבוט ימצא אותו לבד.` : '';
 }
 
 async function afterLines(s) {
@@ -1199,7 +1351,8 @@ async function chooseWarehouse(s, note = '') {
   const go = async (extra) => {
     // לא עוצרים: המחסן נקבע, ולשינוי — "מחסן" בשלב הנספחים מציג את הרשימה
     const change = extra ? '   לשנות מחסן — כתבו *מחסן*.' : '';
-    const r = askFiles(s);
+    // 📍 קבלה בלי הזמנה — לאיזה אזור בפרויקט (תת פרק)
+    const r = (await chooseArea(s)) ?? askFiles(s);
     const pre = [note, extra, change].filter(Boolean).join('\n');
     return pre ? { ...r, replies: [`${pre}\n\n${r.replies[0]}`] } : r;
   };
@@ -1227,6 +1380,70 @@ async function chooseWarehouse(s, note = '') {
   s.warehouse = await Priority.warehouseOf(s.company, s.project?.code);
   const name = ((await Priority.warehouses(s.company).catch(() => null)) ?? []).find((w) => w.code === s.warehouse)?.name;
   return go(`🏬 מחסן: *${name || s.warehouse}* (${s.warehouse})`);
+}
+
+/*
+ * 📍 קבלה שלא על בסיס הזמנה — משויכת לאזור בפרויקט (תת הפרק, 01.12.26: "צריכה להשתייך לתת פרק"). האזורים — כמו בדרישת
+ * הרכש (‎priority-lists.js‎ ‎areas‎): מכרטיס הפרויקט, או מרשימת מרכזי הרווח. שאלה בכל קבלה (האזור האחרון בפרויקט — הכפתור
+ * הראשון, משותף עם דרישת הרכש); אזור אחד — בלי שאלה; אין — כמו קודם. השורות בלי הזמנה נכתבות על תת הפרק של האזור, והמשאב —
+ * של הפריט. שורות מההזמנה — כמו בהזמנה.
+ */
+const freeLines = (s) => (s.lines ?? []).filter((l) => !l.order && !isCredit(l));
+const areaName = (a) => a.chapterDes || a.chapter;
+async function chooseArea(s) {
+  if (s.areaProject !== (s.project?.code ?? null)) { s.area = undefined; s.areaProject = s.project?.code ?? null; }
+  if (s.order || s.area !== undefined || !freeLines(s).length || !s.project?.code) return null;
+  // 📍 לפי הפרויקט (03.12.26): עובד לפי אזורים — שואלים; לא ("200 בדק", "150 מטה") — תת הפרק שלו, בלי שאלה; חדש — כמו קודם
+  const { mode, list, used, fixed } = await Lists.projectAreas(s.company, s.project.code).catch(() => ({ mode: 'none', list: [], used: [] }));
+  s.areas = list;
+  s.usedAreas = used ?? [];
+  s.areaFrom = null;
+  if (mode === 'fixed') { s.area = fixed; s.areaFrom = 'project'; return null; }
+  if (mode === 'none' || !list.length) { s.area = null; return null; }
+  if (list.length === 1) { s.area = list[0]; return null; }
+  return askArea(s);
+}
+const MANY_AREAS = 8;
+function askArea(s, head = '📍 *לאיזה אזור בפרויקט שייכת הסחורה?* (תת פרק)', only = null) {
+  s.step = 'area';
+  const all = s.areas ?? [];
+  const pref = prefsOf(s.uid, s.company);
+  const last = pref?.buildings?.[s.project?.code];
+  const recent = pref?.recentChapters ?? [];
+  const used = s.usedAreas ?? [];
+  const rank = (a) => (a.chapter === last ? 0 : recent.includes(a.chapter) ? 1 + recent.indexOf(a.chapter) : used.includes(a.chapter) ? 10 + used.indexOf(a.chapter) : 99);
+  const list = only ?? all;
+  const sorted = only ? list : [...list].sort((a, b) => rank(a) - rank(b));
+  const opts = (list.length > MANY_AREAS && !only ? sorted.filter((a) => rank(a) < 99) : sorted).slice(0, 3);
+  const btns = offer(s, opts.map(areaName));
+  s.areaOptions = opts.map((a, i) => ({ chapter: a.chapter, btn: btns[i] }));
+  const shown = list.length > MANY_AREAS ? opts : list;
+  return reply(s, [head, ...shown.map((a) => bullet(`${areaName(a)} (${a.chapter})${a.chapter === last ? ' ← הבחירה האחרונה שלך' : ''}`)),
+    list.length > MANY_AREAS ? `${opts.length ? 'או ' : ''}כתבו את שם האזור במילים שלכם ("מבנה A", "חניון", "כללי").` : list.length > 3 ? 'או כתבו את שם האזור.' : null,
+    '_השורות שלא מהזמנה ייקלטו על תת הפרק של האזור. בפעם הבאה אזכור את הבחירה._'].filter(Boolean).join('\n'));
+}
+/** תשובה ל"לאיזה אזור?" — כפתור, קוד, שם; כמה התאמות — כפתורים */
+async function onArea(s, t) {
+  const list = s.areas ?? [];
+  const n = String(t ?? '').trim();
+  // כפתור שנלחץ מגיע לכאן כמספר האפשרות ("2" — ‎s.choices‎ בראש ‎step‎; סקירה 6.12.26: "לא מצאתי אזור כזה" על הכפתור עצמו)
+  const byNum = /^\d{1,2}$/.test(n) && !list.some((x) => x.chapter === n) ? (s.areaOptions ?? [])[Number(n) - 1] : null;
+  const byBtn = byNum ?? (s.areaOptions ?? []).find((x) => sameLabel(t, x.btn));
+  let a = byBtn ? list.find((x) => x.chapter === byBtn.chapter) : list.find((x) => x.chapter === n || areaName(x) === n);
+  if (!a) {
+    const hits = Lists.matchAreas(list, n);
+    if (hits.length === 1) a = hits[0];
+    else if (hits.length > 1) return askArea(s, hits.length > 3 ? `📍 יש כמה כאלה${hits.length > MANY_AREAS ? ' — כתבו שם מדויק יותר' : ''}:` : '📍 לאיזה מהם?', hits.slice(0, MANY_AREAS));
+  }
+  if (!a) return looksUnrelated(t) ? pass(s, 'לא תשובה לאזור') : askArea(s, '📍 לא מצאתי אזור כזה בפרויקט. לאיזה אזור?');
+  s.area = a;
+  s.areaFrom = 'user';
+  s.areaProject = s.project?.code ?? null;
+  const pref = prefsOf(s.uid, s.company);
+  Prefs.set(s.uid, s.company, 'buildings', { ...(pref?.buildings ?? {}), [s.project.code]: a.chapter });
+  Prefs.set(s.uid, s.company, 'recentChapters', [a.chapter, ...(pref?.recentChapters ?? []).filter((x) => x !== a.chapter)].slice(0, 5));
+  const r = askFiles(s);
+  return { ...r, replies: [`📍 אזור בפרויקט: *${areaName(a)}* (${a.chapter})\n\n${r.replies[0]}`] };
 }
 
 function askFiles(s) {
@@ -1282,7 +1499,7 @@ async function createDraft(user, s) {
   }
   s.docno = docno;
   markOpened(user.id);
-  Chain.progress(user.id, 'receipt', { stage: 'draft', docno, company: c, supplier: s.supplier?.name ?? '' });
+  Chain.progress(user.id, 'receipt', { stage: 'draft', docno, company: c, supplier: s.supplier?.name ?? '', note: MyDocs.itemsNote(s.lines) });
   // פריוריטי מציב בפתיחה את מחסן הפרויקט, גם כשנשלח מחסן אחר — מעדכנים למחסן שנבחר (לפני השורות, שיורשות אותו)
   if (s.warehouse) await Priority.setHeader(c, docno, { TOWARHSNAME: s.warehouse }).catch((err) => console.error(`[משימון] מחסן ${s.warehouse} ל-${docno}:`, err.message));
   rememberPrefs(user.id, s);
@@ -1294,19 +1511,29 @@ async function createDraft(user, s) {
   }
   // כמות 0 — לא התקבל; כמות במינוס — שורת הנחה / זיכוי מהמסמך, נקלטת כמו שהיא
   for (const l of s.lines.filter((x) => Number(x.qty) !== 0 && Number.isFinite(Number(x.qty)))) {
+    l.skipped = false;
+    // קבלה מול הזמנה: שורה שלא בהזמנה ובלי מק"ט — לא נקלטת על 000; עוברת לרכש (‎extraLines‎ ← ‎buyer-notices.js‎)
+    if (noGeneral(s) && !l.order && !isCredit(l) && !hasPart(l)) {
+      l.skipped = true;
+      (s.notes ??= []).push(`שורה ${l.n} (${l.description}) — לא בהזמנה ובלי מק"ט: לא נקלטה, עברה לרכש`);
+      continue;
+    }
     try {
       if (l.order) await Priority.addOrderLine(c, docno, { ordname: l.order.ordname, line: l.order.line, qty: l.qty });
       else if (l.part && l.part.code !== '000') {
+        // המק"ט כבר נדחה בפרויקט הזה — ישר לקידוד שנקלט בפעם הקודמת, בלי לנסות שוב (סקירה 24.11: 4 פעמים ברצף)
+        const known = rejectedPart(c, s.project?.code, l.part.code);
+        if (known) throw Object.assign(new Error(known.why), { known });
         try {
-          await Priority.addFreeLine(c, docno, { part: l.part.code, qty: l.qty, price: l.price, discount: l.discount, chapter: l.part.chapter, topic: l.part.topic });
+          await Priority.addFreeLine(c, docno, { part: l.part.code, qty: l.qty, price: l.price, discount: l.discount, chapter: s.area?.chapter ?? l.part.chapter, topic: l.part.topic });
         } catch (err) {
           if (!/שלם/.test(err.message) || Number.isInteger(Number(l.qty))) throw err;
           // היחידה של הפריט מקבלת רק כמות שלמה — כמות 1 בסכום השורה
           const net = Math.round(Number(l.qty) * Number(l.price) * (1 - (Number(l.discount) || 0) / 100) * 100) / 100;
-          await Priority.addFreeLine(c, docno, { part: l.part.code, qty: 1, price: net, discount: 0, chapter: l.part.chapter, topic: l.part.topic });
+          await Priority.addFreeLine(c, docno, { part: l.part.code, qty: 1, price: net, discount: 0, chapter: s.area?.chapter ?? l.part.chapter, topic: l.part.topic });
         }
       } else {
-        const chap = l.part?.chapter ?? s.chapter?.chapter;
+        const chap = s.area?.chapter ?? l.part?.chapter ?? s.chapter?.chapter;
         const topic = l.part?.topic ?? s.chapter?.topic;
         // הפריט הכללי נמדד ב"יח'" ומקבל רק כמות שלמה. כמות שבורה (2.3 מ"א) — כמות 1 בסכום השורה
         // אחרי ההנחה, והכמות והיחידה המקוריות בתחילת התיאור (נחתך אחרי 48 תווים). כך הסכום נשאר מדויק
@@ -1320,15 +1547,28 @@ async function createDraft(user, s) {
       // רשת ביטחון: השורה נדחתה (מק"ט בלי תת פרק, יחידה, פריט לא פעיל…) — שוב על מק"ט כללי 000, תת פרק 101 כללי
       // ומשאב 98-10 כללי, עם התיאור מהמסמך. לא קיים בחברה (עותק הבדיקה) — הקידוד הכללי הנפוץ שלה. נכשל — רק אז העובד רואה
       if (l.order) { problems.push({ what: `שורה ${l.n} (${l.description}) לא נקלטה`, err: `שורה ${l.n}: ${err.message}` }); continue; }
+      if (noGeneral(s) && !isCredit(l)) {
+        // קבלה מול הזמנה — בלי 000: השורה לא נקלטת ועוברת לרכש, והפירוט למנהלי המערכת
+        l.skipped = true;
+        (s.notes ??= []).push(`שורה ${l.n} (${l.description}) — ${l.part?.code ?? ''} נדחה בפריוריטי: לא נקלטה, עברה לרכש`);
+        problems.push({ what: null, err: `שורה ${l.n}: ${l.part?.code ?? ''} נדחה (${err.message}) — קבלה מול הזמנה, לא נקלטה על 000` });
+        continue;
+      }
       const whole = Number.isInteger(Number(l.qty));
       const net = Math.round(Number(l.qty) * Number(l.price) * (1 - (Number(l.discount) || 0) / 100) * 100) / 100;
       const line = { part: '000', description: whole ? l.description : `${qtyText(l.qty)} ${l.unit ?? ''} · ${l.description}`,
         qty: whole ? l.qty : 1, price: whole ? l.price : net, discount: whole ? l.discount : 0 };
       let used = null, last = null;
-      for (const g of [Priority.GENERAL, await Priority.generalCoding(c).catch(() => null)].filter(Boolean)) {
+      // 📍 האזור נשאר — קודם על תת הפרק של האזור, ורק אחר כך הקידוד הכללי כמו שהוא
+      const codings = [err.known, Priority.GENERAL, await GrLines.generalCoding(c).catch(() => null)].filter(Boolean);
+      for (const g of s.area && !isCredit(l) ? codings.flatMap((x) => [{ ...x, chapter: s.area.chapter, chapterDes: s.area.chapterDes }, x]) : codings) {
         try { await Priority.addFreeLine(c, docno, { ...line, chapter: g.chapter, topic: g.topic }); used = g; break; } catch (e) { last = e; }
       }
-      if (used) {
+      if (used && err.known) {
+        (s.notes ??= []).push(`שורה ${l.n} (${l.description}) נקלטה על מק"ט כללי 000, ${used.chapter} ${used.chapterDes ?? ''} / ${used.topic} ${used.topicDes ?? ''} — ${l.part.code} לא פתוח בפרויקט הזה (נדחה כבר בקליטה קודמת)`.replace(/\s+\//, ' /'));
+      } else if (used) {
+        // רק דחייה של הקידוד (תת פרק / משאב) — לא תקלת רשת רגעית
+        if (l.part?.code && l.part.code !== '000' && Priority.isCodingError(err)) rememberRejected(c, s.project?.code, l.part.code, used, err.message);
         (s.notes ??= []).push(`שורה ${l.n} (${l.description}) נקלטה על מק"ט כללי 000, ${used.chapter} ${used.chapterDes} / ${used.topic} ${used.topicDes}${l.part?.code && l.part.code !== '000' ? ` — ${l.part.code} נדחה בפריוריטי` : ''}`);
         problems.push({ what: null, err: `שורה ${l.n}: ${l.part?.code ?? ''} נדחה (${err.message}), נקלטה על 000 ${used.chapter}/${used.topic}` });
       } else {
@@ -1379,6 +1619,7 @@ function writeDialog(user, s) {
     `תנאי תשלום: ${Priority.payLabel(s.payCode ?? Priority.DEFAULT_PAY)}${(s.payCode ?? Priority.DEFAULT_PAY) === Priority.DEFAULT_PAY ? ' (ברירת מחדל)' : ' (נבחר ע"י המקבל)'}${dueText(s, s.payCode ?? Priority.DEFAULT_PAY)}`,
     ...(s.corrections ?? []).map((c) => `תיקון המקבל: ${c}`),
     ...short.map((x) => `קבלה חלקית — ${x}. היתרה נשארת פתוחה`),
+    ...extraLines(s).map((l) => `שורה ${l.n} (${l.description}) — לא בהזמנה ${s.order.ordname}; לבדיקת הרכש`),
     !s.order && s.project ? `פרויקט נבחר ע"י המקבל: ${s.project.code} ${s.project.des}` : null,
     s.chapter ? `תת פרק לפריט כללי: ${s.chapter.chapter} ${s.chapter.topic}` : null,
     s.warehouseNote ?? null,
@@ -1820,13 +2061,14 @@ async function handle({ user, text = '', file = null, reaction = false, allow = 
   if (s) s.uid = user.id;
   if (s && !fresh(s)) {
     // נשכחה — טיוטא שלא אושרה מבוטלת, כדי לא להשאיר יתרה תפוסה בהזמנה
-    if (s.docno) await Priority.cancelReceipt(s.company, s.docno).catch(() => {});
+    if (s.docno && s.step !== 'shortage') await Priority.cancelReceipt(s.company, s.docno).catch(() => {});
     clear(user.id, s);
     s = null;
   }
   // ה-GR אושר או בוטל ישר בפריוריטי (במחשב) — הקליטה בבוט נסגרת, וההודעה מטופלת כהתחלה חדשה
   let released = '';
-  if (s?.docno) {
+  // שאלת החוסר — אחרי שה-GR כבר סופי (בכוונה); לא "עודכנה במחשב"
+  if (s?.docno && s.step !== 'shortage') {
     const status = await Priority.receiptStatus(s.company, s.docno).catch(() => 'טיוטא');
     if (status !== 'טיוטא') {
       released = `ℹ️ *${s.docno}* כבר ${status ? `*${status}*` : 'לא קיימת'} בפריוריטי (עודכנה במחשב), ולכן סגרתי אותה בבוט.`;
@@ -1975,7 +2217,7 @@ async function handle({ user, text = '', file = null, reaction = false, allow = 
   if (t === '👍' && !file && s.step === 'order') return { replies: ['כתבו את מספר ההזמנה (PO…), או *בלי הזמנה* 👎.'], status: 'ok', result: '👍 בשאלת ההזמנה' };
   // 👎 — "לא": בשאלת כן/לא — לא; על סיכום — לא ממשיכים ושואלים מה לתקן; על הטיוטא — מבקשים אישור לביטול
   if (t === '👎' && !file) {
-    if (s.pendingList || s.pendingNew || ['offer', 'doctype'].includes(s.step)) t = 'לא';
+    if (s.pendingList || s.pendingNew || ['offer', 'doctype', 'shortage'].includes(s.step)) t = 'לא';
     else if (s.step === 'order') t = 'בלי הזמנה';      // "יש מספר הזמנה?" — 👎 = אין, בלי הזמנה
     else if (s.step === 'files') t = 'סיום';           // "יש עוד נספחים?" — 👎 = אין
     else if (s.step === 'review') return askCancel(user, s, { mark: '👎', result: '👎 בבדיקת הטיוטא' });
@@ -2017,7 +2259,7 @@ async function handle({ user, text = '', file = null, reaction = false, allow = 
     console.error('[משימון] קבלת סחורה:', err.message);
     save(user.id, s);
     alertAdmins(user, s, 'תקלה מול פריוריטי', [`שלב: ${s.step}`, err.message]);
-    return { replies: ['משהו השתבש מול פריוריטי. נסו שוב בעוד דקה, או *ביטול*.'], status: 'error', result: `שלב ${s.step}: ${err.message}` };
+    return { replies: [Priority.isLimitError(err) ? Priority.LIMIT_TEXT : 'משהו השתבש מול פריוריטי. נסו שוב בעוד דקה, או *ביטול*.'], status: 'error', result: `שלב ${s.step}: ${err.message}` };
   }
   if (out.s !== null) {
     const ns = out.s ?? s;
@@ -2121,8 +2363,7 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
 
     case 'supplier': {
       // "ספק …" / "שם ספק: …" גם כאן — רק השם
-      const smc = t.match(SUPPLIER_CMD);
-      if (smc && smc[1].trim()) t = smc[1].replace(/\s+/g, ' ').trim();
+      t = supplierAnswer(t);
       const n = numberIn(t);
       let sup = s.supplierOptions?.length && n && n <= s.supplierOptions.length && /^\d{1,2}$/.test(t) ? s.supplierOptions[n - 1] : null;
       if (!sup && /^\d{3,}$/.test(t)) {
@@ -2147,6 +2388,7 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
       if (!sup) return reply(s, `לא מצאתי ספק${t && !/^\d+$/.test(t) ? ` בשם "${t}"` : ''} בחברה הזו. כתבו שם אחר או מספר ספק בפריוריטי. אין ספק כזה — צריך לפתוח אותו בפריוריטי (רכש), או *ביטול*.`);
       s.supplier = sup;
       s.supplierBy = 'user';
+      rememberSupplierAlias(s.company, s.doc?.supplier_name, sup);
       return askHeader(s);
     }
 
@@ -2196,6 +2438,9 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
         if (l) l.order = null;
         return askLines(s);
       }
+      // ✍️ "8" / "כמות 8" על השורה הפתוחה, "קפה עלית 8" — הכמות שהעובד כתב, בלי AI
+      const typed = typedQty(s, t);
+      if (typed && applyUpdates(s, typed).length) return askLines(s);
       // "שורה 2 כמות 100" — עריכה ישירה מהמסך (או מוקלדת): בלי AI, אותו מסלול
       const exact = LineCmd.parse(t);
       const out = (exact && LineCmd.asReceiptReply(exact)) || await understandReply(s, t);
@@ -2250,7 +2495,8 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
     }
 
     case 'parts': {
-      if (YES.test(t)) return askBuild(s) ?? askProject(s);
+      // 🏗️ שורות 000 — בלי שאלה לעובד: עוברות לרכש אוטומטית כשהקבלה סופית (פער 4, פרק 15 באפיון המאוחד)
+      if (YES.test(t)) return askProject(s);
       const free = s.lines.filter((l) => !l.order);
       // "שורה 2 ..." — רק לשורה הזו; אחרת — לכל השורות
       const lm = t.match(/שורה\s*(\d+)\s*(.*)$/);
@@ -2258,7 +2504,7 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
       const rest = (lm ? lm[2] : t).trim();
       if (lm && !target.length) return reply(s, `אין שורה ${lm[1]} בלי הזמנה.`);
       if (/^(כללי|מק"?ט כללי|000)$/.test(rest)) {
-        const g = await Priority.generalCoding(s.company).catch(() => null);
+        const g = await GrLines.generalCoding(s.company).catch(() => null);
         target.forEach((l) => { l.part = generalPart(g, 'נבחר ע"י המקבל'); });
         return askParts(s);
       }
@@ -2315,6 +2561,29 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
       return reply(s, '*כן* 👍 — להמשיך, או כתבו מק"ט / מילה מהתיאור / *כללי*.');
     }
 
+    case 'shortage': {
+      const yes = YES.test(t) || sameLabel(t, BTN.yes);
+      if (!yes && !NO_WORD.test(t) && !sameLabel(t, BTN.no)) {
+        if (looksUnrelated(t)) return pass(s, 'לא תשובה לחוסר');
+        return reply(s, `${s.lastPrompt ?? ''}`.trim());
+      }
+      let note = 'בסדר — לא נשלח.';
+      if (yes) {
+        const files = [];
+        try {
+          const gr = await Priority.readReceipt(s.company, s.docno);
+          const c = Priority.companyOf(s.company);
+          files.push({ buf: receiptPdf(gr, { companyLabel: `${c.name.replace(/ — .*/, '')} (${s.company})`, test: Priority.isTest(s.company), order: s.order?.ordname ?? '' }), fileName: `${s.docno}.pdf`, mime: 'application/pdf' });
+        } catch (err) { console.error('[משימון] PDF למייל החוסר:', err.message); }
+        const r = await BuyerNotices.sendShortage(user, s, shortLines(s), { files, photos: s.files ?? [] });
+        note = !r.ok ? '⚠️ לא הצלחתי לשלוח את המייל. מנהל המערכת קיבל פירוט.'
+          : r.noSupplierEmail ? `📧 אין מייל לספק בכרטיס בפריוריטי — נשלח לרכש (${r.to}).`
+            : `📧 נשלח לספק (${r.to})${r.cc.length ? ', עם עותק לרכש' : ''}.`;
+        if (!r.ok) alertAdmins(user, s, 'מייל חוסר / פגם לא נשלח', [r.error]);
+      }
+      if (queueOf(s).length) return startQueued(user, s, [note]);
+      return { s: null, replies: [note], status: 'ok', result: `חוסר ${s.docno}: ${yes ? 'נשלח' : 'לא'}` };
+    }
     case 'parts_build': {
       if (YES.test(t)) return answerBuild(user, s, true);
       if (NO_WORD.test(t)) return answerBuild(user, s, false);
@@ -2333,6 +2602,23 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
         s.chapter = { chapter: m[1], topic: m[2] };
       }
       return askProject(s);
+    }
+
+    case 'area': {
+      if (file) return reply(s, 'קודם האזור בפרויקט — ואז הנספחים.');
+      // 🏬 "מחסן" בשאלת האזור — רשימת המחסנים, ואחרי הבחירה חוזרים לאזור (סקירה 6.12.26: נקלט כשם של אזור)
+      if (/^(מחסן|מחסנים|שנה מחסן|לשנות מחסן|החלף מחסן|פירוט מחסנים|רשימת מחסנים)([\s,.!?]|$)/.test(t.trim())) return listWarehouses(s);
+      if (s.warehouseChoices) {
+        const choices = s.warehouseChoices;
+        s.warehouseChoices = null;
+        const w = (/^\d{1,2}$/.test(t.trim()) && choices[Number(t) - 1])
+          || (t.trim().length >= 2 ? choices.find((x) => x.code === t.trim() || (x.name ?? '').includes(t.trim())) : null);
+        if (w) {
+          s.warehouse = w.code;
+          return askArea(s, `🏬 המחסן שונה ל*${w.name || w.code}* (${w.code}).\n\n📍 *לאיזה אזור בפרויקט שייכת הסחורה?* (תת פרק)`);
+        }
+      }
+      return onArea(s, t);
     }
 
     case 'project': {
@@ -2383,6 +2669,13 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
       if (s.pendingNew && !file) { const r = await answerPendingNew(user, s, t); if (r) return r; }
       if (file) return routeFile(user, s, file, t);
       if (/^(מחסן|מחסנים|שנה מחסן|לשנות מחסן|החלף מחסן|פירוט מחסנים|רשימת מחסנים)([\s,.!?]|$)/.test(t.trim())) return listWarehouses(s);
+      // 📍 "תת פרק …" / "אזור …" — לפני הטיוטא (קבלה בלי הזמנה)
+      const am = !s.order && (s.areas ?? []).length ? t.match(/^\s*(?:(?:לשנות|שנה|תשנה)\s+)?(?:תת\s*פרק|אזור)(?:\s+אחר)?(?=[\s:\-–]|$)\s*[:\-–]?\s*([\s\S]*)$/) : null;
+      if (am) {
+        const what = am[1].replace(/\s+/g, ' ').trim();
+        if (!what || /^אחר$/.test(what)) return askArea(s, '📍 *לאיזה תת פרק?*');
+        return onArea(s, what);
+      }
       // "פרויקט …" — פרויקט אחר (במקום ברירת המחדל); המחסן נבחר מחדש
       const pm = t.match(/^\s*(?:(?:לשנות|שנה|תשנה)\s+)?(?:ה)?(?:פרו+י+קט|פרוקט)(?:\s+אחר)?(?=[\s:\-–]|$)\s*[:\-–]?\s*([\s\S]*)$/);
       if (pm) {
@@ -2401,6 +2694,25 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
         return { ...r, replies: [`🏬 המחסן שונה ל*${w.name || w.code}* (${w.code}).\n\n${r.replies[0]}`] };
       }
       if (!DONE_FILES.test(t) && looksUnrelated(t)) return pass(s, 'לא נספח ולא סיום');
+      /*
+       * 📁 שם פרויקט לבד ("מטה", "משרדים נשר") — אחרי "פרויקט: X — הבחירה האחרונה שלך" העובד משנה כך את הפרויקט
+       * (סקירה 2.12.26: נענה ב"שלחו נספח", והקבלה נפתחה על פרויקט ברירת המחדל). התאמה מדויקת — משתנה מיד;
+       * אחרת — שלב הפרויקט (הצעה לאישור או רשימה). לא פרויקט — כמו קודם.
+       */
+      if (!DONE_FILES.test(t) && t.trim().length >= 2) {
+        const all = await projectsOf(s.company).catch(() => []);
+        const found = all.length ? await findProjects(all, t).catch(() => null) : null;
+        if (found?.list?.length) {
+          s.warehouse = null; s.noPref = true; s.projectPending = null; s.projectOptions = null;
+          if (found.list.length === 1 && found.by === 'code') {
+            const p = found.list[0];
+            s.project = p; s.projectFrom = 'user';
+            return chooseWarehouse(s, `📁 הפרויקט שונה ל*${p.des}* (${p.code}).`);
+          }
+          s.project = null; s.step = 'project';
+          return step(user, s, t, null);
+        }
+      }
       if (!DONE_FILES.test(t)) return reply(s, 'שלחו נספח, או *סיום* 👍 להמשך.');
       return draftAndShow(user, s);
 
@@ -2436,9 +2748,27 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
         D.setSetting(doneKey(user.id), { docno: s.docno, company: s.company, supplier: s.supplier?.name ?? '', at: Date.now() });
         Chain.progress(user.id, 'receipt', { stage: 'done', docno: s.docno, company: s.company, supplier: s.supplier?.name ?? '' });
         const stamped = await stampDoc(user, s);
-        const done = `✅ *קבלת סחורה ${s.docno}* נקלטה כסופית.\n${companyLine(s)}\nספק: ${s.supplier.name}${s.order ? ` · הזמנה ${s.order.ordname}` : ''}${stamped ? `\n🏷️ מספר ה-GR נכתב על ה${docName(s.doc)} — מצורף, ונשמר כנספח בפריוריטי.` : ''}`;
+        // 📣 לרכש: שורה שלא בהזמנה (מייל עכשיו), ותעודה בלי מספר הזמנה (לדוח השבועי)
+        const toBuyer = [await BuyerNotices.afterFinal(user, s, extraLines(s)).catch((err) => { console.error('[משימון] הודעה לרכש מקבלת סחורה:', err.message); return ''; }),
+          await sendToBuild(user, s).catch((err) => { console.error('[משימון] מק"טים לבנייה מקבלת סחורה:', err.message); return ''; })].filter(Boolean).join('\n');
+        const done = `✅ *קבלת סחורה ${s.docno}* נקלטה כסופית.\n${companyLine(s)}\nספק: ${s.supplier.name}${s.order ? ` · הזמנה ${s.order.ordname}` : ''}${stamped ? `\n🏷️ מספר ה-GR נכתב על ה${docName(s.doc)} — מצורף, ונשמר כנספח בפריוריטי.` : ''}${toBuyer ? `\n${toBuyer}` : ''}`;
+        // 📧 חוסר / פגם מול התעודה — "לשלוח לספק ולרכש?" (הקליטה כבר סופית; התשובה לא משנה אותה)
+        const short = shortLines(s);
+        if (short.length) {
+          s.step = 'shortage';
+          return reply(s, [done, '', `📉 *חוסר / פגם מול התעודה:*`,
+            ...short.map((l) => `• ${l.description} — בתעודה ${qtyText(l.docQty)}, התקבל ${qtyText(l.qty)}`), '',
+            '*לשלוח לספק ולרכש?* (מהמייל שלך, עם הקבלה והתמונות) *כן* 👍 / *לא* 👎'].join('\n'), { files: stamped ? [stamped] : [], result: `GR סופי ${s.docno}; חוסר — שאלה` });
+        }
         if (queueOf(s).length) { const q = await startQueued(user, s, [done]); return stamped ? { ...q, files: [stamped, ...(q.files ?? [])] } : q; }
         return { s: null, replies: [done], files: stamped ? [stamped] : [], status: 'ok', result: `GR סופי ${s.docno}` };
+      }
+      // 📁 "פרויקט …" בטיוטא — הפרויקט לא משתנה בטיוטא שכבר נפתחה בפריוריטי; אומרים את זה, ולא "רשמתי" (סקירה 2.12.26)
+      if (/^\s*(?:(?:לשנות|שנה|תשנה)\s+)?(?:ה)?(?:פרו+י+קט|פרוקט)(?=[\s:\-–]|$)/.test(t)) {
+        const cur = s.project ? `*${s.project.des}* (${s.project.code})` : 'שנבחר';
+        return reply(s, [`📁 הפרויקט בטיוטא: ${cur}.`,
+          'מהבוט אי אפשר לשנות פרויקט בטיוטא שכבר נפתחה — אפשר לשנות אותו בפריוריטי, או *ביטול* ולקלוט מחדש (ואז לכתוב את שם הפרויקט לפני *סיום*).',
+          '', '*מאשר* 👍 — להמשיך עם הפרויקט הזה.'].join('\n'));
       }
       const exact = LineCmd.parse(t);
       const out = (exact && LineCmd.asReceiptReply(exact)) || await ai.reply(s.reviewLines.map((l) => ({ line: l.n, description: l.description, qty: l.qty, options: [] })), t);
@@ -2470,10 +2800,20 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
         if (changed.length) { s.corrections = [...(s.corrections ?? []), `תיאור: ${changed.join('; ')}`]; await writeDialog(user, s).catch(() => {}); }
         return showDraft(s, problems, user);
       }
+      if (out.action === 'add' && out.adds?.length && noGeneral(s)) {
+        // קבלה מול הזמנה — שורה שחסרה לא נוספת על 000: נרשמת כשורה שלא בהזמנה, ועוברת לרכש כשהקבלה סופית
+        for (const a of out.adds) {
+          s.lines.push({ n: s.lines.length + 1, description: a.description, qty: a.qty, unit: a.unit, price: a.unit_price, part: null, order: null, skipped: true, added: true });
+        }
+        s.corrections = [...(s.corrections ?? []), `נוספו ע"י המקבל (לא בהזמנה, בלי מק"ט — לרכש): ${out.adds.map((a) => `${a.description} ${qtyText(a.qty)} × ${money(a.unit_price)}`).join('; ')}`];
+        await writeDialog(user, s).catch(() => {});
+        const dv = await showDraft(s, [], user);
+        return { ...dv, replies: [`⚠️ ${out.adds.length === 1 ? 'השורה לא בהזמנה ואין לה מק"ט — לא נוספה לקבלה' : 'השורות לא בהזמנה ואין להן מק"ט — לא נוספו לקבלה'}. כשהקבלה תהיה סופית — יעברו לרכש.\n\n${dv.replies?.[0] ?? ''}`, ...(dv.replies?.slice(1) ?? [])] };
+      }
       if (out.action === 'add' && out.adds?.length) {
         // שורה שחסרה — נוספת לטיוטא על המק"ט הכללי, עם הקידוד של שאר השורות (או הכללי של החברה)
         const like = s.lines.find((l) => l.part?.chapter) ?? null;
-        const g = like ? null : await Priority.generalCoding(s.company).catch(() => null);
+        const g = like ? null : await GrLines.generalCoding(s.company).catch(() => null);
         const problems = [];
         for (const a of out.adds) {
           const whole = Number.isInteger(Number(a.qty));
@@ -2521,7 +2861,7 @@ function dropMenu(userId) { const s = load(userId); if (s?.step === 'menu') clea
  */
 const VIEW_STEP = {
   offer: 'מסמך מהמייל', doc: 'קריאת המסמך', doctype: 'סוג המסמך', company: 'חברה', supplier: 'ספק', order: 'הזמנה',
-  lines: 'השוואת שורות', parts: 'פריטים בלי הזמנה', parts_build: 'מק"טים לבנייה', project: 'פרויקט', warehouse: 'מחסן', header: 'פרטי הכותרת',
+  lines: 'השוואת שורות', parts: 'פריטים בלי הזמנה', parts_build: 'מק"טים לבנייה', shortage: 'חוסר / פגם — לשלוח לספק?', project: 'פרויקט', warehouse: 'מחסן', area: 'אזור בפרויקט', header: 'פרטי הכותרת',
   files: 'נספחים', review: 'טיוטא בפריוריטי — מחכה ל"מאשר"'
 };
 function view(userId) {
@@ -2549,4 +2889,4 @@ function view(userId) {
   };
 }
 
-module.exports = { view, everOpened, markOpened, inMenu, dropMenu, isTrigger, isPriority, opens, active, pending, docId, pausedNote, abandon, switchCancels, wantsUndoFinal, handle, sweep, _jpegToPdf: jpegToPdf, _codeLines: codeLines, _orderDiffs: orderDiffs, _similarLines: similarLines, _askParts: askParts, _projectsOf: projectsOf, _findProjects: findProjects, _ai: ai, _load: load, _clear: (userId) => clear(userId, load(userId)) };
+module.exports = { _supplierAnswer: supplierAnswer, oldDraft, docCompany, finalizeOld, view, everOpened, markOpened, inMenu, dropMenu, isTrigger, isPriority, opens, active, pending, docId, pausedNote, abandon, switchCancels, wantsUndoFinal, handle, sweep, _jpegToPdf: jpegToPdf, _codeLines: codeLines, _orderDiffs: orderDiffs, _similarLines: similarLines, _askParts: askParts, _projectsOf: projectsOf, _findProjects: findProjects, _ai: ai, _load: load, _clear: (userId) => clear(userId, load(userId)) };

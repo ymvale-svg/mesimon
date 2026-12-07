@@ -7,6 +7,7 @@
  *   Fakes.claude(t, (opts) => ({ … }));      // תשובת ה-AI לכל קריאה (‎json‎ / ‎withTools‎)
  *   const pr = Fakes.priority(t, { getOrder: async () => ({ … }) });  // קריאות; כל כתיבה נרשמת ב-pr.writes
  */
+require('../setup'); // ההגנות (רשת חסומה, מסד זמני) גם לקובץ שרץ לבד — ראו test/helpers/db.js
 const WhatsApp = require('../../server/integrations/whatsapp');
 const Claude = require('../../server/integrations/claude');
 const Priority = require('../../server/integrations/priority');
@@ -48,7 +49,7 @@ function claude(t, responder = () => ({})) {
 const WRITES = ['createReceipt', 'addOrderLine', 'addFreeLine', 'setLineQty', 'setLineDes', 'setHeader', 'attach', 'deleteAttachment',
   'setDialog', 'finalizeReceipt', 'cancelReceipt', 'deleteLines', 'createDemand', 'addDemandLine', 'setDemand', 'submitDemand',
   'cancelDemand', 'setDemandDialog', 'attachDemand', 'appendDemandDialog', 'setDemandLine', 'deleteDemandLine', 'reopenDemand',
-  'addPriceListItem', 'deletePriceListItem', 'addSupplierPart', 'deleteSupplierPart'];
+  'addPriceListItem', 'deletePriceListItem', 'openPriceList', 'addSupplierPart', 'deleteSupplierPart', 'createSupplierInvoice', 'pullToInvoice', 'attachToInvoice', 'setInvoiceAccount', 'createPayment', 'setInvoiceAllocation', 'linkInvoicePayment', 'setSupplierEmail'];
 
 /**
  * פריוריטי: ‎reads‎ — מימושים לקריאות; ‎writes‎ — מימושים לכתיבות (ברירת מחדל: נרשם ומחזיר ‎{}‎).
@@ -56,6 +57,10 @@ const WRITES = ['createReceipt', 'addOrderLine', 'addFreeLine', 'setLineQty', 's
  */
 function priority(t, reads = {}, { writes = {}, enabled = true } = {}) {
   const log = [];
+  // הרשימות השמורות מפריוריטי (‎priority-lists.js‎) — כל בדיקה מתחילה בלעדיהן, ורואה את הזיוף שלה
+  require('../../server/priority/priority-lists')._reset();
+  // אינדקס שורות הקבלות (‎gr-lines.js‎) — גם הוא נשמר במסד; כל בדיקה מתחילה בלעדיו
+  require('../../server/core').Db.run("DELETE FROM settings WHERE key LIKE 'gr_lines:%'");
   t.mock.method(Priority, 'isEnabled', () => enabled);
   for (const name of Object.keys(Priority)) {
     if (typeof Priority[name] !== 'function' || name === 'isEnabled' || /^[A-Z]/.test(name)) continue;
@@ -63,7 +68,7 @@ function priority(t, reads = {}, { writes = {}, enabled = true } = {}) {
     else if (WRITES.includes(name)) {
       t.mock.method(Priority, name, async (...a) => { log.push({ name, args: a }); return writes[name] ? writes[name](...a) : {}; });
     } else if (['allowed', 'companyOf', 'isTest', 'resolveCompany', 'companiesByName', 'payTerm', 'payLabel', 'payFromText', 'dueDate',
-      'nextSigner', 'isNoApproversError', 'matchProjects'].includes(name)) {
+      'nextSigner', 'rankParts', 'priceListNames', 'isNoApproversError', 'isCodingError', 'isLimitError', 'matchProjects', 'parseApprovalScreens', 'isBlockedScreen', 'docLink', 'tenantOf', 'chapterFormOf', 'setChapterForm'].includes(name)) {
       continue; // עזרים טהורים — האמיתיים
     } else {
       t.mock.method(Priority, name, async () => { throw new Error(`פריוריטי.${name} לא זויף בבדיקה`); });
@@ -72,4 +77,21 @@ function priority(t, reads = {}, { writes = {}, enabled = true } = {}) {
   return { writes: log, wrote: (name) => log.filter((w) => w.name === name) };
 }
 
-module.exports = { whatsapp, claude, priority, WRITES };
+/**
+ * 🆕 ‎Priority.newParts‎ מקטלוג מזויף: ‎catalog()‎ — הפריטים בקטלוג עכשיו (כרטיסי ‎LOGPART‎). כל קריאה מחזירה מה שנוסף
+ * לקטלוג מאז הקריאה הקודמת; הראשונה (‎after = null‎ — נקודת ההתחלה) — כלום. ‎calls‎ — כמה פעמים נקרא.
+ */
+function newParts(catalog) {
+  const seen = new Set();
+  const fn = async (company, after) => {
+    fn.calls += 1;
+    const now = catalog();
+    const fresh = after == null ? [] : now.filter((p) => !seen.has(p.PARTNAME));
+    for (const p of now) seen.add(p.PARTNAME);
+    return { last: (Number(after) || 0) + 1, parts: fresh };
+  };
+  fn.calls = 0;
+  return fn;
+}
+
+module.exports = { whatsapp, claude, priority, newParts, WRITES };

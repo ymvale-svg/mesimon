@@ -37,7 +37,13 @@ const { HttpError, sendJson, serveStatic, parseUrl, unauthorized } = require('./
 const MailDocQueue = require('./mail').MailDocQueue;
 const MailDose = require('./mail').MailDose;
 const PoNotify = require('./priority').PoNotify;
+const Payments = require('./priority').Payments;
+const InvoiceInbox = require('./priority').InvoiceInbox;
 const PdParts = require('./priority').PdParts;
+const BuyerNotices = require('./priority').BuyerNotices;
+const PoPricelist = require('./priority').PoPricelist;
+const PriorityWaiting = require('./priority').PriorityWaiting;
+const PriorityUsage = require('./priority').PriorityUsage;
 const TimelessMedia = require('./meetings').TimelessMedia;
 const TimelessStore = require('./meetings').TimelessStore;
 
@@ -126,6 +132,9 @@ server.on('error', (err) => {
  */
 const SAFE_MODE = /^(1|true|yes)$/i.test(String(process.env.MESIMON_SAFE_MODE ?? '').trim());
 
+// 📊 מונה הטרנזקציות של פריוריטי — מעקב, לא עבודת רקע: פועל גם במצב חירום
+PriorityUsage.init();
+
 server.listen(PORT, HOST, () => {
   if (SAFE_MODE) {
     console.warn('[משימון] ⚠ מצב חירום (MESIMON_SAFE_MODE): עבודות הרקע כבויות — רק האתר פועל');
@@ -149,6 +158,16 @@ server.listen(PORT, HOST, () => {
     PoNotify.start();
     // 🆕 מק"טים שנשלחו לרכש לבנייה — כשנבנו בפריוריטי, היוזם נשאל בבוט אם לבנות את הדרישה מחדש
     PdParts.start();
+    // 📋 דוח שבועי לרכש: תעודות משלוח שנקלטו מול הזמנה בלי מספר הזמנה
+    BuyerNotices.start();
+    // 🏷️ פריטים למחירון: מייל בוקר למנהלת הרכש, והמשך סריקה לאחור שנפסקה
+    PoPricelist.start();
+    // 💰 תשלומים: רענון מפריוריטי כל שעה — מי שהעביר לתשלום רואה בתפריט "התשלומים שלי"
+    Payments.start();
+    // ✍️ "ממתין לאישורך" — כל מה שמחכה לחתימה בפריוריטי, סבב כל 10 דקות
+    PriorityWaiting.start();
+    // 📎 תיבת החשבוניות — רק חשבוניות למשימון פריוריטי, כל 10 דקות (‎invoice-inbox.js‎)
+    InvoiceInbox.start();
   }
   // התראה למנהלים כשתקרת המעבד מאטה את הסוכנים
   LoadMonitor.start();

@@ -9,6 +9,8 @@
  *   • **מי מנהל:** מנהלי מערכת (‎superadmin‎, ‎admin‎) — וגם תמיד מורשים לכל דבר.
  *
  * נשמר בהגדרה ‎priority_access:<orgId>‎: ‎{ users: { [userId]: { docs: [...], companies: null | [...] } } }‎.
+ * 💰 תשלומים (הוחלט 24.11.26): הנהלה (‎executive‎) ומחלקת כספים / הנהלת חשבונות (גם תת-מחלקה) — הכל, בכל החברות, בלי קשר
+ *   למטריצה. מנהל מחלקה — מה שהעובדים במחלקות שלו יזמו (‎teamOf‎). כל עובד — מה שהוא יזם (‎payments.js‎).
  * משתמש שאין לו שורה — מקבל את מה שהיה מותר לו עד היום בבוט (‎wa_actions‎: קבלת סחורה, דרישת רכש),
  * כך שהמעבר לא משנה דבר עד שמנהל משנה במסך.
  */
@@ -24,7 +26,10 @@ const DOCS = Object.freeze([
   { key: 'receipt', label: 'קבלת סחורה', ready: true, waAction: 'goods_receipt' },
   { key: 'partial', label: 'חשבון חלקי', ready: false },
   { key: 'invoice', label: 'חשבונית ספק', ready: false },
-  { key: 'income', label: 'קבלה מהכנסות', ready: false }
+  { key: 'income', label: 'קבלה מהכנסות', ready: false },
+  // 💰 דוח, לא מסמך לקליטה (‎report‎): כל מה שמחכה לתשלום ב-15 (‎payments.js‎). בלי הרשאה — רק מה שהעובד יזם.
+  //    לא נקבע במטריצה (01.12.26): רק הנהלה ומחלקת כספים (‎seesAllPayments‎); מנהל מחלקה — המחלקה שלו; עובד — מה שיזם
+  { key: 'payments', label: 'תשלומים', ready: true, report: true }
 ]);
 const DOC_KEYS = DOCS.map((d) => d.key);
 
@@ -47,6 +52,17 @@ function legacyDocs(user) {
 
 const userRow = (id) => D.get("SELECT id, full_name, email, role, status FROM users WHERE id = ?", id);
 
+/** לפי השם ולא לפי מזהה — כך גם מחלקה שתוקם בעתיד (כמו "בקרת משימות" לתכנון) */
+const FINANCE_DEPT = /כספים|חשבונות|הנה["״']?ח/;
+/** האם המשתמש במחלקת כספים / הנהלת חשבונות (או תחתיה) — לפי המחלקה בתיק העובד, ובלעדיה — שם המחלקה הישן */
+function isFinance(user) {
+  const id = typeof user === 'object' ? user?.id : user;
+  const u = id ? D.get('SELECT role, department, department_id FROM users WHERE id = ?', id) : null;
+  if (!u || u.role === 'vendor') return false;
+  const path = u.department_id ? D.departmentPath(u.department_id) : '';
+  return (path || u.department || '').split(' › ').some((n) => FINANCE_DEPT.test(n));
+}
+
 /** ההרשאות של משתמש: ‎{ docs: [...], companies: null | [...] }‎ */
 function of(user, org = DEFAULT_ORG) {
   if (!user) return { docs: [], companies: [] };
@@ -55,11 +71,44 @@ function of(user, org = DEFAULT_ORG) {
   if (isAdmin({ type: 'user', role: u.role })) return { docs: [...DOC_KEYS], companies: null, admin: true };
   if (u.role === 'vendor') return { docs: [], companies: [] };
   const row = stored(org).users?.[u.id];
-  if (!row) return { docs: legacyDocs(u), companies: null };
-  return {
+  const out = row ? {
     docs: (Array.isArray(row.docs) ? row.docs : []).filter((d) => DOC_KEYS.includes(d)),
     companies: Array.isArray(row.companies) ? [...row.companies] : null
-  };
+  } : { docs: legacyDocs(u), companies: null };
+  out.docs = out.docs.filter((d) => d !== 'payments');   // 💰 לא מהמטריצה — רק לפי התפקיד והמחלקה
+  if (seesAllPayments(u)) { out.finance = true; out.docs.push('payments'); }
+  return out;
+}
+
+/** הנהלה ומחלקת כספים — רואים את כל התשלומים בכל החברות */
+function seesAllPayments(user) {
+  const id = typeof user === 'object' ? user?.id : user;
+  const u = id ? D.get('SELECT role FROM users WHERE id = ?', id) : null;
+  if (!u) return false;
+  return isAdmin({ type: 'user', role: u.role }) || u.role === 'executive' || isFinance(id);
+}
+
+/**
+ * העובדים של מנהל מחלקה: כל מי שבמחלקות שהוא מנהל (‎departments.manager_user_id‎, או רמת גישה "מנהל מחלקה" + המחלקה בתיק העובד),
+ * כולל תתי-המחלקות. ריק — אינו מנהל מחלקה.
+ */
+function teamOf(userId) {
+  const ids = new Set();
+  // רק המחלקות שבהן הוא רשום כמנהל (מסך המחלקות), וכל מה שמתחתן. **לא** המחלקה מתיק העובד (06.12.26 — מנהל אתר חיפה,
+  //    "מנהל מחלקה" בתיק ושייך בו למחלקה גבוהה, ראה את כל החברה. גולן רשום כמנהל של "ביצוע")
+  for (const d of D.all('SELECT id FROM departments WHERE manager_user_id = ?', Number(userId) || 0)) {
+    const sub = D.departmentSubtree(d.id);
+    if (!sub.length) continue;
+    for (const u of D.all(`SELECT id FROM users WHERE role <> 'vendor' AND department_id IN (${sub.map(() => '?').join(',')})`, ...sub)) ids.add(u.id);
+  }
+  ids.delete(Number(userId));
+  return ids;
+}
+
+/** החברות שבהן רואים את כל התשלומים: הנהלה ומחלקת כספים — כולן; כל אחר — אף אחת (רואה רק את שלו / של המחלקה) */
+function paymentCompanies(actor, codes, org = DEFAULT_ORG) {
+  if (!actor || actor.type !== 'user') return [];
+  return seesAllPayments(actor.id) ? [...codes] : [];
 }
 
 /**
@@ -102,7 +151,7 @@ function matrix(org = DEFAULT_ORG) {
     docs: DOCS.map(({ key: k, label, ready }) => ({ key: k, label, ready })),
     users: users.map((u) => {
       const a = of(u, org);
-      return { id: u.id, name: u.full_name, email: u.email, role: u.role, department: u.department ?? '', admin: isAdmin({ type: 'user', role: u.role }), docs: a.docs, companies: a.companies };
+      return { id: u.id, name: u.full_name, email: u.email, role: u.role, department: u.department ?? '', admin: isAdmin({ type: 'user', role: u.role }), finance: Boolean(a.finance), docs: a.docs, companies: a.companies };
     })
   };
 }
@@ -124,12 +173,12 @@ function saveRows(rows, { org = DEFAULT_ORG } = {}) {
     if (u.role === 'vendor') throw new Error('ספק אינו יכול לקבל הרשאות פריוריטי');
     if (isAdmin({ type: 'user', role: u.role })) continue;
     const before = of(u, org);
-    const docs = [...new Set((Array.isArray(r.docs) ? r.docs : []).filter((d) => DOC_KEYS.includes(d)))];
+    const docs = [...new Set((Array.isArray(r.docs) ? r.docs : []).filter((d) => DOC_KEYS.includes(d) && d !== 'payments'))];
     const companies = r.companies === null || r.companies === undefined ? null
       : [...new Set((Array.isArray(r.companies) ? r.companies : []).map((c) => String(c).trim()).filter(Boolean))];
     s.users[id] = { docs, companies };
     const added = docs.filter((d) => !before.docs.includes(d));
-    const removed = before.docs.filter((d) => !docs.includes(d));
+    const removed = before.docs.filter((d) => d !== 'payments' && !docs.includes(d));
     const label = (k) => DOCS.find((d) => d.key === k)?.label ?? k;
     if (added.length) changes.push(`${u.full_name}: נוסף ${added.map(label).join(', ')}`);
     if (removed.length) changes.push(`${u.full_name}: הוסר ${removed.map(label).join(', ')}`);
@@ -147,4 +196,4 @@ function saveRows(rows, { org = DEFAULT_ORG } = {}) {
 /** כמו ‎saveRows‎ — רק רשימת השינויים (ליומן) */
 const save = (rows, opts) => saveRows(rows, opts).changes;
 
-module.exports = { DEFAULT_ORG, DOCS, DOC_KEYS, NO_ACCESS, isAdmin, of, can, any, filterCompanies, filterForUser, matrix, save, saveRows, _key: key };
+module.exports = { DEFAULT_ORG, DOCS, DOC_KEYS, NO_ACCESS, isAdmin, isFinance, seesAllPayments, teamOf, paymentCompanies, of, can, any, filterCompanies, filterForUser, matrix, save, saveRows, _key: key };

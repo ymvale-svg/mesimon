@@ -20,6 +20,9 @@
  * בלי חיבור (בדיקות יחידה, סקריפטים) — משתני הסביבה כמו קודם.
  */
 
+const D = require('../core').Db;
+const Sdk = require('./priority-sdk');
+
 const DEFAULT_HOST = 'p.priority-connect.online';
 const DEFAULT_INI = 'tabb2121.ini';
 const TIMEOUT = 120000;
@@ -73,6 +76,8 @@ const base = () => {
   return `https://${c.host || DEFAULT_HOST}/odata/Priority/${c.ini || DEFAULT_INI}`;
 };
 const isEnabled = () => { const c = credentials(); return Boolean(c.user && c.password); };
+/** פרטי החיבור (שרת, קובץ סביבה, משתמש, סיסמה) — לדוחות דרך ה-Web SDK (‎priority-reports.js‎), באותו משתמש */
+const connection = () => { const c = credentials(); return { host: c.host || DEFAULT_HOST, ini: c.ini || DEFAULT_INI, user: c.user ?? '', password: c.password ?? '' }; };
 const allowed = () => (provider?.writable
   ? [...provider.writable()]
   : String(process.env.PRIORITY_COMPANIES || 'test11').split(',').map((s) => s.trim()).filter(Boolean));
@@ -152,7 +157,30 @@ function errorText(data, raw) {
   return data?.FORM?.InterfaceErrors?.text ?? data?.error?.message ?? String(raw ?? '').slice(0, 300);
 }
 
-async function call(company, method, path, body = null) {
+/*
+ * 📊 מונה הטרנזקציות (‎priority/priority-usage.js‎ נרשם ב-‎onUsage‎) — כמו שפריוריטי סופרת (דוח "ספירת טרנזקציות API",
+ * נובמבר 2026): קריאה = כל שורה שחזרה, כולל השורות של תתי-המסכים (‎$expand‎ — ‎*_SUBFORM‎); כתיבה = פעולה (POST/PATCH/DELETE).
+ * הישות — המסך שבתחילת הנתיב (‎LOGPART‎, ‎DOCUMENTS_P‎…). מאזין שנכשל לא מפיל קריאה.
+ */
+const usageListeners = [];
+const onUsage = (fn) => { usageListeners.push(fn); };
+function rowsIn(x) {
+  if (Array.isArray(x)) return x.reduce((n, r) => n + rowsIn(r), 0);
+  if (!x || typeof x !== 'object') return 0;
+  if (Array.isArray(x.value)) return rowsIn(x.value);
+  let n = 1;
+  for (const [k, v] of Object.entries(x)) if (Array.isArray(v) && /_SUBFORM$/.test(k)) n += rowsIn(v);
+  return n;
+}
+const entityOf = (path) => String(path ?? '').split(/[?(/]/)[0] || '?';
+function usage(company, method, path, data) {
+  if (!usageListeners.length) return;
+  const write = method !== 'GET';
+  const u = { company, entity: entityOf(path), reads: write ? 0 : rowsIn(data), writes: write ? 1 : 0 };
+  for (const fn of usageListeners) { try { fn(u); } catch { /* מעקב בלבד */ } }
+}
+
+async function call(company, method, path, body = null, { text = false } = {}) {
   if (!isEnabled()) throw new PriorityError('החיבור לפריוריטי אינו מוגדר (מסך ההגדרות של משימון פריוריטי)');
   const c = credentials();
   const auth = Buffer.from(`${c.user}:${c.password}`).toString('base64');
@@ -169,6 +197,7 @@ async function call(company, method, path, body = null) {
     throw new PriorityError(`אין חיבור לפריוריטי: ${err.message}`);
   }
   const raw = await res.text();
+  if (text && res.ok) { usage(company, method, path, null); return raw; }
   let data = null;
   try { data = raw ? JSON.parse(raw) : null; } catch { /* טקסט */ }
   if (!res.ok) {
@@ -176,6 +205,7 @@ async function call(company, method, path, body = null) {
     err.status = res.status;
     throw err;
   }
+  usage(company, method, path, data);
   return data;
 }
 
@@ -266,6 +296,102 @@ async function supplierByCode(company, code) {
   return list[0] ?? null;
 }
 
+/*
+ * 📇 כרטיס הספק — מייל, טלפון ואיש קשר (הוחלט 23.11.26: פתוחים לקריאה). שמות השדות לא ידועים מראש (שדות מותאמים
+ * בחלק מהחברות), ולכן קוראים את כל הכרטיס ובוחרים לפי שם השדה. אנשי הקשר — מהטבלה של הכרטיס, כשהיא פתוחה. שעה במטמון.
+ */
+const contactCache = new Map();
+const pick = (o, re) => { for (const [k, v] of Object.entries(o ?? {})) if (re.test(k) && typeof v === 'string' && v.trim()) return v.trim(); return ''; };
+async function supplierContact(company, supname) {
+  const k = `${company}|${supname}`;
+  const hit = contactCache.get(k);
+  if (hit && Date.now() - hit.at < 3600000) return hit.v;
+  const card = rows(await call(company, 'GET', `SUPPLIERS?$filter=${enc(`SUPNAME eq '${q(supname)}'`)}&$top=1`))[0] ?? {};
+  let people = [];
+  try { people = rows(await call(company, 'GET', `SUPPLIERS('${q(supname)}')/SUPPERSONNEL_SUBFORM?$top=10`)); } catch { /* הטבלה סגורה — בלי איש קשר */ }
+  const person = people.find((x) => pick(x, /^NAME$|FULLNAME|^SNAME$/i)) ?? null;
+  const v = {
+    email: pick(card, /^EMAIL$|MAIL/i).toLowerCase(),
+    phone: pick(card, /^PHONE$|PHONENUM|^TEL/i),
+    contact: person ? { name: pick(person, /^NAME$|FULLNAME|^SNAME$/i), phone: pick(person, /CELL|PHONE/i), email: pick(person, /MAIL/i).toLowerCase() } : null
+  };
+  contactCache.set(k, { at: Date.now(), v });
+  return v;
+}
+
+/**
+ * ✉️ מייל לחשבוניות בכרטיס הספק (‎EMAIL‎) — מ"סגירת חשבוניות", כשאין מייל לתזכורת (ישיבה 03.12.26: "תיקון המייל של הספק מתקן את זה
+ * בכרטיס בפריוריטי"). כתיבה — רק לחברה שב-‎PRIORITY_COMPANIES‎. נבדק ב-test11 (03.12.26): ‎PATCH SUPPLIERS('…') { EMAIL }‎ נשמר בכרטיס,
+ * ‎supplierContact‎ קורא אותו מיד; ריק ← ‎null‎ (כמו כרטיס בלי מייל).
+ */
+async function setSupplierEmail(company, supname, email) {
+  await call(company, 'PATCH', `SUPPLIERS('${q(supname)}')`, { EMAIL: String(email ?? '').trim() });
+  contactCache.delete(`${company}|${supname}`);
+}
+
+/** 🏬 כתובת המחסן (כתובת האתר / האספקה) — מכרטיס המחסן, כל שדות הכתובת לפי השם. ריק — אין */
+async function warehouseAddress(company, code) {
+  if (!code) return '';
+  const w = rows(await call(company, 'GET', `WAREHOUSES?$filter=${enc(`WARHSNAME eq '${q(code)}'`)}&$top=1`))[0] ?? {};
+  return Object.entries(w).filter(([key, v]) => /ADDRESS|STATE|CITY|ZIP/i.test(key) && !/CODE$|ID$/i.test(key) && typeof v === 'string' && v.trim())
+    .map(([, v]) => v.trim()).join(', ');
+}
+
+/*
+ * 🏗️ הבניינים של פרויקט — תתי הפרקים של הפרויקט (אין רשימת בניינים נפרדת: הבניינים מופיעים כתתי פרקים), והמשאבים שמתחת לכל אחד (הוחלט 23.11.26: "מבנה A ← בלוקים, בטון…").
+ * שם הטבלה בכרטיס הפרויקט אינו ידוע מראש (שדות מותאמים לחברה), ולכן היא נמצאת לבד: מתוך ‎$metadata‎ — הטבלאות של
+ * ‎DOCUMENTS_p‎, והראשונה שבשורות שלה יש תת פרק. נשמר לכל חברה (בזיכרון).
+ * ‎[{ chapter, chapterDes, topics: [{ topic, topicDes }] }]‎ · ‎[]‎ — לפרויקט אין · ‎null‎ — הטבלה לא נמצאה בפריוריטי.
+ */
+const chapterForm = new Map();
+/** שם הטבלה שנמצאה — כדי לשמור אותה במסד (‎priority-lists.js‎) ולא לחפש שוב אחרי הפעלה מחדש (החיפוש — עד 40 טבלאות) */
+const chapterFormOf = (company) => chapterForm.get(company);
+const setChapterForm = (company, form) => { if (form !== undefined) chapterForm.set(company, form); };
+async function projectSubforms(company) {
+  const c = credentials();
+  const res = await fetch(`${companyUrl(company, 'GET')}$metadata`, {
+    headers: { authorization: `Basic ${Buffer.from(`${c.user}:${c.password}`).toString('base64')}`, accept: 'application/xml' },
+    signal: AbortSignal.timeout(TIMEOUT)
+  });
+  if (!res.ok) throw new PriorityError(`$metadata: ${res.status}`);
+  const xml = await res.text();
+  const m = xml.match(/<EntityType Name="DOCUMENTS_p"[\s\S]*?<\/EntityType>/);
+  return m ? [...m[0].matchAll(/<NavigationProperty Name="([A-Z0-9_]+_SUBFORM)"/g)].map((x) => x[1]) : [];
+}
+const chapterKeys = (row) => {
+  const keys = Object.keys(row ?? {});
+  const k = (re) => keys.find((x) => re.test(x)) ?? null;
+  return { chapter: k(/SUBCHAPTERNAME$/), chapterDes: k(/SUBCHAPTERDES$/), topic: k(/SUBTOPICNAME$/), topicDes: k(/SUBTOPICDES$/) };
+};
+async function projectChapters(company, projdocno) {
+  const key = `DOCUMENTS_p('${q(projdocno)}')`;
+  let form = chapterForm.get(company);
+  let list = null;
+  if (form === undefined) {
+    form = null;
+    for (const f of (await projectSubforms(company)).slice(0, 40)) {
+      try {
+        const r = rows(await call(company, 'GET', `${key}/${f}?$top=500`));
+        if (chapterKeys(r[0]).chapter || (!r.length && /CHAPTER|BUDGET|BUD/i.test(f))) { form = f; list = r; if (r.length) break; }
+      } catch { /* טבלה שלא נפתחת — הבאה */ }
+    }
+    chapterForm.set(company, form);
+  }
+  if (!form) return null;
+  list ??= rows(await call(company, 'GET', `${key}/${form}?$top=500`));
+  const by = new Map();
+  for (const r of list) {
+    const k = chapterKeys(r);
+    const ch = String(r[k.chapter] ?? '').trim();
+    if (!ch) continue;
+    const e = by.get(ch) ?? { chapter: ch, chapterDes: String(r[k.chapterDes] ?? '').trim(), topics: [] };
+    const tp = String(r[k.topic] ?? '').trim();
+    if (tp && !e.topics.some((x) => x.topic === tp)) e.topics.push({ topic: tp, topicDes: String(r[k.topicDes] ?? '').trim() });
+    by.set(ch, e);
+  }
+  return [...by.values()];
+}
+
 /**
  * GR קיים של אותו ספק עם אותו מספר תעודה. פריוריטי לא יקלוט פעמיים — גם כשה-GR
  * הקודם בוטל (ואז מחזיר שגיאה מבלבלת על "סטטוס מבוטלת"). ‎cancelReceipt‎ משנה את
@@ -297,7 +423,22 @@ async function getOrder(company, ordname) {
 /** הזמנות בסטטוס סופי, החדשות קודם */
 async function finalOrders(company, statuses, top = 200) {
   const f = statuses.map((s) => `STATDES eq '${q(s)}'`).join(' or ');
-  return rows(await call(company, 'GET', `PORDERS?$filter=${enc(f)}&$select=ORDNAME,STATDES,CURVERSION,CURDATE,PRDNO&$orderby=ORD desc&$top=${top}`));
+  return rows(await call(company, 'GET', `PORDERS?$filter=${enc(f)}&$select=ORD,ORDNAME,STATDES,CURVERSION,CURDATE,PRDNO&$orderby=ORD desc&$top=${top}`));
+}
+
+/*
+ * 🧾 רק מה שחדש או ממתין (שלב 2 בתוכנית המאוחדת, 01.12.26): להזמנות אין תאריך עדכון ב-API, אבל יש מספר פנימי עולה (‎ORD‎).
+ * ‎ordersSince‎ — הזמנות (בכל סטטוס) שנפתחו אחרי ‎ord‎; ‎ordersByName‎ — הזמנות מסוימות (שעוד לא סופיות) לפי מספר.
+ */
+const ORDER_SEL = '$select=ORD,ORDNAME,STATDES,CURVERSION,CURDATE,PRDNO';
+const ordersSince = async (company, ord) => rows(await call(company, 'GET',
+  `PORDERS?$filter=${enc(`ORD gt ${Number(ord) || 0}`)}&${ORDER_SEL}&$orderby=ORD&$top=200`));
+async function ordersByName(company, names) {
+  const out = [];
+  for (const part of chunks([...new Set(names.filter(Boolean))], SUP_CHUNK)) {
+    out.push(...rows(await call(company, 'GET', `PORDERS?$filter=${enc(anyOf('ORDNAME', part))}&${ORDER_SEL}&$top=${part.length}`)));
+  }
+  return out;
 }
 
 /** הזמנה מלאה להתראה: כותרת, שורות עם מחירים, ואיש הקשר / כתובת האספקה */
@@ -389,6 +530,17 @@ async function supplierHistory(company, supname, top = 30) {
 }
 
 /** שורות (לא 000) מ-300 קבלות הסחורה האחרונות של החברה — לאינדקס הקידוד */
+/*
+ * 📦 קבלות סחורה עם השורות (כל השורות, גם 000) — רק מה שנפתח אחרי ‎afterDoc‎ (המספר הפנימי ‎DOC‎, עולה); בלי ‎afterDoc‎ —
+ * ה-‎top‎ האחרונות. ‎[{ DOC, DOCNO, lines }]‎ — לאינדקס השורות של קבלת הסחורה (‎priority/gr-lines.js‎, שלב 3 בתוכנית המאוחדת).
+ */
+async function receiptLines(company, { afterDoc = null, top = 300 } = {}) {
+  const f = `STATDES ne 'מבוטלת'${afterDoc ? ` and DOC gt ${Number(afterDoc) || 0}` : ''}`;
+  const grs = rows(await call(company, 'GET',
+    `DOCUMENTS_P?$filter=${enc(f)}&$select=DOC,DOCNO,PROJDOCNO&$orderby=DOC%20desc&$top=${top}&$expand=TRANSORDER_P_SUBFORM($select=${LINE_SEL})`));
+  return grs.map((g) => ({ DOC: Number(g.DOC) || 0, DOCNO: g.DOCNO, PROJDOCNO: g.PROJDOCNO || null, lines: (g.TRANSORDER_P_SUBFORM ?? []).map(strip) }));
+}
+
 async function recentLines(company, top = 300) {
   const grs = rows(await call(company, 'GET',
     `DOCUMENTS_P?$filter=${enc("STATDES ne 'מבוטלת'")}&$select=DOCNO&$orderby=CURDATE%20desc&$top=${top}`
@@ -401,34 +553,71 @@ async function findPartsByText(company, word) {
   return rows(await call(company, 'GET', `LOGPART?$filter=${enc(`contains(PARTDES,'${q(word)}') and STATDES eq 'פעיל'`)}&$select=PARTNAME,PARTDES,STATDES,BUD_SUBCHAPTERNAME,BUD_SUBCHAPTERDES,BUD_SUBTOPICNAME,BUD_SUBTOPICDES&$top=6`));
 }
 
+/* המילים לחיפוש: הטקסט (בלי "מק"ט", "פריט"…) וההקשר; צורות כל מילה — כמו שהיא, בלי ריבוי, בלי אות שימוש */
+const partWordsOf = (t) => [...new Set(String(t ?? '').replace(/["'״׳(),.:;\-/]/g, ' ').split(/\s+/).filter((w) => w.length >= 2 && !/^\d+$/.test(w)))];
+const partFinals = (x) => x.replace(/נ$/, 'ן').replace(/מ$/, 'ם').replace(/צ$/, 'ץ').replace(/פ$/, 'ף').replace(/כ$/, 'ך');
+const partNoPlural = (x) => (x.length >= 5 && /(ים|ות)$/.test(x) ? partFinals(x.slice(0, -2)) : x);
+const partNoPrefix = (x) => (x.length >= 4 && /^[הובלמש]/.test(x) ? x.slice(1) : x);
+const partForms = (w) => [...new Set([w, partNoPlural(w), partNoPrefix(w), partNoPlural(partNoPrefix(w))])].filter((x) => x.length >= 2);
+const partTerms = (text, context = '') => ({
+  tw: partWordsOf(text).filter((w) => !/^(מק"?ט|מקט|פריט|של|עם|את|על)$/.test(w)),
+  cw: partWordsOf(context).filter((w) => w.length >= 3).slice(0, 6)
+});
+
+/**
+ * דירוג פריטים מול טקסט — לפי מילים מהטקסט שמופיעות בתיאור הפריט (ההקשר — חצי משקל). טהור: גם לרשימה שכבר בידינו
+ * (המק"טים החדשים — ‎pd-parts.js‎). ‎[{ p, score, full }]‎ עם ‎score > 0‎; ‎full‎ — כל מילות הטקסט נמצאו בתיאור.
+ */
+function rankParts(list, text, context = '') {
+  const { tw, cw } = partTerms(text, context);
+  const has = (des, w) => partForms(w).some((f) => des.includes(f));
+  return list.map((p) => {
+    const des = String(p.PARTDES ?? '');
+    const hitT = tw.filter((w) => has(des, w)).length;
+    const hitC = cw.filter((w) => has(des, w)).length;
+    return { p, score: hitT + hitC / 2, full: tw.length > 0 && hitT === tw.length };
+  }).filter((c) => c.score > 0).sort((a, b) => b.score - a.score || String(a.p.PARTDES).length - String(b.p.PARTDES).length);
+}
+
 /*
  * חיפוש מק"ט בשפה חופשית: מועמדים מכל מילה בטקסט (וגם בלי אות שימוש בתחילתה — ה, ו, ב, ל, מ, ש) ומהמילים של
- * ההקשר (תיאור השורה), ודירוג לפי מילים מהטקסט שמופיעות בתיאור הפריט (ההקשר — חצי משקל).
- * ‎[{ p, score, full }]‎; ‎full‎ — כל מילות הטקסט נמצאו בתיאור.
+ * ההקשר (תיאור השורה), ודירוג לפי ‎rankParts‎.
  */
 async function searchParts(company, text, context = '') {
-  const wordsOf = (t) => [...new Set(String(t ?? '').replace(/["'״׳(),.:;\-/]/g, ' ').split(/\s+/).filter((w) => w.length >= 2 && !/^\d+$/.test(w)))];
-  // צורות המילה: כמו שהיא, בלי ריבוי (ים/ות, ן← נ), בלי אות שימוש בתחילה (ה ו ב ל מ ש), ושניהם — "המזגנים" ← "מזגן"
-  const finals = (x) => x.replace(/נ$/, 'ן').replace(/מ$/, 'ם').replace(/צ$/, 'ץ').replace(/פ$/, 'ף').replace(/כ$/, 'ך');
-  const noPlural = (x) => (x.length >= 5 && /(ים|ות)$/.test(x) ? finals(x.slice(0, -2)) : x);
-  const noPrefix = (x) => (x.length >= 4 && /^[הובלמש]/.test(x) ? x.slice(1) : x);
-  const forms = (w) => [...new Set([w, noPlural(w), noPrefix(w), noPlural(noPrefix(w))])].filter((x) => x.length >= 2);
-  const tw = wordsOf(text).filter((w) => !/^(מק"?ט|מקט|פריט|של|עם|את|על)$/.test(w));
-  const cw = wordsOf(context).filter((w) => w.length >= 3).slice(0, 6);
-  const probe = [...new Set([...tw.flatMap(forms), ...cw.map(noPlural)])].slice(0, 14);
+  const { tw, cw } = partTerms(text, context);
+  const probe = [...new Set([...tw.flatMap(partForms), ...cw.map(partNoPlural)])].slice(0, 14);
   const sel = '$select=PARTNAME,PARTDES,STATDES,BUD_SUBCHAPTERNAME,BUD_SUBCHAPTERDES,BUD_SUBTOPICNAME,BUD_SUBTOPICDES&$top=30';
   const cand = new Map();
   for (const w of probe) {
     const list = await call(company, 'GET', `LOGPART?$filter=${enc(`contains(PARTDES,'${q(w)}') and STATDES eq 'פעיל'`)}&${sel}`).then(rows).catch(() => []);
     for (const x of list) cand.set(x.PARTNAME, x);
   }
-  const has = (des, w) => forms(w).some((f) => des.includes(f));
-  return [...cand.values()].map((p) => {
-    const des = String(p.PARTDES ?? '');
-    const hitT = tw.filter((w) => has(des, w)).length;
-    const hitC = cw.filter((w) => has(des, w)).length;
-    return { p, score: hitT + hitC / 2, full: tw.length > 0 && hitT === tw.length };
-  }).filter((c) => c.score > 0).sort((a, b) => b.score - a.score || String(a.p.PARTDES).length - String(b.p.PARTDES).length);
+  return rankParts([...cand.values()], text, context);
+}
+
+/*
+ * 🆕 מק"טים שנפתחו מאז הבדיקה הקודמת — לפי המספר הפנימי של הפריט (‎PART‎, עולה עם כל פריט חדש). קריאה אחת קטנה
+ * במקום חיפוש בכל הקטלוג (בדוח הטרנזקציות של נובמבר — כרטיס פריט 486,772 שורות, בעיקר מהחיפוש החוזר ב-‎pd-parts.js‎).
+ * ‎after = null‎ — רק נקודת ההתחלה (המספר הגבוה היום), בלי פריטים. ‎{ last, parts }‎.
+ * ‎PART‎ סגור ל-API — ‎PriorityError‎ עם ‎noPart = true‎ (המשתמש עובר לחיפוש לפי תיאור).
+ */
+const NEW_PARTS_TOP = 200;
+async function newParts(company, after = null) {
+  const sel = 'PART,PARTNAME,PARTDES,STATDES,BUD_SUBCHAPTERNAME,BUD_SUBCHAPTERDES,BUD_SUBTOPICNAME,BUD_SUBTOPICDES';
+  try {
+    if (after == null) {
+      const top = rows(await call(company, 'GET', 'LOGPART?$select=PART&$orderby=PART%20desc&$top=1'))[0];
+      return { last: Number(top?.PART) || 0, parts: [] };
+    }
+    const list = rows(await call(company, 'GET',
+      `LOGPART?$filter=${enc(`PART gt ${Number(after) || 0}`)}&$select=${sel}&$orderby=PART&$top=${NEW_PARTS_TOP}`));
+    const last = list.reduce((m, p) => Math.max(m, Number(p.PART) || 0), Number(after) || 0);
+    return { last, parts: list };
+  } catch (err) {
+    // 400 שאינו מכסה — השאילתה עצמה נדחתה: ‎PART‎ (או המיון לפיו) לא פתוח ל-API בחברה הזו
+    if (err.status === 400 && !isLimitError(err)) err.noPart = true;
+    throw err;
+  }
 }
 
 /** פריט לפי קוד, עם תת הפרק והמשאב שלו */
@@ -486,13 +675,22 @@ async function lastSubchapter(company, supname) {
 }
 
 /**
+ * פריוריטי דחה את תת הפרק / המשאב של השורה — בפרויקט בבקרת תקציב (‎CHECKCONV‎) תת הפרק אינו במהדורת הביצוע שלו ("יש לבחור
+ * תת פרק מרשימת הבחירה"), או "יש לקשר תת פרק"
+ */
+/** פריוריטי חסם זמנית (מגבלת קריאות / בקשות — סקירה 29.11: "API read transactions limit exceeded") */
+const isLimitError = (err) => err?.status === 429 || /transactions limit exceeded|rate limit|too many requests/i.test(String(err?.message ?? ''));
+const LIMIT_TEXT = '⏳ פריוריטי חסם זמנית את הפניות מהבוט — הגענו למגבלת השימוש שלו. מה שכבר עשית שמור; נסו שוב בעוד כמה דקות.';
+const isCodingError = (err) => /תת פרק|משאב/.test(String(err?.message ?? ''));
+
+/**
  * הפרויקטים של החברה — ממסך הפרויקטים, ‎DOCUMENTS_p‎ (p קטנה; ‎DOCPROJ‎ סגור ל-API).
  * בלי המבוטלים. נשמר לשעה. אם המסך אינו זמין — מהפרויקטים שבהזמנות ובקבלות.
  */
 const projectCache = new Map();
-async function projects(company) {
+async function projects(company, { force = false } = {}) {
   const hit = projectCache.get(company);
-  if (hit && Date.now() - hit.at < 3600000) return hit.list;
+  if (!force && hit && Date.now() - hit.at < 3600000) return hit.list;
   let list = [];
   try {
     // ‎BUD_WARHSNAME‎ — המחסן של הפרויקט; לשם נקלטת הסחורה
@@ -911,8 +1109,14 @@ async function demandCodes(company) {
 
 /** כל הדרישות שמחכות לאישור בחברה, עם המאשרים ומספר השורות */
 async function waitingDemands(company) {
+  // בלי שורות הדרישה (‎PRDITEMS‎ — 26K שורות בנובמבר, רק בשביל "3 פריטים" בהודעה): את המספר קוראים רק כשהודעה יוצאת (‎demandItems‎)
   return rows(await call(company, 'GET', `PURDEMANDS?$filter=${enc("STATDES eq 'מחכה לאישור'")}&$select=${PD_SEL}`
-    + `&$expand=PDUSER_SUBFORM($select=${PDUSER_SEL}),PRDITEMS_SUBFORM($select=KLINE)&$top=200`));
+    + `&$expand=PDUSER_SUBFORM($select=${PDUSER_SEL})&$top=200`));
+}
+
+/** כמה שורות בדרישה — רק כשהודעה לחותם באמת יוצאת (‎priority-approvals.js‎) */
+async function demandItems(company, prdno) {
+  return rows(await call(company, 'GET', `${pdKey(prdno)}/PRDITEMS_SUBFORM?$select=KLINE`)).length;
 }
 
 /**
@@ -998,18 +1202,36 @@ async function attachDemand(company, prdno, { buf, mime, description }) {
  * וטלפון. המשתמשים משותפים לכל החברות, ולכן נקרא מהחברה הראשונה שאפשר. נשמר ל-6 שעות.
  */
 let usersCache = null;
+/**
+ * 💰 רשימת משתמשי פריוריטי — ליום, ונשמרת במסד (‎priority_users_cache‎, 02.12.26): הסבב של "ממתין לאישורך" צריך אותה כל
+ * 10 דקות, והמטמון בזיכרון בלבד נמחק בכל הפעלה מחדש של השרת (כל פריסה) — ‎USERSB‎ ~700 שורות ביום. משתמש חדש מופיע עד למחרת
+ */
+const USERS_KEY = 'priority_users_cache';
+const USERS_TTL = 24 * 3600000;
+// רק השדות שבשימוש — הרשימה נשמרת במסד (צמצום מידע: בלי הטלפון הנייד של העובדים)
+const USER_FIELDS = ['USERLOGIN', 'SNAME', 'FIRSTNAME', 'FAMILYNAME', 'EMAIL', 'STATDES', 'POSITIONDES'];
+const userFields = (u) => Object.fromEntries(USER_FIELDS.filter((k) => u[k] !== undefined).map((k) => [k, u[k]]));
 async function priorityUsers() {
-  if (usersCache && Date.now() - usersCache.at < 6 * 3600000) return usersCache.list;
+  if (!usersCache) {
+    const saved = D.getSetting(USERS_KEY, null);
+    if (saved?.at && Array.isArray(saved.list) && saved.list.length) {
+      usersCache = { at: Date.parse(saved.at), list: saved.list.map(userFields) };
+      // מטמון מלפני 03.12.26 — עם הטלפון הנייד: נשמר מחדש בלעדיו
+      if (saved.list.some((u) => 'CELLPHONE' in u)) D.setSetting(USERS_KEY, { at: saved.at, list: usersCache.list });
+    }
+  }
+  if (usersCache && Date.now() - usersCache.at < USERS_TTL) return usersCache.list;
   const from = [...new Set([...allowed(), ...COMPANIES.filter((c) => !c.test).map((c) => c.code)])];
   let list = null, last = null;
   for (const c of from) {
     try {
-      list = rows(await call(c, 'GET', 'USERSB?$select=USERLOGIN,SNAME,FIRSTNAME,FAMILYNAME,EMAIL,CELLPHONE,STATDES,POSITIONDES&$top=2000'));
+      list = rows(await call(c, 'GET', 'USERSB?$select=${USER_FIELDS.join(',')}&$top=2000'));
       break;
     } catch (err) { last = err; }
   }
   if (!list) throw last ?? new PriorityError('מסך המשתמשים אינו זמין');
-  usersCache = { at: Date.now(), list: list.filter((u) => u.USERLOGIN) };
+  usersCache = { at: Date.now(), list: list.filter((u) => u.USERLOGIN).map(userFields) };
+  D.setSetting(USERS_KEY, { at: new Date(usersCache.at).toISOString(), list: usersCache.list });
   return usersCache.list;
 }
 
@@ -1113,9 +1335,307 @@ async function addPriceListItem(company, list, { part, price, quant = 1 }) {
 const deletePriceListItem = (company, list, { PART, QUANT = 1 }) =>
   call(company, 'DELETE', `${priceListKey(list.name, list.date)}/SPARTPRICE_SUBFORM(QUANT=${Number(QUANT)},PART=${Number(PART)})`);
 
+/**
+ * 🏷️ פתיחת מחירון לספק (מהמסך "פריטים למחירון", הוחלט 06.12.26 — עד אז רק הודענו). מחירון כללי, בלי פרויקטים, מהיום.
+ * נבדק ב-test11 (06.12.26): פריוריטי **לא** ממספר מחירון לבד ("חסר קוד מחירון ספק"). ‎SUPPLNAME‎ — עד 8 תווים, ‎SUPPLDES‎ — עד 16.
+ * הקוד: קוד הספק (כמו ‎0004‎ / ‎0004-1‎ ב-a160226); תפוס או ארוך מ-8 — ‎-1‎, ‎-2‎… על 8 התווים האחרונים שנכנסים.
+ * מחזיר ‎{ name, date }‎ — המפתח של המחירון.
+ */
+const PL_NAME_MAX = 8;
+const PL_DES_MAX = 16;
+function priceListNames(supname, taken) {
+  const code = String(supname ?? '').trim();
+  const out = [];
+  if (code && code.length <= PL_NAME_MAX) out.push(code);
+  for (let i = 1; i <= 9; i++) {
+    const tail = `-${i}`;
+    const base = (code.length + tail.length <= PL_NAME_MAX ? code : code.slice(-(PL_NAME_MAX - tail.length))).trim();
+    out.push(`${base}${tail}`);
+  }
+  return out.filter((n) => n && !taken.has(n));
+}
+async function openPriceList(company, { supname, des = '', code = '' }) {
+  const today = `${new Date().toISOString().slice(0, 10)}T00:00:00Z`;
+  const taken = new Set(rows(await call(company, 'GET', 'SUPPRICELIST?$select=SUPPLNAME&$top=5000')).map((l) => l.SUPPLNAME));
+  const name = priceListNames(supname, taken)[0];
+  if (!name) throw new PriorityError(`אין קוד פנוי למחירון של ${supname}`);
+  const body = { SUPPLNAME: name, SUPNAME: supname, SUPPLDATE: today, ...(des ? { SUPPLDES: String(des).trim().slice(0, PL_DES_MAX) } : {}), ...(code ? { CODE: code } : {}) };
+  const r = await call(company, 'POST', 'SUPPRICELIST', body);
+  return { name: r?.SUPPLNAME ?? name, date: r?.SUPPLDATE ?? today };
+}
+
+/**
+ * 🏷️ סריקה לאחור (06.12.26): הזמנות בסטטוס סופי מתאריך, של משתמש אחד בפריוריטי (‎OWNERLOGIN‎ — מי שהפיקה את ההזמנה).
+ * ‎[{ ORDNAME, CURVERSION, CURDATE }]‎ — הישנה קודם.
+ */
+async function ordersOfOwner(company, { since, owner, statuses, top = 1000 }) {
+  const st = (statuses ?? []).length ? ` and (${statuses.map((x) => `STATDES eq '${q(x)}'`).join(' or ')})` : '';
+  const f = `CURDATE ge ${String(since).slice(0, 10)}T00:00:00Z and OWNERLOGIN eq '${q(owner)}'${st}`;
+  return rows(await call(company, 'GET', `PORDERS?$filter=${enc(f)}&$select=ORDNAME,CURVERSION,CURDATE,SUPNAME&$orderby=CURDATE&$top=${top}`));
+}
+
 /** המק"טים ב"מוצרים לספק" */
 async function supplierParts(company, supname) {
   return rows(await call(company, 'GET', `SUPPLIERS('${q(supname)}')/SUPPART_SUBFORM?$select=PARTNAME,KLINE&$top=2000`));
+}
+
+// ---------------------------------------------------------------------------
+// קריאה — מה שמחכה לתשלום (‎priority/payments.js‎; האפיון: "אפיון — רשימת תשלומים ל-15.md")
+// ---------------------------------------------------------------------------
+
+/*
+ * שלושת המסמכים שמובילים לתשלום, בסטטוס שנקבע (24.11.26). קריאה בלבד.
+ *   קבלת סחורה — ‎DOCUMENTS_P‎, ‎סופית‎, ועוד לא כולה בחשבונית (‎IVALL ≠ Y‎), עם השורות (‎IVNUM‎ — השורה כבר בחשבונית).
+ *   חשבון חלקי — ‎MED_DOCUMENTS_P‎ (PC, מתוך חוזה), ‎אושרה‎.
+ *   חשבון עסקה — ‎DINVOICES‎, ‎מאושרת‎. אין בו קוד תנאי תשלום ב-API — פריוריטי מחשב ‎PAYDATE‎.
+ */
+const PAY_STATUS = Object.freeze({ receipt: 'סופית', partial: 'אושרה', deal: 'מאושרת' });
+const PAY_TOP = 5000;
+
+// ‎docno‎ — מסמך אחד בלבד (כשהדוח מפריוריטי הראה שהוא חדש או השתנה — ‎priority/payments-reports.js‎)
+const oneDoc = (field, docno) => (docno ? ` and ${field} eq '${q(docno)}'` : '');
+
+const payReceipts = async (company, docno = null) => rows(await call(company, 'GET',
+  `DOCUMENTS_P?$filter=${enc(`STATDES eq '${PAY_STATUS.receipt}' and IVALL ne 'Y'${oneDoc('DOCNO', docno)}`)}`
+  + '&$select=DOCNO,CURDATE,SUPNAME,CDES,BOOKNUM,IVBOODNUM,PROJDOCNO,PROJDES,QPRICE,PERCENT,DISPRICE,VAT,TOTPRICE,CODE,MED_MXPAYCODE,USERLOGIN,OWNERLOGIN'
+  + `&$expand=TRANSORDER_P_SUBFORM($select=KLINE,QPRICE,IVNUM)&$top=${PAY_TOP}`)).map(strip);
+
+const payPartials = async (company, docno = null) => rows(await call(company, 'GET',
+  `MED_DOCUMENTS_P?$filter=${enc(`STATDES eq '${PAY_STATUS.partial}'${oneDoc('DOCNO', docno)}`)}`
+  + `&$select=DOCNO,CURDATE,SUPNAME,CDES,ORDNAME,BOOKNUM,PROJDOCNO,PROJDES,DISPRICE,TOTPRICE,CODE,MED_PAYCODE,USERLOGIN,OWNERLOGIN&$top=${PAY_TOP}`)).map(strip);
+
+const payDeals = async (company) => rows(await call(company, 'GET',
+  `DINVOICES?$filter=${enc(`STATDES eq '${PAY_STATUS.deal}'`)}`
+  + `&$select=IVNUM,IVDATE,SUPNAME,SUPDES,BOOKNUM,PROJDOCNO,PROJDES,TOTPRICE,CODE,PAYDATE,OWNERLOGIN&$top=${PAY_TOP}`)).map(strip);
+
+/*
+ * שלב 2 — "שולם" (‎payments-paid.js‎; "אפיון — מעקב אישורים ותשלומים.md" סעיף 5, נבדק 24.11.26):
+ *   מסמך ← GI (‎PINVOICES‎ — חשבונית ספק מרכזת; ‎PIVDOC_SUBFORM‎ — המסמכים שבה: GR, PC) ← תשלום.
+ *   התשלום — שורת חובה בכרטיס הספק (‎ACCOUNTS_PAYABLE‎ / ‎ACCFNCITEMS_SUBFORM‎): העברה (‎העב‎, BT…), פקודה (‎פ‎) ועוד.
+ *   חשבונית ותשלום שהותאמו בכרטיס — אותו ‎FRECONNUM‎ (חיובי). קריאה אחת לחברה מחזירה את כל הכרטיסים.
+ */
+/*
+ * 💰 רק הספקים שיש להם מה לבדוק (‎suppliers‎ — קודי ספק; כרטיס הספק = ‎ACCNAME‎ = הקוד), בקבוצות של ‎SUP_CHUNK‎. היה:
+ * כל כרטיסי הספקים (עד 5,000) עם 400 יום של תנועות, כל שעה — 416K שורות תנועה ו-286K כרטיסים בדוח של נובמבר.
+ * ‎suppliers = null‎ — כולם (כמו קודם).
+ */
+const SUP_CHUNK = 15;
+const chunks = (xs, n) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
+const anyOf = (field, values) => `(${values.map((v) => `${field} eq '${q(v)}'`).join(' or ')})`;
+async function bySuppliers(suppliers, read) {
+  if (suppliers == null) return read(null);
+  const out = [];
+  for (const part of chunks([...new Set(suppliers.filter(Boolean))], SUP_CHUNK)) out.push(...await read(part));
+  return out;
+}
+
+const payInvoices = async (company, since, suppliers = null) => bySuppliers(suppliers, async (sups) => rows(await call(company, 'GET',
+  `PINVOICES?$filter=${enc(`STATDES eq 'סופית' and IVDATE ge ${since}T00:00:00Z${sups ? ` and ${anyOf('SUPNAME', sups)}` : ''}`)}`
+  + `&$select=IVNUM,IVDATE,SUPNAME,TOTPRICE,PAYDATE&$expand=PIVDOC_SUBFORM($select=DOCNO)&$top=${PAY_TOP}`)).map(strip));
+
+/** שורות כרטיסי הספקים מ-‎since‎: ‎[{ supplier, ivnum, ref, pattern, debit, credit, date, recon }]‎. ‎suppliers‎ — רק הכרטיסים האלה */
+async function payLedger(company, since, suppliers = null) {
+  const accs = await bySuppliers(suppliers, async (sups) => rows(await call(company, 'GET',
+    `ACCOUNTS_PAYABLE?${sups ? `$filter=${enc(anyOf('ACCNAME', sups))}&` : ''}$select=ACCNAME&$expand=ACCFNCITEMS_SUBFORM($select=IVNUM,FNCIREF1,FNCNUM,FNCPATNAME,DEBIT,CREDIT,FNCDATE,CURDATE,FRECONNUM;`
+    + `$filter=CURDATE ge ${since}T00:00:00Z)&$top=${PAY_TOP}`)));
+  const out = [];
+  for (const a of accs) {
+    for (const l of a.ACCFNCITEMS_SUBFORM ?? []) {
+      const iv = [l.IVNUM, l.FNCIREF1].find((x) => x && x !== '0') ?? '';
+      out.push({ supplier: a.ACCNAME, ivnum: iv, ref: iv || String(l.FNCNUM ?? ''), pattern: l.FNCPATNAME ?? '',
+        debit: Number(l.DEBIT) || 0, credit: Number(l.CREDIT) || 0, date: String(l.FNCDATE ?? l.CURDATE ?? '').slice(0, 10), recon: Number(l.FRECONNUM) || 0 });
+    }
+  }
+  return out;
+}
+
+/**
+ * איפה עומד מסמך שיצא מהרשימה — לשלב של החוב (עבר לחשבונית, בוטל, שולם). ‎null‎ — לא נמצא.
+ * ‎{ status, invoiced }‎: ‎invoiced‎ — כולו בחשבונית (‎IVALL = Y‎).
+ */
+async function payDocStatus(company, type, docno) {
+  const path = {
+    receipt: `DOCUMENTS_P?$filter=${enc(`DOCNO eq '${q(docno)}'`)}&$select=STATDES,IVALL&$top=1`,
+    partial: `MED_DOCUMENTS_P?$filter=${enc(`DOCNO eq '${q(docno)}'`)}&$select=STATDES,IVALL&$top=1`,
+    deal: `DINVOICES?$filter=${enc(`IVNUM eq '${q(docno)}'`)}&$select=STATDES&$top=1`
+  }[type];
+  if (!path) return null;
+  const r = rows(await call(company, 'GET', path))[0];
+  return r ? { status: r.STATDES ?? '', invoiced: r.IVALL === 'Y' } : null;
+}
+
+/**
+ * 🗂 הספקים לאינדקס: מספר, שם, ח.פ. (‎COMPNUM‎ — "מס' חברה"; ‎VATNUM‎ כמעט תמיד ריק) והמספר הפנימי (‎SUP‎, עולה — ממוין ומסונן;
+ * נבדק 01.12.26). ‎afterSup‎ — רק ספקים שנפתחו אחרי. הדוח "רשימת ספקים" (‎SUPPLIERS‎, Web SDK) — בלי ח.פ., ולכן מה-API.
+ */
+/** הח.פ. של ספק אחד (שורה אחת) — לספק שאינו בדוח של אינדקס הספקים (חדש, עוד לא שולם השנה). ‎{ SUPNAME, SUPDES, COMPNUM, VATNUM }‎ או ‎null‎ */
+async function supplierVat(company, supname) {
+  return rows(await call(company, 'GET', `SUPPLIERS?$filter=${enc(`SUPNAME eq '${q(supname)}'`)}&$select=SUPNAME,SUPDES,COMPNUM,VATNUM&$top=1`)).map(strip)[0] ?? null;
+}
+
+async function suppliersIndex(company, afterSup = 0) {
+  const f = Number(afterSup) > 0 ? `&$filter=${enc(`SUP gt ${Number(afterSup)}`)}` : '';
+  return rows(await call(company, 'GET', `SUPPLIERS?$select=SUPNAME,SUPDES,COMPNUM,VATNUM,SUP${f}&$orderby=SUP&$top=10000`)).map(strip);
+}
+
+// ---------------------------------------------------------------------------
+// 🧾 "לחשבונית ספק" — מלוח התשלומים (נבדק ב-test11, 01.12.26; "אפיון — מעקב אישורים ותשלומים.md" סעיף 9). כתיבה —
+// רק לחברה שב-‎PRIORITY_COMPANIES‎ (‎companyUrl‎). טיוטא זמנית אי אפשר לבטל או למחוק דרך ה-API ("מחיקת חשבונית זמנית" במסך).
+// ---------------------------------------------------------------------------
+const pivKey = (ivnum) => `PINVOICES(IVNUM='${q(ivnum)}',DEBIT='D',IVTYPE='P')`;
+
+/**
+ * חשבונית ספק בטיוטא. ‎booknum‎ — מספר החשבונית של הספק; ‎date‎ — תאריך החשבונית (של חשבונית המס, לא היום); ‎details‎ — "פרטים"
+ * ("ח-ן <ספק>"); ‎owner‎ — שם המשתמש בפריוריטי של מי שלחץ (בלי — משתמש ה-API). נבדק ב-test11, 02.12.26. ‎{ IVNUM }‎
+ */
+async function createSupplierInvoice(company, { supname, booknum, date, details = '', owner = '' }) {
+  const body = { SUPNAME: supname, BOOKNUM: String(booknum).slice(0, 20), IVDATE: `${String(date).slice(0, 10)}T00:00:00Z` };
+  if (details) body.DETAILS = String(details).slice(0, 48);
+  const r = await call(company, 'POST', 'PINVOICES', body);
+  if (!r?.IVNUM) throw new PriorityError('פריוריטי לא החזירה מספר חשבונית');
+  // הבעלים — מי שלחץ (לא נכשל בגללו: משתמש שלא קיים בחברה — נשאר משתמש ה-API)
+  if (owner) await call(company, 'PATCH', pivKey(r.IVNUM), { OWNERLOGIN: owner }).catch(() => null);
+  return { IVNUM: r.IVNUM };
+}
+
+/** חשבון הוצאה לכל שורות החשבונית (נבדק ב-test11). ‎{ lines }‎ — כמה שורות עודכנו */
+async function setInvoiceAccount(company, ivnum, acc) {
+  const lines = rows(await call(company, 'GET', `${pivKey(ivnum)}/PINVOICEITEMS_SUBFORM?$select=KLINE`));
+  for (const l of lines) await call(company, 'PATCH', `${pivKey(ivnum)}/PINVOICEITEMS_SUBFORM(${Number(l.KLINE)})`, { ACCNAME: acc });
+  return { lines: lines.length };
+}
+
+/**
+ * חשבון ההוצאה מהפעם הקודמת של הספק: החשבוניות הסופיות האחרונות שלו ← חשבון בשורה; אין בשורות (חשבונית שנמשכה מתעודה — פריוריטי
+ * שמה את החשבון רק בפקודת היומן) ← שורת ההוצאה בפקודת היומן (לא הספק, לא מע"מ). ‎{ acc, des, from }‎ או ‎null‎. כמה שורות — רק בלחיצה.
+ */
+async function lastExpenseAccount(company, supname) {
+  const ivs = rows(await call(company, 'GET', `PINVOICES?$filter=${enc(`SUPNAME eq '${q(supname)}' and STATDES eq 'סופית'`)}&$orderby=IVDATE desc&$top=3`
+    + '&$select=IVNUM,FNCNUM&$expand=PINVOICEITEMS_SUBFORM($select=ACCNAME,ACCDES)'));
+  for (const iv of ivs) {
+    const l = (iv.PINVOICEITEMS_SUBFORM ?? []).find((x) => x.ACCNAME);
+    if (l) return { acc: l.ACCNAME, des: l.ACCDES ?? '', from: iv.IVNUM };
+  }
+  const iv = ivs.find((x) => x.FNCNUM);
+  if (!iv) return null;
+  const t = rows(await call(company, 'GET', `FNCTRANS?$filter=${enc(`FNCNUM eq '${q(iv.FNCNUM)}'`)}&$select=FNCNUM&$expand=FNCITEMS_SUBFORM($select=ACCNAME,ACCDES,DEBIT1)&$top=1`))[0];
+  const l = (t?.FNCITEMS_SUBFORM ?? []).find((x) => x.ACCNAME && x.ACCNAME !== supname && Number(x.DEBIT1) > 0 && !/מע["'״׳]?מ/.test(x.ACCDES ?? ''));
+  return l ? { acc: l.ACCNAME, des: l.ACCDES ?? '', from: iv.IVNUM } : null;
+}
+
+/** משיכת תעודה (קבלת סחורה / חשבון חלקי) לחשבונית — כמו "משיכת תעודות" במסך */
+const pullToInvoice = (company, ivnum, docno) => call(company, 'POST', `${pivKey(ivnum)}/PIVDOC_SUBFORM`, { DOCNO: docno });
+
+/** קובץ לנספחים של חשבונית ספק (נבדק ב-test11, 01.12.26 — נוסף, ונמחק) */
+async function attachToInvoice(company, ivnum, { buf, mime, description }) {
+  const uri = `data:${mime || 'application/pdf'};base64,${buf.toString('base64')}`;
+  const r = await call(company, 'POST', `${pivKey(ivnum)}/EXTFILES_SUBFORM`, { EXTFILEDES: String(description ?? '').slice(0, 80), EXTFILENAME: uri });
+  return r?.EXTFILENUM ?? null;
+}
+
+/** חשבוניות ספק קיימות של הספק עם אותו מספר חשבונית (‎BOOKNUM‎) — לבדיקת כפילות: ‎[{ IVNUM, STATDES, IVDATE }]‎ */
+async function supplierInvoicesByBooknum(company, supname, booknum) {
+  const f = enc(`SUPNAME eq '${q(supname)}' and BOOKNUM eq '${q(String(booknum).slice(0, 20))}'`);
+  return rows(await call(company, 'GET', `PINVOICES?$filter=${f}&$select=IVNUM,STATDES,IVDATE&$top=5`)).map(strip);
+}
+
+/** מספר ההקצאה של רשות המסים (‎SDINUMIT‎; נבדק ב-test11, 02.12.26 — נכתב בטיוטא) */
+const setInvoiceAllocation = (company, ivnum, allocation) => call(company, 'PATCH', pivKey(ivnum), { SDINUMIT: String(allocation).slice(0, 30) });
+
+/** "תשלומים לחשבונית" (‎PFNCITEMS2_SUBFORM‎): התנועות הפתוחות בכרטיס הספק — ‎[{ IVNUM, SUM, PAYFLAG, FNCPATNAME, FNCTRANS, KLINE }]‎ */
+async function invoicePayments(company, ivnum) {
+  return rows(await call(company, 'GET', `${pivKey(ivnum)}/PFNCITEMS2_SUBFORM?$select=IVNUM,SUM,PAYFLAG,FNCPATNAME,FNCTRANS,KLINE`)).map(strip);
+}
+
+/** סימון תשלום (BT / CH) כמשולם לחשבונית — כמו סימון בשורה במסך (נבדק ב-test11, 02.12.26: ‎PAYFLAG = Y‎, והוסר) */
+const linkInvoicePayment = (company, ivnum, fnctrans, kline) => call(company, 'PATCH', `${pivKey(ivnum)}/PFNCITEMS2_SUBFORM(FNCTRANS=${Number(fnctrans)},KLINE=${Number(kline)})`, { PAYFLAG: 'Y' });
+
+/** מצב חשבונית ספק: ‎{ IVNUM, STATDES, TOTPRICE, docs: [DOCNO] }‎ או ‎null‎ (לא קיימת) */
+async function supplierInvoice(company, ivnum) {
+  const r = await call(company, 'GET', `${pivKey(ivnum)}?$select=IVNUM,STATDES,TOTPRICE&$expand=PIVDOC_SUBFORM($select=DOCNO)`).catch((e) => { if (e.status === 404) return null; throw e; });
+  return r ? { IVNUM: r.IVNUM, STATDES: r.STATDES ?? '', TOTPRICE: Number(r.TOTPRICE) || 0, docs: (r.PIVDOC_SUBFORM ?? []).map((x) => x.DOCNO) } : null;
+}
+
+// ---------------------------------------------------------------------------
+// 💸 תשלום מלוח התשלומים — העברה בנקאית (‎QINVOICES‎, תבנית ‎העב‎, ‎BT…‎) או המחאה (‎HINVOICES‎, תבנית ‎תשצ‎, ‎CH…‎), בטיוטא.
+// נבדק ב-test11 (02.12.26): ‎SUPNAME‎ + ‎QPRICE‎ + ‎CASHNAME‎ (חובה — "חסר חש. בנק/אשראי") ← טיוטא ‎T…‎ על משתמש ה-API; בלי
+// שיוך חשבוניות (אין עדיין חשבונית — משייכים במסך כשתגיע). מחיקה דרך ה-API — לא ("מחיקת העברה בנקאית זמנית" במסך).
+// מסך החשבונות (‎CASH‎ / ‎CASH_BANKS‎) סגור ל-API — חשבונות הבנק מהתשלומים האחרונים. בסגירה המספר מתחלף (‎T…‎ ← ‎BT…‎);
+// ‎IV‎ — המזהה הפנימי, קבוע.
+// ---------------------------------------------------------------------------
+const PAY_FORMS = Object.freeze({ bt: { form: 'QINVOICES', type: 'Q' }, ch: { form: 'HINVOICES', type: 'H' } });
+const payForm = (kind) => { const f = PAY_FORMS[kind]; if (!f) throw new PriorityError(`סוג תשלום לא מוכר: ${kind}`); return f; };
+
+/** חשבונות הבנק של התשלומים האחרונים בחברה, הנפוץ ראשון: ‎[{ cashname, des, n }]‎ */
+async function paymentBanks(company, kind) {
+  const { form } = payForm(kind);
+  const list = rows(await call(company, 'GET', `${form}?$select=CASHNAME,CASHDES&$orderby=IV desc&$top=80`));
+  const m = new Map();
+  for (const r of list) {
+    if (!r.CASHNAME) continue;
+    const x = m.get(r.CASHNAME) ?? { cashname: r.CASHNAME, des: r.CASHDES ?? '', n: 0 };
+    x.n += 1;
+    m.set(r.CASHNAME, x);
+  }
+  return [...m.values()].sort((a, b) => b.n - a.n);
+}
+
+/** תשלום לספק בטיוטא. ‎checknum‎ — מספר ההמחאה (‎BOOKNUM‎). ‎{ IVNUM, IV }‎ */
+/**
+ * טיוטת תשלום (העברה / המחאה) בלי שיוך לחשבונית. אחרי היצירה (נבדק ב-test11, 03.12.26):
+ *   • ‎TOTPRICE‎ = הסכום ← פריוריטי מחשבת את **הניכוי במקור** לפי כרטיס הספק (‎WTAX‎) ואת **הנטו לתשלום** (‎AFTERWTAX‎) — כמו בתשלום
+ *     שמשויך לחשבונית (בלי זה: ‎TOTPRICE = 0‎, ניכוי 0). שוורץ, 30%: 1,000 ← ניכוי 300, נטו 700.
+ *   • ‎OWNERLOGIN‎ — מי שלחץ (לא "API VPLANS"); משתמש שלא קיים בחברה — נשאר משתמש ה-API, לא נכשל.
+ *   • **יש כבר חשבונית ספק** (‎pick(rows)‎ — מה לסמן מתוך "סימון חשבוניות לתשלום", ‎HFNCITEMS2_SUBFORM‎): מסמנים אותה (‎PAYFLAG = Y‎)
+ *     ← פריוריטי מושכת ממנה את הסכום, מחשבת ניכוי ונטו, ומתאימה בכרטיס (נבדק ב-test11, 03.12.26: GI26000004 ← 2,872, ניכוי 861.60,
+ *     נטו 2,010.40). לא סומן כלום — ‎TOTPRICE‎ כמו למעלה.
+ * ‎{ IVNUM, IV, wtax, net, amount, marked }‎ — ‎wtax / net‎: ‎null‎ כשהחישוב לא עבר; ‎marked‎ — החשבוניות שסומנו.
+ */
+async function createPayment(company, kind, { supname, amount, cashname, date, payDate, details, checknum, owner = '', pick = null }) {
+  const { form, type } = payForm(kind);
+  const body = { SUPNAME: supname, QPRICE: Math.round(Number(amount) * 100) / 100, CASHNAME: cashname, IVDATE: `${String(date).slice(0, 10)}T00:00:00Z` };
+  if (payDate) body.PAYDATE = `${String(payDate).slice(0, 10)}T00:00:00Z`;
+  if (details) body.DETAILS = String(details).slice(0, 48);
+  if (kind === 'ch' && checknum) body.BOOKNUM = String(checknum).slice(0, 20);
+  const r = await call(company, 'POST', form, body);
+  if (!r?.IVNUM) throw new PriorityError('פריוריטי לא החזירה מספר תשלום');
+  const key = `${form}(IVNUM='${q(r.IVNUM)}',DEBIT='D',IVTYPE='${type}')`;
+  const marked = [];
+  if (typeof pick === 'function') {
+    try {
+      const open = rows(await call(company, 'GET', `${key}/HFNCITEMS2_SUBFORM?$select=IVNUM,SUM,IVBALANCE,PAYFLAG,DETAILS,FNCTRANS,KLINE`)).map(strip);
+      for (const x of pick(open) ?? []) {
+        await call(company, 'PATCH', `${key}/HFNCITEMS2_SUBFORM(FNCTRANS=${Number(x.FNCTRANS)},KLINE=${Number(x.KLINE)})`, { PAYFLAG: 'Y' });
+        marked.push(x.IVNUM);
+      }
+    } catch (err) { console.error(`[משימון] תשלום ${r.IVNUM} — סימון החשבונית לתשלום נכשל:`, err.message); }
+  }
+  let w = null;
+  try {
+    w = marked.length
+      ? await call(company, 'GET', `${key}?$select=QPRICE,TOTPRICE,WTAX,AFTERWTAX`)
+      : await call(company, 'PATCH', key, { TOTPRICE: body.QPRICE });
+  } catch (err) { console.error(`[משימון] תשלום ${r.IVNUM} — הניכוי במקור לא חושב:`, err.message); }
+  if (owner) await call(company, 'PATCH', key, { OWNERLOGIN: owner }).catch(() => null);
+  const num = (v) => (v === undefined || v === null || v === '' ? null : Number(v));
+  return { IVNUM: r.IVNUM, IV: Number(r.IV) || null, wtax: num(w?.WTAX), net: num(w?.AFTERWTAX), amount: num(w?.TOTPRICE) ?? body.QPRICE, marked };
+}
+
+/** מצב תשלום לפי המזהה הפנימי: ‎{ IVNUM, STATDES, final, date, amount }‎ או ‎null‎ (נמחק) */
+async function paymentDoc(company, kind, iv) {
+  const { form } = payForm(kind);
+  const r = rows(await call(company, 'GET', `${form}?$filter=${enc(`IV eq ${Number(iv)}`)}&$select=IVNUM,STATDES,FINAL,IVDATE,PAYDATE,QPRICE&$top=1`))[0];
+  return r ? { IVNUM: r.IVNUM, STATDES: r.STATDES ?? '', final: r.FINAL === 'Y', date: String(r.PAYDATE || r.IVDATE || '').slice(0, 10), amount: Number(r.QPRICE) || 0 } : null;
+}
+
+/**
+ * מה שהספק צריך לדעת על תשלום (לפי המספר שלו, ‎BT…‎ / ‎CH…‎): ‎{ booknum, cashname, cashdes }‎ או ‎null‎. ‎BOOKNUM‎ — האסמכתא של התשלום:
+ * בהעברה — אסמכתת ההעברה, בהמחאה — מספר ההמחאה. ‎CASHDES‎ — החשבון שממנו שולם.
+ */
+async function paymentRefInfo(company, kind, ivnum) {
+  const { form } = payForm(kind);
+  const r = rows(await call(company, 'GET', `${form}?$filter=${enc(`IVNUM eq '${q(ivnum)}'`)}&$select=IVNUM,BOOKNUM,CASHNAME,CASHDES&$top=1`))[0];
+  return r ? { booknum: r.BOOKNUM ?? '', cashname: r.CASHNAME ?? '', cashdes: r.CASHDES ?? '' } : null;
 }
 
 /** פריט ל"מוצרים לספק". מחזיר ‎{ KLINE }‎ — המפתח למחיקה */
@@ -1126,13 +1646,203 @@ async function addSupplierPart(company, supname, part) {
 
 const deleteSupplierPart = (company, supname, kline) => call(company, 'DELETE', `SUPPLIERS('${q(supname)}')/SUPPART_SUBFORM(KLINE=${Number(kline)})`);
 
+// ---------------------------------------------------------------------------
+// ✍️ "ממתין לאישורך" — כל מסך שיש בו סבב מאשרים (server/priority/priority-waiting.js)
+// ---------------------------------------------------------------------------
+
+/** שדות לתצוגה — נבחרים רק מה שקיים במסך */
+const WAIT_FIELDS = ['STATDES', 'NEXTSIGNUSERLOGIN', 'USERLOGIN', 'CDES', 'SUPDES', 'CUSTDES', 'PROJDES', 'PROJDOCNO', 'DISPRICE', 'QPRICE', 'TOTPRICE',
+  'CURDATE', 'IVDATE', 'OWNERLOGIN', 'CODEDES', 'TYPEDES'];
+const APPROVER_FIELDS = ['USERLOGIN', 'ALTUSERLOGIN', 'UFLAG', 'UDATE'];
+/**
+ * שדות בכותרת שמשתנים כשמישהו מאשר — לזיהוי "השתנה" בסבב בלי לקרוא את רשימת המאשרים (01.12.26). נבדק ב-a160226: בהזמנה
+ * ובחוזה ‎USERLOGIN‎ הוא החותם הנוכחי; בחשבון חלקי — ‎MED_USERLOGIN‎ ו-‎UDATE‎; בחשבון עסקה — ‎NEXTSIGNUSERLOGIN‎ (כבר בשדות)
+ */
+const HEAD_MARKS = ['UDATE', 'UFLAG', 'MED_USERLOGIN', 'MED_UDATE'];
+
+/**
+ * מסכים עם סבב מאשרים, מתוך רשימת המסכים של פריוריטי (‎$metadata‎ — XML). טהור, לבדיקות.
+ * מסך נכנס כשיש בו סטטוס (‎STATDES‎), מפתח, ובנוסף רשימת מאשרים (תת-מסך עם ‎USERLOGIN‎ ו-‎UFLAG‎)
+ * או שדה "החותם הבא" (‎NEXTSIGNUSERLOGIN‎). ‎[{ screen, key, approvers, approverFields, fields }]‎
+ */
+function parseApprovalScreens(xml) {
+  const src = String(xml ?? '');
+  const sets = new Set([...src.matchAll(/<EntitySet Name="([^"]+)"/g)].map((m) => m[1]));
+  const types = new Map([...src.matchAll(/<EntityType Name="([^"]+)"[^>]*>([\s\S]*?)<\/EntityType>/g)].map((m) => [m[1], m[2]]));
+  const props = (body) => [...String(body ?? '').matchAll(/<Property Name="([^"]+)"/g)].map((m) => m[1]);
+  const out = [];
+  for (const name of sets) {
+    const body = types.get(name);
+    if (!body) continue;
+    const own = props(body);
+    const key = [...body.matchAll(/<PropertyRef Name="([^"]+)"/g)].map((m) => m[1])[0];
+    if (!own.includes('STATDES') || !key) continue;
+    let approvers = null, approverFields = [];
+    for (const nav of body.matchAll(/<NavigationProperty Name="([^"]+)" Type="([^"]+)"/g)) {
+      const t = nav[2].replace(/^Collection\(|\)$/g, '').split('.').pop();
+      const sub = props(types.get(t));
+      if (sub.includes('USERLOGIN') && sub.includes('UFLAG')) { approvers = nav[1]; approverFields = APPROVER_FIELDS.filter((f) => sub.includes(f)); break; }
+    }
+    if (!approvers && !own.includes('NEXTSIGNUSERLOGIN')) continue;
+    out.push({
+      screen: name, key, approvers, approverFields,
+      fields: WAIT_FIELDS.filter((f) => own.includes(f) && f !== key),
+      marks: HEAD_MARKS.filter((f) => own.includes(f) && f !== key)
+    });
+  }
+  return out.sort((a, b) => a.screen.localeCompare(b.screen));
+}
+
+/** כל המסכים עם סבב מאשרים בסביבה (המסכים משותפים לכל החברות — נקרא מחברה אחת) */
+async function approvalScreens(company) {
+  return parseApprovalScreens(await call(company, 'GET', '$metadata', null, { text: true }));
+}
+
+/** "המסך סגור ל-API" — מנהל פריוריטי צריך לפתוח אותו */
+const isBlockedScreen = (err) => /לא ניתן להפעיל API/.test(String(err?.message ?? ''));
+
+function waitQuery(s, filter, top, { approvers = true } = {}) {
+  const sel = [s.key, ...s.fields, ...(s.marks ?? [])].join(',');
+  const exp = s.approvers && approvers ? `&$expand=${s.approvers}($select=${s.approverFields.join(',')})` : '';
+  return `${s.screen}?$filter=${enc(filter)}&$select=${sel}${exp}&$top=${top}`;
+}
+
+/**
+ * מסמך אחד עם יומן הסטטוסים שלו (‎DOCTODOLISTLOG_SUBFORM‎ — מי שינה את הסטטוס ומתי; קיים בכל מסכי האישורים, נבדק 01.12.26).
+ * ל"ששלחתי לאישור": מי אישר / מי דחה. בדרישה ובהזמנה פריוריטי מרוקנת את רשימת המאשרים כשדוחים — רק ביומן רואים מי.
+ * מסך בלי יומן — המסמך בלעדיו. ‎null‎ — לא נמצא.
+ */
+async function docHistory(company, s, docno) {
+  const log = 'DOCTODOLISTLOG_SUBFORM($select=UDATE,STATDES,USERLOGIN)';
+  const q1 = waitQuery(s, `${s.key} eq '${q(docno)}'`, 1);
+  const withLog = s.approvers ? q1.replace(`&$expand=${s.approvers}(`, `&$expand=${log},${s.approvers}(`) : `${q1}&$expand=${log}`;
+  try {
+    return rows(await call(company, 'GET', withLog)).map(strip)[0] ?? null;
+  } catch (err) {
+    if (/navigation property/i.test(String(err?.message ?? ''))) return rows(await call(company, 'GET', q1)).map(strip)[0] ?? null;
+    throw err;
+  }
+}
+
+/** המסמכים שממתינים לאישור במסך אחד (כל סטטוס שיש בו "לאישור"). ‎s‎ — מ-‎approvalScreens‎ */
+async function waitingDocs(company, s) {
+  return rows(await call(company, 'GET', waitQuery(s, "contains(STATDES,'לאישור')", 500))).map(strip);
+}
+
+/**
+ * 💰 רק הכותרות של הממתינים — בלי רשימת המאשרים (שורה אחת למסמך במכסה, במקום שורה ועוד שורה לכל מאשר). לסבב: מסמך שהכותרת
+ * שלו לא השתנתה — נשאר כמו שנשמר; חדש או השתנה — נקרא לבד, עם המאשרים (‎waitingDoc‎)
+ */
+async function waitingHeads(company, s) {
+  return rows(await call(company, 'GET', waitQuery(s, "contains(STATDES,'לאישור')", 500, { approvers: false }))).map(strip);
+}
+
+/** מסמך אחד, בכל סטטוס — לבדיקה אחרי שהעובד חזר מפריוריטי. ‎null‎ — לא נמצא */
+async function waitingDoc(company, s, docno) {
+  return rows(await call(company, 'GET', waitQuery(s, `${s.key} eq '${q(docno)}'`, 1))).map(strip)[0] ?? null;
+}
+
+/**
+ * קישור שפותח את המסמך המסוים, בחברה ובמסך שלו (נבדק בלחיצה 24.11.26). הדף ‎openmail.htm‎ של פריוריטי
+ * מחליט לבד: התוכנה המותקנת, פריוריטי בדפדפן, או האפליקציה בטלפון.
+ */
+function docLink(company, screen, docno) {
+  const c = credentials();
+  const ini = c.ini || DEFAULT_INI;
+  const v = /^[\w.\-/]+$/.test(String(docno)) ? String(docno) : enc(String(docno));
+  const t = c.tenant || tenantOf(ini);
+  return `https://${c.host || DEFAULT_HOST}/webui/openmail.htm?${t ? `tenant=${t}&` : ''}priority:priform@${screen}:${v}:${company}:${ini}:1`;
+}
+
+/**
+ * הסביבה בענן של פריוריטי (‎tabb2121.ini‎ ← ‎B2121‎ — פריוריטי בדפדפן: ‎/webui/B2121/‎). בלי התוסף של פריוריטי בדפדפן,
+ * ‎openmail.htm‎ מעביר ל-‎/webui/<tenant>/‎ — בלי ‎tenant‎ הוא מעביר לשורש השרת, ושם 404 (קרה לגולן, 24.11.26).
+ */
+function tenantOf(ini) {
+  const m = /^tab(\w+)\.ini$/i.exec(String(ini ?? '').trim());
+  return m ? m[1].toUpperCase() : '';
+}
+
+// ---------------------------------------------------------------------------
+// 🔎 "מה קרה עם המסמך שלי?" (server/priority/my-docs.js) — קריאה בלבד
+// ---------------------------------------------------------------------------
+
+/**
+ * דרישות הרכש שהעובד פתח (‎INITUSERLOGIN‎ — מי שפתח; לא הבעלים, שהוא בדרך כלל "לטיפול" — הוחלט 26.11.26),
+ * מ-‎since‎ (‎YYYY-MM-DD‎). החדשה קודם
+ */
+async function myDemands(company, logins, since) {
+  const who = logins.filter(Boolean).map((l) => `INITUSERLOGIN eq '${q(l)}'`);
+  if (!who.length) return [];
+  const f = `(${who.join(' or ')}) and CURDATE ge ${since}T00:00:00Z`;
+  return rows(await call(company, 'GET', `PURDEMANDS?$filter=${enc(f)}&$select=${PD_SEL}`
+    + `&$expand=PDUSER_SUBFORM($select=${PDUSER_SEL}),PRDITEMS_SUBFORM($select=PDES)&$orderby=CURDATE%20desc&$top=40`)).map(strip);
+}
+
+/**
+ * הזמנות הרכש של פרויקט מ-‎since‎ (‎YYYY-MM-DD‎), עם השורות — לשאלה "הוזמנה מכולה למגרש 50?" ולהזמנות של דרישה.
+ * החדשה קודם. נבדק 26.11.26: כ-30 הזמנות לפרויקט בשנה, שנייה וחצי.
+ */
+async function projectOrders(company, projdocno, since) {
+  const f = `PROJDOCNO eq '${q(projdocno)}' and CURDATE ge ${since}T00:00:00Z`;
+  return rows(await call(company, 'GET', `PORDERS?$filter=${enc(f)}&$select=ORDNAME,STATDES,CURDATE,CDES,PRDNO,PROJDOCNO,PROJDES`
+    + '&$expand=PORDERITEMS_SUBFORM($select=PDES,TQUANT,TUNITNAME,DUEDATE,PRDNO)&$orderby=CURDATE%20desc&$top=300')).map(strip);
+}
+
+/**
+ * ההזמנות שנפתחו מדרישה. מדרישה אחת יכולות להיפתח כמה הזמנות (‎PD26000056‎ → שתיים); הזמנה מכמה דרישות — אין.
+ * מספר הדרישה רשום לפעמים רק בשורות ההזמנה (‎PO26000138‎ ← ‎PD26000066‎, נבדק 26.11.26), ופריוריטי לא מסנן לפי שורות
+ * (‎any()‎ — לא נתמך). לכן, כשידוע הפרויקט — כל הזמנות הפרויקט מתאריך הדרישה, ובודקים כותרת ושורות; אחרת — רק כותרת.
+ */
+async function ordersOfDemand(company, prdno, { project = '', since = '' } = {}) {
+  if (project && since) {
+    return (await projectOrders(company, project, since))
+      .filter((o) => o.PRDNO === prdno || (o.PORDERITEMS_SUBFORM ?? []).some((l) => l.PRDNO === prdno))
+      .sort((a, b) => String(a.CURDATE ?? '').localeCompare(String(b.CURDATE ?? '')));
+  }
+  return rows(await call(company, 'GET', `PORDERS?$filter=${enc(`PRDNO eq '${q(prdno)}'`)}&$select=ORDNAME,STATDES,CDES,CURDATE&$orderby=CURDATE&$top=10`)).map(strip);
+}
+
+/** מסמכים ממסך עם סבב מאשרים (‎s‎ — מ-‎approvalScreens‎), בכל סטטוס, לפי ‎filter‎ — למשל החוזים של העובד */
+// ---------------------------------------------------------------------------
+// הדפסה רשמית — דרך ה-Web SDK (‎priority-sdk.js‎). ה-REST לא יודע להדפיס.
+// ---------------------------------------------------------------------------
+
+/** הדפסה = קריאה: מותרת לכל חברה מוכרת, כמו ‎GET‎ */
+function sdkCreds(company) {
+  if (!isEnabled()) throw new PriorityError('החיבור לפריוריטי אינו מוגדר (מסך ההגדרות של משימון פריוריטי)');
+  companyUrl(company, 'GET');
+  const c = credentials();
+  return { host: c.host || DEFAULT_HOST, ini: c.ini || DEFAULT_INI, user: c.user, password: c.password };
+}
+
+/**
+ * הזמנת רכש כפי שפריוריטי מדפיס אותה ("הדפסת הזמנת רכש", ‎WWWSHOWPORDER‎), כ-PDF — ההזמנה שהספק מקבל.
+ * @returns {Promise<Buffer>}
+ */
+function printOrder(company, ordname) {
+  return Sdk.printPdf(sdkCreds(company), { company, form: 'PORDERS', key: 'ORDNAME', docno: ordname, procedure: 'WWWSHOWPORDER' });
+}
+
+async function screenDocs(company, s, filter, top = 30) {
+  return rows(await call(company, 'GET', waitQuery(s, filter, top))).map(strip);
+}
+
 module.exports = {
-  suppliersByWords, ordersByProject,
+  connection, onUsage, _rowsIn: rowsIn, _entityOf: entityOf,
+  newParts, rankParts,
+  myDemands, ordersOfDemand, projectOrders, screenDocs,
+  suppliersByWords, ordersByProject, supplierContact, setSupplierEmail, warehouseAddress, projectChapters, chapterFormOf, setChapterForm,
   COMPANIES, DEFAULT_HOST, DEFAULT_INI, configure, syncCompanies, ping, isEnabled, allowed, companyOf, isTest, resolveCompany, companiesByName, PriorityError,
   GENERAL, NO_VAT_CODE, TAX_CODES, PAY_TERMS, DEFAULT_PAY, payTerm, payLabel, payFromText, dueDate, projectWarehouses, warehouses, warehouseExists, defaultWarehouse, supplierHistory, recentLines, partByCode, findPartsByText, searchParts, generalCoding, warehouseOf, findSuppliers, supplierByCode, findReceiptByBooknum, getOrder, openOrders, findPartExact, lastSubchapter, projects, matchProjects, readReceipt,
-  finalOrders, orderForNotice, demandInitiator, demandForNotice, projectManager, priorityUser,
+  receiptLines, finalOrders, ordersSince, ordersByName, orderForNotice, demandInitiator, demandForNotice, projectManager, priorityUser,
   readDialog, createReceipt, addOrderLine, addFreeLine, setLineQty, setLineDes, setHeader, attach, deleteAttachment, setDialog, finalizeReceipt, cancelReceipt, receiptStatus, deleteLines,
-  PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs,
-  supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart,
+  PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
+  PAY_STATUS, payReceipts, payPartials, payDeals, payDocStatus, payInvoices, payLedger,
+  createSupplierInvoice, pullToInvoice, supplierInvoice, attachToInvoice, setInvoiceAccount, lastExpenseAccount, suppliersIndex, supplierVat,
+  paymentBanks, createPayment, paymentDoc, paymentRefInfo, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
+  supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart, openPriceList, ordersOfOwner, priceListNames,
+  parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docHistory, docLink, tenantOf,
+  printOrder,
   _call: call
 };

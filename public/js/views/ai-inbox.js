@@ -341,7 +341,9 @@ const AiInboxView = (() => {
     const approve = el('button.btn.btn-sm.btn-primary', { title: 'אישור — נפתחת משימה' }, ['✓ אישור']);
     approve.addEventListener('click', run(approve, () => API.post(`/api/ai/suggestions/${s.id}/approve`, {}), reload));
     const reject = el('button.btn.btn-sm.btn-ghost', {}, ['✕']);
-    reject.title = 'לא משימה — נדחית מיד, אפשר לבטל';
+    reject.title = d.source === 'whatsapp' && d.chatId && !d.personal
+      ? 'בוצע / לא צריך — יסומן ✅ בקבוצה, אפשר לבטל'
+      : 'לא משימה — נדחית מיד, אפשר לבטל';
     reject.addEventListener('click', run(reject, () => rejectNow(s, reload), reload));
     const toAi = el('button.btn.btn-sm', {}, ['✨ משימת AI']);
     toAi.title = 'לבקש את זה ממישהו — העוזר ינסח פנייה לאישורך ויעקוב';
@@ -419,10 +421,29 @@ const AiInboxView = (() => {
     const dismiss = el('button.btn.btn-sm.btn-ghost', { type: 'button', title: 'לא רלוונטי — ההצעה לסגירה יורדת, המשימה נשארת' }, ['✕']);
     dismiss.addEventListener('click', (e) => { stop(e); run(dismiss, () => API.post(`/api/ai/suggestions/${s.id}/closure-dismiss`), reload)(); });
     const line = closureMain(s, c, dismiss, stop, reload);
+    const ask = () => API.post(`/api/ai/suggestions/${s.id}/closure-advise`);
     // עצה בלבד (אין למי לפנות) — ה-✕ עובר אליה
-    if (!line) return agentAdvice(c.agent, dismiss);
-    const advice = agentAdvice(c.agent);
+    if (!line) return agentAdvice(c.agent, dismiss) ?? agentOffer(c.agentOffer, ask, reload, dismiss);
+    const advice = agentAdvice(c.agent) ?? agentOffer(c.agentOffer, ask, reload);
     return advice ? el('div', { onclick: stop }, [line, advice]) : line;
+  }
+
+  /**
+   * 🤖 סוכן המחלקה יכול לייעץ, והעצה עוד לא נכתבה — היא נכתבת רק בלחיצה (סבב 2 בחיסכון, 26.11.26).
+   * ‎ask‎ — הבקשה לשרת; ‎reload‎ — ציור מחדש אחריה. משותף לכרטיס המשימה.
+   */
+  function agentOffer(o, ask, reload, dismiss = null) {
+    if (!o?.key) return null;
+    const btn = el('button.btn.btn-sm', { type: 'button' }, [`${o.icon ?? '🤖'} לשאול את ${o.title}`]);
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      btn.textContent = `${o.icon ?? '🤖'} ${o.title} חושב…`;
+      run(btn, ask, reload)().finally(() => { if (btn.isConnected) btn.textContent = `${o.icon ?? '🤖'} לשאול את ${o.title}`; });
+    });
+    return el('div.ai-closure.ai-advice', { onclick: (e) => e.stopPropagation() }, [
+      el('div.ai-closure-main', {}, [el('b', { text: '💡 יש לסוכן עצה איך לסגור' })]),
+      el('div.ai-closure-actions', {}, [btn, dismiss].filter(Boolean))
+    ]);
   }
 
   /**
@@ -572,7 +593,8 @@ const AiInboxView = (() => {
     const label = personal
       ? `${s.senderRejections >= 1 ? '⚠ ' : ''}לא לסרוק את ${s.from.name}`
       : s.from.email ? 'לא להציע ממנו עוד' : null;
-    UI.undoToast(`"${s.data.title}" — לא משימה`, {
+    const group = s.data.source === 'whatsapp' && s.data.chatId && !s.data.personal;
+    UI.undoToast(group ? `"${s.data.title}" — סומן ✅ בקבוצה "${s.data.groupName}"` : `"${s.data.title}" — לא משימה`, {
       ms: 8000,
       onUndo: async () => {
         await API.post(`/api/ai/suggestions/${s.id}/restore`, {});
@@ -620,14 +642,14 @@ const AiInboxView = (() => {
    */
   function mailPreview(s) {
     const box = el('div', { style: { marginTop: '6px', padding: '8px 10px', border: '1px solid var(--border, #e2e8f0)', borderRadius: '8px', background: 'var(--surface-2, transparent)' } }, [
-      el('div.mute-sm', { text: 'טוען את המייל…' })
+      el('div.mute-sm', {}, [el('span.spinner-sm'), ' טוען את המייל…'])
     ]);
     let state = 'idle';
     const details = el('details.source-mail', { style: { marginTop: '6px' } }, [el('summary', { text: '📧 המייל עצמו' }), box]);
     details.addEventListener('toggle', async () => {
       if (!details.open || state === 'loading' || state === 'done') return;
       state = 'loading';
-      UI.mount(box, el('div.mute-sm', { text: 'טוען את המייל…' }));
+      UI.mount(box, el('div.mute-sm', {}, [el('span.spinner-sm'), ' טוען את המייל…']));
       try {
         const m = await API.get(`/api/ai/suggestions/${s.id}/mail`);
         const when = m.date ? new Date(m.date).toLocaleString('he-IL', { day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
@@ -1211,5 +1233,5 @@ const AiInboxView = (() => {
     setTimeout(() => scanDialog(() => HomeView.reload()), 300);
   }
 
-  return { load, card, openGmail, scanDialog, pickMailDialog, handleReturn, editSuggestion, rejectDialog, rejectNow, meetingRow, closureLine, agentAdvice };
+  return { load, card, openGmail, scanDialog, pickMailDialog, handleReturn, editSuggestion, rejectDialog, rejectNow, meetingRow, closureLine, agentAdvice, agentOffer };
 })();

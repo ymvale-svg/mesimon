@@ -266,8 +266,9 @@ function displayTitle(kind, d) {
   return `יש עדכון ל"${d.taskTitle}"${d.summary ? `: ${d.summary}` : ''} — להוסיף כהערה${extra ? ` ${extra}` : ''}?`;
 }
 
+// גם מייל שכבר נכנס למשימה לבד מהשרשור (‎task_thread‎) — לא מוצע לה שוב כ"לעדכן?"
 const already = (userId, taskId, ref) => Boolean(D.get(
-  `SELECT 1 FROM ai_suggestions WHERE user_id = ? AND task_id = ? AND header_id = ? AND kind IN ('task_close','task_update')`, userId, taskId, ref
+  `SELECT 1 FROM ai_suggestions WHERE user_id = ? AND task_id = ? AND header_id = ? AND kind IN ('task_close','task_update','task_thread')`, userId, taskId, ref
 ));
 
 /**
@@ -289,7 +290,7 @@ async function check(userId, msg, { classify = null } = {}) {
   const candidates = prefilter(contexts, shaped);
   if (!candidates.length) return 0;
 
-  const run = classify ?? ((text) => Claude.json({ feature: 'tasks.sync', system: fs.readFileSync(SKILL, 'utf8'), content: [{ type: 'text', text }], schema: SCHEMA, effort: 'low' }));
+  const run = classify ?? ((text) => Claude.json({ feature: 'tasks.sync', light: true, system: fs.readFileSync(SKILL, 'utf8'), content: [{ type: 'text', text }], schema: SCHEMA, effort: 'low' }));
   const out = await run(prompt(user, shaped, candidates), candidates);
   let added = 0;
   for (const m of sanitize(out, candidates, messages.length)) {
@@ -336,6 +337,90 @@ const checkQuietly = (userId, msg) => check(userId, msg).catch((err) => {
   console.error('[משימון] בדיקת הודעה מול משימות שפתחתי נכשלה:', err.message);
   return 0;
 });
+
+// ---------------------------------------------------------------------------
+// 📧 מייל באותו שרשור של משימה — נכנס אליה לבד
+// ---------------------------------------------------------------------------
+
+/*
+ * בקשה של עובדת (29.11.26): "אם יצרתי משימה ממייל — אפשר שאם יש מיילים על אותו שרשור שזה יעדכן את המשימה לבד?"
+ *
+ * הסימן — כותרות השרשור של המייל החדש (‎In-Reply-To‎ / ‎References‎) מצביעות על מייל שקשור כבר למשימה:
+ *   • המייל שממנו נפתחה (‎tasks.source_ref‎, או הצעה ‎task‎ שאושרה / נוצרה לבד),
+ *   • מייל שצורף אליה ("הצטרף/י", ‎duplicate‎ ‎joined‎),
+ *   • מייל שכבר נכנס אליה כך (‎task_thread‎) — כך גם תשובה לתשובה.
+ * זה סימן ודאי, ולכן בלי AI ובלי אישור: המייל נכנס כהערה (הטקסט החדש, המקור, הקישור והקבצים), והאחראי מקבל התראה
+ * כמו על כל הערה. רק הערה — סגירה, יעד וסטטוס עדיין רק בהצעה ובאישור (‎check‎).
+ * לא נכנס: למשימה סגורה, בארכיון, או שהעובד שבתיבה שלו המייל לא רואה. משימה שמוזגה — המייל הולך למשימה שאליה מוזגה.
+ * כל מייל נכנס לכל משימה פעם אחת, גם כשהגיע לכמה תיבות. הרישום — שורה ב-‎ai_suggestions‎ (‎task_thread‎ / ‎applied‎),
+ * שאינה מוצגת בשום רשימה.
+ */
+const THREAD_KIND = 'task_thread';
+const THREAD_MAX_TASKS = 3;
+
+/** המשימות שהשרשור קשור אליהן — לפי מזהי ההודעות (‎Message-ID‎) שבכותרות */
+function threadTasks(refs) {
+  const ids = [...new Set((refs ?? []).filter(Boolean))].slice(-50);
+  if (!ids.length) return [];
+  const q = ids.map(() => '?').join(',');
+  const rows = D.all(
+    `SELECT id FROM tasks WHERE source = 'email' AND source_ref IN (${q})
+     UNION
+     SELECT task_id AS id FROM ai_suggestions
+      WHERE header_id IN (${q}) AND task_id IS NOT NULL
+        AND ((kind = 'task' AND status IN ('approved', 'auto')) OR (kind = 'duplicate' AND status = 'joined') OR (kind = '${THREAD_KIND}' AND status = 'applied'))`,
+    ...ids, ...ids
+  );
+  const out = new Map();
+  for (const { id } of rows) {
+    let t = D.get('SELECT * FROM tasks WHERE id = ?', id);
+    for (let hops = 0; t?.merged_into_task_id && hops < 5; hops++) t = D.get('SELECT * FROM tasks WHERE id = ?', t.merged_into_task_id);
+    if (!t || t.archived || out.has(t.id)) continue;
+    if (D.get('SELECT is_final FROM board_columns WHERE board_id = ? AND key = ?', t.board_id, t.status)?.is_final) continue;
+    out.set(t.id, t);
+  }
+  return [...out.values()].sort((a, b) => b.id - a.id);
+}
+
+/**
+ * ‎actor‎ — העובד שהמייל בתיבה שלו (‎Auth.loadActor‎). ‎mail‎ — ‎{ ref, refs, gmailId, box, fromName, fromEmail, subject,
+ * text, at, files: [{ filename, mime, data (base64) }] }‎.
+ * @returns {number[]} המשימות שהמייל נכנס אליהן עכשיו או כבר קודם (ריק — המייל לא בשרשור של משימה פתוחה שהוא רואה)
+ */
+function followThread(actor, mail) {
+  if (!actor?.id || !mail?.ref || !hooks.comment) return [];
+  const text = String(mail.text ?? '').trim();
+  const tasks = threadTasks(mail.refs).filter((t) => !hooks.canSee || hooks.canSee(actor, t)).slice(0, THREAD_MAX_TASKS);
+  const linked = [];
+  for (const task of tasks) {
+    linked.push(task.id);
+    // כבר נכנס (סריקה חוזרת, או אותו מייל בתיבה של עמית)
+    if (D.get(`SELECT 1 FROM ai_suggestions WHERE kind = '${THREAD_KIND}' AND header_id = ? AND task_id = ?`, mail.ref, task.id)) continue;
+    const sug = { from_name: mail.fromName ?? '', from_email: mail.fromEmail ?? '', received_at: mail.at ?? D.nowIso(), subject: mail.subject ?? '' };
+    const conn = mail.gmailId ? Gmail.connectionOf(Gmail.handle(actor.id, mail.box ?? 0)) : null;
+    const link = conn?.email ? Gmail.webLink(conn.email, mail.gmailId) : null;
+    const body = ['📧 מייל חדש בשרשור של המשימה', '', text.slice(0, COMMENT_MAX) || '(בלי טקסט)', '', sourceLine(sug, { channel: 'mail' }, link)].join('\n');
+    const result = hooks.comment(actor, task, body, mail.files ?? []);
+    const data = { thread: true, channel: 'mail', taskId: task.id, taskTitle: task.title, commentId: result?.commentId ?? null, files: (mail.files ?? []).map((f) => f.filename).slice(0, 10) };
+    D.run(
+      `INSERT INTO ai_suggestions (user_id, kind, status, gmail_id, header_id, from_name, from_email, subject, received_at, data, task_id, created_at, decided_at, box)
+       VALUES (?, '${THREAD_KIND}', 'applied', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      actor.id, mail.gmailId ?? '', mail.ref, sug.from_name, sug.from_email, String(sug.subject).slice(0, 300), sug.received_at,
+      JSON.stringify(data), task.id, D.nowIso(), D.nowIso(), mail.box ?? 0
+    );
+  }
+  return linked;
+}
+
+/** כמו ‎followThread‎, בלי לעצור את הסריקה — תקלה נרשמת, והמייל ממשיך בבדיקה הרגילה */
+function followThreadQuietly(actor, mail) {
+  try {
+    return followThread(actor, mail);
+  } catch (err) {
+    console.error('[משימון] עדכון משימה ממייל בשרשור נכשל:', err.message);
+    return [];
+  }
+}
 
 // ---------------------------------------------------------------------------
 // אישור
@@ -495,6 +580,6 @@ async function createFromMessage(sug, actor, edits = {}) {
 }
 
 module.exports = {
-  setHooks, check, checkQuietly, approve, attachToOther, createFromMessage, displayTitle, KINDS,
+  setHooks, check, checkQuietly, followThread, followThreadQuietly, threadTasks, approve, attachToOther, createFromMessage, displayTitle, KINDS,
   _internal: { score, prefilter, sanitize, prompt, contextOf, openCreatedBy, phoneKey, sourceLine }
 };

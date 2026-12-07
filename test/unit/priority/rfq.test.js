@@ -273,17 +273,33 @@ test('answer — שאלת פרטים: "גנרטור 200 אמפר" — ממשיך
 });
 
 // 22.11.26, ישראל: "בקשה להצעת מחיר שהעוזר לא יכול להסתדר לבד — הוא פונה לאינסטינקט; לא מחזיר בקשה ולא שגיאה למשתמש"
-test('prepare — לא נמצאו ספקים: מנסה לבד גם ברשת, ואז ‎handoff‎ לאינסטינקט עם המבוקש בלבד', async (t) => {
+test('prepare — ברשת ולא נמצאו ספקים: ‎handoff‎ לאינסטינקט עם המבוקש בלבד', async (t) => {
   const u = user({ full_name: 'אמיר בודק' });
   rfqAi(t);
   Fakes.priority(t, { suppliersByWords: async () => [] });
   const asked = [];
   const id = D.run("INSERT INTO rfq (user_id, item, status, draft, created_at) VALUES (?, ?, 'draft', '{}', ?)", u.id,
-    JSON.stringify({ item: 'גנרטור 200 אמפר', location: 'אלעד', count: 10, source: 'mine', terms: ['גנרטור'] }), D.nowIso()).lastInsertRowid;
+    JSON.stringify({ item: 'גנרטור 200 אמפר', location: 'אלעד', count: 10, source: 'web', terms: ['גנרטור'] }), D.nowIso()).lastInsertRowid;
   const r = await RFQ.prepare(u.id, id, { ask: async (q) => { asked.push(q); return null; } });
-  assert.equal(asked.length, 1, '"מהספקים שלי" ולא נמצא — גם ברשת ודרך אינסטינקט, בלי לחזור לעובד');
+  assert.equal(asked.length, 1, 'ביקשו ברשת — גם דרך אינסטינקט');
   assert.match(r.handoff, /צריך הצעת מחיר: גנרטור 200 אמפר · אספקה לאלעד/);
   assert.doesNotMatch(r.handoff, /אמיר/);
+});
+
+// 🔒 אבטחה #238: "מהספקים שלי" ולא נמצא — לא עוברים מעצמנו לאינסטינקט (רק כשהעובד ביקש חיפוש ברשת)
+test('prepare — "מהספקים שלי" ולא נמצאו ספקים: בלי אינסטינקט ובלי ‎handoff‎; העובד יכול לבקש "תמצא ברשת"', async (t) => {
+  const u = user({ full_name: 'אמיר בודק' });
+  rfqAi(t);
+  Fakes.priority(t, { suppliersByWords: async () => [] });
+  for (const source of ['mine', 'named']) {
+    const asked = [];
+    const id = D.run("INSERT INTO rfq (user_id, item, status, draft, created_at) VALUES (?, ?, 'draft', '{}', ?)", u.id,
+      JSON.stringify({ item: 'גנרטור 200 אמפר', location: 'אלעד', count: 10, source, terms: ['גנרטור'] }), D.nowIso()).lastInsertRowid;
+    const r = await RFQ.prepare(u.id, id, { ask: async (q) => { asked.push(q); return null; } });
+    assert.equal(asked.length, 0, `${source} — לא לאינסטינקט`);
+    assert.equal(r.handoff, null);
+    assert.match(r.text, /לא מצאתי ספקים.*תמצא ברשת/);
+  }
 });
 
 // 🔁 המשך לבקשה האחרונה — סקירה 22.11: "ספקי אלומיניום תמצא ברשת" / "תפנה לאלרם" ← "כתוב את הבקשה מחדש"
@@ -319,3 +335,41 @@ test('followUp — בקשה מלפני יותר משעתיים כבר לא נמ�
   assert.equal(await RFQ.followUp(uid, 'תמצא ברשת'), null);
 });
 
+
+// 23.11.26, ישראל (שזר נחמיאס: "תפנה לספקים להצעת מחיר לאלעד סנטר" ← "צריך לחבר Gmail" — והבוט לא חיפש בכלל):
+// בלי Gmail — רשימת הספקים וקישורי וואטסאפ, בלי מייל, והערה עם הדרכה לחיבור המייל במשימון
+test('start — בלי Gmail: לא עוצר', async (t) => {
+  const u = user();
+  t.mock.method(Gmail, 'canSend', () => false);
+  Fakes.claude(t, () => ({ item: 'יציקת בטון', spec: '', quantity: '', location: 'אלעד', need_by: '', count: 10, source: 'web', vendors: [], terms: ['בטון'], unrelated: false, missing_question: '' }));
+  const r = await RFQ.start(u.id, 'תפנה לספקים להצעת מחיר לאלעד סנטר מגרש 50');
+  assert.equal(r.search, true);
+  assert.doesNotMatch(r.text, /Gmail/);
+});
+
+test('prepare — בלי Gmail: רשימה עם קישורי וואטסאפ והדרכה לחיבור המייל, בלי כפתורי שליחה', async (t) => {
+  const u = user({ full_name: 'שזר בודק' });
+  t.mock.method(Gmail, 'canSend', () => false);
+  D.setSetting('public_url', 'https://mesimon.test');
+  t.after(() => D.setSetting('public_url', ''));
+  rfqAi(t, { web: [v('בטון הצפון', 'info@beton.test', '052-1112233'), v('בטון מייל', 'office@b2.test', '')] });
+  const id = D.run("INSERT INTO rfq (user_id, item, status, draft, created_at) VALUES (?, ?, 'draft', '{}', ?)", u.id,
+    JSON.stringify({ item: 'בטון', location: 'אלעד', count: 10, source: 'web', terms: ['בטון'] }), D.nowIso()).lastInsertRowid;
+  const r = await RFQ.prepare(u.id, id);
+  assert.equal(r.buttons, undefined);
+  assert.equal(r.draft, null);
+  assert.match(r.text, /1\. \*בטון הצפון\*[\s\S]*✉️ info@beton\.test[\s\S]*📱 https:\/\/wa\.me\/972521112233\?text=/);
+  assert.match(r.text, /2\. \*בטון מייל\*\n {3}✉️ office@b2\.test/);
+  assert.match(r.text, /אני יודע לשלוח עבורך את הבקשות לחברות/);
+  assert.match(r.text, /החשבון שלי\* ← \*Gmail ועוזר ה-AI/);
+  assert.match(r.text, /https:\/\/mesimon\.test\/api\/me\/gmail\/connect/);
+  assert.equal(D.get('SELECT status FROM rfq WHERE id = ?', id).status, 'closed');
+});
+
+test('isRequest — מייל לאנשים עם הצעות שכבר התקבלו: לא פנייה לספקים (סקירה 30.11)', () => {
+  assert.ok(!RFQ.isRequest('לשלוח מייל לבני, גלעד ואלכס עם 2 הצעות מחיר ליעוץ ביטוחי בפרויקט, אחת של לוצטו ואחת של קדם. שיאשרו עם מי להתקדם'));
+  assert.ok(!RFQ.isRequest('תשלח מייל לדני עם הצעות המחיר שקיבלנו'));
+  // מייל לספקים לבקש הצעות — עדיין פנייה לספקים
+  assert.ok(RFQ.isRequest('תשלח מייל לספקים לבקש הצעת מחיר על 30 שקי מלט'));
+  assert.ok(RFQ.isRequest('תשלח מייל לבקש הצעות מחיר לפיגומים'));
+});

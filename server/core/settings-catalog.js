@@ -44,6 +44,7 @@ const FORM = {
   ai_mail_scan_enabled: { tab: 'mail', label: "סריקת מיילים: פעילה", hint: "מיילים שלא נקראו בתיבת ה-Gmail של כל משתמש שחיבר אותה הופכים להצעות משימה" },
   ai_scan_skip_bulk: { tab: 'mail', label: "📭 סריקת מיילים: לדלג על ניוזלטרים ומענים אוטומטיים", hint: "מייל עם קישור הסרה מרשימת תפוצה, או מענה \"מחוץ למשרד\" — לא נשלח ל-AI. תמיד נבדקים: מייל עם קובץ מצורף, מהארגון, משולח מהימן, או תשובה בשרשור" },
   ai_dose_enabled: { tab: 'mail', label: "📉 מינון לפי שימוש", hint: "מי שלא משתמש בהצעות המייל בבוט ובמשימון — כל שבוע עבודה יורד מדרגה: 100% ← 50% ← 20% ← הפסקה (בלי סריקה ובלי הצעות). כל שימוש מחזיר ל-100%. הכנה לפגישה ויומן — תמיד" },
+  ai_insights_warm_days: { tab: 'mail', label: "📬 תובנות מראש: למי שהסתכל בימים האחרונים", hint: "התובנות מהתיבה מחושבות ברקע (כל 30 דק') רק לעובד שפתח Today או ביקש \"תובנות\" בכמה הימים האחרונים. לאחרים — מחושבות כשהם מבקשים (כמה שניות המתנה). 0 = לאף אחד" },
   ai_dose_week_days: { tab: 'mail', label: "📉 מינון: ימי עבודה למדרגה", hint: "כמה ימי עבודה בלי שימוש מורידים מדרגה. 5 = שבוע עבודה" },
   ai_scan_daily_limit: { tab: 'mail', label: "סריקת מיילים: תקרה יומית למשתמש", hint: "כל מייל הוא קריאה ל-AI. מה שמעבר לתקרה נסרק למחרת" },
   mail_reply_suggest: { tab: 'mail', label: "📧 הצעת תשובה מוכנה למייל", hint: "למייל שאדם מחכה בו לתשובה — טיוטה ב\"ממתין לאישורך\", לפי תשובות קודמות, הזיכרון והידע הארגוני. נשלחת רק בלחיצה" },
@@ -97,6 +98,7 @@ const FORM = {
   ai_model: { tab: 'models', label: "משימות AI: מודל", hint: "מזהה המודל של Claude. ברירת המחדל: claude-opus-5-5" },
   ai_bot_model: { tab: 'models', label: "בוט והקלטה: מודל", hint: "למה שמישהו מחכה לו (בוט הוואטסאפ, ההקלטה באפליקציה). ריק = המודל הראשי. claude-haiku-5-5 — המהיר ביותר, פחות מדויק בבקשות מורכבות" },
   ai_fast_mode: { tab: 'models', label: "בוט והקלטה: מצב מהיר", hint: "אותו מודל, תשובה מהירה עד פי 2.5, במחיר כפול לקריאות האלה. רק ב-Opus; כשאינו זמין — רגיל. כבוי מ-17.11.26 לחיסכון" },
+  ai_light_model: { tab: 'models', label: "🪶 מיון וסיווג ברקע: מודל", hint: "החלטות קצרות שאין בהן כתיבה שמישהו קורא: סנכרון משימות, משימות כפולות, למי לפנות כדי לסגור משימה, תובנות מהתיבה, מסננת הפרטיות, קבוצות הוואטסאפ, השוואת הזמנת רכש. ברירת המחדל claude-haiku-5-5 (זול). ריק = המודל הראשי. אם ההצעות נחלשו — claude-sonnet-5-5" },
   ai_scan_model: { tab: 'models', label: "📧 סריקת מיילים: מודל המיון", hint: "מחליט לכל מייל אם יש בו משימה או בקשה לתשובה — קריאה לכל מייל. ברירת המחדל claude-haiku-5-5 (זול). ריק = המודל הראשי. התשובה למייל — תמיד במודל הראשי" },
   mail_memory_model: { tab: 'models', label: "🧠 זיכרון העבודה: מודל", hint: "ברירת המחדל claude-haiku-5-5 — זול, ומספיק לסיכום שרשורים" },
   // 🏢 הארגון
@@ -123,7 +125,8 @@ const SCREEN = {
   org_knowledge_blocklist: { screen: 'agents', label: 'ידע ארגוני — מה לא נכנס' },
   knowledge_topics: { screen: 'agents', label: 'ידע ארגוני — נושאים' },
   pd_notify_companies: { screen: 'priority', label: 'חברות שבהן מודיעים לחותם הבא' },
-  priority_user_map: { screen: 'priority', label: 'שיוך משתמשי פריוריטי למשימון' }
+  priority_user_map: { screen: 'priority', label: 'שיוך משתמשי פריוריטי למשימון' },
+  priority_waiting_types: { screen: 'priority', label: '✍️ סוגי אישורים — שם בעברית, דלוק או כבוי' }
 };
 
 /**
@@ -162,19 +165,30 @@ const HIDDEN = {
 const INTERNAL = new Set([
   'agents_health_last', 'ai_morning_last', 'boot_count', 'dup_scan_last', 'installed_at', 'mail_remind_since',
   'migr_bot_pilot_open', 'migr_memory_always_on', 'migr_memory_conservative', 'org_merge_last', 'org_merge_rounds', 'org_refresh_last',
-  'org_topics_migrated', 'po_notify_baseline', 'po_pricelist_no_handler', 'sent_fu_scanned', 'vapid_private_pem', 'vapid_public', 'wa_mail_alert_since',
-  'wa_summary_sent', 'whats_new_anchors_seeded', 'whats_new_files', 'whats_new_seeded', 'mail_rescan_multibox_v1', 'timeless_webhook',
-  'pd_approval_notified', 'pd_approval_unmapped', 'pd_approval_nophone', 'pd_approval_failed', 'ai_outage', 'ai_retry',
+  'org_topics_migrated', 'po_notify_baseline', 'po_notify_watch', 'po_pricelist_no_handler', 'sent_fu_scanned', 'vapid_private_pem', 'vapid_public', 'wa_mail_alert_since',
+  'wa_summary_sent', 'wa_bot_linked_at', 'whats_new_anchors_seeded', 'whats_new_files', 'whats_new_seeded', 'mail_rescan_multibox_v1', 'timeless_webhook',
+  'pd_parts_watermark', 'priority_usage_alerted', 'payment_report_skip', 'payments_to_invoice', 'payments_to_payment', 'priority_suppliers_sync', 'supplier_payments_sync', 'pd_approval_notified', 'pd_approval_unmapped', 'pd_approval_nophone', 'pd_approval_failed', 'ai_outage', 'ai_retry', 'wa_link_watch',
+  'my_docs_alert_at', // "מה קרה עם המסמך שלי" — מתי מנהלי המערכת קיבלו התראה על קריאה שנכשלה (פעם ב-6 שעות) — my-docs.js
   'pd_openers', // מי פתח כל דרישת רכש מהבוט (לפי חברה ומספר) — להודעת "אושרה"
   'pd_returned', // דרישות שהוחזרו לבדיקה ומחכות לפותח (לפי חברה ומספר) — pd-return.js
   'ai_dose_seeded_at', // 📉 מינון המייל — מתי חושבה נקודת ההתחלה מהשבועיים האחרונים (פעם אחת)
   'migr_fast_mode_off', // מצב מהיר כובה פעם אחת (17.11.26)
   'migr_mail_auto_off', // יצירת משימות מהמייל בלי אישור כובתה לכולם פעם אחת (22.11.26)
+  'gr_no_po_report_last', // מתי נשלח הדוח השבועי "תעודות בלי מספר הזמנה" — buyer-notices.js
+  'po_pricelist_backfill', // 🔙 פריטים למחירון — הסריקה לאחור: מאיזה תאריך, של מי, מה נשאר לבדוק — po-pricelist.js
+  'po_pricelist_morning_last', // ☀️ פריטים למחירון — באיזה יום נשלח מייל הבוקר למנהלת הרכש — po-pricelist.js
+  'priority_waiting_found', // ✍️ המסכים עם סבב מאשרים שנמצאו בפריוריטי (פעם ביום) — priority-waiting.js
+  'payments_invoice_nag', // 🔗 סגירת חשבוניות — תזכורות לספקים: כמה נשלחו, מתי, לאן, הופסק (לפי חברה:ספק) — invoice-closing.js
+  'payments_pay_day_moved', // 📅 שורות בלוח התשלומים שהכספים העבירו ל-15 אחר (מ→אל) — payments.js
+  'payments_notify_from', // 💰 מאיזה יום שולחים "שולם" / "לא שולם ב-15" — payments-notify.js
+  'priority_waiting_state', // ✍️ מתי רץ הסבב האחרון של "ממתין לאישורך", ומה נכשל
+  'priority_users_cache', // 👥 רשימת משתמשי פריוריטי, ליום — שורדת הפעלה מחדש של השרת (integrations/priority.js, 02.12.26)
+  'payment_ledger_skip', // 💰 "שולם": ספקים שכרטיסם נבדק ולא השתנה מאז — לא נקרא שוב (payments-paid.js, 02.12.26)
   'pd_return_chats' // שיחות פתוחות של החזרה לבדיקה (המחזיר / המסביר), לפי עובד, 30 דקות — pd-return.js
 ]);
 
 /** מצב פנימי — לפי תחילית (‎digest_sent_morning‎, ‎priority_settings:1‎) */
-const INTERNAL_PREFIXES = Object.freeze(['digest_sent_', 'priority_settings:', 'priority_settings_log:', 'priority_access:', 'priority_desk_doc:']);
+const INTERNAL_PREFIXES = Object.freeze(['digest_sent_', 'priority_settings:', 'priority_settings_log:', 'priority_access:', 'priority_desk_doc:', 'gr_rejected_part:', 'gr_supplier_alias:', 'gr_lines:', 'priority_budget_pairs:', 'priority_lists:']);
 
 /**
  * ⚠️ נתונים של עובד אחד שעוד יושבים בטבלת ההגדרות של המערכת, מלפני הכלל. הרשימה רק מצטמצמת:
@@ -211,6 +225,7 @@ const PERSONAL = {
   mailClient: { tab: 'view', label: 'פתיחת מייל מהאלפון — Gmail / Outlook' },
   mailDose: { label: '📉 מינון המייל — מתי השתמש לאחרונה, מדרגה (‎mail-dose.js‎)', ui: false },
   priorityPrefs: { label: 'פריוריטי — הבחירה האחרונה (סביבה, פרויקט, מחסן)', ui: false },
+  paymentPrefs: { label: '💸 תשלום מלוח התשלומים — חשבון הבנק האחרון לכל חברה (‎to-payment.js‎)', ui: false },
   boardFilters: { ui: false }, boardView: { ui: false }, projectScope: { ui: false }, sidebar: { ui: false }, mobileFilter: { ui: false },
   projectOrder: { ui: false }, trackerProject: { ui: false }, trackerScope: { ui: false }, trackerColumns: { ui: false },
   trackerCollapsed: { ui: false }, homeLayout: { ui: false }, homeProject: { ui: false }, calendarUsers: { ui: false }, calendarDock: { ui: false },

@@ -614,7 +614,7 @@ async function shareDraft(u, row, dig, head, { to = null } = {}) {
       'לשלוח? *כן* 👍 · *לא* 👎'
     ].join('\n'),
     buttons: [WaUi.BTN.yes, WaUi.BTN.no],
-    draft: { kind: 'meeting_summary_mail', title: row.title, to: inv.people, subject, text },
+    draft: { kind: 'meeting_summary_mail', title: row.title, to: inv.people, subject, text, source: row.source, ref: String(row.ref) },
     awaiting: true,
     result: `טיוטת סיכום למשתתפים (${inv.people.length}): ${row.title}`
   };
@@ -652,6 +652,12 @@ async function summaryRequest(actor, request, contact) {
   return shareDraft(userRow(actor.id), row, dig, `🎥 *${row.title}* · ${hhmm(row.start_at)}`, { to });
 }
 
+/** ✏️ הסיכום יצא למשתתפים — כדי שתיקון שלו אחר כך יציע לשלוח להם את הגרסה המתוקנת (‎meeting-audio.js‎) */
+function markShared(draft) {
+  if (!draft?.source || !draft?.ref) return;
+  D.run("UPDATE meeting_followups SET data = json_set(COALESCE(data, '{}'), '$.sharedAt', ?) WHERE source = ? AND ref = ?", D.nowIso(), draft.source, String(draft.ref));
+}
+
 /** "כן" על "לשלוח את הסיכום?" — נשלח מתיבת ה-Gmail של העובד, לכל המשתתפים יחד. מחזיר את הטקסט לעובד */
 async function sendSummaryMail(actor, draft, { dry = false } = {}) {
   const to = (draft.to ?? []).map((p) => p.email).filter((e) => e.includes('@'));
@@ -660,6 +666,7 @@ async function sendSummaryMail(actor, draft, { dry = false } = {}) {
   // 📝 סיכום אוטומטי — למשתתפים מבחוץ, מכתובת המערכת (הוחלט 18.11.26)
   if (draft.via === 'system') {
     const n = await AutoSummary.sendSystem(draft);
+    markShared(draft);
     return `📧 הסיכום נשלח ל-${n} ${n === 1 ? 'משתתף' : 'משתתפים'} מבחוץ.`;
   }
   const who = Gmail.handle(actor.id, 0);
@@ -669,6 +676,7 @@ async function sendSummaryMail(actor, draft, { dry = false } = {}) {
   const body = await Gmail.signed(who, { text: draft.text, html: htmlOf(draft.text) });
   const built = Mailer.buildMessage({ from: sender.email, fromName: owner?.full_name, to: to.join(', '), subject: draft.subject, text: body.text, html: body.html });
   await Gmail.send(who, built.raw);
+  markShared(draft);
   return `📧 הסיכום נשלח מהמייל שלך ל-${to.length} ${to.length === 1 ? 'משתתף' : 'משתתפים'}.`;
 }
 

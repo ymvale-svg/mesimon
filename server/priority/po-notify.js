@@ -2,6 +2,8 @@
 /**
  * 🧾 הזמנת רכש הועברה לספק — כשהזמנת רכש בפריוריטי הופכת לסופית, מנהל הפרויקט ויוזם הדרישה מקבלים אותה:
  * הספק, הפריטים, הכמויות והמחירים, ו-PDF של ההזמנה. בוואטסאפ מהבוט ובמייל.
+ * • **ה-PDF** — ההדפסה הרשמית של פריוריטי (‎WWWSHOWPORDER‎ דרך ה-Web SDK, מ-01.12.26), כמו שהספק קיבל;
+ *   נכשלה — ה-PDF שמשימון מפיק מהשדות (‎po-pdf.js‎), וההתראה יוצאת בכל מקרה.
  *
  * • **מתי:** סריקה כל 10 דקות (פריוריטי לא מודיע בעצמו). הזמנה בסטטוס סופי (‎PO_FINAL_STATUSES‎, ברירת המחדל
  *   "אושרה", "נשלחה לספק") שעוד לא נשלחה עליה התראה. מעבר בין שני הסטטוסים — התראה אחת. גרסה חדשה של הזמנה
@@ -184,7 +186,7 @@ async function demandDiffs(d, po) {
   if (want.length === got.length && want.map(sig).sort().join('\n') === got.map(sig).sort().join('\n')) return [];
   if (Claude.isEnabled()) {
     try {
-      const r = await Claude.json({ feature: 'priority.po', system: COMPARE_SYSTEM, schema: COMPARE_SCHEMA, effort: 'low', content: [{ type: 'text', text: JSON.stringify({
+      const r = await Claude.json({ feature: 'priority.po', light: true, system: COMPARE_SYSTEM, schema: COMPARE_SCHEMA, effort: 'low', content: [{ type: 'text', text: JSON.stringify({
         requested: want.map((l) => ({ item: l.PDES, code: l.PARTNAME, qty: l.TQUANT, unit: l.TUNITNAME })),
         ordered: got.map((l) => ({ item: l.PDES, code: l.PARTNAME, qty: l.TQUANT, unit: l.TUNITNAME }))
       }) }] });
@@ -319,8 +321,24 @@ async function prepare(company, ordname, { updated = false } = {}) {
   ctx.diffs = [];
   for (const d of who.demands) ctx.diffs.push(...await demandDiffs(d, po));
   const recipients = test ? testRecipients() : who.recipients.map((r) => ({ ...r, roles: r.roles.filter(roleOn) })).filter((r) => r.roles.length);
+  // ג2: טלפון ואיש קשר של הספק (כרטיס הספק), כתובת האספקה (כרטיס המחסן), ואיש הקשר באתר — יוזם הדרישה ממשימון
+  const [supplier, address] = await Promise.all([
+    Priority.supplierContact(company, po.SUPNAME).catch(() => null),
+    Priority.warehouseAddress(company, po.WARHSNAME).catch(() => '')
+  ]);
+  const site = who.recipients.filter((r) => r.roles.includes('initiator')).map((r) => [r.name, r.phone, r.email].filter(Boolean).join(' · '));
+  ctx.supplierPhone = supplier?.phone ?? '';
+  ctx.address = address;
+  // 📄 ההזמנה כפי שפריוריטי מדפיס אותה — מה שהספק קיבל (Web SDK, 01.12.26). נכשלה — ה-PDF שמשימון מפיק מהשדות
+  let buf = null;
+  try {
+    buf = await Priority.printOrder(company, po.ORDNAME);
+  } catch (err) {
+    console.error(`[משימון] הדפסה רשמית של ${po.ORDNAME} (${company}):`, err.message);
+  }
+  ctx.official = Boolean(buf);
   const file = {
-    buf: orderPdf(po, { companyLabel: ctx.companyLabel, test, manager: ctx.managerName, initiators: who.initiators.map(label), updated }),
+    buf: buf ?? orderPdf(po, { companyLabel: ctx.companyLabel, test, manager: ctx.managerName, initiators: who.initiators.map(label), updated, supplier, address, site }),
     fileName: `${po.ORDNAME}.pdf`, mime: 'application/pdf'
   };
   return { po, ctx, recipients, file };
@@ -440,11 +458,50 @@ const skipUntil = new Map();
 let busy = false;
 let timer = null;
 
+/*
+ * 💰 מה לקרוא (שלב 2 בתוכנית המאוחדת, 01.12.26 — בנובמבר: הזמנות רכש 158K שורות, 200 הזמנות סופיות מכל חברה בכל סבב):
+ *   • פעם ביום (הסבב הראשון של היום, או בלי מצב שמור) — הרשימה המלאה, כמו קודם (‎finalOrders‎): גרסה חדשה להזמנה ישנה.
+ *   • בשאר הסבבים — רק הזמנות חדשות (‎ORD‎ אחרי האחרונה שנראתה) והזמנות שנראו ועוד לא סופיות (לפי מספר).
+ * ‎po_notify_watch‎: ‎{ [חברה]: { last, day, pending: { [הזמנה]: מתי נראתה } } }‎. ממתינה מעל ‎PENDING_KEEP_DAYS‎ — נשכחת.
+ */
+const WATCH = 'po_notify_watch';
+const PENDING_KEEP_DAYS = 45;
+const dayIL = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date());
+const watchOf = (company) => (D.getSetting(WATCH, {}) ?? {})[company] ?? null;
+const saveWatch = (company, w) => D.setSetting(WATCH, { ...(D.getSetting(WATCH, {}) ?? {}), [company]: w });
+
+/** הרשימה לסבב: ‎{ list, full }‎ — ‎list‎: הזמנות בסטטוס סופי לבדוק */
+async function ordersToCheck(company) {
+  const finals = new Set(finalStatuses());
+  const w = watchOf(company);
+  if (!w || w.day !== dayIL()) {
+    const list = await Priority.finalOrders(company, finalStatuses());
+    const last = Math.max(w?.last ?? 0, ...list.map((o) => Number(o.ORD) || 0));
+    saveWatch(company, { last, day: dayIL(), pending: w?.pending ?? {} });
+    return { list, full: true };
+  }
+  const fresh = await Priority.ordersSince(company, w.last);
+  const names = Object.keys(w.pending ?? {});
+  const again = names.length ? await Priority.ordersByName(company, names) : [];
+  const pending = { ...(w.pending ?? {}) };
+  const list = [];
+  const keepAfter = Date.now() - PENDING_KEEP_DAYS * 86400000;
+  for (const o of [...fresh, ...again]) {
+    if (finals.has(o.STATDES)) { list.push(o); delete pending[o.ORDNAME]; continue; }
+    if (/מבוטל/.test(o.STATDES ?? '')) { delete pending[o.ORDNAME]; continue; }
+    pending[o.ORDNAME] ??= D.nowIso();
+  }
+  for (const [name, at] of Object.entries(pending)) if (Date.parse(at) < keepAfter) delete pending[name];
+  const last = Math.max(w.last ?? 0, ...fresh.map((o) => Number(o.ORD) || 0));
+  saveWatch(company, { last, day: w.day, pending });
+  return { list, full: false };
+}
+
 async function scanCompany(company) {
   if ((skipUntil.get(company) ?? 0) > Date.now()) return;
   let list;
   try {
-    list = await Priority.finalOrders(company, finalStatuses());
+    ({ list } = await ordersToCheck(company));
   } catch (err) {
     skipUntil.set(company, Date.now() + BACKOFF);
     console.error(`[משימון] הזמנות רכש (${company}) — לא נקרא, נדחה ל-6 שעות:`, err.message);
@@ -476,10 +533,13 @@ async function scanCompany(company) {
 async function tick() {
   if (busy) return;
   if (!enabled()) {
-    // כבוי — בהפעלה הבאה הסריקה הראשונה שוב רק רושמת, כדי שלא תישלח הצפה של הזמנות ישנות
+    // כבוי — בהפעלה הבאה הסריקה הראשונה שוב רק רושמת, כדי שלא תישלח הצפה של הזמנות ישנות (בכל שעה — אין כאן קריאה)
     if (Object.keys(D.getSetting('po_notify_baseline', {}) ?? {}).length) D.setSetting('po_notify_baseline', {});
     return;
   }
+  // 💰 רק בשעות העבודה — הוואטסאפ ממילא ממתין לבוקר, וכל סבב קורא עד 200 הזמנות מכל חברה (דוח הטרנזקציות, 30.11.26:
+  // הזמנות רכש 158K שורות בנובמבר). הזמנה שהפכה לסופית בערב — המייל יוצא בסבב הראשון בבוקר.
+  if (!WaBot.workHours()) return;
   busy = true;
   try {
     for (const c of companies()) await scanCompany(c);

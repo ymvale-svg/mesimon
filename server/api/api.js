@@ -25,6 +25,7 @@ const PhonebookApi = require('./api-phonebook');
 const PlacesApi = require('./api-places');
 const PriorityApi = require('./api-priority');
 const PriorityAccess = require('../priority').PriorityAccess;
+const Payments = require('../priority').Payments;
 const MeetingsApi = require('./api-meetings');
 const WhatsNew = require('./api-whats-new');
 const Zoom = require('../integrations').Zoom;
@@ -783,6 +784,19 @@ router.get('/api/auth/google/callback', async (req, res, ctx) => {
     const back = (key, value) => redirectTo(res, `/?${key}=${encodeURIComponent(value)}`);
     const entry = Gmail.consumeStateFull(params.get('state'));
     const userId = entry?.userId ?? null;
+    // 📎 תיבת חשבוניות — חוזרים למסך ההגדרות של משימון פריוריטי, לא למשימון
+    if (entry?.purpose === Gmail.INVOICES) {
+      const toPriority = (key, value) => redirectTo(res, `/priority/settings?${key}=${encodeURIComponent(value)}#invoice-box`);
+      if (params.get('error')) return toPriority('invoiceBoxError', 'החיבור בוטל');
+      if (!userId || !ctx.actor || ctx.actor.type !== 'user' || ctx.actor.id !== userId) return toPriority('invoiceBoxError', 'הבקשה פגה או אינה תקינה. נסו לחבר שוב.');
+      try {
+        const r = await Gmail.connect(userId, params.get('code'), req, { add: true, purpose: Gmail.INVOICES });
+        return toPriority('invoiceBox', r.email);
+      } catch (err) {
+        console.error('[משימון] חיבור תיבת החשבוניות נכשל:', err.message);
+        return toPriority('invoiceBoxError', err.message);
+      }
+    }
     if (params.get('error')) return back('gmailError', 'החיבור בוטל');
     if (!userId || !ctx.actor || ctx.actor.type !== 'user' || ctx.actor.id !== userId) return back('gmailError', 'הבקשה פגה או אינה תקינה. נסו לחבר שוב.');
     try {
@@ -883,7 +897,9 @@ function publicActor(actor) {
     // מסך הקלטות ה-Zoom — כשיש חיבור Zoom
     zoomRecordings: actor.type === 'user' && Zoom.isEnabled(),
     // 🗂 משימון פריוריטי (‎/priority‎) — קישור בתפריט למי שמורשה לפחות לסוג מסמך אחד (או מנהל מערכת)
-    priority: actor.type === 'user' && (PriorityAccess.isAdmin(actor) || PriorityAccess.of({ id: actor.id, role: actor.role }).docs.length > 0)
+    priority: actor.type === 'user' && (PriorityAccess.isAdmin(actor) || PriorityAccess.of({ id: actor.id, role: actor.role }).docs.length > 0),
+    // 💰 מי שהעביר לתשלום (קבלת סחורה, חשבון חלקי, חשבון עסקה) — או עובד שלו, למנהל מחלקה — ומשהו מזה עוד מחכה: "התשלומים שלי", בלי הרשאה
+    payments: actor.type === 'user' && actor.role !== 'vendor' && Payments.hasMine(actor.id)
   };
 }
 

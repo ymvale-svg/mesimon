@@ -43,8 +43,10 @@ test('עובד: רואה את עצמו, לא נכנס להגדרות ולהרש�
   const me = await as(emp)('GET', '/api/priority/me');
   assert.equal(me.status, 200);
   assert.equal(me.json.admin, false);
-  assert.equal(me.json.docs.length, 6);
-  for (const [m, p] of [['GET', '/api/priority/settings'], ['PUT', '/api/priority/settings'], ['GET', '/api/priority/access'], ['PUT', '/api/priority/access'], ['GET', '/api/priority/log'], ['POST', '/api/priority/settings/test']]) {
+  assert.equal(me.json.docs.length, 7);
+  assert.equal(me.json.docs.find((d) => d.key === 'payments').report, true, '💰 תשלומים — דוח, לא מסמך לקליטה');
+  assert.equal(me.json.payments, 'mine', 'בלי הרשאה — רק מה שהוא יזם');
+  for (const [m, p] of [['GET', '/api/priority/settings'], ['PUT', '/api/priority/settings'], ['GET', '/api/priority/access'], ['PUT', '/api/priority/access'], ['GET', '/api/priority/log'], ['POST', '/api/priority/settings/test'], ['GET', '/api/priority/usage']]) {
     assert.equal((await as(emp)(m, p, m === 'GET' ? undefined : {})).status, 403, `${m} ${p}`);
   }
 });
@@ -61,6 +63,19 @@ test('מנהל: שומר חיבור — הסיסמה לא חוזרת לעולם'
   const log = await as(admin)('GET', '/api/priority/log');
   assert.ok(log.json.items[0].changes.some((c) => c.includes('סיסמה')));
   assert.equal(log.text.includes('Very-Secret-9'), false);
+});
+
+test('📊 צריכת טרנזקציות: מנהל — החודש, המכסות ואחוז ההתראה; חודש לא תקין — החודש הנוכחי', async () => {
+  const r = await as(admin)('GET', '/api/priority/usage');
+  assert.equal(r.status, 200);
+  assert.match(r.json.month, /^\d{4}-\d{2}$/);
+  assert.ok(Array.isArray(r.json.days));
+  assert.deepEqual(r.json.quota, { reads: 2000000, writes: 50000 });
+  assert.equal(r.json.alertPct, 85);
+  const prev = await as(admin)('GET', '/api/priority/usage?month=2026-10');
+  assert.equal(prev.json.month, '2026-10');
+  assert.equal(prev.json.days.length, 31);
+  assert.equal((await as(admin)('GET', '/api/priority/usage?month=oops')).json.month, r.json.month);
 });
 
 test('מנהל: חברה לא תקינה — 400', async () => {
@@ -114,13 +129,23 @@ test('טור המיילים: ריק כשאין מה שזוהה, ומייל לא 
   assert.equal((await as(emp)('POST', '/api/priority/inbox/999999/dismiss', {})).status, 404);
 });
 
-test('השרשרת: עובד רואה את שלו; "כל הארגון" — רק למנהל', async () => {
-  const w = await as(emp)('GET', '/api/priority/chain');
-  assert.equal(w.status, 200);
-  assert.deepEqual(w.json.stages.map((s) => s.key), ['new', 'bot', 'draft', 'waiting', 'done']);
-  assert.equal((await as(emp)('GET', '/api/priority/chain?all=1')).json.all, false, 'עובד לא מקבל את כל הארגון');
-  assert.equal((await as(admin)('GET', '/api/priority/chain?all=1')).json.all, true);
-  assert.equal((await srv.api('GET', '/api/priority/chain')).status, 401);
+test('💰 תשלומים ל-15: עובד — רק שלו ובלי פרטים טכניים; מנהל — הכל, והתקלה; אקסל; בלי התחברות — 401', async () => {
+  const w = await as(emp)('GET', '/api/priority/payments');
+  assert.equal(w.status, 200, w.text);
+  assert.equal(w.json.scope, 'mine');
+  assert.deepEqual(w.json.errors, []);
+  assert.ok(w.json.runs.length >= 3, 'לפחות שלושת ה-15 הקרובים');
+  const a = await as(admin)('GET', '/api/priority/payments?bucket=next&type=receipt');
+  assert.equal(a.json.scope, 'all');
+  assert.ok(a.json.errors.length > 0, 'בבדיקות אין חיבור לפריוריטי — המנהל רואה את התקלה');
+  const x = await srv.api('GET', '/api/priority/payments?format=xlsx', { cookie: admin });
+  assert.equal(x.status, 200);
+  assert.match(x.headers.get('content-type'), /spreadsheetml/);
+  assert.equal((await srv.api('GET', '/api/priority/payments')).status, 401);
+});
+
+test('מסך השרשרת הוסר (24.11.26) — אין נקודת קצה', async () => {
+  assert.notEqual((await as(admin)('GET', '/api/priority/chain')).status, 200);
 });
 
 test('עבודה מתוך המסך: מצב ריק, בלי הרשאה — 403, פעולה שלא עובדת מהמסך — 400, מסמך לא קיים — 404', async () => {
@@ -148,6 +173,7 @@ test('קישור "משימון פריוריטי" בתפריט: מנהל — כן
   assert.equal(b.json.actor.priority, true);
   await as(admin)('PUT', '/api/priority/access', { rows: [{ id: empId, docs: [], companies: null }] });
   assert.equal((await as(emp)('GET', '/api/bootstrap')).json.actor.priority, false);
+  assert.equal((await as(emp)('GET', '/api/bootstrap')).json.actor.payments, false, 'לא העביר לתשלום כלום — בלי "התשלומים שלי"');
   await as(admin)('PUT', '/api/priority/access', { rows: [{ id: empId, docs: ['receipt'], companies: ['elad1'] }] });
   assert.equal((await as(emp)('GET', '/api/bootstrap')).json.actor.priority, true);
 });
@@ -162,21 +188,48 @@ test('💬 מק"טים לבנייה: דף התשובה של הרכש מוגש ב
   assert.equal(p.status, 404);
 });
 
-test('🏷️ פריטים למחירון: עובד שאינו ברשימה — 403 ו-me.pricelist ריק; מנהל — רואה; ברשימה — רואה', async () => {
+test('🏷️ פריטים למחירון: עובד — 403 ו-me.pricelist ריק; מנהל מערכת — רואה; מנהלת הרכש — רואה', async () => {
   const me = await as(emp)('GET', '/api/priority/me');
   assert.equal(me.json.pricelist, null);
   assert.equal((await as(emp)('GET', '/api/priority/pricelist')).status, 403);
   assert.equal((await as(emp)('POST', '/api/priority/pricelist/1', { action: 'decline' })).status, 403);
+  assert.equal((await as(emp)('POST', '/api/priority/pricelist/backfill', { since: '2026-10-01' })).status, 403);
+  assert.equal((await as(emp)('POST', '/api/priority/pricelist/open-list', { company: 'x', supname: 'y' })).status, 403);
   const a = await as(admin)('GET', '/api/priority/pricelist');
   assert.equal(a.status, 200, a.text);
   assert.ok(Array.isArray(a.json.open) && Array.isArray(a.json.recent));
+  assert.ok(Array.isArray(a.json.noListSuppliers) && a.json.backfill && a.json.backfill.since);
+  assert.equal((await as(admin)('POST', '/api/priority/pricelist/backfill', { since: 'אתמול' })).status, 400);
   assert.equal((await as(admin)('POST', '/api/priority/pricelist/999999', { action: 'decline' })).status, 404);
-  // העובד נוסף לרשימה "רכש — מחירונים" במסך ההגדרות
-  const s = await as(admin)('PUT', '/api/priority/settings', { defaults: { pricelistHandlers: [empId] } });
+  // העובד נבחר כ"מנהלת הרכש" במסך ההגדרות — מקבל את פריטים למחירון
+  const s = await as(admin)('PUT', '/api/priority/settings', { defaults: { buyerUserId: empId } });
   assert.equal(s.status, 200, s.text);
-  assert.deepEqual(s.json.defaults.pricelistHandlers, [empId]);
   assert.equal((await as(emp)('GET', '/api/priority/pricelist')).status, 200);
   assert.equal(typeof (await as(emp)('GET', '/api/priority/me')).json.pricelist, 'number');
-  assert.equal((await as(admin)('PUT', '/api/priority/settings', { defaults: { pricelistHandlers: [987654] } })).status, 400);
-  await as(admin)('PUT', '/api/priority/settings', { defaults: { pricelistHandlers: [] } });
+  await as(admin)('PUT', '/api/priority/settings', { defaults: { buyerUserId: null } });
+});
+
+test('✍️ ממתין לאישורך: עובד מקבל רק את שלו (ריק כשאין), ומסך סוגי האישורים — רק למנהלים', async () => {
+  const w = await as(emp)('GET', '/api/priority/waiting');
+  assert.equal(w.status, 200, w.text);
+  assert.deepEqual(w.json.items, []);
+  for (const [m, p] of [['GET', '/api/priority/waiting/admin'], ['PUT', '/api/priority/waiting/types/PORDERS'], ['POST', '/api/priority/waiting/map'], ['POST', '/api/priority/waiting/recheck']]) {
+    assert.equal((await as(emp)(m, p, m === 'GET' ? undefined : {})).status, 403, `${m} ${p}`);
+  }
+  const a = await as(admin)('GET', '/api/priority/waiting/admin');
+  assert.equal(a.status, 200, a.text);
+  assert.ok(Array.isArray(a.json.types) && Array.isArray(a.json.unmapped));
+  assert.equal((await as(admin)('PUT', '/api/priority/waiting/types/NOPE', { on: false })).status, 404);
+  assert.equal((await as(admin)('POST', '/api/priority/waiting/map', { login: '', userId: 0 })).status, 400);
+  assert.equal((await srv.api('GET', '/api/priority/waiting')).status, 401);
+});
+
+test('🏗️ פרויקטים ומנהלים — רק למנהלי מערכת; שיוך למחלקה שלא קיימת — 400', async () => {
+  assert.equal((await as(emp)('GET', '/api/priority/projects')).status, 403);
+  assert.equal((await as(emp)('PUT', '/api/priority/projects', { company: 'x', code: 'P1', departmentId: null })).status, 403);
+  const a = await as(admin)('GET', '/api/priority/projects');
+  assert.equal(a.status, 200, a.text);
+  assert.ok(Array.isArray(a.json.projects) && Array.isArray(a.json.departments));
+  assert.equal((await as(admin)('PUT', '/api/priority/projects', { company: '', code: '' })).status, 400);
+  assert.equal((await srv.api('GET', '/api/priority/projects')).status, 401);
 });

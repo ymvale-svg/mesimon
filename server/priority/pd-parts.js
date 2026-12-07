@@ -8,14 +8,16 @@
  *   1. "אף אחד" ל"התכוונת ל…" — הפריט בלי מק"ט. ב"סיום": *רק המזוהים* (הדרישה יוצאת בלעדיהם, ‎partial‎) או
  *      *לחכות לרכש* (שום דבר לא נכתב, ‎wait‎). בשני המקרים — מייל דרך משימון למנהלת הרכש, בלי שאלה:
  *      "מק"טים נדרשים לבנייה בהקדם — לבקשת <העובד>".
- *   2. סבב (כל 20 דקות): לכל פריט — מק"ט פעיל *חדש* בקטלוג (שלא היה כשנשלחה הבקשה) שהוא הפריט שביקשו (ה-AI מכריע;
- *      בלי AI — שם דומה). כל מה שנפתח — הודעה ליוזם מיד (גם כשעוד לא נפתחו כולם). מנהלת הרכש לא צריכה לעדכן אף אחד.
+ *   2. סבב (כל 5 דקות, בשעות העבודה): לכל פריט — מק"ט פעיל *חדש* בקטלוג (שלא היה כשנשלחה הבקשה) שהוא הפריט שביקשו
+ *      (ה-AI מכריע; בלי AI — שם דומה). כל מה שנפתח — הודעה ליוזם מיד (גם כשעוד לא נפתחו כולם). מנהלת הרכש לא צריכה לעדכן
+ *      אף אחד. **רק המק"טים שנפתחו מאז הסבב הקודם** (‎Priority.newParts‎, לפי ‎PART‎) — קריאה קטנה אחת לחברה, וההתאמה
+ *      אצלנו. היה: חיפוש בכל הקטלוג לכל פריט בכל סבב, 24/7 — ‎~400 שורות לפריט כל 5 דקות (דוח הטרנזקציות, 30.11.26).
  *   3. כשכל המק"טים נבנו — ליוזם בבוט *ובמייל*: "המק"טים החסרים נבנו", הרשימה, ו"להמשיך בדרישת הרכש עם הכמויות
  *      והמק"טים?" *כן* ← הדרישה נטענת מוכנה (‎purchase-demand.js‎, ‎startRebuild‎): ב-‎wait‎ — כל הדרישה; ב-‎partial‎ —
  *      החסרים בלבד (השאר כבר יצא). "סיום" שולח אותה.
  *   קבלת סחורה (‎goods-receipt.js‎): שאלה "לשלוח לרכש?" בשלב המק"טים; הקליטה ממשיכה על 000, וכשנבנו — רק הודעה (‎receipt‎).
  *
- * מנהלת הרכש — בהגדרות פריוריטי (‎/priority‎ ← הגדרות: ‎buyerName‎, ‎buyerEmail‎). לא הוגדרה — בדרישה: רק המזוהים, והרשימה
+ * מנהלת הרכש — בהגדרות פריוריטי (‎/priority‎ ← הגדרות): משתמש משימון (‎buyerUserId‎); בהגדרה ישנה — ‎buyerName‎, ‎buyerEmail‎. לא הוגדרה — בדרישה: רק המזוהים, והרשימה
  * למנהלי המערכת; בקבלת סחורה — בלי שאלה.
  */
 const crypto = require('node:crypto');
@@ -25,13 +27,16 @@ const P = require('../core').Permissions;
 const Priority = require('../integrations').Priority;
 const Claude = require('../integrations').Claude;
 const Paths = require('../core').Paths;
+const Xlsx = require('../core').XlsxWrite;
 const fs = require('node:fs');
 const Mailer = require('../integrations').Mailer;
 const Gmail = require('../integrations').Gmail;
 const Settings = require('./priority-settings');
 const { YES, NO, normalize, sameLabel } = require('../whatsapp').WaUi;
+const Ports = require('../core').Ports;
 
-const TICK = 20 * 60 * 1000;
+// כל 5 דקות — העובד מחכה עם הדרישה (פער 2, פרק 15 באפיון המאוחד; היה 20). "נפתח" מהרכש — בודק מיד (‎builtCommand‎)
+const TICK = 5 * 60 * 1000;
 // כיתובים משלה — כדי ש"כן" לשאלה אחרת של הבוט לא ייתפס כאן. "כן" / 👍 סתמי — רק בחצי היום שאחרי השאלה
 const BTN_REBUILD = 'כן, להמשיך ✅';
 const BTN_MORE = 'כן, דרישה נוספת ✅';
@@ -72,6 +77,11 @@ function alertAdmins(title, body) {
 /** ‎{ name, email, userId }‎ — מי שמוגדרת בהגדרות פריוריטי; ‎null‎ — לא הוגדרה (אין שאלות, הזרימה הישנה) */
 function contact() {
   const d = Settings.defaults();
+  // משתמש משימון שנבחר במסך (מ-19.11.26) — השם והמייל ממנו; לא פעיל עוד — אין מנהלת רכש
+  if (d.buyerUserId) {
+    const u = Settings.buyerOf(d);
+    return u && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(u.email ?? '')) ? { email: u.email, name: u.full_name, userId: u.id } : null;
+  }
   const email = String(d.buyerEmail ?? '').trim();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
   const u = D.get("SELECT id, full_name FROM users WHERE lower(email) = lower(?) AND status = 'active'", email);
@@ -84,6 +94,8 @@ function contact() {
 
 const unitOf = (it) => it.unit || "יח'";
 const codingOf = (it) => (it.general ? `${it.general.chapterDes || it.general.chapter || ''} / ${it.general.topicDes || it.general.topic || ''}` : '');
+// 🌐 המוצר נבחר מהאתר של היצרן (‎purchase-demand.js‎ — "איזה מהמוצרים של …") — היצרן והקישור, לבניית המק"ט
+const webOf = (it) => (it.web ? ` · 🌐 ${it.web.maker}${it.web.url ? `: ${it.web.url}` : ''}` : '');
 
 /** ‎receipt‎ — מקבלת סחורה (‎goods-receipt.js‎): הקליטה ממשיכה על 000, ובלי בנייה מחדש בהמשך */
 /** כתובת המערכת (‎public_url‎) — בלעדיה אין קישור לדף התשובה של הרכש */
@@ -112,7 +124,7 @@ function mailOf(user, s, list, to, { source = 'demand', mode = 'wait', token = n
     `שלום ${to.name},`, '',
     `להלן מק"טים נדרשים לבנייה בהקדם, לבקשת ${user.full_name} (${via}):`, '',
     ...facts.map(([k, v]) => `${k}: ${v}`), '',
-    ...list.map((it, i) => `${i + 1}. ${it.description} — ${qty(it.qty)} ${unitOf(it)}${it.note ? ` (${it.note})` : ''}${codingOf(it) ? ` · מוצע: ${codingOf(it)}` : ''}`), '',
+    ...list.map((it, i) => `${i + 1}. ${it.description} — ${qty(it.qty)} ${unitOf(it)}${it.note ? ` (${it.note})` : ''}${codingOf(it) ? ` · מוצע: ${codingOf(it)}` : ''}${it.spec ? ' · 📎 מפרט מצורף' : ''}${webOf(it)}`), '',
     after,
     `\nפותחים מק"ט חדש בפריוריטי — אין צורך לעדכן אף אחד: ${user.full_name} יקבל הודעה בבוט לבד, ברגע שהמק"ט נפתח.`,
     link ? `רק כשהמק"ט כבר קיים, או כדי לכתוב לו הערה: ${link}` : null,
@@ -125,27 +137,77 @@ function mailOf(user, s, list, to, { source = 'demand', mode = 'wait', token = n
 <p><b>להלן מק"טים נדרשים לבנייה בהקדם</b>, לבקשת ${esc(user.full_name)} (${esc(via)}):</p>
 <p>${facts.map(([k, v]) => `${esc(k)}: <b>${esc(v)}</b>`).join('<br>')}</p>
 <table style="border-collapse:collapse"><tr><th ${td}>#</th><th ${td}>תיאור</th><th ${td}>כמות</th><th ${td}>יחידה</th><th ${td}>הערה</th><th ${td}>תת פרק / משאב מוצע</th></tr>
-${list.map((it, i) => `<tr><td ${td}>${i + 1}</td><td ${td}>${esc(it.description)}</td><td ${td}>${esc(qty(it.qty))}</td><td ${td}>${esc(unitOf(it))}</td><td ${td}>${esc(it.note)}</td><td ${td}>${esc(codingOf(it))}</td></tr>`).join('\n')}
+${list.map((it, i) => `<tr><td ${td}>${i + 1}</td><td ${td}>${esc(it.description)}${it.spec ? '<br>📎 מפרט מצורף' : ''}${it.web ? `<br>🌐 ${esc(it.web.maker)}${it.web.url ? `: <a href="${esc(it.web.url)}">${esc(it.web.url)}</a>` : ''}` : ''}</td><td ${td}>${esc(qty(it.qty))}</td><td ${td}>${esc(unitOf(it))}</td><td ${td}>${esc(it.note)}</td><td ${td}>${esc(codingOf(it))}</td></tr>`).join('\n')}
 </table>
 <p>${esc(after)}</p>
 <p><b>פותחים מק"ט חדש בפריוריטי — אין צורך לעדכן אף אחד:</b> ${esc(user.full_name)} יקבל הודעה בבוט לבד, ברגע שהמק"ט נפתח.</p>
 ${link ? `<p>רק כשהמק"ט כבר קיים, או כדי לכתוב לו הערה: <a href="${esc(link)}">לענות ל${esc(user.full_name)}</a>.</p>` : ''}
 <p>בברכה,<br>משימון</p></div>`;
-  return { subject, text, html, urgent: true };
+  return { subject, text, html, urgent: true, attachments: [sheetOf(list), ...specFiles(list)] };
+}
+
+/**
+ * 📊 הפריטים בלי מק"ט כאקסל מצורף, מימין לשמאל — תיאור ויחידת מידה (בקשת הרכש, 06.12.26): מנהלת הרכש מעתיקה ממנו
+ * לבניית המק"טים. אותו קובץ לדרישת רכש ולקבלת סחורה.
+ */
+function sheetOf(list) {
+  const rows = [['תיאור', 'יחידת מידה'], ...list.map((it) => [it.description, unitOf(it)])];
+  return { buf: Xlsx.build(rows, { sheetName: 'מק"טים לבנייה', widths: [50, 14] }), fileName: `מק"טים לבנייה ${nowHe().split(',')[0].replace(/[^\d.]/g, '.')}.xlsx`,
+    mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+}
+
+/** 📎 המפרטים שהעובד צירף לפריטים (צילום / PDF) — כקבצים מצורפים למייל לרכש */
+function specFiles(list) {
+  const out = [];
+  for (const it of list) {
+    if (!it.spec?.path) continue;
+    try {
+      const ext = it.spec.mime?.includes('pdf') ? 'pdf' : it.spec.mime?.includes('png') ? 'png' : 'jpg';
+      out.push({ buf: fs.readFileSync(it.spec.path), fileName: `מפרט ${out.length + 1} — ${String(it.description).replace(/[\\/:*?"<>|]/g, ' ').slice(0, 60)}.${ext}`, mime: it.spec.mime || 'application/octet-stream' });
+    } catch { /* הקובץ כבר נמחק */ }
+  }
+  return out;
 }
 
 /** שליחה דרך משימון: שרת הדואר של המערכת, ואם אינו מוגדר — מתיבת ה-Gmail של העובד. ‎true‎ — יצא */
 async function sendMail(user, m, to) {
   const me = D.get('SELECT email, full_name FROM users WHERE id = ?', user.id);
   if (Mailer.isEnabled()) {
-    await Mailer.send({ to: to.email, toName: to.name, subject: m.subject, text: m.text, html: m.html, urgent: m.urgent, replyTo: me?.email || undefined, replyToName: me?.full_name });
+    await Mailer.send({ to: to.email, toName: to.name, subject: m.subject, text: m.text, html: m.html, urgent: m.urgent, attachments: m.attachments ?? [], replyTo: me?.email || undefined, replyToName: me?.full_name });
     return true;
   }
   const conn = Gmail.connectionOf(user.id);
   if (!conn?.email) throw new Error('אין שרת דואר במערכת, ולעובד אין תיבת Gmail מחוברת');
-  const built = Mailer.buildMessage({ from: conn.email, fromName: user.full_name, to: to.email, toName: to.name, subject: m.subject, text: m.text, html: m.html, urgent: m.urgent });
+  const built = Mailer.buildMessage({ from: conn.email, fromName: user.full_name, to: to.email, toName: to.name, subject: m.subject, text: m.text, html: m.html, urgent: m.urgent, attachments: m.attachments ?? [] });
   await Gmail.send(user.id, built.raw);
   return true;
+}
+
+/** מייל טקסט פשוט דרך משימון ל-‎to = { name, email }‎ — עם "שלום" ו"בברכה". זורק כשלא יצא */
+async function mailPerson(user, to, subject, body) {
+  const text = [`שלום ${to.name},`, '', body, '', 'בברכה,', 'משימון'].join('\n');
+  const html = `<div dir="rtl" style="font-family:Arial,sans-serif;font-size:14px">${text.split('\n').map((l) => esc(l) || '&nbsp;').join('<br>')}</div>`;
+  return sendMail(user, { subject, text, html }, to);
+}
+
+/**
+ * 🛒 שורות בדרישת רכש שפריוריטי לא קיבל (למשל אין תקציב בפרויקט לתת הפרק) — הדרישה נשארה טיוטא. הודעה למנהלת הרכש:
+ * התראה במשימון ומייל (הוחלט 19.11.26 — רק לה ולעובד). לא הוגדרה, או שהמייל לא יצא — למנהלי המערכת.
+ * מחזיר את שם מי שקיבלה, או ‎null‎.
+ */
+async function notifyBuyer(user, s, title, lines) {
+  const to = contact();
+  const company = Priority.companyOf(s.company);
+  const body = [`לבקשת: ${user.full_name}`, `חברה: ${company?.name ?? s.company} (${s.company})`, s.project ? `פרויקט: ${s.project.des} (${s.project.code})` : null,
+    s.prdno || s.editOf ? `דרישה: ${s.prdno || s.editOf} — נשארה טיוטא, לא נשלחה לאישור` : null, '', ...lines].filter((x) => x !== null).join('\n');
+  if (!to) { alertAdmins(title, `${body}\n\n(מנהלת הרכש לא הוגדרה בהגדרות פריוריטי)`); return null; }
+  if (to.userId) D.notify({ targetType: 'user', targetId: to.userId, kind: 'ai', title: `🛒 ${title}`, body });
+  try {
+    await mailPerson(user, to, `${title} — לבקשת ${user.full_name}`, body);
+  } catch (err) {
+    if (!to.userId) { alertAdmins(title, `${body}\n\nהמייל למנהלת הרכש לא יצא: ${err.message}`); return null; }
+  }
+  return to.name;
 }
 
 /** המק"טים שכבר בקטלוג לתיאור הזה — כדי לזהות בהמשך מק"ט *חדש* */
@@ -155,9 +217,9 @@ async function knownCodes(company, description) {
   return [...new Set([exact?.PARTNAME, ...found.map((x) => x.p?.PARTNAME)].filter(Boolean))].slice(0, 300);
 }
 
-const headerOf = (s) => ({ project: s.project ?? null, warehouse: s.warehouse ?? null, warehouseName: s.warehouseName ?? '', demandCode: s.demandCode ?? null, date: s.date ?? null,
-  supplier: s.supplier?.name ?? null });
-const itemsOf = (s) => (s.items ?? []).map(({ n, description, qty: q, unit, note, status, part, general, req }) => ({ n, description, qty: q, unit, note, status, part, general, req }));
+const headerOf = (s) => ({ supcode: s.supplier?.code ?? null, project: s.project ?? null, warehouse: s.warehouse ?? null, warehouseName: s.warehouseName ?? '', demandCode: s.demandCode ?? null, date: s.date ?? null,
+  supplier: s.supplier?.name ?? null, building: s.building ?? null });
+const itemsOf = (s) => (s.items ?? []).map(({ n, description, qty: q, unit, note, status, part, general, req, spec, bcoding, zone, web }) => ({ n, description, qty: q, unit, note, status, part, general, req, spec, bcoding, zone, web }));
 
 /**
  * שולח למנהלת הרכש את הפריטים בלי מק"ט (‎list‎ — שורות מהדרישה), ושומר את הבקשה (‎s.partsReq‎).
@@ -179,9 +241,11 @@ async function requestBuild(user, s, list, { source = 'demand', mode = 'wait' } 
   if (to.userId) {
     D.notify({ targetType: 'user', targetId: to.userId, kind: 'ai', title: `🆕 מק"טים נדרשים לבנייה — לבקשת ${user.full_name}`,
       body: list.map((it) => `• ${it.description} — ${qty(it.qty)} ${unitOf(it)}`).join('\n') });
+    // 📨 אונליין בבוט (פער 1, פרק 15 באפיון המאוחד) — העובד מחכה. נכשל — המייל כבר יצא
+    if (hooks.send) await Promise.resolve(hooks.send(to.userId, buyerText(user, s, list, source))).catch((err) => console.error('[משימון] מק"טים לבנייה — הודעה לרכש בבוט:', err.message));
   }
   const missing = [];
-  for (const it of list) missing.push({ n: it.n, description: it.description, qty: it.qty, unit: unitOf(it), note: it.note ?? '', known: await knownCodes(s.company, it.description), built: null });
+  for (const it of list) missing.push({ n: it.n, description: it.description, qty: it.qty, unit: unitOf(it), note: it.note ?? '', spec: it.spec ?? null, web: it.web ?? null, known: await knownCodes(s.company, it.description), built: null });
   if (reuse) {
     D.run('UPDATE pd_part_requests SET missing = ?, items = ?, header = ?, token = ? WHERE id = ?',
       JSON.stringify([...cur.missing, ...missing]), JSON.stringify(itemsOf(s)), JSON.stringify(headerOf(s)), token, cur.id);
@@ -190,6 +254,41 @@ async function requestBuild(user, s, list, { source = 'demand', mode = 'wait' } 
       user.id, s.company, JSON.stringify(headerOf(s)), JSON.stringify(itemsOf(s)), JSON.stringify(missing), mode, to.email, token, D.nowIso()).lastInsertRowid);
   }
   return { ok: true, to };
+}
+
+// ---------------------------------------------------------------------------
+// 🔗 קישור קבוע: ספק + תיאור ← מק"ט (פער 6)
+// ---------------------------------------------------------------------------
+
+/** מפתח לתיאור: בלי גרשיים, רווחים כפולים וסימנים — "בטון ב-30" ו"בטון ב30" הם אותו פריט */
+const desKey = (t) => String(t ?? '').toLowerCase().replace(/["'״׳`]/g, '').replace(/(\S)[-–](?=\S)/g, '$1').replace(/[-–_,.:;()/\\]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+/** מק"ט שנבנה (או צוין) לשורה מספק מסוים — נשמר, והקבלה הבאה של אותו פריט נקלטת עליו */
+function remember(r, m) {
+  const sup = r.header?.supcode;
+  if (!sup || !m?.built?.code || !desKey(m.description)) return;
+  D.run(`INSERT INTO part_aliases (company, supname, des_key, partname, description, created_at) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(company, supname, des_key) DO UPDATE SET partname = excluded.partname, created_at = excluded.created_at`,
+  r.company, sup, desKey(m.description), m.built.code, String(m.description).slice(0, 200), D.nowIso());
+}
+
+/** המק"ט שנקבע לפריט הזה מהספק הזה, או ‎null‎ */
+function aliasOf(company, supname, description) {
+  if (!supname || !desKey(description)) return null;
+  return D.get('SELECT partname FROM part_aliases WHERE company = ? AND supname = ? AND des_key = ?', company, supname, desKey(description))?.partname ?? null;
+}
+
+/** ההודעה בבוט למנהלת הרכש: מי, מה, ומה לכתוב כשנפתח */
+function buyerText(user, s, list, source = 'demand') {
+  const receipt = source === 'receipt';
+  return [
+    receipt ? `🏗️ *מק"טים לבנייה — ${user.full_name} קלט סחורה בלי מק"ט*` : `📨 *${user.full_name} פותח דרישת רכש — ${list.length === 1 ? 'חסר מק"ט אחד' : `חסרים ${list.length} מק"טים`}*`,
+    [s.project?.des ? `📁 ${s.project.des}` : null, s.supplier?.name ? `🏪 ${s.supplier.name}` : null, `🏢 ${Priority.companyOf(s.company)?.name ?? s.company}`].filter(Boolean).join(' · '),
+    '',
+    ...list.map((it, i) => `${i + 1}. ${it.description} — ${qty(it.qty)} ${unitOf(it)}${it.spec ? ' (📎 מפרט במייל)' : ''}`),
+    '',
+    receipt ? 'הסחורה כבר נקלטה. כשתפתחי מק"ט — בפעם הבאה הבוט ימצא אותו לבד.' : 'העובד מחכה. כשתפתחי את המק"טים בפריוריטי — כתבי כאן *נפתח*, ואעדכן אותו מיד.'
+  ].join('\n');
 }
 
 /** אחרי "רק המזוהים": מספר הדרישה שיצאה, והשורות כפי שהיו בטיוטא (כולל החסרים) */
@@ -217,12 +316,26 @@ const ai = {
   }
 };
 
-/** מק"ט פעיל חדש (שלא היה כשנשלחה הבקשה) שהוא הפריט שביקשו — או ‎null‎ */
+/** מק"ט פעיל חדש (שלא היה כשנשלחה הבקשה) שהוא הפריט שביקשו — או ‎null‎. חיפוש בכל הקטלוג: רק כשאין ‎PART‎ (‎searchMode‎) */
 async function findBuilt(company, m) {
   const known = new Set(m.known ?? []);
   const exact = await Priority.findPartExact(company, m.description).catch(() => null);
   if (exact && !known.has(exact.PARTNAME) && (exact.STATDES ?? 'פעיל') === 'פעיל') return exact;
   const found = (await Priority.searchParts(company, m.description).catch(() => [])).filter((x) => x.p && !known.has(x.p.PARTNAME));
+  return pickBuilt(m, found);
+}
+
+/** המק"טים שנפתחו מאז הסבב הקודם (‎fresh‎ — כבר בידינו): מי מהם הפריט שביקשו — בלי שום קריאה לפריוריטי */
+async function builtAmong(m, fresh) {
+  const known = new Set(m.known ?? []);
+  const pool = fresh.filter((p) => !known.has(p.PARTNAME) && (p.STATDES ?? 'פעיל') === 'פעיל');
+  const same = pool.find((p) => normalize(p.PARTDES ?? '') === normalize(m.description));
+  if (same) return same;
+  return pickBuilt(m, Priority.rankParts(pool, m.description));
+}
+
+/** ההכרעה בין המועמדים (‎[{ p, score, full }]‎): ה-AI, ובלעדיו — שם דומה */
+async function pickBuilt(m, found) {
   if (!found.length) return null;
   if (Claude.isEnabled()) {
     try {
@@ -309,26 +422,103 @@ function cleanup() {
   D.run("UPDATE pd_part_requests SET status = 'expired', token = NULL WHERE status = 'open' AND created_at < ?", old);
   D.run("UPDATE pd_part_requests SET token = NULL WHERE status = 'expired' AND token IS NOT NULL");
   const purge = new Date(Date.now() - PURGE_DAYS * 86400000).toISOString();
+  // 📎 המפרטים של הבקשות שנמחקות — גם הם
+  for (const { id } of D.all("SELECT id FROM pd_part_requests WHERE status != 'open' AND created_at < ?", purge)) {
+    const r = row(id);
+    for (const p of new Set([...r.missing, ...r.items].map((x) => x.spec?.path).filter(Boolean))) { try { fs.unlinkSync(p); } catch { /* כבר נמחק */ } }
+  }
   D.run("DELETE FROM pd_part_requests WHERE status != 'open' AND created_at < ?", purge);
 }
 
+/*
+ * נקודת ההמשך לכל חברה: המספר הפנימי (‎PART‎) הגבוה שכבר נבדק, או ‎'search'‎ — ‎PART‎ סגור ל-API בחברה הזו (חיפוש
+ * לפי תיאור, לכל היותר פעם ב-‎SEARCH_GAP‎ לבקשה). מכסת הטרנזקציות נגמרה — החברה מושהית ל-‎QUOTA_PAUSE‎.
+ */
+const MARKS = 'pd_parts_watermark';
+const SEARCH_GAP = 60 * 60 * 1000;
+const QUOTA_PAUSE = 60 * 60 * 1000;
+const pausedUntil = new Map();
+const searchedAt = new Map(); // בקשה ← מתי חיפשנו לה לפי תיאור (מצב ‎search‎)
+const marks = () => D.getSetting(MARKS, {}) ?? {};
+const setMark = (company, v) => D.setSetting(MARKS, { ...marks(), [company]: v });
+
+/**
+ * פריט לפריט: ‎[{ r, m, p }]‎ — מה שנפתח בחברה מאז הסבב הקודם. בהפעלה הראשונה לחברה — נקודת ההתחלה, וחיפוש אחד לפי
+ * תיאור (מה שנפתח לפני ההפעלה). ‎force‎ — "נפתח" מהרכש: גם חיפוש לפי תיאור לכל מה שעוד חסר — מק"ט שנפתח בשם אחר
+ * וה-AI לא היה בטוח בו כשהופיע לא חוזר בסבב הבא (הסבב רואה רק מה שחדש), ו"נפתח" הוא הדרך לבדוק שוב.
+ */
+async function builtIn(company, reqs, { force = false } = {}) {
+  if ((pausedUntil.get(company) ?? 0) > Date.now()) return [];
+  const out = [];
+  const open = (r) => r.missing.filter((m) => !m.built);
+  const bySearch = async (due) => {
+    for (const r of reqs) {
+      if (!due(r)) continue;
+      searchedAt.set(r.id, Date.now());
+      for (const m of open(r)) { const p = await findBuilt(company, m); if (p) out.push({ r, m, p }); }
+    }
+  };
+  const mark = marks()[company];
+  try {
+    if (mark === 'search') {
+      await bySearch((r) => force || Date.now() - (searchedAt.get(r.id) ?? 0) >= SEARCH_GAP);
+      return out;
+    }
+    if (mark == null) {
+      const { last } = await Priority.newParts(company, null);
+      setMark(company, last);
+      await bySearch(() => true);
+      return out;
+    }
+    const { last, parts } = await Priority.newParts(company, mark);
+    if (last !== mark) setMark(company, last);
+    if (parts.length) for (const r of reqs) for (const m of open(r)) { const p = await builtAmong(m, parts); if (p) out.push({ r, m, p }); }
+    if (force) {
+      const got = new Set(out.map((x) => x.m));
+      for (const r of reqs) for (const m of open(r)) { if (got.has(m)) continue; const p = await findBuilt(company, m); if (p) out.push({ r, m, p }); }
+    }
+  } catch (err) {
+    if (Priority.isLimitError(err)) {
+      pausedUntil.set(company, Date.now() + QUOTA_PAUSE);
+      console.error(`[משימון] מק"טים לבנייה (${company}) — מכסת הטרנזקציות של פריוריטי נגמרה, נדחה לשעה`);
+    } else if (err.noPart) {
+      setMark(company, 'search');
+      console.error(`[משימון] מק"טים לבנייה (${company}) — ‎PART‎ סגור ל-API, עוברים לחיפוש לפי תיאור (פעם בשעה):`, err.message);
+    } else {
+      console.error(`[משימון] מק"טים לבנייה (${company}) — סבב:`, err.message);
+    }
+  }
+  return out;
+}
+
 let running = false;
-async function tick() {
+/** ‎force‎ — "נפתח" מהרכש: גם מחוץ לשעות העבודה, ובלי לחכות לחיפוש לפי תיאור */
+async function tick({ force = false } = {}) {
   if (running || !Priority.isEnabled()) return { checked: 0, told: 0 };
+  // מחוץ לשעות העבודה אין למי להודיע — ואין טעם לקרוא מפריוריטי (הבוט דרך השקע — ‎whatsapp‎ כבר מייבא את ‎priority‎)
+  if (!force && Ports.has('waBot') && !Ports.get('waBot').workHours()) return { checked: 0, told: 0 };
   running = true;
   let checked = 0;
   let told = 0;
   try {
     cleanup();
-    for (const { id } of D.all("SELECT id FROM pd_part_requests WHERE status = 'open' ORDER BY id")) {
-      const r = row(id);
-      checked += 1;
-      const fresh = [];
-      for (const m of r.missing.filter((x) => !x.built)) {
-        const p = await findBuilt(r.company, m);
-        if (p) { m.built = partOf(p); fresh.push(m); }
+    const reqs = D.all("SELECT id FROM pd_part_requests WHERE status = 'open' ORDER BY id").map((x) => row(x.id));
+    const companies = new Map();
+    for (const r of reqs) { if (!companies.has(r.company)) companies.set(r.company, []); companies.get(r.company).push(r); }
+    const freshOf = new Map();
+    for (const [company, list] of companies) {
+      for (const { r, m, p } of await builtIn(company, list, { force })) {
+        if (m.built) continue;
+        m.built = partOf(p);
+        remember(r, m);
+        if (!freshOf.has(r.id)) freshOf.set(r.id, []);
+        freshOf.get(r.id).push(m);
       }
-      D.run('UPDATE pd_part_requests SET missing = ?, checked_at = ? WHERE id = ?', JSON.stringify(r.missing), D.nowIso(), id);
+    }
+    for (const r of reqs) {
+      checked += 1;
+      D.run('UPDATE pd_part_requests SET missing = ?, checked_at = ? WHERE id = ?', JSON.stringify(r.missing), D.nowIso(), r.id);
+      const fresh = freshOf.get(r.id) ?? [];
       if (!fresh.length) continue;
       // כל מה שנפתח — הודעה מיד; כשנפתחו כולם — הרשימה המלאה והשאלה
       try {
@@ -342,6 +532,27 @@ async function tick() {
     running = false;
   }
   return { checked, told };
+}
+
+/**
+ * 🏗️ "נפתח" / "פתחתי" / "נבנו" ממנהלת הרכש בבוט — בודק מיד את כל הבקשות הפתוחות (בלי לחכות לסבב), ומעדכן את העובדים.
+ * ‎null‎ — לא ממנהלת הרכש, או לא הודעה כזו.
+ */
+const BUILT_CMD = /^(?:נפתח|נפתחו|נפתחה|פתחתי|פתחנו|נבנה|נבנו|בניתי|בנינו|מוכן|מוכנים)(?:\s+(?:ה?מק"?טים|ה?מק"?ט|הכל|כולם))?\s*[.!✅👍]*$/;
+async function builtCommand(userId, text) {
+  const to = contact();
+  if (!to?.userId || to.userId !== userId || !BUILT_CMD.test(String(text ?? '').trim())) return null;
+  const open = D.all("SELECT id FROM pd_part_requests WHERE status = 'open'").length;
+  if (!open) return { text: 'אין כרגע בקשות פתוחות למק"טים 👍', result: 'נפתח: אין בקשות' };
+  const r = await tick({ force: true });
+  const left = D.all("SELECT id FROM pd_part_requests WHERE status = 'open' ORDER BY id").map((x) => row(x.id))
+    .flatMap((x) => x.missing.filter((m) => !m.built).map((m) => ({ m, who: nameOf(x.user_id) })));
+  const lines = [
+    r.told ? `✅ בדקתי — ${r.told === 1 ? 'עובד אחד עודכן' : `${r.told} עובדים עודכנו`} שהמק"טים נפתחו.` : null,
+    left.length ? `⏳ עוד לא מצאתי בקטלוג מק"ט חדש ל: ${left.slice(0, 8).map((x) => `${x.m.description} (${x.who})`).join(', ')}.` : null,
+    left.length ? 'אם המק"ט כבר היה קיים, או נפתח בשם אחר — ענו דרך הקישור במייל, וכתבו בו את המק"ט.' : null
+  ].filter(Boolean);
+  return { text: lines.join('\n') || '✅ בדקתי.', result: `נפתח: עודכנו ${r.told}, נשארו ${left.length}` };
 }
 
 let timer = null;
@@ -415,7 +626,7 @@ function forBuyer(token) {
   return {
     worker: nameOf(r.user_id), company: Priority.companyOf(r.company)?.name ?? r.company, project: r.header?.project?.des ?? '',
     supplier: r.header?.supplier ?? '', receipt: r.mode === 'receipt', open: r.status === 'open', created: r.created_at,
-    items: r.missing.map((m) => ({ n: m.n, description: m.description, qty: m.qty, unit: m.unit, note: m.note ?? '',
+    items: r.missing.map((m) => ({ n: m.n, description: m.description, qty: m.qty, unit: m.unit, note: m.note ?? '', spec: Boolean(m.spec),
       built: m.built ? { code: m.built.code, des: m.built.des } : null, answers: m.answers ?? [] }))
   };
 }
@@ -439,6 +650,7 @@ async function buyerAnswer(token, { n, code = '', note = '' } = {}) {
     if (!p || (p.STATDES ?? 'פעיל') !== 'פעיל') throw Object.assign(new Error(`אין מק"ט פעיל ${c} ב${Priority.companyOf(r.company)?.name ?? r.company}`), { status: 400 });
     part = { ...partOf(p), why: 'לפי הרכש' };
     m.built = part;
+    remember(r, m);
   }
   // 🔒 הקישור בלי התחברות — כל תשובה שולחת לעובד הודעה; לא בלי סוף
   if ((m.answers?.length ?? 0) >= MAX_ANSWERS) throw Object.assign(new Error('יותר מדי תשובות לפריט הזה — כתבו לעובד ישירות'), { status: 429 });
@@ -452,4 +664,4 @@ async function buyerAnswer(token, { n, code = '', note = '' } = {}) {
   return forBuyer(token);
 }
 
-module.exports = { _ai: ai, BTN_REBUILD, BTN_MORE, BTN_SKIP, forBuyer, buyerAnswer, cleanup, contact, requestBuild, setMode, tick, start, owns, answer, setHooks, _findBuilt: findBuilt, _mailOf: mailOf, _row: row };
+module.exports = { builtCommand, aliasOf, desKey, _remember: remember, _sendMail: sendMail, _ai: ai, BTN_REBUILD, BTN_MORE, BTN_SKIP, notifyBuyer, mailPerson, alertAdmins, forBuyer, buyerAnswer, cleanup, contact, requestBuild, setMode, tick, start, owns, _marks: { MARKS, pausedUntil, searchedAt }, answer, setHooks, _findBuilt: findBuilt, _mailOf: mailOf, _row: row };

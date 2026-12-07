@@ -52,6 +52,7 @@ const LoadMonitor = require('../core').LoadMonitor;
 const P = require('../integrations').Priority;
 const MailAsk = require('../mail').MailAsk;
 const PriorityPrefs = require('../priority').PriorityPrefs;
+const MyDocs = require('../priority').MyDocs;
 const WaActions = require('../whatsapp').WaActions;
 
 // ---------------------------------------------------------------------------
@@ -208,6 +209,11 @@ const PRIORITY_TOOLS = [
     input_schema: { type: 'object', properties: { project_code: { type: 'string' }, supplier: { type: 'string' }, item: { type: 'string' }, company: { type: 'string' } }, additionalProperties: false }
   },
   {
+    name: 'priority_my_docs',
+    description: 'מצב מסמך ששלח העובד (או עובד בצוות שלו) לפריוריטי — קבלת סחורה, דרישת רכש, חשבון חלקי, חוזה, חשבון עסקה: אושר? אצל מי מחכה? שולם (מתי, איזו העברה)? מתי ישולם (ה-15)? כמה שולם מחוזה. גם "הוזמן?" — הזמנות הרכש של פרויקט לפי הפריט ("הוזמנה מכולה למגרש 50?"). question — השאלה בעברית, כמו שהעובד היה שואל ("שולמה הקבלה של ברזל הצפון?", "כמה שולם מהחוזה בהגפן?", "התשלומים שלי")',
+    input_schema: { type: 'object', properties: { question: { type: 'string' } }, required: ['question'], additionalProperties: false }
+  },
+  {
     name: 'priority_order',
     description: 'הזמנת רכש אחת לפי מספר (PO…): ספק, סטטוס, שורות, יתרות ותאריכי אספקה',
     input_schema: { type: 'object', properties: { ordname: { type: 'string' }, company: { type: 'string' } }, required: ['ordname'], additionalProperties: false }
@@ -346,6 +352,13 @@ async function toolsFor(def, key, user, actor, state) {
         if (i.item) orders = orders.map((o) => ({ ...o, lines: o.lines.filter((l) => String(l.PDES ?? '').includes(i.item)) })).filter((o) => o.lines.length);
       } else return { error: 'צריך פרויקט (project_code) או ספק (supplier)' };
       return { company: c, count: orders.length, orders: orders.slice(0, 15).map(short) };
+    });
+    handlers.set('priority_my_docs', async (i) => {
+      // כמו בבוט (‎docStatusAllowed‎): הפעולה "מה קרה עם המסמך שלי" כבויה לעובד — גם הסוכן לא עונה
+      if (!WaActions.allowed(actor, 'doc_status')) return { error: 'הבדיקה של מצב מסמכים לא פתוחה לך' };
+      state.sources.add('🗂 פריוריטי');
+      const r = await MyDocs.request(actor, String(i.question ?? ''));
+      return r ? { answer: r.text, choices: r.buttons ?? [] } : { error: 'צריך שאלה על מצב מסמך: סוג (קבלת סחורה / דרישה / חשבון חלקי / חוזה / חשבון עסקה) ושולם / אושר / מתי ישולם' };
     });
     handlers.set('priority_order', async (i) => {
       state.sources.add('🗂 פריוריטי');
@@ -588,18 +601,35 @@ async function runAgent(key, user, actor, question, { history = [], attachments 
 }
 
 /*
- * 💡 עצה מסוכן המחלקה למשימה — ל"איך לסגור". הנתב בוחר סוכן רק כשהסקיל שלו
- * באמת עונה (מס רכישה, שכר, היתר בנייה); אחרת ‎null‎ ואין עלות מעבר לניתוב
- * הזול. ברקע: בלי מצב מהיר, בלי הצעת משימות, ועד 4 סבבי כלים.
+ * 💡 עצה מסוכן המחלקה למשימה — ל"איך לסגור". שני שלבים (סבב 2 בחיסכון, 26.11.26):
+ * ‎adviseRoute‎ — ברקע, לכל הצעת משימה: רק הניתוב הזול (Haiku) — האם יש סוכן שהסקיל שלו
+ * באמת עונה (מס רכישה, שכר, היתר בנייה). ‎advise‎ — הסוכן עצמו (Opus, כלים, חיפוש ברשת),
+ * **רק כשהעובד לוחץ** "🤖 לשאול את …". עד אז שום קריאה יקרה: רוב ההצעות לא נפתחות לעולם.
  */
-async function advise(user, actor, task) {
-  if (!Claude.isEnabled() || !D.getSetting('task_closure_agents', true)) return null;
+const adviceQuestion = (task) => `איך לסגור את המשימה: ${task.title}${task.summary ? ` — ${String(task.summary).slice(0, 600)}` : ''}`;
+const adviceOn = () => Claude.isEnabled() && D.getSetting('task_closure_agents', true);
+
+/** איזה סוכן יכול לייעץ על המשימה — ‎{ key, title, icon }‎, או ‎null‎ */
+async function adviseRoute(user, actor, task) {
+  if (!adviceOn()) return null;
   const agents = allowedFor(actor);
   if (!agents.length) return null;
-  const question = `איך לסגור את המשימה: ${task.title}${task.summary ? ` — ${String(task.summary).slice(0, 600)}` : ''}`;
-  const routed = await route(user, question, agents, []);
-  if (!routed.agent) return null;
-  const r = await runAgent(routed.agent, user, actor, question, {
+  const routed = await route(user, adviceQuestion(task), agents, []);
+  const def = routed.agent ? agents.find((a) => a.key === routed.agent) : null;
+  return def ? { key: def.key, title: def.title, icon: def.icon } : null;
+}
+
+/** העצה עצמה. ‎key‎ — הסוכן שהניתוב כבר בחר (בלי ניתוב שני); סוכן שכבר לא מורשה — ‎null‎ */
+async function advise(user, actor, task, { key = null } = {}) {
+  if (!adviceOn()) return null;
+  const agents = allowedFor(actor);
+  let agent = key && agents.some((a) => a.key === key) ? key : null;
+  if (!agent) {
+    if (key || !agents.length) return null;
+    agent = (await route(user, adviceQuestion(task), agents, [])).agent;
+    if (!agent) return null;
+  }
+  const r = await runAgent(agent, user, actor, adviceQuestion(task), {
     context: 'זו משימה שכבר נפתחה. תן המלצה קצרה ומעשית איך לסגור אותה (עד 6 שורות): מה לעשות, נתון או חישוב רלוונטי מכלי, ולמי לפנות. לא להציע משימות.',
     simple: false, live: false, propose: false, maxTurns: 4
   });
@@ -852,6 +882,6 @@ function recentLog({ limit = 100 } = {}) {
 }
 
 module.exports = {
-  init, catalog, allowedFor, setConfig, ask, asText, asMessages, runAgent, route, advise, recentLog,
+  init, catalog, allowedFor, setConfig, ask, asText, asMessages, runAgent, route, adviseRoute, advise, recentLog,
   _internal: { isPersonMail, combine, splitDraft, systemFor, toolsFor, skillText, referenceFiles, proposeTasks, projectContext, manifest, runAgent, WEB_RULE }
 };
