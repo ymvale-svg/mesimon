@@ -588,6 +588,8 @@ table.defs td.ltr { text-align: right; direction: ltr; unicode-bidi: isolate; }
 .pay-inv-opt a { margin-inline-start: 6px; }
 /* 💸 תשלום: שני כפתורים בשורה (העברה / המחאה) */
 .pay-pay-btns { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.pay-letter-go { margin-inline-start: 6px; }
+.pay-letter-calc { margin: 4px 0 10px; }
 .pay-inv-f select { font: inherit; padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--text); }
 .pay-inv-f [hidden] { display: none !important; }
 /* 📄 סריקה שנגררת לחלון "חשבונית ספק" */
@@ -908,3 +910,22 @@ th[aria-sort="ascending"] .pay-sort span, th[aria-sort="descending"] .pay-sort s
   .set-item { white-space: nowrap; min-height: 34px; }
   .set-item[aria-current="page"]::before { display: none; }
 }
+
+/* 🏦 מוכנות להעברה — שורת הסגירה מתחת לטבלה */
+.tr-go { margin-top: 12px; align-items: center; flex-wrap: wrap; gap: 10px; }
+.tr-go label { display: inline-flex; align-items: center; gap: 6px; }
+.tr-err { color: var(--bad, #b42318); }
+
+/* פרטי החברה למכתבים (הוראת העברה) — שלושה שדות קטנים בתא אחד */
+.co-letter { display: flex; flex-direction: column; gap: 3px; min-width: 150px; }
+.co-logo { white-space: nowrap; }
+.co-logo img { max-height: 32px; max-width: 90px; vertical-align: middle; margin-inline-end: 6px; background: #fff; }
+
+/* ✍️ מורשי חתימה (הגדרות) והסבב בחלון הוראת העברה */
+.sg-co { border: 1px solid var(--line, #e2e8f0); border-radius: 10px; padding: 10px 14px; margin: 0 0 12px; }
+.sg-co legend { font-weight: 700; padding: 0 6px; }
+.sg-rows { margin: 0 0 6px; padding-inline-start: 22px; }
+.sg-rows li { display: flex; gap: 6px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
+.sg-rows input { width: 200px; }
+.pay-sign ul { margin: 4px 0; padding-inline-start: 18px; }
+#co input[data-k="vat"] { min-width: 100px; }

@@ -295,7 +295,7 @@ test('🎨 מחירונים (02.12.26): שם הפריט הוא תווית לתי
 test('🎨 הגדרות (02.12.26): כותרת למסך, אייקון לכל אזור, אייקונים בכפתורים, הסרה באייקון עם שם, ויומן מתי · מי · מה', () => {
   const st = js.slice(js.indexOf('  async function settings() {'), js.indexOf('// ---------------------------------------------------------------- הרשאות'));
   assert.match(st, /<h1>הגדרות פריוריטי<\/h1>/);
-  assert.equal((st.match(/<h2 class="sec-h"><span class="sec-ic">\$\{ui\('/g) ?? []).length, 9, 'אייקון לכל אחד מתשעת האזורים (03.12.26 — נוספו 📎 תיבת החשבוניות ו"סגירת חשבוניות — תזכורות לספקים")');
+  assert.equal((st.match(/<h2 class="sec-h"><span class="sec-ic">\$\{ui\('/g) ?? []).length, 10, 'אייקון לכל אחד מעשרת האזורים (03.12.26 — נוספו 📎 תיבת החשבוניות ו"סגירת חשבוניות — תזכורות לספקים"; 07.12.26 — ✍️ מורשי חתימה)');
   for (const k of ['chart', 'plug', 'building', 'cart', 'users', 'sliders', 'history', 'save']) assert.match(js, new RegExp(`^    ${k}: '`, 'm'), k);
   assert.match(st, /id="c-test">\$\{ui\('plug'\)\}<span>בדיקת חיבור<\/span>/);
   assert.match(st, /id="save">\$\{ui\('save'\)\}<span>שמירה<\/span>/);
@@ -335,4 +335,14 @@ test('⚙️ ברירות מחדל לקליטה (07.12.26): שדות עריכה 
   }
   assert.doesNotMatch(js, /כרגע לקריאה בלבד/);
   assert.match(js, /הפריט הכללי קבוע/);
+});
+
+test('✍️ החותמת — בטבלת החברות ליד הלוגו (07.12.26): סריקה ← PNG שקוף בדפדפן (stamp.js) לפני ההעלאה; כמה קבצים — לפי שם הקובץ', () => {
+  const st = js.slice(js.indexOf('  async function settings() {'), js.indexOf('// ---------------------------------------------------------------- הרשאות'));
+  assert.match(st, /<th[^>]*>לוגו<\/th><th[^>]*>חותמת<\/th>/);
+  assert.match(st, /imgCell\('logo', c, i\)[\s\S]{0,80}imgCell\('stamp', c, i\)/);
+  assert.match(st, /kind === 'stamp' \? await window\.Stamp\.fromFile\(file\)/);
+  assert.match(st, /id="co-stamps"[^>]*multiple/);
+  assert.doesNotMatch(st, /data-stamp=/, 'לא באזור מורשי החתימה');
+  assert.match(fs.readFileSync(path.join(DIR, 'index.html'), 'utf8'), /<script src="\/priority\/stamp\.js"><\/script>\s*<script src="\/priority\/priority\.js">/);
 });

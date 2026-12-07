@@ -16,6 +16,8 @@
  * **בדיקות:** בריצת בדיקות (‎MESIMON_TEST=1‎) אף חברה אינה פתוחה לכתיבה, מה שלא יישמר — כך גם שרת
  * הבדיקה המלא לא יכול לכתוב לחברה אמיתית.
  */
+const fs = require('node:fs');
+const path = require('node:path');
 const D = require('../core').Db;
 const Secrets = require('../core').Secrets;
 const Priority = require('../integrations').Priority;
@@ -69,6 +71,7 @@ function seed() {
     connection: { host: Priority.DEFAULT_HOST, ini: Priority.DEFAULT_INI, user: '', password: '' },
     companies: SEED_COMPANIES.map((c) => ({
       code: c.code, name: c.name, vat: c.vat ?? '', sandbox: c.sandbox ?? '', test: Boolean(c.test),
+      address: c.address ?? '', phone: c.phone ?? '',
       write: envWrite.includes(c.code),
       poNotify: envPo.length ? envPo.includes(c.code) : true,
       pdNotify: pdList ? pdList.includes(c.code) : (!c.test || envWrite.includes(c.code))
@@ -121,7 +124,13 @@ function generalCoding(org = DEFAULT_ORG) {
   return { chapter: d.chapter, chapterDes: d.chapter === G.chapter ? G.chapterDes : '', topic: d.topic, topicDes: d.topic === G.topic ? G.topicDes : '' };
 }
 // ‎checksAccount‎ — החשבון שההמחאות לספקים נרשמות אליו עד שנפרעות ("צ'קים לפירעון", או הבנק), לבדיקת "המחאה נפרעה" (02.12.26)
-const companies = (org = DEFAULT_ORG) => raw(org).companies.map((c) => ({ code: c.code, name: c.name, vat: c.vat, sandbox: c.sandbox || '', test: Boolean(c.test), checksAccount: c.checksAccount || '' }));
+// ‎address / phone‎ — לתחתית המכתבים (הוראת העברה, 07.12.26; פקס — לא רלוונטי). לא נשמר עדיין — מהרשימה הקבועה (‎Priority.COMPANIES‎).
+// ‎logo‎ — שם קובץ הלוגו של החברה (‎uploads/logos‎), מועלה בהגדרות; לא נקבע מהמסך הכללי אלא ב-‎setLogo / clearLogo‎
+const seedOf = (code) => SEED_COMPANIES.find((x) => x.code === code) ?? {};
+const letterOf = (c) => ({ address: c.address || seedOf(c.code).address || '', phone: c.phone || seedOf(c.code).phone || '', logo: c.logo || '', stamp: c.stamp || '',
+  signers: Array.isArray(c.signers) ? c.signers : [], signMode: c.signMode === 'any' ? 'any' : 'all', signNotify: c.signNotify ?? null });
+const companies = (org = DEFAULT_ORG) => raw(org).companies.map((c) => ({ code: c.code, name: c.name, vat: c.vat, sandbox: c.sandbox || '', test: Boolean(c.test), checksAccount: c.checksAccount || '',
+  ...letterOf(c) }));
 
 /**
  * מנהלת הרכש כמשתמש משימון פעיל: לפי ‎buyerUserId‎, ובהגדרה ישנה (שם ומייל שהוקלדו) — המשתמש עם אותו מייל. ‎null‎ — אין
@@ -143,10 +152,13 @@ function forDisplay(org = DEFAULT_ORG) {
       hasPassword: Boolean(r.connection.password),
       fromServer: { user: !r.connection.user && envUser, password: !r.connection.password && envPass }
     },
-    companies: r.companies,
+    companies: r.companies.map((c) => ({ ...c, ...letterOf(c) })),
     defaults: { ...r.defaults, buyerUserId: buyerOf(r.defaults)?.id ?? null },
     // לבחירת מנהלת הרכש — משתמשי משימון פעילים עם מייל
     users: D.all("SELECT id, full_name AS name, email, department FROM users WHERE status = 'active' AND email LIKE '%@%' ORDER BY full_name"),
+    // ✍️ מורשי חתימה — משתמשים פעילים שאפשר לשלוח להם קישור (וואטסאפ או מייל)
+    signUsers: D.all("SELECT id, full_name AS name, (phone <> '') AS wa, (email LIKE '%@%') AS mail FROM users WHERE status = 'active' AND role <> 'vendor' AND (email LIKE '%@%' OR phone <> '') ORDER BY full_name")
+      .map((u) => ({ id: u.id, name: u.name, wa: Boolean(u.wa), mail: Boolean(u.mail) })),
     // 💰 "שולם" — מי עוד מקבל, לפי מחלקה
     departments: D.all("SELECT id, name FROM departments WHERE status = 'active' ORDER BY name"),
     testLock: testLock(),
@@ -157,6 +169,32 @@ function forDisplay(org = DEFAULT_ORG) {
 
 const str = (v, max = 200) => String(v ?? '').trim().slice(0, max);
 const CODE = /^[A-Za-z0-9_-]{1,32}$/;
+
+/**
+ * ✍️ מורשי החתימה של החברה על הוראות העברה (07.12.26): ‎signers: [{ userId, title }]‎ — משתמשי משימון פעילים, לפי הסדר;
+ * ‎signMode‎: all (כולם, אחד אחרי השני) / any (הראשון שחותם); ‎signNotify‎ — מי מקבל את ההוראה החתומה (מנהלת הנהלת החשבונות).
+ */
+const SIGNERS_MAX = 6;
+function signersOf(c, code) {
+  const user = (id, what) => {
+    const u = D.get("SELECT id, full_name FROM users WHERE id = ? AND status = 'active' AND role <> 'vendor'", id);
+    if (!u) throw new Error(`${code}: ${what} — המשתמש אינו פעיל במשימון`);
+    return u;
+  };
+  const list = (Array.isArray(c.signers) ? c.signers : []).filter((x) => Number(x?.userId));
+  if (list.length > SIGNERS_MAX) throw new Error(`${code}: עד ${SIGNERS_MAX} מורשי חתימה`);
+  const seen = new Set();
+  const signers = list.map((x) => {
+    const id = Number(x.userId);
+    if (seen.has(id)) throw new Error(`${code}: מורשה חתימה מופיע פעמיים`);
+    seen.add(id);
+    user(id, 'מורשה חתימה');
+    return { userId: id, title: str(x.title, 30) };
+  });
+  const notify = Number(c.signNotify) || null;
+  if (notify) user(notify, 'מקבל/ת ההוראה החתומה');
+  return { signers, signMode: c.signMode === 'any' ? 'any' : 'all', signNotify: notify };
+}
 
 /**
  * שמירה מהמסך. ‎password‎ — רק כשהוקלדה סיסמה חדשה (ריק = להשאיר את הקיימת; ‎clearPassword‎ — למחוק).
@@ -184,6 +222,8 @@ function save(input, { org = DEFAULT_ORG, by = null } = {}) {
       return {
         code, name: str(c.name) || code, vat: str(c.vat, 20).replace(/\D/g, ''),
         sandbox: str(c.sandbox, 32), test: Boolean(c.test), checksAccount: str(c.checksAccount, 20).replace(/[^\w-]/g, ''),
+        address: str(c.address, 120), phone: str(c.phone, 30), logo: cur.companies.find((x) => x.code === code)?.logo || '', stamp: cur.companies.find((x) => x.code === code)?.stamp || '',
+        ...signersOf(c, code),
         write: Boolean(c.write), poNotify: Boolean(c.poNotify), pdNotify: Boolean(c.pdNotify)
       };
     });
@@ -284,7 +324,11 @@ function log(org, by, before, after) {
     for (const [f, label] of [['write', 'כתיבה'], ['poNotify', 'התראות הזמנות רכש'], ['pdNotify', 'התראה לחותם']]) {
       if (Boolean(o[f]) !== Boolean(c[f])) changes.push(`${c.code}: ${label} ${c[f] ? 'נפתחה' : 'נסגרה'}`);
     }
-    if (o.name !== c.name || o.vat !== c.vat || (o.sandbox || '') !== (c.sandbox || '') || (o.checksAccount || '') !== (c.checksAccount || '')) changes.push(`${c.code}: פרטי החברה עודכנו`);
+    if (o.name !== c.name || o.vat !== c.vat || (o.sandbox || '') !== (c.sandbox || '') || (o.checksAccount || '') !== (c.checksAccount || '') || (o.address || '') !== (c.address || '') || (o.phone || '') !== (c.phone || '')) changes.push(`${c.code}: פרטי החברה עודכנו`);
+  }
+  for (const c of after.companies) {
+    const o = bc.get(c.code);
+    if (o && JSON.stringify([o.signers ?? [], o.signMode ?? 'all', o.signNotify ?? null]) !== JSON.stringify([c.signers ?? [], c.signMode ?? 'all', c.signNotify ?? null])) changes.push(`${c.code}: מורשי חתימה עודכנו`);
   }
   for (const c of before.companies) if (!after.companies.some((x) => x.code === c.code)) changes.push(`חברה הוסרה: ${c.code}`);
   for (const k of Object.keys(after.defaults)) if (JSON.stringify(before.defaults[k]) !== JSON.stringify(after.defaults[k])) changes.push(`ברירת מחדל: ${k}`);
@@ -311,9 +355,74 @@ function apply(org = DEFAULT_ORG) {
   Priority.configure({ credentials: () => credentials(org), writable: () => writable(org) });
 }
 
+// ---------------------------------------------------------------------------
+// 🖼 לוגו לכל חברה — לראש המכתבים (הוראת העברה). הפורמט זהה בכל החברות, רק הלוגו משתנה (07.12.26)
+// ---------------------------------------------------------------------------
+
+const LOGO_MAX = 2 * 1024 * 1024;
+const logoDir = () => path.join(D.UPLOADS_DIR, 'logos');
+/** ‎png / jpg‎ לפי תחילת הקובץ (לא לפי מה שהדפדפן אמר) */
+const logoType = (buf) => (buf[0] === 0x89 && buf.toString('latin1', 1, 4) === 'PNG' ? 'png' : buf[0] === 0xff && buf[1] === 0xd8 ? 'jpg' : null);
+
+function putCompany(org, code, patch, by, change) {
+  const cur = raw(org);
+  const c = cur.companies.find((x) => x.code === code);
+  if (!c) throw new Error(`החברה ${code} לא נמצאה בהגדרות`);
+  const companies = cur.companies.map((x) => (x.code === code ? { ...x, ...patch } : x));
+  D.setSetting(key(org), { connection: cur.connection, companies, defaults: cur.defaults, updatedAt: D.nowIso(), updatedBy: by ?? cur.updatedBy ?? null });
+  note(org, by, [`${code}: ${change}`]);
+  return c;
+}
+
+const removeLogoFile = (name) => { if (name) try { fs.unlinkSync(path.join(logoDir(), path.basename(name))); } catch { /* כבר לא שם */ } };
+
+/**
+ * תמונה של החברה — ‎kind‎: ‎logo‎ (לראש המכתבים; PNG / JPG) או ‎stamp‎ (✍️ החותמת — מתווספת בסוף סבב החתימות על חתימת המנכ"ל;
+ * PNG שקוף בלבד — הדפדפן ממיר את הסריקה לפני ההעלאה). עד 2MB, מחליף את הקודם.
+ */
+const IMAGES = Object.freeze({ logo: { label: 'לוגו', types: ['png', 'jpg'], prefix: 'company' }, stamp: { label: 'חותמת', types: ['png'], prefix: 'stamp' } });
+
+function setImage(kind, code, buf, { org = DEFAULT_ORG, by = null } = {}) {
+  const k = IMAGES[kind];
+  if (!Buffer.isBuffer(buf) || !buf.length) throw new Error('לא נשלח קובץ');
+  if (buf.length > LOGO_MAX) throw new Error(`ה${k.label} גדול${kind === 'stamp' ? 'ה' : ''} מ-2MB`);
+  const ext = logoType(buf);
+  if (!k.types.includes(ext)) throw new Error(kind === 'stamp' ? 'החותמת צריכה להיות PNG שקוף' : 'הלוגו צריך להיות תמונה מסוג PNG או JPG');
+  if (!raw(org).companies.some((x) => x.code === code)) throw new Error(`החברה ${code} לא נמצאה בהגדרות`);
+  fs.mkdirSync(logoDir(), { recursive: true });
+  const name = `${k.prefix}-${code}-${Date.now()}.${ext}`;
+  fs.writeFileSync(path.join(logoDir(), name), buf);
+  const old = putCompany(org, code, { [kind]: name }, by, `${k.label} הועל${kind === 'stamp' ? 'תה' : 'ה'}`);
+  if (old[kind] && old[kind] !== name) removeLogoFile(old[kind]);
+  return forDisplay(org);
+}
+
+function clearImage(kind, code, { org = DEFAULT_ORG, by = null } = {}) {
+  const old = putCompany(org, code, { [kind]: '' }, by, `${IMAGES[kind].label} הוסר${kind === 'stamp' ? 'ה' : ''}`);
+  removeLogoFile(old[kind]);
+  return forDisplay(org);
+}
+
+/** ‎{ buf, mime }‎ או ‎null‎ */
+function imageOf(kind, code, org = DEFAULT_ORG) {
+  const name = raw(org).companies.find((x) => x.code === code)?.[kind];
+  if (!name) return null;
+  try {
+    const buf = fs.readFileSync(path.join(logoDir(), path.basename(name)));
+    return { buf, mime: logoType(buf) === 'png' ? 'image/png' : 'image/jpeg' };
+  } catch { return null; }
+}
+
+const setLogo = (code, buf, o) => setImage('logo', code, buf, o);
+const clearLogo = (code, o) => clearImage('logo', code, o);
+const logoOf = (code, org) => imageOf('logo', code, org);
+const setStamp = (code, buf, o) => setImage('stamp', code, buf, o);
+const clearStamp = (code, o) => clearImage('stamp', code, o);
+const stampOf = (code, org) => imageOf('stamp', code, org);
+
 module.exports = {
   DEFAULT_ORG, DEFAULTS,
   credentials, writable, poNotifyCompanies, pdNotifyCompanies, defaults, generalCoding, companies,
-  forDisplay, save, history, note, apply, buyerOf,
+  forDisplay, save, history, note, apply, buyerOf, setLogo, clearLogo, logoOf, setStamp, clearStamp, stampOf, setImage, clearImage, imageOf, IMAGES,
   _raw: raw, _seed: seed, _key: key
 };

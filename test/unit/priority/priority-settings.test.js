@@ -161,3 +161,52 @@ test('⚙️ ברירות המחדל לקליטה (נפתחו לעריכה 07.12
   Settings.save({ defaults: { warehouse: '' } });
   assert.equal(Settings.defaults().warehouse, 'Main');
 });
+
+test('✉️ פרטי החברה למכתבים (כתובת, טלפון): מהרשימה הקבועה עד שנשמרים, ונשמרים מהמסך; פקס — אין', () => {
+  reset();
+  const seeded = Settings.companies().find((c) => c.code === 'a160226');
+  assert.equal(seeded.address, 'התעשייה 51 נשר');
+  assert.equal('fax' in seeded, false);
+  assert.equal(Settings.forDisplay().companies.find((c) => c.code === 'a160226').phone, '04-8217171');
+  const list = Settings.companies().map((c) => (c.code === 'a160226' ? { ...c, address: 'הנשיא 1 חיפה', phone: '04-1111111', fax: '04-2' } : c));
+  Settings.save({ companies: list });
+  const saved = Settings.companies().find((c) => c.code === 'a160226');
+  assert.equal(saved.address, 'הנשיא 1 חיפה');
+  assert.equal(saved.phone, '04-1111111');
+  assert.equal('fax' in Settings._raw().companies.find((c) => c.code === 'a160226'), false);
+});
+
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+
+test('🖼 לוגו לכל חברה: PNG / JPG בלבד, מחליף את הקודם, נשמר גם אחרי שמירת המסך, ומוסר', () => {
+  reset();
+  assert.equal(Settings.logoOf('raba'), null);
+  assert.throws(() => Settings.setLogo('raba', Buffer.from('not an image')), /PNG או JPG/);
+  assert.throws(() => Settings.setLogo('nosuch', PNG), /לא נמצאה/);
+  Settings.setLogo('raba', PNG, { by: { id: 1, name: 'מנהל' } });
+  const first = Settings._raw().companies.find((c) => c.code === 'raba').logo;
+  assert.match(first, /^company-raba-\d+\.png$/);
+  assert.equal(Settings.logoOf('raba').mime, 'image/png');
+  assert.ok(Settings.logoOf('raba').buf.equals(PNG));
+  // שמירת המסך (בלי השדה, או עם ערך שהדפדפן שלח) — לא נוגעת בלוגו
+  Settings.save({ companies: Settings.companies().map((c) => ({ ...c, logo: 'x.png' })) });
+  assert.equal(Settings._raw().companies.find((c) => c.code === 'raba').logo, first);
+  assert.ok(Settings.history()[0].changes.some((x) => /raba: לוגו הועלה/.test(x)) || Settings.history().some((h) => h.changes.some((x) => /raba: לוגו הועלה/.test(x))));
+  Settings.clearLogo('raba');
+  assert.equal(Settings.logoOf('raba'), null);
+});
+
+test('✍️ חותמת לכל חברה: PNG בלבד (שקוף — מהדפדפן), נשמרת גם אחרי שמירת המסך, ומוסרת', () => {
+  reset();
+  const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]);
+  assert.throws(() => Settings.setStamp('raba', JPG), /PNG שקוף/);
+  Settings.setStamp('raba', PNG);
+  const name = Settings._raw().companies.find((c) => c.code === 'raba').stamp;
+  assert.match(name, /^stamp-raba-\d+\.png$/);
+  assert.ok(Settings.stampOf('raba').buf.equals(PNG));
+  Settings.save({ companies: Settings.companies().map((c) => ({ ...c, stamp: 'other.png' })) });
+  assert.equal(Settings._raw().companies.find((c) => c.code === 'raba').stamp, name);
+  assert.ok(Settings.history().some((h) => h.changes.includes('raba: חותמת הועלתה')));
+  Settings.clearStamp('raba');
+  assert.equal(Settings.stampOf('raba'), null);
+});

@@ -159,7 +159,7 @@
   const SETTINGS_ROUTES = new Set(['settings', 'access', 'approvals', 'projects']);
   const SETTINGS_NAV = [
     ['פריוריטי', [['usage', 'צריכת טרנזקציות', 'chart'], ['connection', 'חיבור לפריוריטי', 'plug'], ['companies', 'חברות', 'building'], ['defaults', 'ברירות מחדל לקליטה', 'sliders']]],
-    ['רכש ותשלומים', [['purchase', 'רכש — מק"טים לבנייה', 'cart'], ['paid', 'תשלומים — מי מקבל "שולם"', 'users'], ['closing', 'סגירת חשבוניות', 'mail'], ['invoice-box', 'תיבת חשבוניות', 'invoice']]],
+    ['רכש ותשלומים', [['purchase', 'רכש — מק"טים לבנייה', 'cart'], ['paid', 'תשלומים — מי מקבל "שולם"', 'users'], ['signers', 'מורשי חתימה — הוראות העברה', 'transfer'], ['closing', 'סגירת חשבוניות', 'mail'], ['invoice-box', 'תיבת חשבוניות', 'invoice']]],
     ['גישה ואישורים', [['/access', 'הרשאות', 'shield'], ['/approvals', 'סוגי אישורים', 'check'], ['/projects', 'פרויקטים ומנהלים', 'home']]],
     ['מעקב', [['log', 'יומן שינויים', 'history']]],
   ];
@@ -979,13 +979,89 @@
   const kpiShown = new Map();   // הסכום האחרון שהוצג בכל אריח — הספירה מתחילה ממנו
 
   let payPoll = null;
+  let payViews = null;   // הלשוניות והמספרים מהטעינה האחרונה של הלוח — גם ללשונית "מוכנות להעברה"
+
+  /**
+   * 🏦 "מוכנות להעברה" (06.12.26): הטיוטות שהוכנו מהלוח (כפתור "העברה" / "המחאה" בשורה) ועוד לא נסגרו. טיוטא לא נרשמת בכרטסת.
+   * ביום שבו ההעברה יוצאת — מסמנים ("סמן הכל") ← "הפיכה לפקודה": נסגרות בפריוריטי בתאריך שנבחר (לא עתידי — פריוריטי מסרבת).
+   */
+  async function transfers(refresh = false) {
+    if (!main.querySelector('.pay')) main.innerHTML = loading();
+    if (!payViews) await api('GET', '/api/priority/payments').then((r) => { payViews = { labels: { pending: 'ממתין לתשלום', invoiced: 'בחשבונית', paid: 'שולם', ...(r.viewCounts && 'closing' in r.viewCounts ? { closing: 'סגירת חשבוניות' } : {}), transfers: 'מוכנות להעברה' }, counts: { ...r.viewCounts, transfers: r.transfers ?? 0 } }; }).catch(() => {});
+    let t;
+    try { t = await api('GET', `/api/priority/payments/transfers${refresh ? '?refresh=1' : ''}`); } catch (err) { main.innerHTML = `<div class="note">${esc(err.message)}</div>`; return; }
+    if (payViews) payViews.counts.transfers = t.items.length;
+    const labels = payViews?.labels ?? { pending: 'ממתין לתשלום', transfers: 'מוכנות להעברה' };
+    const views = Object.entries(labels).map(([k, label]) => `<button type="button" role="radio" class="seg-o pay-v" data-v="${k}" aria-checked="${k === 'transfers'}" tabindex="${k === 'transfers' ? 0 : -1}"><span>${esc(label)}</span><span class="seg-n num">${payViews?.counts?.[k] ?? 0}</span></button>`).join('');
+    const money = (v) => (v === null || v === undefined ? '<span class="muted">—</span>' : `₪${shekel(v)}`);
+    const bankCell = (x) => (x.bank ? `<span class="ltr-inline">${esc(x.bank.bank)}-${esc(x.bank.branch)}-${esc(x.bank.account)}</span>${x.bank.bankName ? `<div class="muted small">${esc(x.bank.bankName)}</div>` : ''}`
+      : `<span class="muted small">${x.bankKnown ? 'אין חשבון בנק בכרטיס הספק' : 'עוד לא נקרא מכרטיס הספק'}</span>`);
+    const rows = t.items.map((x) => `<tr class="${x.error ? 'pay-unpaid' : ''}" data-key="${esc(x.key)}">
+        <td><input type="checkbox" class="tr-pick" aria-label="לסמן — ${esc(x.supplier.name || x.supplier.code)}" ${x.writable ? '' : 'disabled title="החברה אינה פתוחה לכתיבה ממשימון"'}></td>
+        <td data-label="חברה">${esc(x.companyName)}</td>
+        <td data-label="ספק"><b>${esc(x.supplier.name || x.supplier.code)}</b><div class="muted small">${esc(x.details)}</div></td>
+        <td data-label="מסמכים" class="ltr-inline">${esc(x.docs.map((d) => d.docno).join(', '))}</td>
+        <td class="num" data-label="לפני מע״מ">${money(x.beforeVat)}</td>
+        <td class="num" data-label="כולל מע״מ">${money(x.total)}</td>
+        <td class="num" data-label="ניכוי במקור">${money(x.wtax)}</td>
+        <td class="num" data-label="נטו לתשלום"><b>${money(x.net)}</b></td>
+        <td data-label="בנק · סניף · חשבון">${bankCell(x)}</td>
+        <td data-label="טיוטא"><a class="btn small prio" href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.kindLabel)} · <span class="ltr-inline">${esc(x.ivnum)}</span> ${ui('ext')}</a><div class="muted small">${esc(x.by)}${x.at ? ` · ${dm(x.at.slice(0, 10))}` : ''}</div>${x.error ? `<div class="small tr-err">${esc(x.error)}</div>` : ''}</td>
+      </tr>`).join('');
+    main.innerHTML = `<div class="pay">
+      <div class="chain-h pay-head"><div><h1>מוכנות להעברה</h1><p class="muted">העברות והמחאות שהוכנו מהלוח (כפתור "העברה" / "המחאה" בשורה) — טיוטות בפריוריטי, שעוד לא נרשמו בכרטסת. ביום שבו ההעברה יוצאת: מסמנים ← "הפיכה לפקודה".</p></div>
+        <div class="row-actions"><button class="btn tr-refresh" type="button" title="הסכומים והניכוי מהטיוטות, וחשבונות הבנק מכרטיסי הספקים">${ui('refresh')}<span>רענון מפריוריטי</span></button><a class="btn" download href="/api/priority/payments/transfers?format=xlsx" title="ספק, לפני ואחרי מע״מ, ניכוי, נטו, בנק, סניף, חשבון">${ui('download')}<span>ייצוא לאקסל</span></a></div></div>
+      <div class="pay-bar"><div class="seg pay-views" role="radiogroup" aria-label="סטטוס">${views}</div></div>
+      <section class="panel"><div class="panel-h"><h2>${t.items.length} ${t.items.length === 1 ? 'העברה' : 'העברות'} · נטו ₪${shekel(t.totals.net)}</h2><p>כולל מע״מ ₪${shekel(t.totals.total)} · ניכוי במקור ₪${shekel(t.totals.wtax)}</p></div>
+        ${rows ? `<div class="scroll"><table class="t pay-t"><thead><tr><th scope="col"><input type="checkbox" class="tr-all" aria-label="לסמן הכל"></th><th scope="col">חברה</th><th scope="col">ספק · פרטים</th><th scope="col">מסמכים</th><th scope="col">לפני מע״מ</th><th scope="col">כולל מע״מ</th><th scope="col">ניכוי במקור</th><th scope="col">נטו לתשלום</th><th scope="col">בנק · סניף · חשבון</th><th scope="col">טיוטא</th></tr></thead><tbody>${rows}</tbody></table></div>
+        <div class="row-actions tr-go"><label>תאריך ההעברה <input type="date" class="tr-date" value="${esc(t.today)}" max="${esc(t.today)}"></label>
+          <button type="button" class="btn pri tr-close" disabled>${ui('check')}<span>הפיכה לפקודה</span></button>
+          <span class="muted small">${t.canClose ? 'נסגרות בפריוריטי ונרשמות בכרטסת בתאריך הזה. תאריך עתידי — פריוריטי לא מאפשרת.' : 'הסגירה מכאן לא זמינה כרגע — אפשר לסגור במסך בפריוריטי.'}</span></div>`
+        : '<p class="muted">אין כרגע העברות מוכנות. מכינים העברה מהלשונית "ממתין לתשלום" — כפתור "העברה" או "המחאה" בשורה.</p>'}
+      </section>
+      </div>`;
+    const picks = () => [...main.querySelectorAll('.tr-pick:checked')].map((c) => c.closest('tr').dataset.key);
+    const sync = () => {
+      const n = picks().length;
+      const b = main.querySelector('.tr-close');
+      if (b) { b.disabled = !n || !t.canClose; b.querySelector('span').textContent = n ? `הפיכה לפקודה (${n})` : 'הפיכה לפקודה'; }
+    };
+    main.querySelector('.tr-all')?.addEventListener('change', (e) => { main.querySelectorAll('.tr-pick:not(:disabled)').forEach((c) => { c.checked = e.target.checked; }); sync(); });
+    main.querySelectorAll('.tr-pick').forEach((c) => c.addEventListener('change', sync));
+    main.querySelector('.pay-views').addEventListener('click', (e) => {
+      const c = e.target.closest('.pay-v');
+      if (!c || c.dataset.v === 'transfers') return;
+      payFilter.view = c.dataset.v;
+      payments();
+    });
+    main.querySelector('.tr-refresh').addEventListener('click', (e) => { e.currentTarget.disabled = true; transfers(true).catch((err) => toast(err.message, true)); });
+    main.querySelector('.tr-close')?.addEventListener('click', async (e) => {
+      const keys = picks();
+      const date = main.querySelector('.tr-date').value || t.today;
+      const sel = t.items.filter((x) => keys.includes(x.key));
+      const net = sel.reduce((a, x) => a + (Number(x.net) || 0), 0);
+      if (!keys.length || !confirm(`לסגור ${keys.length === 1 ? 'תשלום אחד' : `${keys.length} תשלומים`} בפריוריטי (נטו ₪${shekel(net)}) בתאריך ${dm(date)}?\nהם יירשמו בכרטסת כשולמו בתאריך הזה.`)) return;
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.querySelector('span').textContent = 'סוגר בפריוריטי…';
+      try {
+        const res = await api('POST', '/api/priority/payments/transfers/close', { keys, date });
+        toast(res.failed ? `נסגרו ${res.closed}, נכשלו ${res.failed} — הסיבה ליד כל שורה` : `נסגרו ${res.closed} ${res.closed === 1 ? 'תשלום' : 'תשלומים'} בפריוריטי ✅`, Boolean(res.failed));
+      } catch (err) {
+        toast(err.message, true);
+      }
+      payViews = null;
+      transfers();
+    });
+  }
   // ‎?view=closing‎ — קישור ישיר ללשונית סגירת חשבוניות
   const urlView = new URLSearchParams(location.search).get('view');
-  if (['pending', 'invoiced', 'paid', 'closing'].includes(urlView)) payFilter.view = urlView;
+  if (['pending', 'invoiced', 'paid', 'closing', 'transfers'].includes(urlView)) payFilter.view = urlView;
   // ה-15 שלפני / אחרי (‎n‎ חודשים)
   const run15 = (d, n) => { const x = new Date(`${d.slice(0, 7)}-15T12:00:00Z`); x.setUTCMonth(x.getUTCMonth() + n); return x.toISOString().slice(0, 10); };
   async function payments(refresh = false) {
     main.classList.add('full');   // לכל רוחב המסך — הטבלה בלי גלילה לרוחב
+    if (payFilter.view === 'transfers') return transfers(refresh);
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(payFilter)) if (v && !(k === 'view' && v === 'pending')) q.set(k, v === true ? '1' : v);
     if (refresh) q.set('refresh', '1');
@@ -1019,9 +1095,10 @@
     const opt = (v, label, cur) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(label)}</option>`;
     // 💰 שלב 2: ממתין לתשלום · בחשבונית (יצא מהרשימה של פריוריטי, עוד לא שולם) · שולם (120 הימים האחרונים)
     // 🔗 סגירת חשבוניות — רק לכספים (שולם ועוד בלי חשבונית ספק; תזכורות לספק)
-    const VIEW_LABEL = { pending: 'ממתין לתשלום', invoiced: 'בחשבונית', paid: 'שולם', ...(r.viewCounts && 'closing' in r.viewCounts ? { closing: 'סגירת חשבוניות' } : {}) };
+    const VIEW_LABEL = { pending: 'ממתין לתשלום', invoiced: 'בחשבונית', paid: 'שולם', ...(r.viewCounts && 'closing' in r.viewCounts ? { closing: 'סגירת חשבוניות' } : {}), ...(r.transfers !== null && r.transfers !== undefined ? { transfers: 'מוכנות להעברה' } : {}) };
+    payViews = { labels: VIEW_LABEL, counts: { ...r.viewCounts, transfers: r.transfers ?? 0 } };
     const segBtn = (cls, attr, k, on, label, n, icon = '') => `<button type="button" role="radio" class="seg-o ${cls}" ${attr}="${k}" aria-checked="${on}" tabindex="${on ? 0 : -1}">${icon ? ui(icon) : ''}<span>${label}</span><span class="seg-n num">${n}</span></button>`;
-    const views = Object.entries(VIEW_LABEL).map(([k, label]) => segBtn('pay-v', 'data-v', k, r.view === k, esc(label), r.viewCounts?.[k] ?? 0)).join('');
+    const views = Object.entries(VIEW_LABEL).map(([k, label]) => segBtn('pay-v', 'data-v', k, r.view === k, esc(label), payViews.counts[k] ?? 0)).join('');
     // שולם (ירוק, עם התאריך) או לא שולם (פס אדום בצד) — לכל שורה. תשלום באותו סכום לאותו ספק (עד ₪2) — שולם, בירוק (02.12.26)
     const isPaid = (i) => r.view === 'paid' || Boolean(i.paidAt);
     // המחאה: המספר, ונפרעה / טרם נפרעה (לפי "צ'קים לפירעון")
@@ -1063,15 +1140,20 @@
       // חשבון עסקה — המשיכה לחשבונית ספק במסך שלו בפריוריטי (מהלוח — עוד לא)
       const deal = r.toInvoice?.deals?.[i.ref];
       if (deal) return `<a class="btn small prio" href="${esc(deal)}" target="_blank" rel="noopener" title="המשיכה לחשבונית ספק — במסך בפריוריטי">חשבון עסקה בפריוריטי ${ui('ext')}</a>`;
+      // השורה היא חשבונית ספק פתוחה (שהמסמך שלה לא היה בלוח) — היא עצמה
+      const gi = r.toInvoice?.invoices?.[i.ref];
+      if (gi) return `<a class="btn small prio" href="${esc(gi)}" target="_blank" rel="noopener" title="חשבונית ספק שעוד לא שולמה — המסמך שלה לא הופיע בלוח">${esc(i.docno)} ${ui('ext')}</a>`;
       return r.toInvoice?.types.includes(i.type) ? `<button type="button" class="btn small prio pay-inv-go">${ui('invoice')}<span>חשבונית ספק</span></button>` : '';
     };
     // 💸 "תשלום" (כספים ומנהל מערכת): העברה בנקאית / המחאה לפני החשבונית — שני כפתורים; תשלום שכבר נפתח — קישור
     const payLink = (d) => `<a class="btn small prio" href="${esc(d.link)}" target="_blank" rel="noopener" title="${esc(d.label)}">${d.kind === 'ch' ? 'המחאה' : 'העברה'} ${d.final ? 'שולמה' : 'בפריוריטי'} · <span class="ltr-inline">${esc(d.ivnum)}</span></a>`;
+    // ✉️ "הוראת העברה" (07.12.26) — מכתב לבנק, לפי הצורך (לא לכל העברה): הסכום, הניכוי, הנטו ובמילים — מחושבים וממולאים
+    const letterBtn = '<button type="button" class="btn small pay-letter-go" title="הוראת העברה — מכתב לבנק (PDF): הסכום, הניכוי במקור, הנטו ובמילים">הוראת העברה</button>';
     const payGoCell = (i) => {
       const d = r.toPayment?.made?.[i.ref];
-      if (d) return payLink(d);
+      if (d) return `${payLink(d)}${d.kind === 'ch' ? '' : letterBtn}`;
       if (i.paidHow === 'board') return '';
-      return `<span class="pay-pay-btns"><button type="button" class="btn small prio pay-pay-go" data-kind="bt" title="העברה בנקאית (BT) — לפני שיש חשבונית">${ui('transfer')}<span>העברה</span></button><button type="button" class="btn small prio pay-pay-go" data-kind="ch" title="המחאה (CH) — לפני שיש חשבונית">${ui('cheque')}<span>המחאה</span></button></span>`;
+      return `<span class="pay-pay-btns"><button type="button" class="btn small prio pay-pay-go" data-kind="bt" title="העברה בנקאית (BT) — לפני שיש חשבונית">${ui('transfer')}<span>העברה</span></button><button type="button" class="btn small prio pay-pay-go" data-kind="ch" title="המחאה (CH) — לפני שיש חשבונית">${ui('cheque')}<span>המחאה</span></button>${letterBtn}</span>`;
     };
     // 🔗 סגירת חשבוניות (03.12.26): תשלום · סוג · ספק · מסמך · סכום · פרויקט · חברה · חשבונית במייל · תזכורת לספק · חשבונית ספק.
     // חשבונית שהגיעה במייל — כפתור שפותח את חלון "חשבונית ספק" מלא; גרירת קובץ לשורה — נקרא, והחלון נפתח מלא עם הקובץ בנספחים
@@ -1153,7 +1235,7 @@
         : 'אין כרגע מסמכים שהעברת לתשלום ומחכים לתשלום. אם יש ולא מופיעים — כנראה שם המשתמש שלך בפריוריטי לא מקושר למשימון; פנו למנהל המערכת.';
     main.innerHTML = `<div class="pay">
       <div class="chain-h pay-head"><div><h1>${{ all: 'תשלומים', team: 'תשלומים — המחלקה שלי' }[r.scope] ?? 'התשלומים שלי'}</h1><p class="muted">${esc(intro)}</p></div>
-        <div class="row-actions"><button class="btn pay-refresh" type="button">${ui('refresh')}<span>רענון מפריוריטי</span></button><a class="btn" download href="/api/priority/payments?${new URLSearchParams([...q].filter(([k]) => k !== 'refresh'))}&format=xlsx" title="מה שמוצג עכשיו — גיליון לכל חברה">${ui('download')}<span>ייצוא לאקסל</span></a></div></div>
+        <div class="row-actions"><button class="btn pay-refresh" type="button">${ui('refresh')}<span>רענון מפריוריטי</span></button><a class="btn" download href="/api/priority/payments?${new URLSearchParams([...q].filter(([k]) => k !== 'refresh'))}&format=xlsx" title="מה שמוצג עכשיו — גיליון לכל חברה">${ui('download')}<span>ייצוא לאקסל</span></a>${r.toPayment ? `<button class="btn pay-nobank" type="button" title="ספקים בלוח שאין להם חשבון בנק בכרטיס הספק בפריוריטי — להשלים שם (המקור היחיד להוראת העברה)">ספקים בלי חשבון בנק</button>` : ''}${r.toPayment ? `<a class="btn" download href="/api/priority/payments?${new URLSearchParams([...q].filter(([k]) => k !== 'refresh'))}&format=pdf" title="לבנק המלווה / לשותפים: מה שמוצג עכשיו — הטבלה, ולכל שורה דף חוצץ (העברה מספר N) וכל הסריקות מפריוריטי. נאסף מפריוריטי — יכול לקחת כמה דקות">${ui('download')}<span>ייצוא עם נספחים (PDF)</span></a>` : ''}</div></div>
       ${errs}
       <div class="pay-bar"><div class="seg pay-views" role="radiogroup" aria-label="סטטוס">${views}</div>${r.view !== 'closing' ? stBoard : ''}</div>
       ${r.view === 'pending' ? kpis : r.view === 'closing' ? nagNote(r.closing) : `<p class="muted small">${r.view === 'paid' ? 'מה ששולם ב-120 הימים האחרונים. "זוהה לפי סכום" — התשלום עוד לא הותאם לחשבונית בכרטיס הספק בפריוריטי.' : 'מסמכים שהפכו לחשבונית ספק (GI) ועוד לא שולמו.'}</p>`}
@@ -1435,11 +1517,103 @@
       });
       dlg.showModal();
     };
+    // ✉️ הוראת העברה: חלון — מאושר לתשלום, אחוז ניכוי (מכרטיס הספק) ← הניכוי וסה"כ להעברה מתעדכנים; מאיזה בנק (ברירת מחדל לכל
+    // חברה; כמה — לבחור); הלחן — **רק מכרטיס הספק** (אין — לא מפיקים) ← PDF להורדה
+    const openLetterDialog = async (cell) => {
+      let o;
+      try { o = await api('GET', `/api/priority/payments/letter?ref=${encodeURIComponent(cell.dataset.ref)}`); } catch (err) { toast(err.message, true); return; }
+      const dlg = document.createElement('dialog');
+      dlg.className = 'pay-inv-dlg';
+      const sb = o.supplierBank ?? {};
+      dlg.innerHTML = `<form method="dialog" class="pay-inv-f">
+          <h2>הוראת העברה — ${esc(o.supplier.name || o.supplier.code)}</h2>
+          <p class="muted small">${esc(o.companyName)} · <span class="ltr-inline">${esc(o.docno)}</span>. מכתב לבנק עם הלוגו והח.פ. של החברה — להדפסה, לחתימה ולשליחה.</p>
+          <div class="pay-inv-row"><label>מאושר לתשלום (₪)<input name="approved" type="number" step="0.01" min="0.01" required inputmode="decimal" value="${o.approved}"></label>
+            <label>ניכוי במקור (%)<input name="pct" type="number" step="0.01" min="0" max="100" inputmode="decimal" value="${o.pct}"></label></div>
+          <p class="pay-letter-calc" aria-live="polite"></p>
+          <label>מאיזה בנק יוצאת ההעברה${o.banks.asked ? ' <span class="muted small">— יש בחברה כמה חשבונות: לבחור (בפעם הבאה — זה יהיה ברירת המחדל)</span>' : ''}<select name="cashname" required>${o.banks.asked ? '<option value="">לבחור…</option>' : ''}${o.banks.list.map((b) => `<option value="${esc(b.cashname)}" data-des="${esc(b.des || '')}">${esc(b.des || b.cashname)}</option>`).join('') || '<option value="">אין חשבונות מתשלומים קודמים בחברה</option>'}</select></label>
+          <fieldset><legend>לחן — מכרטיס הספק בפריוריטי</legend>
+            ${sb.account ? `<p><b>בנק <span class="ltr-inline">${esc(sb.bank)}</span>${sb.bankName ? ` (${esc(sb.bankName)})` : ''} · סניף <span class="ltr-inline">${esc(sb.branch)}</span> · חשבון <span class="ltr-inline">${esc(sb.account)}</span></b></p>` : ''}
+            <p class="muted small">המקור היחיד: כרטיס הספק בפריוריטי (ספקים - כספים ← חשבונות בנק)${o.bankFrom ? ` — ${o.bankFrom.fresh ? 'נקרא עכשיו' : `נקרא ב-${esc(dm(String(o.bankFrom.at).slice(0, 10)))}`}` : ''}. לא מהוראות תשלום ולא מהמייל. לא נכון — מתקנים בכרטיס.</p>
+            ${o.blocked ? `<p class="note warn" role="alert">${esc(o.blocked)}</p>` : ''}</fieldset>
+          <div class="pay-inv-row"><label>תאריך<input name="date" type="date" value="${esc(o.date)}"></label><label>הכינה<input name="preparedBy" value="${esc(o.preparedBy)}" maxlength="40"></label></div>
+          <label>פרטים<input name="details" value="${esc(o.details)}" maxlength="120"></label>
+          <fieldset class="pay-sign"><legend>שליחה לחתימה</legend><div class="pay-sign-st" aria-live="polite"></div>
+            ${o.signers ? `<div class="pay-inv-row"><label>לשלוח ב<select name="channel"><option value="both">וואטסאפ ומייל</option><option value="wa">וואטסאפ</option><option value="mail">מייל</option></select></label>
+              <button class="btn" type="submit" value="sign" ${o.blocked ? 'disabled' : ''}>${ui('transfer')}<span>שליחה ל${o.signers === 1 ? 'מורשה החתימה' : `${o.signers} מורשי החתימה`}</span></button></div>
+              <p class="muted small">${o.signMode === 'any' ? 'נשלח לכולם — הראשון שחותם מאשר.' : 'לפי הסדר — חתם אחד, עובר לבא.'} בסוף — מייל עם ה-PDF החתום, ומקבלת סחורה, חשבון חלקי או חשבונית ספק — גם לנספחים בפריוריטי.</p>`
+    : '<p class="muted small">לא הוגדרו מורשי חתימה לחברה — בהגדרות פריוריטי ← מורשי חתימה.</p>'}</fieldset>
+          <div class="row-actions"><button class="btn pri" type="submit" value="ok" ${o.blocked ? 'disabled' : ''}>${ui('download')}<span>הורדת המכתב (PDF)</span></button><button class="btn" type="submit" value="cancel" formnovalidate>ביטול</button></div>
+        </form>`;
+      document.body.append(dlg);
+      const f = dlg.querySelector('form');
+      if (o.banks.cashname) f.cashname.value = o.banks.cashname;
+      const calc = () => {
+        const a = Number(f.approved.value) || 0;
+        const p = Number(f.pct.value) || 0;
+        const w = Math.round(a * p) / 100;
+        f.querySelector('.pay-letter-calc').innerHTML = `ניכוי במקור <b>₪${shekel(w)}</b> · סה"כ להעברה <b>₪${shekel(Math.round((a - w) * 100) / 100)}</b>`;
+      };
+      calc();
+      f.addEventListener('input', calc);
+      dlg.addEventListener('close', () => dlg.remove());
+      const SIGN_ST = { signed: 'חתם/ה', sent: 'נשלח — ממתין', waiting: 'בתור', skipped: 'לא נדרש', rejected: 'לא אישר/ה' };
+      const SIGN_ALL = { pending: 'בסבב חתימות', approved: 'אושרה', rejected: 'לא אושרה', cancelled: 'בוטלה' };
+      const drawSign = (sg) => {
+        const box = f.querySelector('.pay-sign-st');
+        if (!sg) { box.innerHTML = ''; return; }
+        box.innerHTML = `<p><span class="pill ${sg.status === 'approved' ? 'p-ok' : sg.status === 'pending' ? '' : 'p-bad'}">${SIGN_ALL[sg.status] ?? sg.status}</span> <span class="muted small">נשלחה ${esc(dm(String(sg.createdAt).slice(0, 10)))}${sg.by ? ` על ידי ${esc(sg.by)}` : ''} · ₪${shekel(sg.net)}</span>
+          ${sg.status === 'pending' ? `<button type="button" class="btn small" data-sign-cancel="${sg.id}">ביטול הבקשה</button>` : ''}</p>
+          <ul class="small">${sg.signers.map((x) => `<li>${esc(x.name)}${x.title ? ` — ${esc(x.title)}` : ''}: ${SIGN_ST[x.state] ?? ''}${x.reason ? ` ("${esc(x.reason)}")` : ''}${x.state === 'sent' && !x.via.length ? ' <span class="p-bad pill">לא נשלח — אין וואטסאפ או מייל</span>' : ''}</li>`).join('')}</ul>
+          ${sg.attached ? `<p class="small ${sg.attached.ok ? '' : 'warn'}">${sg.attached.ok ? 'צורפה לנספחים בפריוריטי.' : `לא צורפה לנספחים בפריוריטי: ${esc(sg.attached.error)}`}</p>` : ''}`;
+      };
+      drawSign(o.sign);
+      f.addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-sign-cancel]');
+        if (!b) return;
+        try { drawSign((await api('DELETE', `/api/priority/payments/letter/sign/${b.dataset.signCancel}`)).sign); toast('הבקשה בוטלה'); } catch (err) { toast(err.message, true); }
+      });
+      const body = () => ({ ref: o.ref, approved: Number(f.approved.value), pct: Number(f.pct.value) || 0, cashname: f.cashname.value,
+        cashdes: f.cashname.selectedOptions[0]?.dataset.des ?? '', date: f.date.value, details: f.details.value.trim(), preparedBy: f.preparedBy.value.trim() });
+      f.addEventListener('submit', async (e) => {
+        if (e.submitter?.value === 'sign') {
+          e.preventDefault();
+          if (!f.cashname.value) { f.cashname.focus(); return; }
+          if (o.sign?.status === 'pending' && !confirm('יש כבר בקשה בסבב חתימות. לבטל אותה ולשלוח חדשה?')) return;
+          const btn = e.submitter;
+          btn.disabled = true;
+          try {
+            const r = await api('POST', '/api/priority/payments/letter/sign', { ...body(), channel: f.channel.value });
+            o.sign = r.sign; drawSign(r.sign); toast('נשלח לחתימה');
+          } catch (err) { toast(err.message, true); }
+          btn.disabled = false;
+          return;
+        }
+        if (e.submitter?.value !== 'ok') return;
+        e.preventDefault();
+        if (!f.cashname.value) { f.cashname.focus(); return; }
+        const btn = e.submitter;
+        btn.disabled = true;
+        try {
+          const res = await fetch('/api/priority/payments/letter', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body()) });
+          if (!res.ok) { const j = await res.json().catch(() => null); throw new Error(j?.error ?? `שגיאה ${res.status}`); }
+          const url = URL.createObjectURL(await res.blob());
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `הוראת העברה — ${o.supplier.name || o.supplier.code}.pdf`;
+          document.body.append(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 30000);
+          dlg.close();
+        } catch (err) { toast(err.message, true); btn.disabled = false; }
+      });
+      dlg.showModal();
+    };
     const createPayment = async (cell, body) => {
       const win = window.open('', '_blank');
       try {
         const res = await api('POST', '/api/priority/payments/to-payment', { ref: cell.dataset.ref, ...body });
-        for (const ref of body.refs ?? [cell.dataset.ref]) { const c = main.querySelector(`.pay-pay[data-ref="${CSS.escape(ref)}"]`); if (c) c.innerHTML = payLink(res); }
+        for (const ref of body.refs ?? [cell.dataset.ref]) { const c = main.querySelector(`.pay-pay[data-ref="${CSS.escape(ref)}"]`); if (c) c.innerHTML = `${payLink(res)}${res.kind === 'ch' ? '' : letterBtn}`; }
         // ניכוי במקור — פריוריטי חישבה לפי כרטיס הספק: כמה ניכוי וכמה נטו לתשלום
         const wt = res.wtax > 0 ? ` · ניכוי במקור ₪${shekel(res.wtax)} · נטו לתשלום ₪${shekel(res.net)}` : res.wtax === 0 ? ' · בלי ניכוי במקור' : '';
         const mk = res.marked?.length ? ` · סומנה לתשלום ${res.marked.join(', ')}` : '';
@@ -1535,6 +1709,21 @@
       if (am) addSupplierEmail(am.dataset.key, am.dataset.sup);
       const pay = e.target.closest('.pay-pay-go');
       if (pay) openPaymentDialog(pay.closest('.pay-pay'), pay.dataset.kind);
+      if (e.target.closest('.pay-nobank')) {
+        api('GET', `/api/priority/payments/missing-banks?${new URLSearchParams(Object.entries({ bucket: payFilter.bucket || '', company: payFilter.company || '' }))}`).then((res) => {
+          const dlg = document.createElement('dialog');
+          dlg.className = 'pay-inv-dlg';
+          dlg.innerHTML = `<form method="dialog" class="pay-inv-f"><h2>ספקים בלי חשבון בנק בכרטיס</h2>
+            <p class="muted small">הספקים ב"ממתין לתשלום" (לפי המועד והחברה שנבחרו) שאין להם חשבון בנק בכרטיס הספק בפריוריטי — ספקים - כספים ← חשבונות בנק. הוראת העברה נבנית רק מהכרטיס.</p>
+            ${res.suppliers.length ? `<div class="scroll"><table class="t"><thead><tr><th scope="col">חברה</th><th scope="col">ספק</th><th scope="col">שורות</th><th scope="col">סכום</th><th scope="col">מה חסר</th><th scope="col"></th></tr></thead><tbody>${res.suppliers.map((x) => `<tr><td>${esc(x.companyName)}</td><td><b>${esc(x.name || x.code)}</b> <span class="muted small ltr-inline">${esc(x.code)}</span></td><td class="num">${x.rows}</td><td class="num">₪${shekel(x.total)}</td><td>${esc(x.reason)}</td><td><a class="btn small prio" href="${esc(x.link)}" target="_blank" rel="noopener">כרטיס בפריוריטי ${ui('ext')}</a></td></tr>`).join('')}</tbody></table></div>` : '<p>לכל הספקים בלוח יש חשבון בנק בכרטיס.</p>'}
+            <div class="row-actions"><button class="btn" type="submit">סגירה</button></div></form>`;
+          document.body.append(dlg);
+          dlg.addEventListener('close', () => dlg.remove());
+          dlg.showModal();
+        }).catch((err) => toast(err.message, true));
+      }
+      const lt = e.target.closest('.pay-letter-go');
+      if (lt) openLetterDialog(lt.closest('.pay-pay'));
       // 🔗 תזכורת לספק — לשלוח עכשיו
       const ng = e.target.closest('.pay-nag');
       if (ng) {
@@ -1757,7 +1946,14 @@
       <section class="panel" data-set="companies">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('building')}</span>חברות</h2><p>כל החברות בפריוריטי. כתיבה — לאן מותר לקלוט מהבוט ומהמסך. התראות — באילו חברות שולחים "הזמנה הועברה לספק" והודעה לחותם הבא על דרישה.</p></div>
         <div class="scroll sticky-wrap" tabindex="0" role="region" aria-label="טבלת החברות"><table class="t" id="co"></table></div>
-        <div class="row-actions"><button class="btn small" id="co-add">${ui('plus')}<span>חברה</span></button></div>
+        <div class="row-actions"><button class="btn small" id="co-add">${ui('plus')}<span>חברה</span></button>
+          <label class="btn small">${ui('plus')}<span>העלאת חותמות — כמה קבצים</span><input type="file" id="co-stamps" accept="image/png,image/jpeg" multiple hidden></label>
+          <span class="muted small">חותמת — סריקה או צילום (PNG / JPG), והיא הופכת ל-PNG שקוף לפני השמירה. כמה קבצים — לפי שם הקובץ: קוד החברה או הח.פ. (raba.png, 516941705.jpg).</span></div>
+      </section>
+
+      <section class="panel" data-set="signers">
+        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('transfer')}</span>מורשי חתימה — הוראות העברה</h2><p>לכל חברה בנפרד: מי חותם על הוראת העברה (משתמשי משימון, עם התפקיד שמופיע מתחת לחתימה במכתב). "שליחה לחתימה" בחלון הוראת העברה שולחת לכל אחד קישור בוואטסאפ או במייל, עם המסמך ומקום לחתימה. כולם לפי הסדר — או הראשון שחותם. בסוף, מי שמקבל/ת את ההוראה החתומה מקבל/ת מייל עם ה-PDF (אין — מי ששלח). חותמת החברה (בטבלת החברות, ליד הלוגו) נכנסת בסוף הסבב — על חתימת המנכ"ל, או על החותם היחיד. נשמר בכפתור "שמירה".</p></div>
+        <div id="sg-list"></div>
       </section>
 
       <section class="panel" data-set="purchase">
@@ -1851,19 +2047,65 @@
     });
     const F = { test: 'סביבת בדיקה', write: 'כתיבה', poNotify: 'התראות הזמנות רכש', pdNotify: 'התראה לחותם' };
     const tg = (on, f, i) => `<button type="button" class="tg" role="switch" aria-checked="${Boolean(on)}" data-f="${f}" data-i="${i}" aria-label="${F[f]} — ${esc(companies[i].name || companies[i].code || 'חברה חדשה')}"></button>`;
+    const saved = new Set(companies.map((c) => c.code));
+    // 🖼 לוגו ו-✍️ חותמת: אותו תא — תמונה, העלאה / החלפה, הסרה. נשמרים מיד (לא בכפתור "שמירה")
+    const IMG = { logo: 'הלוגו', stamp: 'החותמת' };
+    const imgCell = (kind, c, i) => {
+      if (!saved.has(c.code)) return '<span class="muted">אחרי שמירה</span>';
+      const nm = esc(c.name || c.code);
+      return `${c[kind] ? `<img src="/api/priority/settings/${kind}/${encodeURIComponent(c.code)}?v=${encodeURIComponent(c[kind])}" alt="${IMG[kind]} של ${nm}">` : '<span class="muted">אין</span>'}
+        <label class="btn small">${c[kind] ? 'החלפה' : kind === 'stamp' ? 'סריקה' : 'העלאה'}<input type="file" accept="image/png,image/jpeg" data-img="${kind}:${i}" hidden aria-label="${IMG[kind]} ל${nm}"></label>
+        ${c[kind] ? `<button type="button" class="btn small icon-only" data-img-del="${kind}:${i}" aria-label="הסרת ${IMG[kind]} של ${nm}" title="הסרה">${ui('x')}</button>` : ''}`;
+    };
     function drawCompanies() {
       const codes = companies.map((c) => c.code);
-      $('#co').innerHTML = '<tr><th>קוד</th><th>שם</th><th>ח.פ.</th><th title="החשבון שההמחאות לספקים נרשמות אליו עד שנפרעות — לסימון ״נפרעה״ בלוח התשלומים">חשבון צ׳קים לפירעון</th><th>עותק בדיקה</th><th>סביבת בדיקה</th><th>כתיבה</th><th>התראות הזמנות</th><th>התראה לחותם</th><th></th></tr>' +
+      $('#co').innerHTML = '<tr><th>קוד</th><th>שם</th><th>ח.פ.</th><th title="החשבון שההמחאות לספקים נרשמות אליו עד שנפרעות — לסימון ״נפרעה״ בלוח התשלומים">חשבון צ׳קים לפירעון</th><th title="לתחתית המכתבים (הוראת העברה): כתובת וטלפון">למכתבים</th><th title="לראש המכתבים (הוראת העברה) — PNG או JPG. הפורמט זהה בכל החברות, רק הלוגו משתנה">לוגו</th><th title="סריקה של חותמת החברה — הופכת ל-PNG שקוף. בסוף סבב החתימות על הוראת העברה: על חתימת המנכ״ל">חותמת</th><th>עותק בדיקה</th><th>סביבת בדיקה</th><th>כתיבה</th><th>התראות הזמנות</th><th>התראה לחותם</th><th></th></tr>' +
         companies.map((c, i) => `<tr>
           <td><input type="text" class="ltr" data-k="code" data-i="${i}" value="${esc(c.code)}" aria-label="קוד"></td>
           <td><input type="text" data-k="name" data-i="${i}" value="${esc(c.name)}" aria-label="שם" class="co-name"></td>
           <td><input type="text" class="ltr num" data-k="vat" data-i="${i}" value="${esc(c.vat)}" aria-label="ח.פ."></td>
           <td><input type="text" class="ltr num" data-k="checksAccount" data-i="${i}" value="${esc(c.checksAccount ?? '')}" aria-label="חשבון צ'קים לפירעון" placeholder="—"></td>
+          <td class="co-letter"><input type="text" data-k="address" data-i="${i}" value="${esc(c.address ?? '')}" aria-label="כתובת למכתבים" placeholder="כתובת"><input type="text" class="ltr num" data-k="phone" data-i="${i}" value="${esc(c.phone ?? '')}" aria-label="טלפון למכתבים" placeholder="טלפון"></td>
+          <td class="co-logo">${imgCell('logo', c, i)}</td>
+          <td class="co-logo">${imgCell('stamp', c, i)}</td>
           <td><select data-k="sandbox" data-i="${i}" aria-label="עותק בדיקה"><option value="">—</option>${codes.filter((x) => x !== c.code).map((x) => `<option ${x === c.sandbox ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></td>
           <td>${tg(c.test, 'test', i)}</td><td>${tg(c.write, 'write', i)}</td><td>${tg(c.poNotify, 'poNotify', i)}</td><td>${tg(c.pdNotify, 'pdNotify', i)}</td>
           <td><button class="btn small" data-del="${i}" aria-label="הסרת ${esc(c.name || c.code || 'השורה')}">${ui('x')}</button></td></tr>`).join('');
     }
     drawCompanies();
+    // 🖼 לוגו / ✍️ חותמת — נשמרים מיד; החותמת: הסריקה ← PNG שקוף בדפדפן (‎stamp.js‎). חברה שעוד לא נשמרה — קודם לשמור
+    const putImage = async (kind, c, file) => {
+      const data = kind === 'stamp' ? await window.Stamp.fromFile(file) : await readAsDataUrl(file);
+      const r = await api('PUT', `/api/priority/settings/${kind}/${encodeURIComponent(c.code)}`, { data });
+      c[kind] = r.companies.find((x) => x.code === c.code)?.[kind] ?? '';
+    };
+    $('#co').addEventListener('change', async (e) => {
+      const el = e.target.closest('input[data-img]');
+      if (!el?.files?.[0]) return;
+      const [kind, i] = el.dataset.img.split(':');
+      const c = companies[+i];
+      try { await putImage(kind, c, el.files[0]); drawCompanies(); toast(`${IMG[kind]} של ${c.name || c.code} נשמר${kind === 'stamp' ? 'ה' : ''}`); } catch (err) { toast(err.message, true); el.value = ''; }
+    });
+    $('#co').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-img-del]');
+      if (!b) return;
+      const [kind, i] = b.dataset.imgDel.split(':');
+      const c = companies[+i];
+      try { await api('DELETE', `/api/priority/settings/${kind}/${encodeURIComponent(c.code)}`); c[kind] = ''; drawCompanies(); toast(`${IMG[kind]} הוסר${kind === 'stamp' ? 'ה' : ''}`); } catch (err) { toast(err.message, true); }
+    });
+    // כמה חותמות בבת אחת — לפי שם הקובץ: קוד החברה או הח.פ.
+    $('#co-stamps').addEventListener('change', async (e) => {
+      const done = []; const miss = [];
+      for (const f of e.target.files) {
+        const base = f.name.replace(/\.[^.]+$/, '').trim().toLowerCase();
+        const c = companies.find((x) => saved.has(x.code) && (x.code.toLowerCase() === base || base.startsWith(`${x.code.toLowerCase()}-`) || (x.vat && base.includes(x.vat))));
+        if (!c) { miss.push(f.name); continue; }
+        try { await putImage('stamp', c, f); done.push(c.name || c.code); } catch (err) { miss.push(`${f.name} (${err.message})`); }
+      }
+      e.target.value = '';
+      drawCompanies();
+      toast(`${done.length} חותמות נשמרו${miss.length ? ` · לא הותאמו: ${miss.join(', ')}` : ''}`, Boolean(miss.length));
+    });
     $('#co').addEventListener('input', (e) => { const el = e.target.closest('[data-k]'); if (el) companies[+el.dataset.i][el.dataset.k] = el.value; });
     $('#co').addEventListener('change', (e) => { const el = e.target.closest('select[data-k]'); if (el) companies[+el.dataset.i][el.dataset.k] = el.value; });
     $('#co').addEventListener('click', (e) => {
@@ -1871,6 +2113,43 @@
       if (t) { const c = companies[+t.dataset.i]; c[t.dataset.f] = !c[t.dataset.f]; t.setAttribute('aria-checked', String(c[t.dataset.f])); return; }
       const d = e.target.closest('[data-del]');
       if (d) { companies.splice(+d.dataset.del, 1); drawCompanies(); }
+    });
+    // ✍️ מורשי חתימה לכל חברה — נשמרים עם החברות (‎signers / signMode / signNotify‎)
+    const signUsers = s.signUsers ?? [];
+    const suOpts = (sel, empty) => `<option value="">${empty}</option>${signUsers.map((u) => `<option value="${u.id}" ${Number(sel) === u.id ? 'selected' : ''}>${esc(u.name)}${u.wa ? '' : ' (מייל בלבד)'}${u.mail ? '' : ' (וואטסאפ בלבד)'}</option>`).join('')}`;
+    function drawSigners() {
+      $('#sg-list').innerHTML = companies.filter((c) => c.code && !c.test).map((c) => {
+        const i = companies.indexOf(c);
+        const list = c.signers ?? [];
+        return `<fieldset class="sg-co"><legend>${esc(c.name || c.code)}</legend>
+          ${list.length ? `<ol class="sg-rows">${list.map((x, j) => `<li><select data-sg="${i}:${j}:userId" aria-label="מורשה חתימה ${j + 1} — ${esc(c.name)}">${suOpts(x.userId, 'לבחור…')}</select>
+            <input type="text" data-sg="${i}:${j}:title" value="${esc(x.title ?? '')}" placeholder="תפקיד (מנכ״ל, סמנכ״ל כספים…)" maxlength="30" aria-label="תפקיד">
+            <button type="button" class="btn small icon-only" data-sg-del="${i}:${j}" aria-label="הסרה" title="הסרה">${ui('x')}</button></li>`).join('')}</ol>` : '<p class="muted small">אין מורשי חתימה — אי אפשר לשלוח לחתימה בחברה הזו.</p>'}
+          <div class="row-actions"><button type="button" class="btn small" data-sg-add="${i}">${ui('plus')}<span>מורשה חתימה</span></button></div>
+          <div class="grid-form"><label>מי צריך לחתום<select data-sgf="${i}:signMode"><option value="all" ${c.signMode !== 'any' ? 'selected' : ''}>כולם, לפי הסדר</option><option value="any" ${c.signMode === 'any' ? 'selected' : ''}>אחד מהם — הראשון שחותם</option></select></label>
+            <label>מקבל/ת את ההוראה החתומה (מייל עם PDF)<select data-sgf="${i}:signNotify">${suOpts(c.signNotify, 'מי ששלח לחתימה')}</select></label></div>
+        </fieldset>`;
+      }).join('') || '<p class="muted">אין חברות.</p>';
+    }
+    drawSigners();
+    $('#sg-list').addEventListener('change', (e) => {
+      const el = e.target.closest('[data-sg],[data-sgf]');
+      if (!el) return;
+      if (el.dataset.sgf) { const [i, k] = el.dataset.sgf.split(':'); companies[+i][k] = k === 'signNotify' ? (Number(el.value) || null) : el.value; return; }
+      const [i, j, k] = el.dataset.sg.split(':');
+      companies[+i].signers[+j][k] = k === 'userId' ? Number(el.value) || null : el.value;
+    });
+    $('#sg-list').addEventListener('input', (e) => {
+      const el = e.target.closest('input[data-sg]');
+      if (!el) return;
+      const [i, j, k] = el.dataset.sg.split(':');
+      companies[+i].signers[+j][k] = el.value;
+    });
+    $('#sg-list').addEventListener('click', (e) => {
+      const a = e.target.closest('[data-sg-add]');
+      if (a) { const c = companies[+a.dataset.sgAdd]; c.signers = [...(c.signers ?? []), { userId: null, title: '' }]; drawSigners(); return; }
+      const d = e.target.closest('[data-sg-del]');
+      if (d) { const [i, j] = d.dataset.sgDel.split(':'); companies[+i].signers.splice(+j, 1); drawSigners(); }
     });
     $('#co-add').addEventListener('click', () => { companies.push({ code: '', name: '', vat: '', sandbox: '', test: false, write: false, poNotify: true, pdNotify: true }); drawCompanies(); });
 

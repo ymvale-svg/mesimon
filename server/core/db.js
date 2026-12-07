@@ -977,6 +977,37 @@ CREATE TABLE IF NOT EXISTS pd_part_requests (
 );
 CREATE INDEX IF NOT EXISTS idx_pd_part_requests ON pd_part_requests(status, user_id);
 /*
+ * ✍️ הוראת העברה לחתימה (‎priority/transfer-sign.js‎, 07.12.26): הבקשה, מורשי החתימה (כל אחד עם קישור משלו — ‎token‎), והחתימות.
+ * ‎mode‎: all (כולם, לפי הסדר) / any (הראשון שחותם). ‎status‎: pending / approved / rejected / cancelled.
+ * ‎letter‎ — נתוני המכתב (לציור מחדש עם החתימות). ‎result‎ — למי נשלח בסוף, ומה צורף לפריוריטי.
+ */
+CREATE TABLE IF NOT EXISTS transfer_signs (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  org_id      INTEGER NOT NULL DEFAULT 1,
+  ref         TEXT    NOT NULL,
+  company     TEXT    NOT NULL,
+  doc_type    TEXT    NOT NULL DEFAULT '',
+  docno       TEXT    NOT NULL DEFAULT '',
+  supplier    TEXT    NOT NULL DEFAULT '',
+  net         REAL    NOT NULL DEFAULT 0,
+  letter      TEXT    NOT NULL DEFAULT '{}',
+  info        TEXT    NOT NULL DEFAULT '{}',
+  mode        TEXT    NOT NULL DEFAULT 'all',
+  channel     TEXT    NOT NULL DEFAULT 'both',
+  signers     TEXT    NOT NULL DEFAULT '[]',
+  status      TEXT    NOT NULL DEFAULT 'pending',
+  result      TEXT    NOT NULL DEFAULT '{}',
+  created_by  INTEGER,
+  created_at  TEXT    NOT NULL,
+  done_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_transfer_signs ON transfer_signs(ref, status);
+CREATE TABLE IF NOT EXISTS transfer_sign_tokens (
+  token       TEXT    PRIMARY KEY,
+  sign_id     INTEGER NOT NULL REFERENCES transfer_signs(id) ON DELETE CASCADE,
+  idx         INTEGER NOT NULL
+);
+/*
  * 📋 קבלת סחורה מול הזמנה, כשמספר ההזמנה לא הופיע בתעודה — לדוח השבועי לרכש (‎priority/buyer-notices.js‎).
  * ‎reported_at‎ — נכלל בדוח. נמחק אחרי 180 יום.
  */

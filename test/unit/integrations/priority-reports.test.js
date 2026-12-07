@@ -126,3 +126,27 @@ test('activate — השורה לא נמצאה: שגיאה, בלי להפעיל',
   await assert.rejects(() => Reports.activate('test11', 'PINVOICES', 'IVNUM', 'NOPE', 'GETCONFNUMPUR'), /לא נמצא/);
   assert.deepEqual(log.started, []);
 });
+
+// ---------------------------------------------------------------- 🏦 כרטיס ספק — כספים (06.12.26)
+test('supplierCard — "ספקים - כספים" לפי מספר הספק: הניכוי במקור וחשבונות הבנק (ברירת המחדל מסומנת); קריאה בלבד', async (t) => {
+  t.after(() => { Priority.configure(null); Reports._setSdk(undefined); });
+  Priority.configure({ credentials: () => ({ host: 'prio.test', ini: 'x.ini', user: 'API', password: 'PAT' }) });
+  const log = { forms: [], subs: [], filters: [] };
+  const sub = { getRows: async () => ({ ACCOUNTBANK: { 1: { BANKCODE: '12', BANKNAME: 'הפועלים', BRANCH: '736', PAYACCOUNT: '595558', DEFAULTFLAG: 'Y' }, 2: { BANKCODE: '20', BRANCH: '1', PAYACCOUNT: '' } } }), endCurrentForm: async () => {} };
+  const form = {
+    setSearchFilter: async (f) => { log.filters.push(f); }, getRows: async () => ({ FNCSUP: { 1: { SUPNAME: '603117', WTAXPERCENT: '5.00', WTAXEDATE: '2026-12-31T00:00:00Z' } } }),
+    setActiveRow: async () => {}, startSubForm: async (name) => { log.subs.push(name); return sub; }, endCurrentForm: async () => {},
+    activateStart: async () => { throw new Error('קריאה בלבד'); }
+  };
+  Reports._setSdk({ login: async () => {}, formStart: async (name) => { log.forms.push(name); return form; } });
+  const c = await Reports.supplierCard('a160226', '603117');
+  assert.deepEqual(log.forms, ['FNCSUP']);
+  assert.deepEqual(log.subs, ['ACCOUNTBANK']);
+  assert.equal(log.filters[0].QueryValues[0].fromval, '603117');
+  assert.deepEqual(c, { supname: '603117', wtax: 5, wtaxUntil: '2026-12-31', banks: [{ bank: '12', bankName: 'הפועלים', branch: '736', account: '595558', main: true }] });
+});
+
+test('סגירת העברה / המחאה ברשימת הפעולות המותרות (‎CLOSEQIV‎ / ‎CLOSEHIV‎)', () => {
+  assert.ok(Reports.ACTIONS['QINVOICES:CLOSEQIV']);
+  assert.ok(Reports.ACTIONS['HINVOICES:CLOSEHIV']);
+});
