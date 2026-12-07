@@ -1226,7 +1226,7 @@ async function priorityUsers() {
   let list = null, last = null;
   for (const c of from) {
     try {
-      list = rows(await call(c, 'GET', 'USERSB?$select=${USER_FIELDS.join(',')}&$top=2000'));
+      list = rows(await call(c, 'GET', `USERSB?$select=${USER_FIELDS.join(',')}&$top=2000`));
       break;
     } catch (err) { last = err; }
   }
@@ -1447,8 +1447,12 @@ async function bySuppliers(suppliers, read) {
   return out;
 }
 
-const payInvoices = async (company, since, suppliers = null) => bySuppliers(suppliers, async (sups) => rows(await call(company, 'GET',
-  `PINVOICES?$filter=${enc(`STATDES eq 'סופית' and IVDATE ge ${since}T00:00:00Z${sups ? ` and ${anyOf('SUPNAME', sups)}` : ''}`)}`
+/**
+ * חשבוניות הספק (‎GI‎) מ-‎since‎ (תאריך החשבונית), עם המסמכים שבהן. ‎typedSince‎ — רק מה שהוקלד מאז (‎TYPEDDATE‎; נבדק ב-a160226
+ * 03.12.26 — הסינון עובד): לרענון היומי, במקום כל החשבוניות מהמסמך הישן ביותר בכל יום מחדש (‎payments-paid.js‎)
+ */
+const payInvoices = async (company, since, suppliers = null, { typedSince = null } = {}) => bySuppliers(suppliers, async (sups) => rows(await call(company, 'GET',
+  `PINVOICES?$filter=${enc(`STATDES eq 'סופית' and IVDATE ge ${since}T00:00:00Z${typedSince ? ` and TYPEDDATE ge ${typedSince}T00:00:00Z` : ''}${sups ? ` and ${anyOf('SUPNAME', sups)}` : ''}`)}`
   + `&$select=IVNUM,IVDATE,SUPNAME,TOTPRICE,PAYDATE&$expand=PIVDOC_SUBFORM($select=DOCNO)&$top=${PAY_TOP}`)).map(strip));
 
 /** שורות כרטיסי הספקים מ-‎since‎: ‎[{ supplier, ivnum, ref, pattern, debit, credit, date, recon }]‎. ‎suppliers‎ — רק הכרטיסים האלה */

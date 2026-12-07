@@ -7,6 +7,7 @@
  *   Fakes.claude(t, (opts) => ({ … }));      // תשובת ה-AI לכל קריאה (‎json‎ / ‎withTools‎)
  *   const pr = Fakes.priority(t, { getOrder: async () => ({ … }) });  // קריאות; כל כתיבה נרשמת ב-pr.writes
  */
+require('../setup'); // ההגנות (רשת חסומה, מסד זמני) גם לקובץ שרץ לבד — ראו test/helpers/db.js
 const WhatsApp = require('../../server/integrations/whatsapp');
 const Claude = require('../../server/integrations/claude');
 const Priority = require('../../server/integrations/priority');

@@ -239,10 +239,13 @@ function resolvePick(draft, text) {
 /** פתיחה בפועל ציווי של שליחה / סיכום — הוראה לבוט, לא נושא של פגישה */
 const INSTRUCTION = /^(?:תשלח|שלח|תשלחי|לשלוח|תעביר|העבר|תעבירי|להעביר|תסכם|סכם|תסכמי|לסכם|תכתוב|כתוב|תכתבי)(?:\s|$)/;
 
-/** כיתוב של כפתור של הבוט (‎BTN‎ כאן וב-‎WaUi.BTN‎) — לא תשובה בשפה חופשית */
+/*
+ * כיתוב של כפתור של הבוט — ‎BTN‎ כאן, וכל מה ש-‎WaUi.isBotLabel‎ מכיר (‎WaUi.BTN‎, התפריט הראשי, "היום", "📬 N מיילים לענות").
+ * לא תשובה בשפה חופשית (באג 29.11.26: "📤 לשלוח למשתתפים"; סקירה 6.12.26: "☀️ מה יש לי היום" נקלט כשם הפגישה)
+ */
+const FOLLOWUP_LABELS = ['📝 סיכום הפגישה', '📋 משימות מהפגישה', '🎥 הקלטת הפגישה'];
 function isBotLabel(text) {
-  const t = WaUi.normalize(text);
-  return [...Object.values(BTN), ...Object.values(WaUi.BTN ?? {})].some((b) => WaUi.sameLabel(t, b));
+  return WaUi.isBotLabel(text, [...Object.values(BTN), ...FOLLOWUP_LABELS]);
 }
 
 /** פגישה בשפה חופשית: "נושא עם א, ב ו-ג" — המשתתפים: עובדים שהשם שלהם מופיע */
