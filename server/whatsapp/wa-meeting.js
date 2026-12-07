@@ -12,6 +12,8 @@ const GoodsReceipt = require('../priority').GoodsReceipt;
 const PurchaseDemand = require('../priority').PurchaseDemand;
 const MeetingFollowup = require('../meetings').MeetingFollowup;
 const MeetingAudio = require('../meetings').MeetingAudio;
+const MeetingSummaryEdit = require('../meetings').MeetingSummaryEdit;
+const TimelessStore = require('../meetings').TimelessStore;
 const MailActions = require('../mail').MailActions;
 const Notice = require('./notice');
 const { HISTORY_TURNS, currentMsg, hooks, log, react, recentFiles, sendButtons, sendText, splitMessage, taskLink } = require('./wa-base');
@@ -253,6 +255,20 @@ async function meetingAudioTurn(user, actor, t, state, { dry, out, converse }) {
   const d = state.draft;
   if (!d || !state.awaiting) return null;
   const n = WaUi.normalize(t);
+  if (d.kind === 'meeting_audio_relink') {
+    if (CANCEL.test(t) || WaUi.CANCEL.test(n) || WaUi.NO.test(n)) {
+      return out('בסדר, השיוך לא השתנה 👍', { draft: null }, { action: 'meeting_audio', status: 'ok', result: 'שיוך מחדש — בוטל' });
+    }
+    // "פגישה: X" — מה שהעובד כתב קודם (הכפתור מקוצר ל-20 תווים)
+    if (d.free && WaUi.sameLabel(n, d.free.label)) return relinkTo(actor, d.audioId, MeetingAudio.freeMeeting(d.free.text), { dry, out });
+    const pick = MeetingAudio.resolvePick(d, t);
+    if (pick?.ask) return out(pick.ask, { draft: d, awaiting: true }, { action: 'meeting_audio', status: 'ok', result: 'שיוך מחדש — פגישה אחרת' });
+    if (!pick?.meeting) {
+      return out('לא הבנתי לאיזו פגישה 🤔 בחרו בכפתור, או כתבו נושא ומשתתפים.', { draft: d, awaiting: true },
+        { action: 'meeting_audio', status: 'unclear', result: `שיוך מחדש — לא זוהתה פגישה: ${t}`.slice(0, 300), buttons: [...d.options.map((o) => o.label), MeetingAudio.BTN.other] });
+    }
+    return relinkTo(actor, d.audioId, pick.meeting, { dry, out });
+  }
   if (d.kind === 'meeting_audio_pick') {
     if (CANCEL.test(t) || WaUi.CANCEL.test(n)) {
       return out('בסדר, ההקלטה לא שויכה 👍', { draft: null }, { action: 'meeting_audio', status: 'ok', result: 'בוטל' });
@@ -282,6 +298,13 @@ async function meetingAudioTurn(user, actor, t, state, { dry, out, converse }) {
     // ⏳ על ההודעה עד שהסיכום מוכן — בלי הודעת "מתמלל ומסכם"
     return out(`📎 שייכתי ל*${m.title}*.${who}`, { draft: null },
       { action: 'meeting_audio', status: 'ok', result: `שויכה ל"${m.title}" (${m.source})`.slice(0, 300), react: '⏳' });
+  }
+  if (d.kind === 'meeting_summary_edit') {
+    if (WaUi.YES.test(n)) return applySummaryEdit(actor, d, { dry, out });
+    if (WaUi.NO.test(n) || CANCEL.test(t) || WaUi.CANCEL.test(n)) {
+      return out('בסדר, הסיכום לא השתנה 👍', { draft: null }, { action: 'meeting_audio', status: 'ok', result: `תיקון סיכום — בוטל: ${d.title}`.slice(0, 300) });
+    }
+    return null;
   }
   if (d.kind === 'meeting_audio_tasks') {
     const log = (result, extra = {}) => ({ action: 'meeting_audio', status: 'ok', result: String(result).slice(0, 300), ...extra });
@@ -320,6 +343,289 @@ async function meetingAudioTurn(user, actor, t, state, { dry, out, converse }) {
   return null;
 }
 
+/*
+ * 🔗 "לשייך את ההקלטה לפגישה אחרת", "ההקלטה האחרונה שייכת להזמנות מסגרת" (29.11.26) — ההקלטה האחרונה ששלח העובד
+ * (או זו שהבוט שאל עליה) עוברת לפגישה אחרת. עם שם פגישה שמתאים ליומן — מיד; אחרת — שאלה עם כפתורים.
+ * באג 29.11.26: הבוט ענה "אני לא יכול לשנות מכאן את השיוך".
+ */
+const RELINK_VERB = /(?:^|[\s,])(?:(?:ל|ת)?שיי?ך|שיי?כ(?:ת|ו|י)|ת?שייכי|שיוך)(?=[\s,?!.]|$)/;
+const RELINK_NONE = /^(?:ה?פגישה\s+)?(?:אחרת|נכונה|ה?נכונה)?$/;
+
+/** ‎{ target }‎ — בקשה לשייך מחדש (‎target‎: שם הפגישה, אם נאמר). ‎null‎ — לא בקשה כזו */
+// "זה שייך לדיון בנושא …" (סקירה 1.12.26) — רק מיד אחרי שיוך חופשי של הקלטה (נבדק ב-‎meetingAudioRelink‎)
+const LOOSE_RELINK = /^(?:זה|זו|זאת)\s+(?:שייך|שייכת|שיך|שיכת)\s+ל(?=ה?(?:דיון|ישיב|פגיש))/;
+
+/*
+ * תשובה בציטוט (Reply) מגיעה כ"הטקסט\n(בתגובה ל: "…")" (‎wa-bot.js‎, עד 200 תווים — ייתכן בלי סוגר).
+ * הציטוט אינו מה שהעובד כתב: לא "סיכום שהודבק" ולא שם של פגישה (באג 6.12.26 — ציטוט של הודעת הסיכום נקלט כסיכום מודבק)
+ */
+const QUOTE_TAIL = /\n?\(בתגובה ל:[\s\S]*$/;
+const ownText = (text) => String(text ?? '').replace(QUOTE_TAIL, '').trim();
+
+function parseRelink(text) {
+  const n = WaUi.normalize(ownText(text)).replace(/[?!.]+$/, '').trim();
+  const loose = LOOSE_RELINK.exec(n);
+  if (loose) return { target: n.slice(loose[0].length).split('\n')[0].replace(/^ה(?=דיון|ישיב|פגיש)/, '').trim(), loose: true };
+  const m = RELINK_VERB.exec(n);
+  // "ההקלטה שייכת ל…" / "לשייך לפגישה אחרת" — לא "לאיזו פגישה שייכת המשימה?"
+  if (!m || !(/הקלט/.test(n) || (/פגישה/.test(n) && !/משימ/.test(n) && /^(?:ל|ת)?שיי?ך|^שיוך/.test(m[0].trim())))) return null;
+  const target = n.slice(m.index + m[0].length).trim()
+    // "את ההקלטה" / "את הסיכום" / "את זה" — מה משייכים, לא לאן
+    .replace(/^(?:את\s+)?(?:ה?הקלטה|ה?סיכום|זה|זאת)(?:\s+ה?אחרונה)?\s*/, '')
+    .replace(/^ל(?:פגישת\s+|פגישה\s+)?/, '')
+    .replace(/^(?:של|עם)\s+/, '')
+    .trim();
+  return { target: RELINK_NONE.test(target) ? '' : target };
+}
+
+async function relinkTo(actor, audioId, meeting, { dry, out }) {
+  if (dry) return out(`(בדיקה) הייתי משייך את ההקלטה ל"${meeting.title}".`, { draft: null }, { action: 'meeting_audio', status: 'ok', result: 'שיוך מחדש — בדיקה' });
+  const r = MeetingAudio.relink(actor, audioId, meeting);
+  if (!r) return out('לא מצאתי את ההקלטה הזו 🤔', { draft: null }, { action: 'meeting_audio', status: 'unclear', result: `שיוך מחדש — אין הקלטה ${audioId}` });
+  const who = meeting.people?.length ? `\n👥 ${meeting.people.map((p) => p.name || p.email).slice(0, 8).join(', ')}` : '';
+  const link = r.taskId ? taskLink(r.taskId) : null;
+  return out(`🔗 ההקלטה שויכה ל*${r.title}*${r.before ? ` (במקום "${r.before}")` : ''}.${who}${link ? `\n${link}` : ''}`, { draft: null },
+    { action: 'meeting_audio', status: 'ok', result: `שויכה מחדש: "${r.before}" ← "${r.title}"`.slice(0, 300), taskId: r.taskId ?? null });
+}
+
+async function meetingAudioRelink(actor, t, state, { dry, out }) {
+  if (actor?.type !== 'user') return null;
+  const req = parseRelink(t);
+  if (!req) return null;
+  const fromDraft = ['meeting_audio_tasks', 'meeting_audio_relink'].includes(state.draft?.kind) ? state.draft.audioId : null;
+  if (req.loose) {
+    // רק על הקלטה ששויכה בטקסט חופשי, בשעה הראשונה — אחרת "זה שייך ל…" הוא לא על ההקלטה
+    const row = fromDraft ? D.get('SELECT * FROM meeting_audio WHERE id = ? AND user_id = ?', fromDraft, actor.id) : MeetingAudio.latestFor(actor.id);
+    let cur = {};
+    try { cur = JSON.parse(row?.meeting || '{}') ?? {}; } catch { /* ריק */ }
+    if (!row || cur.source !== 'free' || Date.now() - Date.parse(row.created_at) > LOOSE_RELINK_MS || !req.target) return null;
+    const [, ...rest] = WaUi.normalize(t).split('\n');
+    const meeting = MeetingAudio.freeMeeting(rest.length ? `${req.target} עם ${rest.join(' ')}` : req.target);
+    return relinkTo(actor, row.id, meeting, { dry, out });
+  }
+  const row = fromDraft ? { id: fromDraft } : MeetingAudio.latestFor(actor.id);
+  const data = row ? await MeetingAudio.relinkOptions(actor, row.id) : null;
+  if (!data) return out('לא מצאתי הקלטת פגישה ששלחת לי בשבוע האחרון 🤔', { draft: null }, { action: 'meeting_audio', status: 'unclear', result: 'שיוך מחדש — אין הקלטה' });
+  const shown = data.options.slice(0, 2);
+  const labels = WaUi.labels(shown.map(MeetingAudio.optionLabel));
+  const draft = { kind: 'meeting_audio_relink', audioId: data.audioId, options: shown.map((c, i) => ({ ...c, label: labels[i] })), more: data.options.slice(2) };
+  if (req.target) {
+    // שם שמתאים לפגישה ביומן / במשימון — מיד
+    const all = [...draft.options, ...draft.more];
+    const words = req.target.split(/\s+/).filter((w) => w.length > 2);
+    // "השבועית" ↔ "פגישה שבועית" — ה' הידיעה
+    const has = (title, w) => title.includes(w) || (w.length > 3 && w.startsWith('ה') && title.includes(w.slice(1)));
+    const hit = all.find((o) => o.title.includes(req.target)) ?? all.find((o) => words.length && words.every((w) => has(o.title, w)));
+    if (hit) return relinkTo(actor, data.audioId, hit, { dry, out });
+  }
+  const free = req.target && !MeetingAudio.isBotLabel(req.target) ? WaUi.label(/פגישה/.test(req.target) ? req.target : `פגישה: ${req.target}`) : null;
+  if (free) draft.free = { label: free, text: req.target };
+  const text = [
+    `🔗 לאיזו פגישה לשייך את ההקלטה *${data.current.title || ''}*?`,
+    req.target ? `לא מצאתי ביומן פגישה בשם "${req.target}".` : null,
+    ...draft.options.map((c) => `• ${c.title} — ${new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(c.start))}`),
+    'או כתבו נושא ומשתתפים, למשל: _הזמנות מסגרת עם דני ורותי_'
+  ].filter(Boolean).join('\n');
+  const buttons = [...draft.options.map((o) => o.label), free ?? MeetingAudio.BTN.other].slice(0, 3);
+  return out(text, { draft, awaiting: true }, { action: 'meeting_audio', status: 'ok', result: 'שיוך מחדש — שאלה', buttons });
+}
+
+/*
+ * ✏️ תיקון סיכום של הקלטת פגישה (סקירה 1.12.26) — אחרי שהבוט שלח סיכום:
+ *   • "בבולט השישי, זה לא …" / "תתקן כך: …" / "בסיכום צריך לציין …" ← "✏️ לפני ← אחרי", ו"כן" שומר (‎MeetingAudio.saveDigest‎).
+ *   • סיכום מתוקן שהודבק (במבנה של הבוט) ← "להחליף את הסיכום?".
+ *   • "תשלח לי שוב את הסיכום" ← הסיכום הנוכחי; כשתיקון מחכה — הוא נשמר ונשלח.
+ * רק מי ששלח את ההקלטה, ורק סיכום מהיממה האחרונה. באמצע שאלה אחרת (טיוטת מייל, משימה) — לא נוגעים.
+ */
+const LOOSE_RELINK_MS = 60 * 60 * 1000;
+const RECENT_FIX_MS = 2 * 60 * 60 * 1000;
+const SUMMARY_WORD = /סיכום|פרוטוקול/;
+const ORDINAL = '(?:\\d+|ראשו[נן]ה?|שני(?:יה)?|שלישי(?:ת)?|רביעי(?:ת)?|חמישי(?:ת)?|שישי(?:ת)?|שביעי(?:ת)?|שמיני(?:ת)?|תשיעי(?:ת)?|עשירי(?:ת)?|אחרו[נן]ה?)';
+const BULLET_REF = new RegExp(`(?:^|\\s)ב?ה?(?:בולט|סעיף|נקודה|שורה)\\s+(?:מס(?:פר|['׳])?\\s*)?ה?${ORDINAL}(?=[\\s,.:;!?]|$)`);
+const FIX_VERB = /(?:^|\s)(?:ת?תקן|תקני|לתקן|תשנה|לשנות|שנה|תעדכן|לעדכן|לציין|תוסיף|להוסיף|תמחק|למחוק)(?=[\s,.:;!?]|$)/;
+const FIX_START = /^(?:ת?תקן|תקני|לתקן|תשנה|שנה|תעדכן)(?=[\s,.:;!?]|$)/;
+const RESEND = /^(?:ת?שלח|תשלחי|שלחי|תביא|תראה|תציג)\s+(?:לי\s+)?(?:שוב\s+|מחדש\s+|עוד\s+פעם\s+)?(?:את\s+)?(?:ה?הודעה\s+(?:עם\s+)?)?(?:את\s+)?(?:כל\s+)?ה?(?:סיכום|פרוטוקול)/;
+const SEND_TO_OTHER = /(?:^|\s)(?:ת?שלח|תעביר|להעביר|לשלוח)\s+ל(?!י(?:\s|$))/;
+
+function summaryMessage(actor, title, meeting, dig, head) {
+  return [head, '', MeetingAudio.digestText(meeting, dig), '', MeetingAudio.nextQuestion(meeting, dig, actor)].filter((l) => l !== null).join('\n').trim();
+}
+
+async function applySummaryEdit(actor, d, { dry, out }) {
+  if (dry) return out(`(בדיקה) הייתי מעדכן את הסיכום של "${d.title}".`, { draft: null }, { action: 'meeting_audio', status: 'ok', result: 'תיקון סיכום — בדיקה' });
+  const addComment = hooks.tasks?.comment ? (a, id, text) => hooks.tasks.comment(a, id, text) : null;
+  if (d.source && d.source !== 'wa') return applyOtherEdit(actor, d, { out });
+  const r = MeetingAudio.saveDigest(actor, d.audioId, d.next, { addComment });
+  // הקלטה ארוכה שעלתה ל-Timeless — הסיכום שלה הוא מה שנשלח למשתתפים; גם הוא מתוקן
+  if (r && d.tlId && d.nextText) TimelessStore.setSummaryEdit(d.tlId, d.nextText);
+  if (!r) return out('לא מצאתי את הסיכום הזה 🤔', { draft: null }, { action: 'meeting_audio', status: 'unclear', result: `תיקון סיכום — אין הקלטה ${d.audioId}` });
+  const head = `✅ *הסיכום עודכן* — ${r.meeting.title || d.title}${r.taskId && taskLink(r.taskId) ? `\n${taskLink(r.taskId)}` : ''}`;
+  const text = r.shared
+    ? [head, '', MeetingAudio.digestText(r.meeting, r.dig), '', '📤 הסיכום הקודם כבר נשלח למשתתפים — לשלוח להם את הגרסה המתוקנת?'].join('\n')
+    : summaryMessage(actor, d.title, r.meeting, r.dig, head);
+  const draft = { kind: 'meeting_audio_tasks', audioId: d.audioId, title: r.meeting.title || d.title, taskId: r.taskId, n: r.dig.items?.length ?? 0 };
+  return out(text, { draft, awaiting: true },
+    { action: 'meeting_audio', status: 'ok', result: `הסיכום תוקן: ${d.title}`.slice(0, 300), taskId: r.taskId, buttons: MeetingAudio.nextButtons(r.meeting, r.dig, actor) });
+}
+
+async function meetingSummaryEdit(actor, said, state, { dry, out }) {
+  if (actor?.type !== 'user') return null;
+  // רק מה שהעובד כתב — לא הציטוט של הודעת הסיכום (באג 6.12.26)
+  const t = ownText(said);
+  if (!t) return null;
+  const n = WaUi.normalize(t);
+  const d = state.awaiting ? state.draft : null;
+  const pending = d?.kind === 'meeting_summary_edit' ? d : null;
+  // 🎥 פגישת Zoom / Timeless — הסיכום האחרון שהעובד קיבל (‎meeting-summary-edit.js‎)
+  if (pending?.source && pending.source !== 'wa') return otherSummaryEdit(actor, t, state, null, pending, { dry, out });
+  const other = pending ? null : MeetingSummaryEdit.target(actor.id);
+  if (other) return otherSummaryEdit(actor, t, state, other, null, { dry, out });
+  const rec = pending ? null : MeetingAudio.recentSummary(actor.id);
+  if (!pending && !rec) return null;
+  const audioId = pending?.audioId ?? rec.row.id;
+  const taskId = rec?.row.task_id ?? null;
+  // ההערה שחיכתה ל"כן" על משימת הפגישה — היא בעצם תיקון לסיכום
+  const meetingComment = d?.kind === 'comment' && taskId && d.taskId === taskId ? d : null;
+  // באמצע שאלה אחרת — לא שלנו
+  if (d && !pending && !meetingComment && !['meeting_audio_tasks'].includes(d.kind)) return null;
+  const saved = pending ? MeetingAudio.recentSummary(actor.id, { within: 7 * 24 * 60 * 60 * 1000 }) : rec;
+  const base = pending?.next ?? rec.dig;
+  const original = saved?.row.id === audioId ? saved.dig : base;
+  const meeting = saved?.meeting ?? {};
+  const title = pending?.title ?? meeting.title ?? 'הפגישה';
+  const log = (result, status = 'ok') => ({ action: 'meeting_audio', status, result: String(result).slice(0, 300) });
+
+  const resend = RESEND.test(n) && /(?:^|\s)(?:לי|שוב|מחדש)(?=\s|$)/.test(n);
+  if (resend && pending) return applySummaryEdit(actor, pending, { dry, out });
+
+  const pasted = MeetingAudio.parsePasted(t);
+  const recent = rec && Date.now() - Date.parse(rec.sentAt) < RECENT_FIX_MS;
+  const fix = !pasted && !SEND_TO_OTHER.test(n) && (
+    (BULLET_REF.test(n) && (pending || meetingComment || recent || SUMMARY_WORD.test(n)))
+    || (SUMMARY_WORD.test(n) && FIX_VERB.test(n) && !resend)
+    || (FIX_START.test(n) && (pending || meetingComment || d?.kind === 'meeting_audio_tasks' || recent)));
+  const instruction = resend && meetingComment ? meetingComment.text : fix ? t : null;
+
+  if (resend && !instruction) {
+    return out(summaryMessage(actor, title, meeting, base, `🎥 *${title}*`),
+      { draft: { kind: 'meeting_audio_tasks', audioId, title, taskId, n: base.items?.length ?? 0 }, awaiting: true },
+      { ...log(`הסיכום נשלח שוב: ${title}`), buttons: MeetingAudio.nextButtons(meeting, base, actor) });
+  }
+  // הקלטה שעלתה ל-Timeless — גם הסיכום של Timeless (הוא מה שנשלח במייל) מתוקן באותה בקשה
+  const tlId = pending?.tlId ?? saved?.row.timeless_id ?? null;
+  const tlText = pending?.nextText ?? (tlId ? TimelessStore.stored(tlId)?.summary ?? '' : '');
+  let next = null;
+  let nextText = null;
+  if (pasted) {
+    next = { ...base, summary: pasted.summary, decisions: pasted.decisions };
+    if (tlText) nextText = t.trim();
+  } else if (instruction) {
+    if (dry) return out(`(בדיקה) הייתי מתקן את הסיכום של "${title}".`, {}, log('תיקון סיכום — בדיקה'));
+    try {
+      if (tlText) nextText = (await MeetingSummaryEdit.editText(actor, tlText, instruction))?.text ?? null;
+      next = await MeetingAudio.editDigest(actor, base, instruction);
+    } catch (err) {
+      console.error('[משימון] תיקון סיכום נכשל:', err.message);
+      return out('לא הצלחתי לתקן את הסיכום כרגע 😕 נסו שוב בעוד רגע.', pending ? { draft: pending, awaiting: true } : {}, log(`תיקון סיכום נכשל: ${err.message}`, 'error'));
+    }
+    if (!next) {
+      return out('לא הבנתי מה לשנות בסיכום 🤔 כתבו למשל: *"בנקודה 6: …"*, או הדביקו את הסיכום המתוקן.', pending ? { draft: pending, awaiting: true } : {}, log(`תיקון סיכום — לא הובן: ${t}`, 'unclear'));
+    }
+  } else {
+    return null;
+  }
+  const diff = MeetingAudio.diffText(original, next);
+  if (!diff) return out('לא מצאתי מה לשנות — הסיכום כבר כך 👍', pending ? { draft: pending, awaiting: true } : {}, log('תיקון סיכום — אין שינוי'));
+  const ask = pasted ? `להחליף את הסיכום של *${title}* בנוסח שלך? (המשימות לא משתנות)` : 'לעדכן את הסיכום?';
+  const text = [`✏️ *תיקון לסיכום — ${title}*`, '', diff, '', `${ask} *כן* 👍 · *לא* 👎 · או כתבו עוד תיקון.`].join('\n');
+  return out(text, { draft: { kind: 'meeting_summary_edit', audioId, title, next, tlId: nextText ? tlId : null, nextText }, awaiting: true },
+    { ...log(`${pasted ? 'סיכום שהודבק' : 'תיקון סיכום'} — ממתין לאישור: ${title}`), taskId, buttons: [WaUi.BTN.yes, WaUi.BTN.no] });
+}
+
+/** ✏️ "כן" על תיקון סיכום של פגישת Zoom / Timeless — נשמר, והסיכום המעודכן עם "📤 לשלוח למשתתפים" */
+async function applyOtherEdit(actor, d, { out }) {
+  const log = (result, status = 'ok') => ({ action: 'meeting_followup', status, result: String(result).slice(0, 300) });
+  const r = MeetingSummaryEdit.save(actor, { source: d.source, ref: d.ref }, { text: d.nextText, dig: d.nextDig });
+  if (!r) return out('לא מצאתי את הסיכום הזה, או שאין לך הרשאה לתקן אותו 🤔', { draft: null }, log(`תיקון סיכום — לא נשמר: ${d.title}`, 'unclear'));
+  const body = await MeetingSummaryEdit.view(r).catch(() => '');
+  const share = MeetingFollowup.BTN.share;
+  const text = [
+    `✅ *הסיכום עודכן* — ${r.title}`, '', body, '',
+    r.shared ? `📤 הסיכום הקודם כבר נשלח למשתתפים — לשלוח להם את הגרסה המתוקנת? *${share}*` : `📤 לשלוח את הסיכום למשתתפים? *${share}*`
+  ].join('\n');
+  return out(text, { draft: null }, { ...log(`הסיכום תוקן: ${r.title}`), buttons: [share] });
+}
+
+/** ✏️ תיקון סיכום של פגישת Zoom / Timeless — ‎tg‎ מ-‎MeetingSummaryEdit.target‎ (או ‎pending‎ — תיקון שמחכה ל"כן") */
+async function otherSummaryEdit(actor, said, state, tg, pending, { dry, out }) {
+  const t = ownText(said);
+  if (!t) return null;
+  const n = WaUi.normalize(t);
+  const d = state.awaiting ? state.draft : null;
+  // באמצע שאלה אחרת — לא שלנו (חוץ משאלות על אותה פגישה: המשימות שלי, "לשלוח גם למשתתפים מבחוץ?")
+  if (d && !pending && !['meeting_tasks', 'meeting_summary_mail'].includes(d.kind)) return null;
+  const cur = tg ?? MeetingSummaryEdit.target(actor.id, { within: 7 * 24 * 60 * 60 * 1000 });
+  if (!cur || (pending && (cur.source !== pending.source || cur.ref !== pending.ref))) {
+    return pending ? out('לא מצאתי את הסיכום הזה 🤔', { draft: null }, { action: 'meeting_followup', status: 'unclear', result: 'תיקון סיכום — אין פגישה' }) : null;
+  }
+  const log = (result, status = 'ok') => ({ action: 'meeting_followup', status, result: String(result).slice(0, 300) });
+  const baseText = pending?.nextText ?? cur.text;
+  const baseDig = pending?.nextDig ?? cur.dig;
+
+  const resend = RESEND.test(n) && /(?:^|\s)(?:לי|שוב|מחדש)(?=\s|$)/.test(n);
+  if (resend && pending) return applyOtherEdit(actor, pending, { out });
+  if (resend) {
+    const body = await MeetingSummaryEdit.view(cur).catch(() => '');
+    return out([`📝 *סיכום הפגישה: ${cur.title}*`, '', body].join('\n'), {}, { ...log(`הסיכום נשלח שוב: ${cur.title}`), buttons: [MeetingFollowup.BTN.share] });
+  }
+  const pastedText = baseText && MeetingSummaryEdit.looksPasted(t, baseText);
+  const pastedDig = !pastedText && baseDig ? MeetingAudio.parsePasted(t) : null;
+  const recent = Date.now() - Date.parse(cur.sentAt) < RECENT_FIX_MS;
+  const fix = !pastedText && !pastedDig && !SEND_TO_OTHER.test(n) && (
+    (BULLET_REF.test(n) && (pending || recent || SUMMARY_WORD.test(n)))
+    || (SUMMARY_WORD.test(n) && FIX_VERB.test(n))
+    || (FIX_START.test(n) && (pending || recent)));
+  if (!pastedText && !pastedDig && !fix) return null;
+  if (!cur.canEdit) {
+    return out(`✏️ את הסיכום של *${cur.title}* מתקן רק מי שקבע את הפגישה${cur.organizerName ? ` — ${cur.organizerName}` : ''}, כי כל המשתתפים מקבלים אותו. אפשר לכתוב לו מה לתקן.`,
+      {}, log(`תיקון סיכום — לא מי שקבע: ${cur.title}`, 'denied'));
+  }
+  let nextText = null;
+  let nextDig = null;
+  let changes = [];
+  if (pastedText) nextText = t.trim();
+  else if (pastedDig) nextDig = { ...baseDig, summary: pastedDig.summary, decisions: pastedDig.decisions };
+  else {
+    if (dry) return out(`(בדיקה) הייתי מתקן את הסיכום של "${cur.title}".`, {}, log('תיקון סיכום — בדיקה'));
+    try {
+      if (baseText) {
+        const r = await MeetingSummaryEdit.editText(actor, baseText, t);
+        if (r) { nextText = r.text; changes = r.changes; }
+      }
+      if (baseDig?.summary?.length) nextDig = await MeetingAudio.editDigest(actor, baseDig, t);
+    } catch (err) {
+      console.error('[משימון] תיקון סיכום נכשל:', err.message);
+      return out('לא הצלחתי לתקן את הסיכום כרגע 😕 נסו שוב בעוד רגע.', pending ? { draft: pending, awaiting: true } : {}, log(`תיקון סיכום נכשל: ${err.message}`, 'error'));
+    }
+  }
+  if (!nextText && !nextDig) {
+    return out('לא הבנתי מה לשנות בסיכום 🤔 כתבו למשל: *"בנקודה 6: …"*, או הדביקו את הסיכום המתוקן.', pending ? { draft: pending, awaiting: true } : {}, log(`תיקון סיכום — לא הובן: ${t}`, 'unclear'));
+  }
+  const diff = pastedText ? '' : changes.length ? MeetingSummaryEdit.changesText(changes) : nextDig && cur.dig ? MeetingAudio.diffText(cur.dig, nextDig) : '';
+  if (!pastedText && !diff) return out('לא מצאתי מה לשנות — הסיכום כבר כך 👍', pending ? { draft: pending, awaiting: true } : {}, log('תיקון סיכום — אין שינוי'));
+  const ask = pastedText || pastedDig ? `להחליף את הסיכום של *${cur.title}* בנוסח שלך?` : 'לעדכן את הסיכום?';
+  const who = cur.organizerId ? ' הסיכום משותף — כל המשתתפים יראו את הגרסה המתוקנת.' : '';
+  const text = [`✏️ *תיקון לסיכום — ${cur.title}*`, diff ? `\n${diff}` : null, '', `${ask}${who} *כן* 👍 · *לא* 👎 · או כתבו עוד תיקון.`].filter((l) => l !== null).join('\n');
+  return out(text, {
+    draft: {
+      kind: 'meeting_summary_edit', source: cur.source, ref: cur.ref, title: cur.title,
+      nextText: nextText ?? pending?.nextText ?? null, nextDig: nextDig ?? pending?.nextDig ?? null
+    },
+    awaiting: true
+  }, { ...log(`${pastedText || pastedDig ? 'סיכום שהודבק' : 'תיקון סיכום'} — ממתין לאישור: ${cur.title}`), buttons: [WaUi.BTN.yes, WaUi.BTN.no] });
+}
+
 module.exports = {
+  parseRelink, meetingAudioRelink, meetingSummaryEdit,
   flowReply, logoIntent, meetingAudioAllowed, meetingAudioTurn, meetingFollowups, processMeetingAudio, receiveMeetingAudio, timelessAudioCheck, timelessAudioTick, TRANSLATE
 };

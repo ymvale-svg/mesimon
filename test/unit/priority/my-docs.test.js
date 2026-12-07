@@ -374,7 +374,7 @@ test('דרישות שנפתחו בפריוריטי: מנהל — של כל המ�
   assert.match(r.text, /של יוסי לוי/);
 });
 
-test('הנהלה וכספים — הכל, אבל רק בחברות שלהם לפי המטריצה של משימון פריוריטי', async (t) => {
+test('סימון "תשלומים" במטריצה לא נותן לראות מסמכים של אחרים (01.12.26) — רק הנהלה וכספים', async (t) => {
   reset(); fake(t);
   const Access = require('../../../server/priority/priority-access');
   const acct = user({ role: 'employee' });
@@ -382,9 +382,38 @@ test('הנהלה וכספים — הכל, אבל רק בחברות שלהם לפ
   pay('receipt', 'GR95', [999999], { company: 'elad1', stage: 'paid', paid_at: '2026-11-15', payment_ref: 'BT95' });
   pay('receipt', 'GR96', [999999], { company: 'a160226', stage: 'paid', paid_at: '2026-11-15', payment_ref: 'BT96' });
   const r = await ask(acct, 'שולמה הקבלה של ברזל הצפון?');
-  assert.match(r.text, /GR95/);
-  assert.doesNotMatch(r.text, /GR96/, 'חברה שאינה שלו במטריצה');
+  assert.doesNotMatch(r.text, /GR95|GR96/, 'סומן במטריצה — כמו כל עובד');
   Access.save([]);
+});
+
+test('סומן "תשלומים" במטריצה ושואל "של <שם>" — לא רואה מסמכים של עובד מחוץ למחלקה (אבטחה, 27.11.26; 01.12.26)', async (t) => {
+  reset(); fake(t);
+  const Access = require('../../../server/priority/priority-access');
+  const acct = user({ role: 'employee', full_name: 'מירב הכספים' });
+  const yossi = user({ role: 'employee', full_name: 'יוסף אברהמי' });
+  Access.save([{ id: acct.id, docs: ['payments'], companies: ['elad1'] }]);
+  pay('receipt', 'GR97', [yossi.id], { company: 'elad1', stage: 'paid', paid_at: '2026-11-15', payment_ref: 'BT97' });
+  pay('receipt', 'GR98', [yossi.id], { company: 'a160226', stage: 'paid', paid_at: '2026-11-15', payment_ref: 'BT98' });
+  const r = await ask(acct, 'שולמה הקבלה של יוסף?');
+  assert.doesNotMatch(r.text, /GR97|GR98|BT97|BT98/, 'סומן במטריצה — כמו כל עובד, גם כשמבקשים בשם');
+  Access.save([]);
+});
+
+test('כלי הסוכן priority_my_docs — רק למי שהפעולה "מה קרה עם המסמך שלי" פתוחה לו (אבטחה, 27.11.26)', async (t) => {
+  reset(); fake(t);
+  const Agents = require('../../../server/agents/agents');
+  const { toolsFor, manifest } = Agents._internal;
+  const def = manifest().agents['priority-data'];
+  const u = user({ role: 'admin' });
+  pay('receipt', 'GR91', [u.id], { stage: 'paid', paid_at: '2026-11-15', payment_ref: 'BT91' });
+  D.setSetting('wa_actions', { doc_status: { enabled: false } });
+  try {
+    const { tools, run } = await toolsFor(def, 'priority-data', u, actor(u), { sources: new Set(), proposed: [], question: '' });
+    if (tools.some((x) => x.name === 'priority_my_docs')) {
+      const r = await run('priority_my_docs', { question: 'שולמה הקבלה של ברזל הצפון?' });
+      assert.ok(!r.answer, 'הפעולה כבויה — הכלי לא עונה');
+    }
+  } finally { D.setSetting('wa_actions', {}); }
 });
 
 test('מדרישה אחת נפתחו כמה הזמנות — כולן', async (t) => {
@@ -437,6 +466,19 @@ test('"הוזמנה מכולה 6 מטר למגרש 50?" — כן, הזמנה ל�
   assert.doesNotMatch(r.text, /PO26000099/, 'מבוטלת');
 });
 
+test('"הוזמן?" — רק בחברות שהעובד מורשה בהן במטריצה (אבטחה, 27.11.26)', async (t) => {
+  reset();
+  const asked = ordersFake(t);
+  const Access = require('../../../server/priority/priority-access');
+  const u = user({ role: 'employee' });
+  Access.save([{ id: u.id, docs: ['receipt'], companies: ['elad1'] }]);
+  try {
+    const r = await ask(u, 'האם הוזמן מכולה 6 מטר למגרש 50');
+    assert.deepEqual(asked, [], 'הפרויקט בחברה שאינה שלו — לא נבדק');
+    assert.doesNotMatch(r.text, /PO26000107/);
+  } finally { Access.save([]); }
+});
+
 test('"הוזמנה משאבת בטון?" — רק ההזמנות עם הכי הרבה מילים מהפריט; מחכה לאישור — "עוד לא אושרה"', async (t) => {
   reset(); ordersFake(t);
   const u = user({ role: 'admin' });
@@ -474,4 +516,86 @@ test('"הדרישה על הפטישים הפכה להזמנה?" — שאלה ע�
   assert.deepEqual(args, { project: 'PR4', since: '2026-11-23' });
   assert.match(r.text, /✅ \*כן, אושרה\*/, '"סגורה" — אושרה והפכה להזמנה');
   assert.match(r.text, /הפכה להזמנה \*PO26000138\* לספק טובול/);
+});
+
+test('isRequest — בקשה לפתוח משימה שמזכירה הזמנה אינה שאלת מצב (סקירה 30.11, "תכלי" — תמלול של "תפתחי")', () => {
+  for (const t of ['🎙 תכלי משימה לבדוק מה קורה עם הזמנת המכונות לכלל האתרים.', 'תפתחי משימה לבדוק מה קורה עם ההזמנה של הברזל', 'משימה לבדוק מה המצב עם הזמנת המכולה']) {
+    assert.equal(MyDocs.isRequest(t), false, t);
+  }
+  assert.equal(MyDocs.isRequest('מה קורה עם הזמנת המכונות?'), true);
+});
+
+// ---------------------------------------------------------------- ✍️ ממתין לאישורי · 📤 ששלחתי לאישור (02.12.26 — מהצילום של ישראל)
+
+function waitRow(o) {
+  D.run(`INSERT INTO priority_waiting (org_id, company, screen, docno, status, signer, signer_user_id, alt, alt_user_id, owner_user_id, party, project, amount, owner, since, first_seen, seen_at)
+    VALUES (1, 'a160226', ?, ?, 'מחכה לאישור', ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?)`, o.screen ?? 'PURDEMANDS', o.docno, o.signer ?? 'EladH', o.signerId ?? null,
+  o.alt ?? null, o.altId ?? null, o.ownerId ?? null, o.party ?? '', o.project ?? '', o.amount ?? null, o.since ?? new Date(Date.now() - 3 * 86400000).toISOString(), now(), now());
+}
+function sentRow(o) {
+  D.run(`INSERT INTO priority_sent (org_id, company, screen, docno, owner_user_id, status, doc_status, party, project, amount, sent_at, decided_at, decided_by, created_at, updated_at)
+    VALUES (1, 'a160226', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, o.screen ?? 'PURDEMANDS', o.docno, o.ownerId, o.status, o.docStatus ?? '', o.party ?? '', o.project ?? '',
+  o.amount ?? null, '2026-11-20', o.decidedAt ?? now(), o.decidedBy ?? 'EladH', now(), now());
+}
+const resetWaiting = () => { D.run('DELETE FROM priority_waiting'); D.run('DELETE FROM priority_sent'); };
+
+test('"מה שלחתי לאישור אך טרם אושר" — רק מה שעוד מחכה, ואצל מי; בלי "טרם" — גם מה שאושר ומה שנדחה', async (t) => {
+  reset(); resetWaiting(); fake(t);
+  const u = user({ role: 'employee' });
+  assert.equal(MyDocs.isRequest('מה שלחתי לאישור אך טרם אושר'), true);
+  waitRow({ docno: 'PD26000071', ownerId: u.id, party: '', project: 'אלעד סנטר מגרש 50' });
+  sentRow({ docno: 'PD26000060', ownerId: u.id, status: 'ok', project: 'הגפן', decidedBy: 'EladH' });
+  sentRow({ docno: 'PD26000061', ownerId: u.id, status: 'bad', project: 'הגפן', docStatus: 'נדחתה', decidedBy: 'EladH' });
+  sentRow({ docno: 'PD26000099', ownerId: user({ role: 'employee' }).id, status: 'ok' });   // של מישהו אחר
+
+  let r = await ask(u, 'מה שלחתי לאישור אך טרם אושר');
+  assert.match(r.text, /⏳ \*עוד לא אושרו — 1\*/);
+  assert.match(r.text, /דרישת רכש \*PD26000071\* · אלעד סנטר מגרש 50 — מחכה ל\*אלעד ה\* · 3 ימים/);
+  assert.doesNotMatch(r.text, /PD26000060|PD26000061/, '"טרם אושר" — רק מה שמחכה');
+
+  r = await ask(u, 'מה ששלחתי לאישור?');
+  assert.match(r.text, /✅ \*אושרו — 1\*\n• דרישת רכש \*PD26000060\* · הגפן — אישר אלעד ה/);
+  assert.match(r.text, /❌ \*נדחו — 1\*\n• דרישת רכש \*PD26000061\* · הגפן — דחה אלעד ה .*\(נדחתה\)/);
+  assert.doesNotMatch(r.text, /PD26000099/);
+});
+
+test('"מה ממתין לאישורי?" — כחותם הבא וכמחליף, עם כמה ימים; אין — אומר שאין', async (t) => {
+  reset(); resetWaiting(); fake(t);
+  const u = user({ role: 'manager' });
+  for (const q of ['מה ממתין לאישורי', 'מה ממתין לאישור שלי?', 'מה אני צריך לאשר', 'מה מחכה לחתימה שלי']) assert.equal(MyDocs.isRequest(q), true, q);
+  assert.equal(MyDocs.isRequest('המסמך ממתין לאישור של אלעד?'), false, 'של מישהו אחר — לא "שלי"');
+  assert.match((await ask(u, 'מה ממתין לאישורי')).text, /אין כרגע שום דבר שממתין לאישור שלך/);
+
+  waitRow({ docno: 'CO26000040', screen: 'MED_PORDERS', signerId: u.id, party: 'קום אדריכלים', project: 'הגפן', amount: 5000 });
+  waitRow({ docno: 'PD26000080', altId: u.id, alt: 'Me', signer: 'EladH', project: 'יוקנעם' });
+  waitRow({ docno: 'PD26000081', signerId: user({ role: 'employee' }).id, project: 'אחר' });
+  const r = await ask(u, 'מה ממתין לאישורי');
+  assert.match(r.text, /✍️ \*ממתינים לאישור שלך — 2\*/);
+  assert.match(r.text, /חוזה \*CO26000040\* · קום אדריכלים · הגפן · ₪5,000 · 3 ימים/);
+  assert.match(r.text, /דרישת רכש \*PD26000080\* · יוקנעם · 3 ימים \(במקום אלעד ה\)/);
+  assert.doesNotMatch(r.text, /PD26000081/);
+  assert.match(r.text, /האישור עצמו — בפריוריטי/);
+});
+
+test('בבוט: "מה שלחתי לאישור אך טרם אושר" — עונה מיד, בלי AI ובלי "איזה מהשניים?"', async (t) => {
+  reset(); resetWaiting();
+  const Bot = require('../../../server/whatsapp/wa-bot');
+  Bot.save({ apiUrl: 'http://localhost:9', instanceId: '1', apiToken: 'tok', phone: '0509999999' });
+  D.setSetting('wa_actions', { doc_status: { enabled: true, audience: 'all' } });
+  const wa = Fakes.whatsapp(t);
+  const ai = Fakes.claude(t, () => ({ intent: 'other', reply: 'לבדוק בפריוריטי (doc_status) או מיילים?', ready: false }));
+  fake(t);
+  const u = user({ role: 'employee', phone: '972507711002' });
+  Bot._internal.saveChat(u.id, { ...Bot._internal.chatOf(u.id), greetedOn: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' }) });
+  waitRow({ docno: 'PD26000072', ownerId: u.id, project: 'הפסגה הירוקה' });
+  await Bot._internal.handleDirect({ phone: u.phone, chatId: `${u.phone}@c.us`, text: 'מה שלחתי לאישור אך טרם אושר', id: 'md-sent-1' });
+  const sent = wa.texts().join('\n');
+  assert.match(sent, /עוד לא אושרו — 1/);
+  assert.match(sent, /PD26000072/);
+  assert.doesNotMatch(sent, /doc_status|איזה מהשניים/);
+  waitRow({ docno: 'CO26000050', screen: 'MED_PORDERS', signerId: u.id, party: 'אלקטרה' });
+  wa.clear();
+  await Bot._internal.handleDirect({ phone: u.phone, chatId: `${u.phone}@c.us`, text: 'מה ממתין לאישורי?', id: 'md-wait-1' });
+  assert.match(wa.texts().join('\n'), /ממתינים לאישור שלך — 1[\s\S]*CO26000050/);
+  assert.equal(ai.calls.filter((c) => c.kind === 'json').length, 0, 'בלי AI');
 });

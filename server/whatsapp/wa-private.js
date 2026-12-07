@@ -406,6 +406,20 @@ function webRequest(out, text, state) {
 /** בקשה מפורשת לחפש ברשת ("תבדוק ברשת", "תחפש לי באינטרנט", "חפש בגוגל") */
 const WEB_ASK = /(?:^|[\s,])(?:ת|ל|ו)?(?:בדוק|בדקי|חפש|חפשי|בדוק|חפש)(?:\s+(?:לי|את\s+זה|גם|את))*\s+(?:ב|גם\s+ב)(?:רשת|אינטרנט|גוגל)(?=$|[\s,.!?])/;
 
+/**
+ * מפתחות פנימיים של פעולות ("doc_status") — ה-AI מקבל אותם ברשימת הפעולות, ולפעמים כותב אותם לעובד (02.12.26:
+ * "…ממתינים לאישור (doc_status), או…"). לעובד — רק מה שהוא יכול להבין (‎CLAUDE.md‎).
+ */
+function hideKeys(text) {
+  const keys = WaActions.list().map((a) => a.key).filter((k) => /_/.test(k)).sort((a, b) => b.length - a.length);
+  if (!keys.length) return text;
+  const alt = keys.join('|');
+  return String(text ?? '')
+    .replace(new RegExp(`\\s*[(\\[]\\s*(?:${alt})\\s*[)\\]]`, 'g'), '')
+    .replace(new RegExp(`(?<![A-Za-z_])(?:${alt})(?![A-Za-z_])`, 'g'), '')
+    .replace(/ {2,}/g, ' ').replace(/ +([,.?!])/g, '$1');
+}
+
 async function understand(user, actor, state, text, projects, myOpen, { file = null } = {}) {
   const users = orgUsers();
   const { allowedProjects } = newTaskScope(actor);
@@ -482,7 +496,7 @@ async function understand(user, actor, state, text, projects, myOpen, { file = n
       // 🌐 "תבדוק ברשת" — לאינסטינקט, גם כשה-AI סיווג כשאלה (באג 22.11.26: "✨ העוזר" ענה "אין לי גישה לרשת")
       : ['mail_ask', 'other'].includes(out.intent) && WEB_ASK.test(String(text ?? '')) && WaActions.allowed(actor, 'instinct') ? 'instinct' : out.intent,
     ready: Boolean(out.ready),
-    reply: String(out.reply ?? '').trim().slice(0, 1000),
+    reply: hideKeys(String(out.reply ?? '').trim()).slice(0, 1000),
     range: RANGES[out.range] ? out.range : 'today',
     taskId: Number(out.task_id) || 0,
     comment: String(out.comment ?? '').trim().slice(0, 2000),
@@ -657,5 +671,5 @@ function withForwards(rows, text) {
 const unknownReplied = new Map();
 
 module.exports = {
-  WEB_ASK, BATCH_MAX, batchDraft, batchText, CANCEL, FORWARD_MAX, LIST_SHOWN, PLAIN_FEATURES, PLAIN_GREETING, PLAIN_HELP, PLAIN_INSIGHTS, PLAIN_LIST, PLAIN_TODAY, PRIORITY, RANGES, READ_ALOUD, READ_ALOUD_DOWN, YES, actionOf, addForward, chatOf, checkDraft, clearForwards, draftText, dueLabel, emptyChat, featuresText, findContactCards, formatList, forwardsOf, helpText, localDay, mergedChecklist, readAloudAllowed, readAloudFile, readAloudText, saveChat, shortDate, sourceOf, understand, unknownReplied, withForwards
+  WEB_ASK, BATCH_MAX, batchDraft, batchText, CANCEL, FORWARD_MAX, LIST_SHOWN, PLAIN_FEATURES, PLAIN_GREETING, PLAIN_HELP, PLAIN_INSIGHTS, PLAIN_LIST, PLAIN_TODAY, PRIORITY, RANGES, READ_ALOUD, READ_ALOUD_DOWN, YES, actionOf, addForward, chatOf, checkDraft, clearForwards, draftText, dueLabel, emptyChat, featuresText, findContactCards, formatList, forwardsOf, helpText, hideKeys, localDay, mergedChecklist, readAloudAllowed, readAloudFile, readAloudText, saveChat, shortDate, sourceOf, understand, unknownReplied, withForwards
 };

@@ -64,8 +64,15 @@ const WHERE = /הפכ(?:ה|ו)\s+להזמנ|נפתח(?:ה|ו)?\s+(?:ממנה\s+|
 const HOW_MUCH = /כמה\s+(?:כבר\s+)?(?:שולם|שולמו|שילמו|שילמנו|נשאר|יצא)/;
 /** בקשה אחרת שמזכירה תשלום ("שלח מייל לספק שהתשלום…") — לא כאן */
 const COMMAND = /^\P{L}*(?:שלח|תשלח|תשלחי|שלחי|כתוב|תכתוב|תכתבי|נסח|תנסח|תזכיר|תזכירי|תפתח|תפתחי|פתח|צור|תיצור|תעביר|העבר)(?:\s|$)/u;
+// "תכלי משימה לבדוק מה קורה עם ההזמנה" — בקשה לפתוח משימה (גם כשהתמלול שיבש את הפועל), לא שאלה על מצב ההזמנה (סקירה 30.11)
+const TASK_CMD = /^\P{L}*(?:\S+\s+){0,2}(?:משימה|מסימה)\s+(?:ל|על|ש)/u;
 /** "התשלומים שלי" — סיכום (גם הכפתור) */
 const MINE_LIST = /^\P{L}*(?:מה\s+(?:עם\s+)?)?(?:ה)?תשלומים\s+שלי/u;
+/** "מה ממתין לאישורי?", "מה אני צריך לאשר?" — מה שאני החותם הבא בו או המחליף (‎PriorityWaiting.forUser‎, 02.12.26) */
+const WAIT_ME = /(?:ממתי[נן]|מחכ)\S*\s+(?:ל)?(?:אישור|חתימה)\S*\s+(?:שלי|ממני)|(?:ממתי[נן]|מחכ)\S*\s+(?:ל)?(?:אישורי|חתימתי|אישורך|חתימתך)(?![\u0590-\u05FF])|(?:מה|איזה|אילו)\s+(?:אני\s+|עליי\s+|יש\s+לי\s+)?(?:צרי(?:ך|כה|כים)\s+)?(?:לאשר|לחתום)/;
+/** "מה שלחתי לאישור (וטרם אושר)?" — מה ששלחתי: ממתין (אצל מי), אושר / נדחה (מי ומתי) */
+const SENT_Q = /(?<![\u0590-\u05FF])(?:ש)?(?:שלחתי|העברתי|הגשתי)\s+(?:\S+\s+){0,2}?(?:ל)?(?:אישור|חתימה)/;
+const NOT_YET = /טרם|עוד\s+לא|לא\s+(?:אושר|נחתם)|ממתינ|מחכ|תקוע/;
 /** "שלי" / "שעשיתי" — רק של השואל */
 const MINE_ONLY = new RegExp(`(?<![${HE}])(?:ש)?(?:עשיתי|שלחתי|פתחתי|העברתי|קלטתי|הגשתי)(?![${HE}])|(?<![${HE}])שלי(?![${HE}])`);
 
@@ -133,6 +140,8 @@ function isRequest(text) {
   const t = String(text ?? '').trim();
   if (!t || t.length > 300) return false;
   if (MINE_LIST.test(t)) return true;
+  if (TASK_CMD.test(t)) return false;
+  if (WAIT_ME.test(t) || SENT_Q.test(t)) return true;
   if (COMMAND.test(t)) return false;
   if (ORDERED.test(t)) return true;
   const status = PAID.test(t) || APPROVED.test(t) || WHERE.test(t) || HOW_MUCH.test(t);
@@ -215,7 +224,11 @@ function scopeOf(actor, q) {
       const parts = norm(u.full_name).split(/\s+/);
       return parts[0] === q.personWord || parts.includes(q.personWord);
     });
-    if (hit.length === 1) return { all: false, ids: new Set([hit[0].id]), person: hit[0] };
+    // עובד מחוץ לצוות שנמצא רק בזכות הרשאת הכספים — רק בחברות של השואל במטריצה (כמו בענף הכללי)
+    if (hit.length === 1) {
+      const viaFinance = finance && !team.has(Number(hit[0].id));
+      return { all: false, ids: new Set([hit[0].id]), person: hit[0], companies: viaFinance ? new Set(Access.paymentCompanies(actor, realCompanies())) : null };
+    }
   }
   // הנהלה וכספים — הכל, בחברות שלהם לפי המטריצה של משימון פריוריטי (כמו במסך התשלומים)
   return { all: finance, companies: finance ? new Set(Access.paymentCompanies(actor, realCompanies())) : null, ids: new Set([me, ...team]), person: null };
@@ -250,6 +263,7 @@ function payOf(row, d, run) {
     invoices: json(row.invoices, []), amount: Number(row.amount ?? d.amount ?? 0), currency: d.currency || ILS, terms: d.terms || '' };
   if (row.stage === 'paid') return { ...base, state: 'paid', how: row.paid_how || '' };
   if (row.stage === 'open' && row.paid_how === 'guess') return { ...base, state: 'guess' };
+  if (row.stage === 'open' && row.paid_how === 'board') return { ...base, state: 'paid', how: 'board' };   // תשלום מהלוח שנסגר — עוד בלי חשבונית
   if (row.stage === 'invoiced') return { ...base, state: 'invoiced' };
   if (row.stage === 'cancelled') return { ...base, state: 'cancelled' };
   if (row.stage === 'gone') return { ...base, state: 'gone' };
@@ -272,7 +286,7 @@ async function gather(actor, q, { today } = {}) {
     return old;
   };
   const inCompany = (c) => !scope.companies || scope.companies.has(c);
-  const mine = (owners, company) => (scope.all ? inCompany(company) : owners.some((o) => scope.ids.has(Number(o))));
+  const mine = (owners, company) => inCompany(company) && (scope.all || owners.some((o) => scope.ids.has(Number(o))));
   const since = new Date(Date.now() - LOOK_DAYS * DAY).toISOString();
 
   // 1. מה שנקלט / נפתח בבוט
@@ -329,7 +343,8 @@ async function gather(actor, q, { today } = {}) {
     const kind = SCREEN_KIND[w.screen];
     const key = `${w.company}:${w.docno}`;
     if (!kind && !docs.has(key)) continue;
-    if (!docs.has(key) && !(scope.all ? inCompany(w.company) : ownerNames.has(w.owner))) continue;
+    if (!inCompany(w.company)) continue;
+    if (!docs.has(key) && !(scope.all || ownerNames.has(w.owner))) continue;
     const it = blank(docs.get(key)?.kind ?? kind, w.company, w.docno);
     it.about = w.party || ''; it.project = w.project || ''; it.date = isoDay(w.since);
     it.approval = { state: 'waiting', status: w.status, signer: w.signer_user_id ? userName(w.signer_user_id) : '', signerLogin: w.signer || '', since: isoDay(w.since), orders: [] };
@@ -353,7 +368,7 @@ async function liveDemands(scope, put, live) {
   if (!pairs.length) return;
   const idOf = (login) => pairs.find((p) => p.login.toLowerCase() === String(login ?? '').toLowerCase())?.id;
   const since = new Date(Date.now() - DEMAND_DAYS * DAY).toISOString().slice(0, 10);
-  const jobs = realCompanies().flatMap((c) => chunks(pairs.map((p) => p.login), LOGIN_CHUNK).map((logins) => ({ c, logins })));
+  const jobs = realCompanies().filter((c) => !scope.companies || scope.companies.has(c)).flatMap((c) => chunks(pairs.map((p) => p.login), LOGIN_CHUNK).map((logins) => ({ c, logins })));
   await pool(jobs, async ({ c, logins }) => {
     let list = [];
     try { list = await Priority.myDemands(c, logins, since); } catch (err) { live.errors.push(`${c}: ${err.message}`); return; }
@@ -419,7 +434,8 @@ async function liveOrders(actor, q, put, live) {
   const nums = String(q.text).match(/\d{2,}/g) ?? [];
   const ptext = [...q.words.filter((w) => !UNITS.has(w)), ...nums].join(' ');
   const found = [];
-  await pool(realCompanies(), async (c) => {
+  // רק בחברות שהעובד מורשה בהן במטריצה
+  await pool(Access.filterCompanies(actor, realCompanies()), async (c) => {
     const list = await Priority.projects(c).catch(() => []);
     for (const p of Priority.matchProjects(list, ptext)) {
       const numHits = nums.filter((n) => new RegExp(`(^|\\D)${n}(\\D|$)`).test(p.des)).length;
@@ -552,7 +568,7 @@ function payLine(p) {
   if (!p) return '';
   const amt = p.amount ? ` · ${money(p.amount, p.currency)}` : '';
   switch (p.state) {
-    case 'paid': return `💰 שולם ב-*${dmy(p.paidAt) || '—'}*${p.paymentRef ? ` (${p.paymentRef})` : ''}${amt}${p.how === 'amount' ? ' — זוהה לפי סכום' : ''}`;
+    case 'paid': return `💰 שולם ב-*${dmy(p.paidAt) || '—'}*${p.paymentRef ? ` (${p.paymentRef})` : ''}${amt}${p.how === 'amount' ? ' — זוהה לפי סכום' : p.how === 'board' ? ' — עוד בלי חשבונית מס' : ''}`;
     case 'guess': return `💰 נראה ששולם ב-${dmy(p.paidAt)}${p.paymentRef ? ` (${p.paymentRef})` : ''}${amt} — זוהה לפי סכום, עוד לא ודאי`;
     case 'invoiced': return `🧾 בחשבונית ${p.invoices.join(', ') || 'ספק'}${p.payDay ? ` · ישולם ב-*${dmy(p.payDay)}*` : ''}${amt}`;
     case 'scheduled': return `📅 ישולם ב-*${dmy(p.payDay)}*${amt}${p.terms ? ` (${p.terms})` : ''}`;
@@ -648,10 +664,70 @@ async function request(actor, text, opts = {}) {
   return r;
 }
 
+// ---------------------------------------------------------------------------
+// ✍️ ממתין לאישורי · 📤 ששלחתי לאישור — מהטבלאות של "ממתין לאישורך" (‎priority-waiting.js‎), בלי פנייה לפריוריטי
+// ---------------------------------------------------------------------------
+
+const SHOW_MAX = 10;
+const asOf = (at) => (at ? ` (נכון ל-${new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' }).format(new Date(at))})` : '');
+const screenLink = () => (appRoot() ? `כל הפרטים והקישור לכל מסמך: ${appRoot()}/priority` : '');
+const ago = (days) => (days >= 1 ? ` · ${days === 1 ? 'יום' : `${days} ימים`}` : ' · מהיום');
+// 🏗️ בפרויקט שהוא מנהל — מי הכין (03.12.26)
+const what = (c) => [`${c.type} *${c.docno}*`, c.party, c.project, Number.isFinite(Number(c.amount)) && c.amount ? money(c.amount) : '',
+  c.viaProject ? `📁 הכין: ${c.owner || 'מישהו אחר'}` : ''].filter(Boolean).join(' · ');
+const more = (n) => (n > SHOW_MAX ? [`ועוד ${n - SHOW_MAX}…`] : []);
+
+/** "מה ממתין לאישורי?" — כחותם הבא או כמחליף. הוותיק קודם */
+async function waitingForMe(actor) {
+  const { items, at } = await Waiting.forUser(actor.id);
+  const mine = items.filter((c) => c.role === 'sign' || c.role === 'alt');
+  if (!mine.length) return { text: `✅ אין כרגע שום דבר שממתין לאישור שלך בפריוריטי${asOf(at)}.`, buttons: [], result: 'ממתין לאישורי — ריק' };
+  const lines = [`✍️ *ממתינים לאישור שלך — ${mine.length}*${asOf(at)}`];
+  for (const c of mine.slice(0, SHOW_MAX)) {
+    lines.push(`• ${c.level === 'late' ? '🔴 ' : c.level === 'warn' ? '🟠 ' : ''}${what(c)}${ago(c.days)}${c.altFor ? ` (במקום ${c.altFor})` : ''}`);
+  }
+  lines.push(...more(mine.length), '', 'האישור עצמו — בפריוריטי.', screenLink());
+  return { text: lines.filter((l, i, a) => l || a[i - 1]).join('\n').trim(), buttons: [], result: `ממתין לאישורי: ${mine.length}` };
+}
+
+/** "מה שלחתי לאישור?" — ממתין (אצל מי, כמה זמן) · אושר (מי, מתי, ומתי ישולם) · נדחה (מי, מתי). ‎onlyOpen‎ — "וטרם אושר" */
+async function sentByMe(actor, { onlyOpen = false } = {}) {
+  const { items, at } = await Waiting.forUser(actor.id);
+  const sent = items.filter((c) => c.role === 'sent');
+  const open = sent.filter((c) => c.state === 'wait');
+  const ok = onlyOpen ? [] : sent.filter((c) => c.state === 'ok');
+  const bad = onlyOpen ? [] : sent.filter((c) => c.state === 'bad');
+  if (!open.length && !ok.length && !bad.length) {
+    return { text: onlyOpen ? `✅ כל מה ששלחת לאישור כבר טופל — אין מסמך שלך שמחכה לאישור${asOf(at)}.` : `לא מצאתי מסמכים ששלחת לאישור לאחרונה${asOf(at)}.`, buttons: [], result: 'ששלחתי לאישור — ריק' };
+  }
+  const lines = [];
+  if (open.length) {
+    lines.push(`⏳ *עוד לא אושרו — ${open.length}*${asOf(at)}`);
+    for (const c of open.slice(0, SHOW_MAX)) lines.push(`• ${what(c)} — מחכה ל*${c.waitingFor || 'החותם הבא'}*${ago(c.days)}`);
+    lines.push(...more(open.length));
+  } else if (onlyOpen) lines.push(`✅ אין מסמך שלך שמחכה לאישור${asOf(at)}.`);
+  const payText = (p) => (!p ? '' : p.stage === 'invoiced' ? ' · בחשבונית' : p.payDay ? ` · ישולם ב-${dmy(p.payDay)}` : '');
+  if (ok.length) {
+    lines.push('', `✅ *אושרו — ${ok.length}*`);
+    for (const c of ok.slice(0, SHOW_MAX)) lines.push(`• ${what(c)} — ${c.decidedBy ? `אישר ${c.decidedBy}` : 'אושר'}${c.decidedAt ? ` ב-${dmy(isoDay(c.decidedAt))}` : ''}${payText(c.pay)}`);
+    lines.push(...more(ok.length));
+  }
+  if (bad.length) {
+    lines.push('', `❌ *נדחו — ${bad.length}*`);
+    for (const c of bad.slice(0, SHOW_MAX)) lines.push(`• ${what(c)} — ${c.decidedBy ? `דחה ${c.decidedBy}` : 'נדחה'}${c.decidedAt ? ` ב-${dmy(isoDay(c.decidedAt))}` : ''}${c.docStatus ? ` (${c.docStatus})` : ''}`);
+    lines.push(...more(bad.length));
+  }
+  const link = screenLink();
+  if (link) lines.push('', link);
+  return { text: lines.join('\n').trim(), buttons: [], result: `ששלחתי לאישור: ${open.length} ממתינים, ${ok.length} אושרו, ${bad.length} נדחו` };
+}
+
 async function requestInner(actor, text, { today } = {}) {
   const t = String(text ?? '').trim();
   if (actor?.type !== 'user' || !isRequest(t)) return null;
   if (MINE_LIST.test(t)) return mineSummary(actor, { today });
+  if (WAIT_ME.test(t)) return waitingForMe(actor);
+  if (SENT_Q.test(t)) return sentByMe(actor, { onlyOpen: NOT_YET.test(t) });
   let q = parse(t);
   const { docs, scope, errors, live } = await gather(actor, q, { today });
   if (q.kinds.includes('order')) return { ...(await ordersAnswer(docs, live)), errors };
@@ -740,4 +816,4 @@ function alertErrors(errors) {
 
 const _reset = () => { prUsers = null; };
 
-module.exports = { KIND, KINDS, MINE_BTN, isRequest, parse, request, answer, itemsNote, approvalOf, match, gather, render, _reset };
+module.exports = { WAIT_ME, SENT_Q, KIND, KINDS, MINE_BTN, isRequest, parse, request, answer, itemsNote, approvalOf, match, gather, render, _reset };

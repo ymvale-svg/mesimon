@@ -98,7 +98,7 @@ test('חשבון חלקי — מתאריך החשבון ולפי התנאי; ח�
 });
 
 // ---------------------------------------------------------------- מי רואה מה
-test('מורשה "תשלומים" — הכל בחברות שלו; עובד אחר — רק מה שיזם (בפריוריטי או דרך הבוט)', async (t) => {
+test('סימון "תשלומים" במטריצה לא נותן כלום (01.12.26) — רק הנהלה וכספים רואים הכל; עובד אחר — רק מה שיזם (בפריוריטי או דרך הבוט)', async (t) => {
   reset();
   fake(t, {
     a160226: { receipt: [gr('GR10'), gr('GR11', { USERLOGIN: 'API VPLANS', OWNERLOGIN: 'API VPLANS' })], partial: [pc('PC10')], deal: [deal('T10')] },
@@ -122,7 +122,11 @@ test('מורשה "תשלומים" — הכל בחברות שלו; עובד אח�
   assert.equal(all.items.find((i) => i.docno === 'GR20').initiatorName, 'Other', 'לא מוכר — שם המשתמש בפריוריטי');
 
   const a = await Payments.report(actor(acct), { today: TODAY });
-  assert.deepEqual(a.items.map((i) => i.docno).sort(), ['GR20', 'GR21'], 'רק החברות שלו');
+  assert.equal(a.scope, 'mine', 'סומן במטריצה — כמו כל עובד');
+  assert.deepEqual(a.items, []);
+  assert.equal(Access.can(actor(acct), 'payments'), false);
+  assert.deepEqual(Access.paymentCompanies(actor(acct), ['a160226', 'elad1']), []);
+  Access.save([]);
 
   const r = await Payments.report(actor(raviv), { today: TODAY });
   assert.equal(r.scope, 'mine');
@@ -163,6 +167,19 @@ test('סינון, מועדים וסכומים: לכל מועד מספר ושקל
   assert.equal((await Payments.report(actor(admin), { today: TODAY, supplier: 'קום' })).items.length, 2);
   assert.equal((await Payments.report(actor(admin), { today: TODAY, project: 'PR1' })).items.length, 4);
   assert.equal(r.items[0].docno, 'GR31', 'מסודר לפי מועד');
+});
+
+test('"טרם שולם" (‎bucket = unpaid‎, עודכן 06.12.26): רק מה שהמועד שלו עבר ולא נמצא לו תשלום; עתידי, חסר תנאי ושולם (גם לפי סכום) — לא', async (t) => {
+  reset();
+  fake(t, { a160226: { receipt: [gr('GR40'), gr('GR41', { CURDATE: '2026-09-01T00:00:00Z' }), gr('GR42', { CURDATE: '2026-09-01T00:00:00Z' }), gr('GR43', { MED_MXPAYCODE: null })] } });
+  const admin = user({ role: 'admin' });
+  await Payments.report(actor(admin), { today: TODAY });
+  D.run("UPDATE payment_items SET paid_at = '2026-11-15', payment_ref = 'BT9', paid_how = 'guess' WHERE docno = 'GR42'");
+  const r = await Payments.report(actor(admin), { today: TODAY, bucket: 'unpaid' });
+  assert.equal(r.bucket, 'unpaid');
+  assert.deepEqual(r.items.map((i) => i.docno), ['GR41'], 'רק באיחור; עתידי (GR40), חסר תנאי (GR43) וששולם (GR42) — לא');
+  assert.equal(r.byBucket.unpaid.count, 1);
+  assert.equal(r.byBucket.unpaid.ils, 1180);
 });
 
 // ---------------------------------------------------------------- מעקב — מוכן לשלב 2
@@ -333,6 +350,17 @@ test('מי רואה מה: עובד — שלו; מנהל מחלקה — שלו ו
   assert.deepEqual(await docs(boss, { mine: true }), ['team', ['GR90']], 'רק מה שיזמתי');
   assert.deepEqual(await docs(exec), ['all', ['GR90', 'GR91', 'GR92', 'GR93', 'GR94']], 'הנהלה — הכל');
   assert.equal(Access.of(exec).docs.includes('payments'), true);
+  const fin = user({ role: 'employee', department_id: dept('כספים-בדיקה') });
+  assert.deepEqual(await docs(fin), ['all', ['GR90', 'GR91', 'GR92', 'GR93', 'GR94']], 'מחלקת כספים — הכל');
+
+  // גם הסטטוס ("שולם") — לפי אותה חלוקה
+  D.run("UPDATE payment_items SET stage = 'paid', paid_at = ?, payment_ref = 'BT1' WHERE docno IN ('GR92', 'GR93')", TODAY);
+  assert.deepEqual(await docs(w2, { view: 'paid' }), ['mine', ['GR92']]);
+  assert.deepEqual(await docs(w1, { view: 'paid' }), ['mine', []], 'עובד — לא רואה ששולם לעובד אחר');
+  assert.deepEqual(await docs(boss, { view: 'paid' }), ['team', ['GR92']], 'מנהל — רק המחלקה שלו');
+  assert.deepEqual(await docs(fin, { view: 'paid' }), ['all', ['GR92', 'GR93']]);
+  D.run("UPDATE payment_items SET stage = 'open', paid_at = '', payment_ref = '' WHERE docno IN ('GR92', 'GR93')");
+  Payments._reset();
 
   assert.equal(Payments.hasMine(boss.id), true);
   D.run("UPDATE payment_items SET stage = 'invoiced' WHERE docno = 'GR90'");
@@ -340,6 +368,41 @@ test('מי רואה מה: עובד — שלו; מנהל מחלקה — שלו ו
   assert.equal(Payments.hasMine(boss.id), true, 'מהמסד — עדיין יש של העובדים');
   D.run("UPDATE payment_items SET stage = 'invoiced' WHERE docno IN ('GR91', 'GR92')");
   assert.equal(Payments.hasMine(boss.id), false);
+  D.setSetting('priority_user_map', {});
+});
+
+test('מנהל רואה לפי מסך המחלקות בלבד — לא לפי המחלקה בתיק העובד (06.12.26: מנהל אתר חיפה ראה את כל החברה)', async (t) => {
+  reset();
+  const now = new Date().toISOString();
+  const dept = (name, parent = null) => {
+    D.run('INSERT OR IGNORE INTO departments (name, created_at) VALUES (?, ?)', name, now);
+    const id = D.get('SELECT id FROM departments WHERE name = ?', name).id;
+    if (parent) D.run('UPDATE departments SET parent_id = ? WHERE id = ?', parent, id);
+    return id;
+  };
+  // ביצוע (גולן) ← אתר חיפה (טנגיז) ← 207 (מתן);  ביצוע ← רכסים
+  const exec = dept('ביצוע-עץ');
+  const haifa = dept('אתר חיפה-עץ', exec);
+  const p207 = dept('207-עץ', haifa);
+  const rechasim = dept('רכסים-עץ', exec);
+  const golan = user({ role: 'manager', department_id: exec });
+  const tengiz = user({ role: 'manager', department_id: exec });   // בתיק העובד — "ביצוע", אבל רשום כמנהל רק של אתר חיפה
+  const matan = user({ role: 'manager', department_id: p207 });
+  const w207 = user({ role: 'employee', department_id: p207 });
+  const wHaifa = user({ role: 'employee', department_id: haifa });
+  const wRech = user({ role: 'employee', department_id: rechasim });
+  D.run('UPDATE departments SET manager_user_id = ? WHERE id = ?', golan.id, exec);
+  D.run('UPDATE departments SET manager_user_id = ? WHERE id = ?', tengiz.id, haifa);
+  D.run('UPDATE departments SET manager_user_id = ? WHERE id = ?', matan.id, p207);
+  D.setSetting('priority_user_map', { Tengiz: tengiz.id, Matan: matan.id, W207: w207.id, WHaifa: wHaifa.id, WRech: wRech.id });
+  const g = (no, who) => gr(no, { USERLOGIN: who, OWNERLOGIN: who });
+  fake(t, { a160226: { receipt: [g('GR70', 'W207'), g('GR71', 'WHaifa'), g('GR72', 'WRech'), g('GR73', 'Matan'), g('GR74', 'Tengiz')] } });
+  const docs = async (u) => { const r = await Payments.report(actor(u), { today: TODAY }); return [r.scope, r.items.map((i) => i.docno).sort()]; };
+  assert.deepEqual(await docs(golan), ['team', ['GR70', 'GR71', 'GR72', 'GR73', 'GR74']], 'גולן — כל ביצוע');
+  assert.deepEqual(await docs(tengiz), ['team', ['GR70', 'GR71', 'GR73', 'GR74']], 'טנגיז — חיפה ו-207, לא רכסים');
+  assert.deepEqual(await docs(matan), ['team', ['GR70', 'GR73']], 'מתן — רק 207');
+  assert.deepEqual(await docs(w207), ['mine', ['GR70']], 'עובד — רק שלו');
+  assert.equal(Payments.hasMine(tengiz.id), true);
   D.setSetting('priority_user_map', {});
 });
 

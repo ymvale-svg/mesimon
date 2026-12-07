@@ -11,12 +11,23 @@
  * כללים: המחיר — אחרי הנחת השורה; פריט שכבר במחירון (גם במחיר אחר) — לא מוצע; פריט כללי 000 — לא; לספק בלי מחירון —
  * רק הודעה, פעם אחת לכל ספק. מחירון: הבחירה האחרונה לאותו ספק, אחרת מחירון הפרויקט של ההזמנה, אחרת הכללי האחרון.
  * רק בחברות שפתוחות לכתיבה. מי שאינו ברשימה (ואינו מנהל מערכת) — לא רואה כלום.
+ *
+ * מישיבת הרכש (06.12.26):
+ *   • **סריקה לאחור** — מהמסך: כל ההזמנות הסופיות של מנהלת הרכש (‎OWNERLOGIN‎ שלה בפריוריטי) מתאריך (ברירת מחדל 01.10.26).
+ *     ההצעות מהסריקה (‎source = backfill‎) לא נשלחות בבוט — רק במסך ובמייל הבוקר.
+ *   • **פתיחת מחירון** לספק בלי מחירון — כפתור במסך. אחרי הפתיחה, ההזמנות של הספק נבדקות שוב ומוצעות.
+ *   • **מייל בוקר** למנהלת הרכש, ביום עבודה, משעת "סיכום הבוקר": כמה ספקים וכמה פריטים מחכים. מה שלא טופל נשאר ומצטבר
+ *     (אחרי חופש — הכל ביחד). הצעה שהשאלה עליה בבוט פגה נשארת במסך (כמו שכתוב באפיון).
  */
 const D = require('../core').Db;
 const Auth = require('../core').Auth;
 const P = require('../core').Permissions;
 const Priority = require('../integrations').Priority;
 const Settings = require('./priority-settings');
+const Approvals = require('./priority-approvals');
+const Mailer = require('../integrations').Mailer;
+const Workdays = require('../core').Workdays;
+const { escape: escHtml, shell, button } = require('../core').MailTemplates;
 const { YES, NO, normalize, sameLabel } = require('../whatsapp').WaUi;
 const WaActions = require('../whatsapp').WaActions;
 
@@ -164,22 +175,25 @@ function save(r, fields) {
  * בונה את ההצעה להזמנה (בלי לשלוח). ‎{ id, status }‎ — ‎none‎ (אין מה להציע), ‎no_list‎, ‎pending‎.
  * ‎fresh‎ — לפי בקשה: מחליף הצעה קודמת שלא נכתבה.
  */
-async function build(company, po, { version = Number(po.CURVERSION) || 1, fresh = false } = {}) {
+async function build(company, po, { version = Number(po.CURVERSION) || 1, fresh = false, source = 'live', cache = null } = {}) {
   const old = D.get('SELECT id, status FROM po_pricelist_offers WHERE company = ? AND ordname = ? AND version = ?', company, po.ORDNAME, version);
   if (old && !fresh) return { id: old.id, status: old.status, existed: true };
   if (old && old.status === 'done') return { id: old.id, status: 'done', existed: true };
   if (old) D.run('DELETE FROM po_pricelist_offers WHERE id = ?', old.id);
   const cands = candidates(po);
-  const lists = cands.length ? await Priority.supplierPriceLists(company, po.SUPNAME) : [];
+  const key = `${company}|${po.SUPNAME}`;
+  const lists = !cands.length ? [] : cache?.has(key) ? cache.get(key) : await Priority.supplierPriceLists(company, po.SUPNAME);
+  if (cands.length && cache) cache.set(key, lists);
   const app = applicable(lists, po.PROJDOCNO);
   const inList = new Set(app.flatMap((l) => [...l.parts]));
   const currency = po.CODE ?? '';
   const items = cands.filter((c) => !inList.has(c.part)).map((c, i) => ({ ...c, n: i + 1, pick: true, currency }));
   const status = !cands.length ? 'none' : !app.length ? 'no_list' : items.length ? 'pending' : 'none';
   const list = app.length ? slim(lastChoice(company, po.SUPNAME, app) ?? app[0]) : null;
-  const info = D.run(`INSERT INTO po_pricelist_offers (company, ordname, version, supname, supdes, projdocno, projdes, items, list, lists, status, created_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, company, po.ORDNAME, version, po.SUPNAME, po.CDES ?? po.SUPDES ?? '', po.PROJDOCNO ?? null, po.PROJDES ?? '',
-  JSON.stringify(status === 'no_list' ? cands.map((c, i) => ({ ...c, n: i + 1, currency })) : items), JSON.stringify(list), JSON.stringify(app.map(slim)), status, D.nowIso());
+  const info = D.run(`INSERT INTO po_pricelist_offers (company, ordname, version, supname, supdes, projdocno, projdes, items, list, lists, status, created_at, owner, po_date, source)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, company, po.ORDNAME, version, po.SUPNAME, po.CDES ?? po.SUPDES ?? '', po.PROJDOCNO ?? null, po.PROJDES ?? '',
+  JSON.stringify(status === 'no_list' ? cands.map((c, i) => ({ ...c, n: i + 1, currency })) : items), JSON.stringify(list), JSON.stringify(app.map(slim)), status, D.nowIso(),
+  po.OWNERLOGIN ?? null, po.CURDATE ? String(po.CURDATE).slice(0, 10) : null, source);
   return { id: Number(info.lastInsertRowid), status };
 }
 
@@ -207,7 +221,8 @@ async function send(id) {
   }
   if (r.status === 'no_list') {
     const already = D.get("SELECT 1 AS x FROM po_pricelist_offers WHERE company = ? AND supname = ? AND status = 'no_list_sent' LIMIT 1", r.company, r.supname);
-    if (already) { save(r, { status: 'none' }); return false; }
+    // כבר הודענו על הספק — בלי הודעה נוספת, אבל ההזמנה נשארת ב"ספקים בלי מחירון" במסך (לפתיחת מחירון)
+    if (already) { save(r, { status: 'no_list_sent' }); return false; }
     let ok = false;
     for (const h of hs) if (hooks.push && await hooks.push(h.id, { text: noListText(r) }).catch(() => false)) ok = true;
     if (ok) {
@@ -251,8 +266,10 @@ async function offer(company, po, opts = {}) {
 async function flush() {
   if (!enabled()) return;
   const old = new Date(Date.now() - ASK_DAYS * 86400000).toISOString();
+  // השאלה בבוט נסגרת; ההצעה נשארת במסך ובמייל הבוקר (‎OPEN‎)
   D.run("UPDATE po_pricelist_offers SET status = 'expired' WHERE status IN ('pending','asked') AND created_at < ?", old);
-  for (const { id } of D.all("SELECT id FROM po_pricelist_offers WHERE status IN ('pending','no_list') ORDER BY id LIMIT 10")) await send(id).catch(() => false);
+  // רק מה שנוצר מהסריקה השוטפת — מהסריקה לאחור ומפתיחת מחירון: במסך ובמייל, לא הודעה לכל הזמנה
+  for (const { id } of D.all("SELECT id FROM po_pricelist_offers WHERE status IN ('pending','no_list') AND source = 'live' ORDER BY id LIMIT 10")) await send(id).catch(() => false);
   // הצעה שנשאלה ועוד לא טופלה, ולא יצאה למנהלת הרכש (נשלחה לאחר לפני התיקון של 25.11.26, או שמנהלת הרכש הוחלפה) — יוצאת אליה
   const me = handlers()[0];
   if (!me) return;
@@ -487,35 +504,57 @@ async function request(userId, text) {
 
 const err = (status, message) => Object.assign(new Error(message), { status });
 const SCREEN_DAYS = 7;
+/** מחכה לטיפול: גם הצעה שהשאלה עליה בבוט פגה — נשארת במסך ובמייל הבוקר (האפיון: "ההזמנה נשארת בכרטיס במשימון") */
+const OPEN = "('pending','asked','expired')";
+const NO_LIST = "('no_list','no_list_sent')";
 
 const view = (r, userId) => ({
   id: r.id, company: r.company, companyName: Priority.companyOf(r.company).name, ordname: r.ordname, version: r.version,
   supplier: r.supdes || r.supname, supname: r.supname, project: r.projdes, status: r.status, createdAt: r.created_at, doneAt: r.done_at,
+  poDate: r.po_date ?? null, owner: r.owner ?? '', source: r.source ?? 'live',
   handler: r.handler_id ? nameOf(r.handler_id) : '', mine: r.handler_id === userId,
   busy: Boolean(r.handler_id && r.handler_id !== userId && ['pending', 'asked'].includes(r.status)),
+  // השאלה בבוט פגה — מי שהתחיל לטפל שם כבר לא נועל את ההצעה במסך
   list: r.list, lists: r.lists, currency: cur(r.items[0]?.currency),
   items: r.items.map(({ n, part, des, unit, price, prices, pick }) => ({ n, part, des, unit, price, prices: prices ?? 1, pick: pick !== false })),
   written: r.written.map(({ part, des, price }) => ({ part, des, price })),
   canUndo: r.status === 'done' && r.written.length > 0 && Date.parse(r.done_at) >= Date.now() - UNDO_DAYS * 86400000
 });
 
-/** ‎{ open, recent, noList }‎ — מה שמחכה, מה שטופל בשבוע האחרון, וספקים בלי מחירון. רק מי שברשימה ומנהלי מערכת */
+/** ספקים בלי מחירון — ספק אחד לשורה, עם ההזמנות שלו ומספר הפריטים (לכפתור "לפתוח מחירון") */
+function noListSuppliers() {
+  const by = new Map();
+  for (const x of D.all(`SELECT id FROM po_pricelist_offers WHERE status IN ${NO_LIST} ORDER BY COALESCE(po_date, created_at) DESC LIMIT 500`)) {
+    const r = row(x.id);
+    const k = `${r.company}|${r.supname}`;
+    const g = by.get(k) ?? { company: r.company, companyName: Priority.companyOf(r.company).name, supname: r.supname, supplier: r.supdes || r.supname, orders: [], parts: new Set() };
+    g.orders.push(r.ordname);
+    for (const it of r.items) g.parts.add(it.part);
+    by.set(k, g);
+  }
+  return [...by.values()].map(({ parts, ...g }) => ({ ...g, items: parts.size }));
+}
+
+/** ‎{ open, recent, noList, noListSuppliers, backfill }‎ — מה שמחכה, מה שטופל בשבוע האחרון, וספקים בלי מחירון. רק מי שברשימה ומנהלי מערכת */
 function forScreen(userId) {
   if (!mayHandle(userId)) throw err(403, 'הוספה למחירון שמורה למנהלת הרכש ולמנהלי המערכת');
   const since = new Date(Date.now() - SCREEN_DAYS * 86400000).toISOString();
   const pick = (sql, ...a) => D.all(sql, ...a).map((x) => view(row(x.id), userId));
   return {
     enabled: enabled(),
-    open: pick("SELECT id FROM po_pricelist_offers WHERE status IN ('pending','asked') ORDER BY created_at DESC LIMIT 100"),
+    open: pick(`SELECT id FROM po_pricelist_offers WHERE status IN ${OPEN} ORDER BY COALESCE(po_date, substr(created_at, 1, 10)) DESC, id DESC LIMIT 300`),
     recent: pick("SELECT id FROM po_pricelist_offers WHERE status IN ('done','declined','undone') AND COALESCE(done_at, created_at) >= ? ORDER BY COALESCE(done_at, created_at) DESC LIMIT 50", since),
-    noList: pick("SELECT id FROM po_pricelist_offers WHERE status IN ('no_list','no_list_sent') AND created_at >= ? ORDER BY created_at DESC LIMIT 50", since)
+    noList: pick(`SELECT id FROM po_pricelist_offers WHERE status IN ${NO_LIST} ORDER BY created_at DESC LIMIT 100`),
+    noListSuppliers: noListSuppliers(),
+    backfill: backfillStatus(),
+    buyer: handlers()[0]?.full_name ?? ''
   };
 }
 
 /** כמה הצעות מחכות — לכרטיס בבית. ‎null‎ — לא רלוונטי לעובד */
 function openCount(userId) {
   if (!mayHandle(userId)) return null;
-  return D.get("SELECT COUNT(*) AS n FROM po_pricelist_offers WHERE status IN ('pending','asked')").n;
+  return D.get(`SELECT COUNT(*) AS n FROM po_pricelist_offers WHERE status IN ${OPEN}`).n;
 }
 
 /**
@@ -535,8 +574,8 @@ async function act(userId, id, body = {}) {
     if (errs.length) alertAdmins(`ביטול ההוספה מ-${r.ordname} נכשל חלקית`, errs.join('\n'));
     return { text: errs.length ? 'חלק מהפריטים לא נמחקו מהמחירון. מנהל המערכת עודכן.' : `בוטל: ${r.written.length} פריטים הוסרו מהמחירון.`, offer: view(r, userId) };
   }
-  if (!['pending', 'asked'].includes(r.status)) throw err(409, closed(r, userId) ?? 'ההצעה כבר טופלה');
-  if (r.handler_id && r.handler_id !== userId) throw err(409, `${nameOf(r.handler_id)} כבר מטפל בהצעה הזו`);
+  if (!['pending', 'asked', 'expired'].includes(r.status)) throw err(409, closed(r, userId) ?? 'ההצעה כבר טופלה');
+  if (r.handler_id && r.handler_id !== userId && r.status !== 'expired') throw err(409, `${nameOf(r.handler_id)} כבר מטפל בהצעה הזו`);
   if (action === 'decline') {
     save(r, { status: 'declined', handler_id: userId, done_at: D.nowIso() });
     return { text: 'נסגר — לא נוסף למחירון.', offer: view(r, userId) };
@@ -565,5 +604,220 @@ async function act(userId, id, body = {}) {
   return { text: out.text.replace(/[*_]/g, ''), offer: view(row(r.id), userId) };
 }
 
+// ---------------------------------------------------------------------------
+// 🔙 סריקה לאחור (ישיבת הרכש, 06.12.26): ההזמנות שמנהלת הרכש הפיקה מתאריך, שיש בהן פריטים שאינם במחירון
+// ---------------------------------------------------------------------------
+
+const BACKFILL = 'po_pricelist_backfill';
+const BACKFILL_BATCH = 20;
+const DEFAULT_SINCE = '2026-10-01';
+let backfillBusy = false;
+
+const jobOf = () => D.getSetting(BACKFILL, null);
+const saveJob = (j) => D.setSetting(BACKFILL, j);
+
+/** למסך: ‎null‎ — לא הורצה; אחרת מאיזה תאריך, של מי, כמה נבדקו מתוך כמה, כמה נמצאו, ואם הסתיימה */
+function backfillStatus() {
+  const j = jobOf();
+  if (!j) return { since: DEFAULT_SINCE, running: false, ran: false };
+  return { since: j.since, owner: j.owner, ownerName: j.ownerName ?? '', running: !j.finishedAt, ran: true, total: j.total ?? null,
+    done: j.done ?? 0, found: j.found ?? 0, noList: j.noList ?? 0, startedAt: j.startedAt, finishedAt: j.finishedAt ?? null, error: j.error ?? '' };
+}
+
+/**
+ * מתחיל סריקה לאחור מ-‎since‎ (‎YYYY-MM-DD‎). רק ההזמנות של מנהלת הרכש ("רק של המשתמש שלה") — לפי שם המשתמש שלה בפריוריטי.
+ * רצה ברקע, ‎BACKFILL_BATCH‎ הזמנות בכל פעם; נפסקה (הפעלה מחדש, תקלה) — ממשיכה בסבב הבא. מחזיר את המצב.
+ */
+async function startBackfill(userId, { since = DEFAULT_SINCE } = {}) {
+  if (!mayHandle(userId)) throw err(403, 'הוספה למחירון שמורה למנהלת הרכש ולמנהלי המערכת');
+  if (!Workdays.isDate(since) || since > Workdays.todayIL()) throw err(400, 'תאריך לא תקין');
+  if (Date.parse(since) < Date.now() - 400 * 86400000) throw err(400, 'אפשר לסרוק עד שנה אחורה');
+  if (!enabled()) throw err(409, 'הפעולה "הוספה למחירון ספק מהזמנה" כבויה בהגדרות הבוט');
+  const j = jobOf();
+  if (j && !j.finishedAt && !j.error) throw err(409, 'סריקה לאחור כבר רצה');
+  const buyer = handlers()[0];
+  if (!buyer) throw err(409, 'לא הוגדרה "מנהלת הרכש" בהגדרות משימון פריוריטי');
+  const owner = await Approvals.priorityLoginFor(buyer).catch(() => null);
+  if (!owner) {
+    alertAdmins('סריקה לאחור — לא נמצא המשתמש של מנהלת הרכש בפריוריטי', `${buyer.full_name}: הוסיפו אותה ב"מיפוי משתמשי פריוריטי" (‎priority_user_map‎).`);
+    throw err(409, `לא מצאתי את המשתמש של ${buyer.full_name} בפריוריטי. מנהל המערכת עודכן.`);
+  }
+  saveJob({ since, owner, ownerName: buyer.full_name, by: userId, startedAt: D.nowIso(), queue: null, total: null, done: 0, found: 0, noList: 0 });
+  void runBackfill();
+  return backfillStatus();
+}
+
+/** צעד אחד: בפעם הראשונה — רשימת ההזמנות; אחר כך עד ‎BACKFILL_BATCH‎ הזמנות. ‎true‎ — יש עוד */
+async function backfillStep(cache = new Map()) {
+  const j = jobOf();
+  if (!j || j.finishedAt) return false;
+  if (!j.queue) {
+    const queue = [];
+    const finals = Settings.defaults().poFinalStatuses ?? [];
+    for (const c of Settings.writable()) {
+      const orders = await Priority.ordersOfOwner(c, { since: j.since, owner: j.owner, statuses: finals });
+      for (const o of orders) {
+        const v = Number(o.CURVERSION) || 1;
+        if (D.get('SELECT 1 AS x FROM po_pricelist_offers WHERE company = ? AND ordname = ? AND version = ?', c, o.ORDNAME, v)) continue;
+        queue.push({ c, o: o.ORDNAME, v });
+      }
+    }
+    saveJob({ ...j, queue, total: queue.length, error: '' });
+    return queue.length > 0 || (saveJob({ ...jobOf(), finishedAt: D.nowIso() }), false);
+  }
+  const batch = j.queue.slice(0, BACKFILL_BATCH);
+  let { found = 0, noList = 0, done = 0 } = j;
+  for (const q of batch) {
+    const po = await Priority.orderForNotice(q.c, q.o);
+    if (po?.ORDNAME) {
+      const b = await build(q.c, po, { version: q.v, source: 'backfill', cache });
+      if (!b.existed && b.status === 'pending') found += 1;
+      if (!b.existed && b.status === 'no_list') noList += 1;
+    }
+    done += 1;
+    saveJob({ ...jobOf(), queue: jobOf().queue.slice(1), done, found, noList });
+  }
+  const left = jobOf().queue.length;
+  if (!left) saveJob({ ...jobOf(), finishedAt: D.nowIso() });
+  return left > 0;
+}
+
+/** מריץ עד הסוף (ברקע). תקלה — נרשמת במצב, וממשיכים בסבב הבא */
+async function runBackfill() {
+  if (backfillBusy) return;
+  backfillBusy = true;
+  const cache = new Map();
+  try {
+    while (await backfillStep(cache)) { /* עוד */ }
+  } catch (e) {
+    const j = jobOf();
+    if (j) saveJob({ ...j, error: e.message });
+    console.error('[משימון] מחירון ספק — סריקה לאחור:', e.message);
+  } finally {
+    backfillBusy = false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 📒 פתיחת מחירון לספק שאין לו (ישיבת הרכש, 06.12.26 — עד אז: רק הודעה)
+// ---------------------------------------------------------------------------
+
+/** ‎{ company, supname }‎ ← פותח מחירון כללי בפריוריטי (אם עדיין אין), ובודק שוב את ההזמנות של הספק. ‎{ text, list, offers }‎ */
+async function openList(userId, { company, supname } = {}) {
+  if (!mayHandle(userId)) throw err(403, 'הוספה למחירון שמורה למנהלת הרכש ולמנהלי המערכת');
+  if (!company || !supname) throw err(400, 'חסר ספק');
+  if (!Settings.writable().includes(company)) throw err(400, 'החברה הזו לא פתוחה לכתיבה ממשימון');
+  const waiting = D.all(`SELECT id FROM po_pricelist_offers WHERE company = ? AND supname = ? AND status IN ${NO_LIST} ORDER BY id`, company, supname).map((x) => row(x.id));
+  if (!waiting.length) throw err(404, 'אין הזמנות שמחכות למחירון של הספק הזה');
+  const supdes = waiting[0].supdes || supname;
+  let list = (await Priority.supplierPriceLists(company, supname))[0] ?? null;
+  let opened = false;
+  if (!list) {
+    try {
+      list = await Priority.openPriceList(company, { supname, des: supdes, code: waiting[0].items[0]?.currency ?? '' });
+      opened = true;
+    } catch (e) {
+      alertAdmins(`פתיחת מחירון לספק ${supdes} נכשלה`, `חברה: ${company}\n${e.message}`);
+      throw err(502, 'לא הצלחתי לפתוח מחירון בפריוריטי. מנהל המערכת עודכן.');
+    }
+  }
+  const cache = new Map();
+  let pending = 0;
+  let items = 0;
+  for (const r of waiting) {
+    const po = await Priority.orderForNotice(company, r.ordname).catch(() => null);
+    if (!po?.ORDNAME) continue;
+    const b = await build(company, po, { version: r.version, fresh: true, source: r.source === 'live' ? 'reopen' : r.source, cache });
+    if (b.status === 'pending') { pending += 1; items += row(b.id).items.length; }
+  }
+  const head = opened ? `נפתח מחירון ${list.name} לספק ${supdes}.` : `לספק ${supdes} כבר יש מחירון (${list.name}).`;
+  return { text: `${head} ${pending ? `${pending === 1 ? 'הזמנה אחת' : `${pending} הזמנות`} עם ${items} פריטים מחכות להוספה למטה.` : 'אין פריטים להוסיף.'}`, list: { name: list.name, date: list.date }, offers: pending };
+}
+
+// ---------------------------------------------------------------------------
+// ☀️ מייל בוקר למנהלת הרכש (ישיבת הרכש, 06.12.26): כמה ספקים וכמה פריטים מחכים למחירון
+// ---------------------------------------------------------------------------
+
+const MORNING_LAST = 'po_pricelist_morning_last';
+
+const publicUrl = () => String(D.getSetting('public_url', '') || process.env.PUBLIC_URL || '').trim().replace(/\/+$/, '');
+
+/** מה מחכה, לפי ספק: ‎{ suppliers: [{ supplier, company, orders, items }], items, noList: [...] }‎ */
+function waitingSummary() {
+  const by = new Map();
+  let items = 0;
+  for (const x of D.all(`SELECT id FROM po_pricelist_offers WHERE status IN ${OPEN} ORDER BY id`)) {
+    const r = row(x.id);
+    const k = `${r.company}|${r.supname}`;
+    const g = by.get(k) ?? { supplier: r.supdes || r.supname, company: Priority.companyOf(r.company).name, orders: 0, items: 0 };
+    g.orders += 1;
+    g.items += r.items.length;
+    items += r.items.length;
+    by.set(k, g);
+  }
+  return { suppliers: [...by.values()].sort((a, b) => b.items - a.items), items, noList: noListSuppliers() };
+}
+
+function morningMail(name, w) {
+  const n = w.suppliers.length;
+  const subject = `🏷️ בוקר טוב — ${n === 1 ? 'ספק אחד' : `${n} ספקים`} עם פריטים להוספה למחירון`;
+  const link = publicUrl() ? `${publicUrl()}/priority/pricelist` : '';
+  const nl = w.noList.length;
+  const intro = `בוקר טוב ${name}, יש ${n === 1 ? 'ספק אחד' : `${n} ספקים`} עם ${w.items === 1 ? 'פריט אחד' : `${w.items} פריטים`} מהזמנות רכש שאינם במחירון של הספק.`;
+  const row1 = (g) => `${g.supplier} — ${g.items === 1 ? 'פריט אחד' : `${g.items} פריטים`} (${g.orders === 1 ? 'הזמנה אחת' : `${g.orders} הזמנות`}) · ${g.company}`;
+  const text = [intro, '', ...w.suppliers.map((g) => `• ${row1(g)}`),
+    nl ? `\n${nl === 1 ? 'ספק אחד' : `${nl} ספקים`} בלי מחירון: ${w.noList.map((g) => g.supplier).join(', ')} — אפשר לפתוח להם מחירון מהמסך.` : null,
+    '', link ? `להוספה למחירון: ${link}` : 'להוספה למחירון: משימון פריוריטי ← מחירונים.', '', 'משימון'].filter((x) => x !== null).join('\n');
+  const html = shell({
+    title: subject,
+    bodyHtml: `<p>${escHtml(intro)}</p><ul>${w.suppliers.map((g) => `<li>${escHtml(row1(g))}</li>`).join('')}</ul>`
+      + (nl ? `<p>${nl === 1 ? 'ספק אחד' : `${nl} ספקים`} <b>בלי מחירון</b>: ${escHtml(w.noList.map((g) => g.supplier).join(', '))} — אפשר לפתוח להם מחירון מהמסך.</p>` : '')
+      + (link ? button(link, 'להוספה למחירון') : '<p>משימון פריוריטי ← מחירונים.</p>'),
+    footerHtml: 'משימון · פריטים למחירון — פעם ביום, רק כשיש מה להוסיף'
+  });
+  return { subject, text, html };
+}
+
+/**
+ * פעם ביום, ביום עבודה של מנהלת הרכש, משעת "סיכום הבוקר". אין מה להוסיף — אין מייל.
+ * מה שלא טופל נשאר פתוח ונכנס גם למחרת — אחרי חופש הכל מגיע ביחד. ‎{ sent, reason }‎
+ */
+async function morning({ force = false } = {}) {
+  if (!enabled()) return { sent: false, reason: 'off' };
+  const buyer = handlers()[0];
+  const u = buyer ? D.get('SELECT id, full_name, email FROM users WHERE id = ?', buyer.id) : null;
+  if (!u?.email) return { sent: false, reason: 'no_buyer' };
+  const now = Workdays.ilParts();
+  const [h, m] = String(D.getSetting('digest_morning', '08:15') ?? '08:15').split(':').map(Number);
+  if (!force) {
+    if (D.getSetting(MORNING_LAST, '') === now.date) return { sent: false, reason: 'sent_today' };
+    if (!Workdays.isWorkDay(u.id, now.date)) return { sent: false, reason: 'not_workday' };
+    if (now.minutes < (h || 0) * 60 + (m || 0)) return { sent: false, reason: 'early' };
+  }
+  const w = waitingSummary();
+  D.setSetting(MORNING_LAST, now.date);
+  if (!w.suppliers.length && !w.noList.length) return { sent: false, reason: 'nothing' };
+  if (!Mailer.isEnabled()) return { sent: false, reason: 'no_mailer' };
+  const mail = morningMail(String(u.full_name ?? '').split(/\s+/)[0], w);
+  await Mailer.send({ to: u.email, toName: u.full_name, ...mail });
+  return { sent: true, suppliers: w.suppliers.length, items: w.items };
+}
+
+let timer = null;
+async function round() {
+  await morning().catch((e) => console.error('[משימון] מחירון ספק — מייל בוקר:', e.message));
+  const j = jobOf();
+  if (j && !j.finishedAt) {
+    if (j.error) saveJob({ ...j, error: '' });
+    await runBackfill();
+  }
+}
+function start() {
+  if (timer) clearInterval(timer);
+  timer = setInterval(() => void round(), 10 * 60 * 1000);
+  timer.unref?.();
+}
+
 module.exports = { BTN, KIND, enabled, handlers, mayHandle, offer, flush, send, build, answer, request, isRequest, setHooks, forScreen, openCount, act,
-  _internal: { candidates, applicable, net, edit, offerText, summaryText, write, undo, row } };
+  startBackfill, backfillStep, backfillStatus, openList, morning, start,
+  _internal: { candidates, applicable, net, edit, offerText, summaryText, write, undo, row, morningMail, waitingSummary, runBackfill } };

@@ -408,6 +408,24 @@ async function processMessage(user, conn, gmailId) {
   if (bulk) return record(user.id, gmailId, headerId, `bulk:${bulk}`, meta.box), 'bulk';
 
   /*
+   * 📧 מייל באותו שרשור של משימה שנפתחה ממייל (או שהמייל צורף אליה) — נכנס אליה כהערה לבד, בלי AI ובלי אישור
+   * (‎TaskSync.followThread‎, בקשה של עובדת 29.11.26). הבדיקה הרגילה ממשיכה (חשבונית, טופס, "לסגור?" למשימות
+   * אחרות), אבל לא נולדת ממנו הצעת משימה חדשה — זה אותו עניין.
+   */
+  const threadTaskIds = TaskSync.followThreadQuietly(Auth.loadActor('user', user.id), {
+    ref: headerId,
+    refs: [...mail.inReplyTo, ...mail.references],
+    gmailId,
+    box: meta.box,
+    fromName: meta.fromName,
+    fromEmail: mail.from.address,
+    subject: mail.subject,
+    text: mail.newText || mail.text,
+    at: meta.receivedAt,
+    files: mail.attachments.map((a) => ({ filename: a.filename, mime: a.mime, data: a.data.toString('base64') }))
+  });
+
+  /*
    * מייל שעונה על משימה שפתחתי, או מעדכן אותה — הצעה "לסגור?" / "לעדכן?"
    * (‎task-sync.js‎). בנוסף לבדיקה הרגילה ולא במקומה: אותו מייל יכול גם לענות
    * על משימה וגם לבקש משהו חדש. ה-AI נקרא רק כשיש משימה מועמדת.
@@ -447,6 +465,7 @@ async function processMessage(user, conn, gmailId) {
     const colleague = D.get("SELECT id FROM users WHERE lower(email) = ? AND status = 'active'", result.addressedTo);
     if (colleague && Gmail.isConnected(colleague.id)) return record(user.id, gmailId, headerId, 'not_mine', meta.box), 'not_mine';
   }
+  if (threadTaskIds.length) return record(user.id, gmailId, headerId, 'task_thread', meta.box), 'task_thread';
   if (!result.tasks.length) return record(user.id, gmailId, headerId, 'skipped', meta.box), 'skipped';
 
   // הוצע גם לעמית אחר שעוד לא החליט — נאמר, כדי שלא יטפלו בזה שניים
@@ -1046,8 +1065,12 @@ function approve(id, actor, edits = {}) {
 /*
  * הערה של עובדת (25.11): "לפעמים רושם 'ההצעה כבר טופלה' ולא נותן ליצור את המשימה". הצעה שדולגה או נדחתה — אפשר
  * ליצור ממנה משימה (פתחו אותה שוב בכוונה). שכבר נפתחה ממנה משימה או צורפה למשימה — אומרים לאיזו, בלי כפילות.
+ * גם הצעה שירדה כי המייל נקרא / נענה בינתיים (‎read‎ / ‎replied‎, ‎dropAnswered‎) — למשל העובדת פתחה את "המייל ↗"
+ * בזמן שהדיאלוג פתוח (29.11).
  */
-const REOPENABLE = ['pending', 'skipped', 'rejected'];
+const REOPENABLE = ['pending', 'skipped', 'rejected', 'read', 'replied'];
+/** אפשר עוד לפתוח מההצעה משימה — גם "יצירת המשימה" וגם "הפוך למשימת AI" (‎api-ai.js‎) */
+const reopenable = (sug) => Boolean(sug) && REOPENABLE.includes(sug.status);
 function handledText(sug) {
   const task = sug.task_id ? D.get('SELECT id, title FROM tasks WHERE id = ?', sug.task_id) : null;
   if (task && ['approved', 'auto'].includes(sug.status)) return `כבר נפתחה מהמייל הזה משימה: #${task.id} "${task.title}"`;
@@ -1060,7 +1083,7 @@ function approveAs(id, actor, edits, how) {
   const sug = ownSuggestion(id, actor.id);
   if (TaskSync.KINDS.includes(sug.kind)) return TaskSync.approve(sug, actor, edits).then((r) => r.taskId);
   if (sug.kind === 'task_merge') return Dupes.approve(sug, actor);
-  if (sug.kind !== 'task' || !REOPENABLE.includes(sug.status)) throw new Error(handledText(sug));
+  if (sug.kind !== 'task' || !reopenable(sug)) throw new Error(handledText(sug));
   const taskId = createFromSuggestion(sug, actor, edits);
   D.run("UPDATE ai_suggestions SET status = 'approved', task_id = ?, decided_at = ? WHERE id = ?", taskId, D.nowIso(), id);
   if (edits.trustSender) setSender(actor.id, sug.from_email, 'trust');
@@ -1111,8 +1134,9 @@ function reject(id, actor, { ignoreSender = false } = {}) {
   // "לא קשור" — השורה הדחויה נשארת, ולכן אותה הודעה לא תוצע שוב לאותה משימה
   if (TaskSync.KINDS.includes(sug.kind)) ignoreSender = false;
   D.run("UPDATE ai_suggestions SET status = 'rejected', decided_at = ? WHERE id = ?", D.nowIso(), id);
-  if (!ignoreSender) return;
   const data = parseJson(sug.data, {});
+  if (sug.kind === 'task') settleGroupMessage(sug, data, actor);
+  if (!ignoreSender) return;
   // מהוואטסאפ האישי: "לא לסרוק את X מעכשיו" — המספר עובר ל"לא לסרוק"
   if (data.personal && data.chatPhone) WhatsappScan.mark(actor.id, data.chatPhone, 'personal');
   else setSender(actor.id, sug.from_email, 'ignore');
@@ -1128,6 +1152,27 @@ function restore(id, actor) {
   if (sug.status !== 'rejected') throw new Error('ההצעה אינה דחויה');
   if (sug.decided_at && Date.now() - new Date(sug.decided_at).getTime() > 3600e3) throw new Error('עבר יותר מדי זמן מהדחייה');
   D.run("UPDATE ai_suggestions SET status = 'pending', decided_at = NULL WHERE id = ?", id);
+  // ה-✅ שיצא בקבוצה בגלל הדחייה — יורד (אלא אם ההודעה כבר נפתחה כמשימה)
+  if (sug.kind === 'task' && fromGroup(sug) && !groupApproved(sug.header_id)) {
+    const data = parseJson(sug.data, {});
+    Ports.get('waBot').unmarkDone(groupMsgId(sug), data.chatId, { title: data.title, by: actor, groupName: data.groupName });
+  }
+}
+
+/*
+ * ✕ ("בוצע / לא צריך") על הצעה מקבוצת וואטסאפ — ✅ על ההודעה בקבוצה, כמו באישור (הוחלט 29.11.26).
+ * רק כשאף אחד כבר לא ממתין לאותה הודעה (כמה משימות מהודעה אחת, בקשת פגישה לכל המזכירות),
+ * ולא כשהיא כבר אושרה — אז ה-✅ כבר שם.
+ */
+const fromGroup = (sug) => String(sug.header_id ?? '').startsWith('wa:');
+const groupMsgId = (sug) => String(sug.header_id).replace(/^wa:/, '');
+const groupApproved = (headerId) => Boolean(D.get("SELECT 1 FROM ai_suggestions WHERE header_id = ? AND status IN ('approved', 'auto', 'joined')", headerId));
+
+function settleGroupMessage(sug, data, actor) {
+  if (!fromGroup(sug) || data.personal) return;
+  if (D.get("SELECT 1 FROM ai_suggestions WHERE header_id = ? AND status = 'pending'", sug.header_id)) return;
+  if (groupApproved(sug.header_id)) return;
+  Ports.get('waBot').markDone(groupMsgId(sug), data.chatId, { title: data.title, by: actor, groupName: data.groupName, reason: 'rejected' });
 }
 
 /** אחרי "לא משימה": לא להציע עוד מהשולח (מייל) / לא לסרוק את השיחה (וואטסאפ אישי) */
@@ -1241,7 +1286,7 @@ function closureForTask(taskId, viewerId) {
 
 function markConverted(id, userId, taskId) {
   const sug = ownSuggestion(id, userId);
-  if (sug.status !== 'pending') return null;
+  if (!reopenable(sug)) return null;
   D.run("UPDATE ai_suggestions SET status = 'approved', task_id = ?, decided_at = ? WHERE id = ?", taskId, D.nowIso(), id);
   // משימת AI שנפתחה מהצעה מהמייל — גם בה עותק של המייל, כמו במשימה רגילה (ברקע)
   const src = parseJson(sug.data, {}).source;
@@ -1311,7 +1356,8 @@ function listFor(userId) {
 /** הקישור למייל המקורי — רק לבעל התיבה שממנה נוצרה המשימה */
 function sourceLink(task, viewerId) {
   if (task.source !== 'email' || task.source_user_id !== viewerId) return null;
-  const sug = D.get('SELECT gmail_id, box FROM ai_suggestions WHERE task_id = ? AND user_id = ? ORDER BY id DESC LIMIT 1', task.id, viewerId);
+  // לא מייל שנכנס אחר כך מהשרשור (‎task_thread‎) — הקישור הוא למייל שממנו נפתחה
+  const sug = D.get("SELECT gmail_id, box FROM ai_suggestions WHERE task_id = ? AND user_id = ? AND kind <> 'task_thread' ORDER BY id DESC LIMIT 1", task.id, viewerId);
   const conn = Gmail.connectionOf(Gmail.handle(viewerId, sug?.box ?? 0));
   return conn?.email && sug?.gmail_id ? Gmail.webLink(conn.email, sug.gmail_id) : null;
 }
@@ -1358,7 +1404,7 @@ module.exports = {
   init, startScan, runScan, rangeOf, morningRun, liveRun, pollMailbox,
   approve, approveAll, attachToOther, newTaskFromMessage, reject, restore, ignoreSenderOf, join, skip, undo, markConverted, setSender, senders,
   dismissClosure, adviseClosure, closureForTask, markReply, prepareReply,
-  listFor, sourceLink, suggestionById, captureSourceMail, sourceMailOf, mailSnapshot, suggestionMail,
+  listFor, sourceLink, suggestionById, reopenable, handledText, captureSourceMail, sourceMailOf, mailSnapshot, suggestionMail,
   // 📧 משימה ממייל שהעובד בוחר (‎mail-pick.js‎) — אותו ניתוח ואותה הצעה כמו בסריקה
   analyze, insertSuggestion, existingTaskFor, involvedIn, shape, recordScanned: record,
   _internal: { autoHow, HOW, sanitize, processMessage, createFromSuggestion, liveBoxes }

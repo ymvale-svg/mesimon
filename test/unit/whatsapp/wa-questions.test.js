@@ -16,6 +16,32 @@ test('draftKey — בלי askedAt ובלי תלות בסדר המפתחות, ג�
   assert.equal(Q.draftKey(null), '');
 });
 
+test('🌙 "להעביר למחר" על סיכום הערב שנדחק (מייל לאישור באמצע) — חוזר; מחר כבר לא (סקירה 1.12.26)', () => {
+  const evening = { kind: 'day_evening', taskIds: [1, 2], to: '2026-12-02' };
+  const q = { owner: 'chat', awaiting: true, draft: evening, key: Q.draftKey(evening), answered: false };
+  assert.equal(Q.decide(q, null, { text: 'להעביר למחר ✅', today: '2026-12-01' }), 'restore', 'נדחק ועוד לא נענה — מחזירים');
+  assert.equal(Q.decide(q, { kind: 'plain_mail' }, { text: 'להעביר למחר ✅', today: '2026-12-01' }), 'restore');
+  assert.equal(Q.decide({ ...q, answered: true, answer: 'להעביר למחר ✅' }, null, { text: 'להעביר למחר ✅', today: '2026-12-01' }), 'closed', 'כבר הועבר — לא פעמיים');
+  assert.equal(Q.decide(q, null, { text: 'להעביר למחר ✅', today: '2026-12-03' }), 'closed', 'אחרי היום שאליו מעבירים — כבר לא בתוקף');
+});
+
+test('🌙 באג (סקירה 3.12.26): "להעביר למחר" על סיכום הערב של אתמול, בבוקר של היום שאליו מעבירים — עובד', () => {
+  const evening = { kind: 'day_evening', taskIds: [1, 2], to: '2026-12-03' };
+  const q = { owner: 'chat', awaiting: true, draft: evening, key: Q.draftKey(evening), answered: false };
+  assert.equal(Q.decide(q, null, { text: 'להעביר למחר ✅', today: '2026-12-03' }), 'restore', 'ביום שאליו מעבירים — עוד אפשר (המשימות עוברות להיום)');
+  assert.equal(Q.decide(q, null, { text: 'להעביר למחר ✅', today: '2026-12-04' }), 'closed');
+});
+
+test('🌙 סיכום ערב שעבר — ההודעה מסבירה של איזה יום הוא היה, ולא רק "לא פתוחה"', () => {
+  const q = { owner: 'chat', awaiting: true, draft: { kind: 'day_evening', taskIds: [1], to: '2026-12-03' }, answered: false };
+  const text = Q.closedText(q, { text: 'להעביר למחר ✅', today: '2026-12-04' });
+  assert.doesNotMatch(text, /כבר לא פתוחה/);
+  assert.match(text, /סיכום הערב/);
+  assert.match(text, /להעביר למחר/);
+  assert.equal(Q.closedText(q, { text: 'לא', today: '2026-12-04' }), Q.CLOSED_NO_TEXT, '"לא" — כמו תמיד');
+  assert.equal(Q.closedText({ owner: 'chat', draft: { kind: 'mail_task' } }, { text: 'כן' }), Q.CLOSED_TEXT, 'שאלה אחרת — כמו תמיד');
+});
+
 test('record / find / markAnswered — עד 15 אחרונות לעובד, ופג אחרי יומיים', () => {
   const u = ++uid;
   const t0 = Date.now();
@@ -29,7 +55,7 @@ test('record / find / markAnswered — עד 15 אחרונות לעובד, ופג
 });
 
 test('decide — פתוחה / להחזיר (יזומה שנדחקה) / סגורה / חופשי', () => {
-  const offer = { kind: 'goods_offer', goodsId: 5 };
+  const offer = { kind: 'mail_remind', suggestionId: 5, title: 'x' };
   const mailTask = { kind: 'mail_task', suggestionIds: [3] };
   const q = (draft, extra = {}) => ({ owner: 'chat', awaiting: true, draft, key: Q.draftKey(draft), answered: false, ...extra });
   assert.equal(Q.decide(q(mailTask), { ...mailTask, askedAt: 'x' }), 'current');
@@ -50,10 +76,10 @@ test('replyToOf — מזהה ההודעה מכל צורת כפתור, וציטו
 });
 
 test('decide — שינוי דעה על שאלה יזומה: כפתור אחר על אותה שאלה מחזיר אותה; אותו כפתור — סגורה', () => {
-  const offer = { kind: 'goods_offer', goodsId: 5 };
-  const q = { owner: 'chat', awaiting: true, draft: offer, key: Q.draftKey(offer), answered: true, answer: 'לא ❌' };
-  assert.equal(Q.decide(q, null, { text: 'קבלת סחורה 📦' }), 'restore');
-  assert.equal(Q.decide(q, null, { text: 'לא ❌' }), 'closed');
+  const offer = { kind: 'mail_remind', suggestionId: 5, title: 'x' };
+  const q = { owner: 'chat', awaiting: true, draft: offer, key: Q.draftKey(offer), answered: true, answer: 'התעלם 🙈' };
+  assert.equal(Q.decide(q, null, { text: 'טיפלתי ✅' }), 'restore');
+  assert.equal(Q.decide(q, null, { text: 'התעלם 🙈' }), 'closed');
 });
 
 test('decide — התראה על מייל שנדחקה: חוזרת כל עוד המייל לא טופל במסד', () => {

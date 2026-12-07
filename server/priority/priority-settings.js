@@ -45,7 +45,18 @@ const DEFAULTS = Object.freeze({
   buyerEmail: '',
   // 💰 "שולם" — מי עוד מקבל הודעה על תשלום ממחלקה (‎payments.js‎, הוחלט 24.11.26): ‎{ [מזהה מחלקה]: [מזהי משתמשים] }‎.
   // למשל המזכירות מקבלת את כל ה"שולם" של מחלקת התכנון. בלי זה — מי שיזם ומנהל המחלקה שלו
-  paidCc: {}
+  paidCc: {},
+  // 📊 מכסת הטרנזקציות החודשית של פריוריטי (מתאפסת ב-1 בחודש) — לגרף ולהתראה (‎priority-usage.js‎). הערכים — מהחוזה עם
+  // פריוריטי; ברירת המחדל לפי נובמבר 2026 (נחסם אחרי ~2.2M קריאות). ‎alertPct‎ — מאיזה אחוז מתריעים למנהלי המערכת
+  // 💰 רשימת התשלומים מהדוחות של פריוריטי (Web SDK, לא נספר במכסה) — ומה-API רק מסמך שחדש או השתנה (‎payments-reports.js‎)
+  paymentsFromReports: true,
+  // 🔗 סגירת חשבוניות (‎invoice-closing.js‎, ישיבה 03.12.26): תזכורת לספק ששולם ולא שלח חשבונית מס — **כבוי עד שמפעילים** (מייל החוצה).
+  // ‎mailbox‎ — כתובת האינבויס (אליה הספק שולח; ממנה שולחים אם מחוברת במשימון); ‎senderUserId‎ — ממי שולחים כשהאינבויס לא מחוברת;
+  // ‎day‎ — מאיזה יום בחודש; ‎everyDays‎ — כל כמה ימים; ‎maxTimes‎ — אחרי כמה תזכורות מפסיקים ומעבירים לטיפול ביד
+  invoiceNag: Object.freeze({ enabled: false, mailbox: '', senderUserId: null, day: 25, everyDays: 2, maxTimes: 10 }),
+  readQuota: 2000000,
+  writeQuota: 50000,
+  alertPct: 85
 });
 
 /** מה שהיה נכון עד היום — ממשתני הסביבה ומההגדרות הישנות */
@@ -103,7 +114,8 @@ function writable(org = DEFAULT_ORG, { ignoreTestLock = false } = {}) {
 const poNotifyCompanies = (org = DEFAULT_ORG) => raw(org).companies.filter((c) => c.poNotify).map((c) => c.code);
 const pdNotifyCompanies = (org = DEFAULT_ORG) => raw(org).companies.filter((c) => c.pdNotify).map((c) => c.code);
 const defaults = (org = DEFAULT_ORG) => raw(org).defaults;
-const companies = (org = DEFAULT_ORG) => raw(org).companies.map((c) => ({ code: c.code, name: c.name, vat: c.vat, sandbox: c.sandbox || '', test: Boolean(c.test) }));
+// ‎checksAccount‎ — החשבון שההמחאות לספקים נרשמות אליו עד שנפרעות ("צ'קים לפירעון", או הבנק), לבדיקת "המחאה נפרעה" (02.12.26)
+const companies = (org = DEFAULT_ORG) => raw(org).companies.map((c) => ({ code: c.code, name: c.name, vat: c.vat, sandbox: c.sandbox || '', test: Boolean(c.test), checksAccount: c.checksAccount || '' }));
 
 /**
  * מנהלת הרכש כמשתמש משימון פעיל: לפי ‎buyerUserId‎, ובהגדרה ישנה (שם ומייל שהוקלדו) — המשתמש עם אותו מייל. ‎null‎ — אין
@@ -165,7 +177,7 @@ function save(input, { org = DEFAULT_ORG, by = null } = {}) {
       seen.add(code);
       return {
         code, name: str(c.name) || code, vat: str(c.vat, 20).replace(/\D/g, ''),
-        sandbox: str(c.sandbox, 32), test: Boolean(c.test),
+        sandbox: str(c.sandbox, 32), test: Boolean(c.test), checksAccount: str(c.checksAccount, 20).replace(/[^\w-]/g, ''),
         write: Boolean(c.write), poNotify: Boolean(c.poNotify), pdNotify: Boolean(c.pdNotify)
       };
     });
@@ -209,7 +221,36 @@ function save(input, { org = DEFAULT_ORG, by = null } = {}) {
       }
       defs.paidCc = out;
     }
+    if ('invoiceNag' in b.defaults) {
+      const v = b.defaults.invoiceNag && typeof b.defaults.invoiceNag === 'object' ? b.defaults.invoiceNag : {};
+      const n = { ...DEFAULTS.invoiceNag, ...(cur.defaults.invoiceNag ?? {}) };
+      if ('enabled' in v) n.enabled = Boolean(v.enabled);
+      if ('mailbox' in v) {
+        const e = str(v.mailbox, 120).toLowerCase();
+        if (e && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new Error(`כתובת האינבויס לא תקינה: "${e}"`);
+        n.mailbox = e;
+      }
+      if ('senderUserId' in v) {
+        const id = Number(v.senderUserId) || null;
+        if (id && !D.get("SELECT 1 FROM users WHERE id = ? AND status = 'active' AND role <> 'vendor'", id)) throw new Error('השולח של התזכורות — המשתמש אינו פעיל במשימון');
+        n.senderUserId = id;
+      }
+      const int = (x, lo, hi, d) => Math.min(hi, Math.max(lo, Math.round(Number(x)) || d));
+      if ('day' in v) n.day = int(v.day, 1, 28, DEFAULTS.invoiceNag.day);
+      if ('everyDays' in v) n.everyDays = int(v.everyDays, 1, 14, DEFAULTS.invoiceNag.everyDays);
+      if ('maxTimes' in v) n.maxTimes = int(v.maxTimes, 1, 30, DEFAULTS.invoiceNag.maxTimes);
+      if (n.enabled && !n.mailbox) throw new Error('תזכורות לספקים — צריך את כתובת האינבויס (לאן הספק שולח את החשבונית)');
+      defs.invoiceNag = n;
+    }
     if ('draftTtlHours' in b.defaults) defs.draftTtlHours = Math.min(168, Math.max(1, Number(b.defaults.draftTtlHours) || DEFAULTS.draftTtlHours));
+    // 📊 מכסות ואחוז ההתראה — מספר שלם חיובי; אחוז בין 50 ל-99
+    for (const k of ['readQuota', 'writeQuota']) {
+      if (!(k in b.defaults)) continue;
+      const n = Math.round(Number(String(b.defaults[k]).replace(/[,\s]/g, '')));
+      if (!Number.isFinite(n) || n < 1) throw new Error(`מכסת ${k === 'readQuota' ? 'הקריאות' : 'הכתיבות'} חייבת להיות מספר חיובי`);
+      defs[k] = n;
+    }
+    if ('alertPct' in b.defaults) defs.alertPct = Math.min(99, Math.max(50, Math.round(Number(b.defaults.alertPct)) || DEFAULTS.alertPct));
   }
   const next = { connection: conn, companies: list, defaults: defs, updatedAt: D.nowIso(), updatedBy: by };
   D.setSetting(key(org), next);
@@ -230,7 +271,7 @@ function log(org, by, before, after) {
     for (const [f, label] of [['write', 'כתיבה'], ['poNotify', 'התראות הזמנות רכש'], ['pdNotify', 'התראה לחותם']]) {
       if (Boolean(o[f]) !== Boolean(c[f])) changes.push(`${c.code}: ${label} ${c[f] ? 'נפתחה' : 'נסגרה'}`);
     }
-    if (o.name !== c.name || o.vat !== c.vat || (o.sandbox || '') !== (c.sandbox || '')) changes.push(`${c.code}: פרטי החברה עודכנו`);
+    if (o.name !== c.name || o.vat !== c.vat || (o.sandbox || '') !== (c.sandbox || '') || (o.checksAccount || '') !== (c.checksAccount || '')) changes.push(`${c.code}: פרטי החברה עודכנו`);
   }
   for (const c of before.companies) if (!after.companies.some((x) => x.code === c.code)) changes.push(`חברה הוסרה: ${c.code}`);
   for (const k of Object.keys(after.defaults)) if (JSON.stringify(before.defaults[k]) !== JSON.stringify(after.defaults[k])) changes.push(`ברירת מחדל: ${k}`);

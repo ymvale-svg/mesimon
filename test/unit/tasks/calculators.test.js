@@ -13,9 +13,9 @@ const close = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} ≉ $
 // TOOLS ו-run
 // ---------------------------------------------------------------------------
 
-test('TOOLS — ארבעה כלים בפורמט Anthropic', () => {
+test('TOOLS — חמישה כלים בפורמט Anthropic', () => {
   assert.deepEqual(C.TOOLS.map((t) => t.name).sort(),
-    ['calc_fine_deadlines', 'calc_payroll', 'calc_purchase_tax', 'calc_urban_renewal_majority']);
+    ['calc_boq', 'calc_fine_deadlines', 'calc_payroll', 'calc_purchase_tax', 'calc_urban_renewal_majority']);
   for (const t of C.TOOLS) {
     assert.equal(typeof t.description, 'string');
     assert.equal(t.input_schema.type, 'object');

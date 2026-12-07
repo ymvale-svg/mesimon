@@ -75,7 +75,12 @@ const ACT = /(תפנה|תפני|לפנות|פנה|תבקש|תבקשי|לבקש|�
 // בקשה למשימה / תזכורת / קריאה — גם כשהיא מזכירה הצעת מחיר ("…ולפתוח קריאה על הצעת מחיר למחשבים"): לא פנייה לספקים.
 // "מסימה" — כך התמלול שומע לפעמים "משימה" (סקירה 16.11)
 const TASK_ASK = /(?:^|[\s,])(?:ה|ל|ב|ו)?(?:משימ|מסימ)(?:ה|ות)(?=[\s,.!?]|$)|(?:^|[\s,])ו?(?:ל|ת)?פתוח\s+(?:לי\s+)?קריאה|(?:^|[\s,])ש?ת?זכיר(?:י)?\s+לי/;
+// מייל לאנשים עם הצעות שכבר יש ("לשלוח מייל לבני ולגלעד עם 2 הצעות מחיר… שיאשרו") — מייל רגיל, לא פנייה לספקים
+// (סקירה 30.11). מייל לספקים או כדי לבקש הצעות — כן פנייה.
+const MAIL_ASK = /(?:^|[\s,])(?:ל|ת)?שלו?ח(?:י)?\s+(?:לי\s+)?(?:גם\s+)?(?:מייל|מיל|אימייל)(?=[\s,.!?]|$)/;
+const ASKS_VENDORS = /ספק|(?:^|[\s,])(?:ל|ת)?בקש|(?:^|[\s,])לקבל/;
 const isRequest = (text) => TRIGGER.test(text) && ACT.test(text) && !TASK_ASK.test(String(text))
+  && !(MAIL_ASK.test(String(text)) && !ASKS_VENDORS.test(String(text)))
   && !/^(מה|איפה|האם|מתי)(?=[\s?!.,:;"'״׳-]|$)/.test(String(text).trim());
 
 const ITEM_SCHEMA = {
@@ -462,9 +467,10 @@ function listText(r, vendors) {
 /** החיפוש והטיוטה — ברקע (חיפוש ברשת לוקח זמן). מחזיר את הודעת האישור */
 async function prepare(userId, id, { ask = null } = {}) {
   const r = rfqById(id);
+  // 🔒 אבטחה #238: לאינסטינקט — רק כשהעובד ביקש חיפוש ברשת. "מהספקים שלי" ולא נמצא — ממשיכים לבד לרשת, בלי אינסטינקט
+  const webAsked = !['mine', 'named'].includes(r.item.source);
   let vendors = await findVendors(userId, r.item, r.item.source, { ask });
-  // "מהספקים שלי" ולא נמצא — לא חוזרים לעובד: ממשיכים לבד לרשת (ולאינסטינקט)
-  if (!vendors.length && ['mine', 'named'].includes(r.item.source)) vendors = await findVendors(userId, { ...r.item, vendors: [] }, 'web', { ask });
+  if (!vendors.length && !webAsked) vendors = await findVendors(userId, { ...r.item, vendors: [] }, 'web', { ask: null });
   D.run('DELETE FROM rfq_vendors WHERE rfq_id = ?', id);
   for (const v of vendors) {
     D.run('INSERT INTO rfq_vendors (rfq_id, name, email, phone, source, source_url, reason, status) VALUES (?,?,?,?,?,?,?,?)',
@@ -472,8 +478,10 @@ async function prepare(userId, id, { ask = null } = {}) {
   }
   if (!vendors.length) {
     D.run("UPDATE rfq SET status = 'cancelled' WHERE id = ?", id);
-    // ‎handoff‎ — הבקשה עוברת לאינסטינקט (כשהוא פעיל), והתשובה שלו מגיעה לעובד; ‎text‎ — רק כשאין לאן להעביר
-    return { handoff: handoffText(id), text: `לא מצאתי ספקים ל*${r.item.item}* עם מייל או וואטסאפ. אפשר לנסח אחרת, או לתת לי שמות.`, result: 'לא נמצאו ספקים' };
+    // ‎handoff‎ — הבקשה עוברת לאינסטינקט (כשהוא פעיל, ורק כשביקשו חיפוש ברשת), והתשובה שלו מגיעה לעובד; ‎text‎ — כשאין לאן להעביר
+    return webAsked
+      ? { handoff: handoffText(id), text: `לא מצאתי ספקים ל*${r.item.item}* עם מייל או וואטסאפ. אפשר לנסח אחרת, או לתת לי שמות.`, result: 'לא נמצאו ספקים' }
+      : { handoff: null, text: `לא מצאתי ספקים ל*${r.item.item}* עם מייל או וואטסאפ. אפשר לנסח אחרת, לתת לי שמות, או לכתוב *תמצא ברשת*.`, result: 'לא נמצאו ספקים (מהספקים שלי)' };
   }
   const deadline = defaultDeadline(userId);
   const draft = await composeMail(r.item, authorOf(userId), deadline);

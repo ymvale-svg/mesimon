@@ -154,6 +154,142 @@ test('קבלת סחורה מלאה בכפתורים: כל שאלה עם עד 3 �
   assert.equal(Prefs.warehouseFor(u.id, 'test11', 'PR2'), 'W2');
 });
 
+test('📍 קבלה בלי הזמנה — "לאיזה אזור בפרויקט?" (תת פרק, מרשימת מרכזי הרווח): השורה על תת הפרק של האזור, המשאב — של הפריט', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const Reports = require('../../../server/integrations/priority-reports');
+  const row = (des, code) => `<tr><td></td><td></td><td>${des}</td><td>${code}</td></tr>`;
+  const html = '<table><tr><th>תאור עץ מרכזי רווח</th><th>קוד עץ מרכזי רווח</th><th>תאור מרכז רווח</th><th>מרכז רווח</th></tr>'
+    + '<tr><td>חתך: 3</td></tr>' + row('שלד', '20') + row('מבנה A', 'S0') + row('מבנה B', 'S11') + row('חניון משותף', 'P1') + row('כללי', '101')
+    + '<tr><td>חתך: 4</td></tr>' + row('בטון', '20-10') + '</table>';
+  t.mock.method(Reports, 'available', () => true);
+  t.mock.method(Reports, 'run', async (c, name) => { if (name === 'PROFITCENTERS') return { html, empty: false }; throw new Error('לא בבדיקה'); });
+  t.mock.method(console, 'error', () => {});
+  // בקבלות של PR2 — אזורים (S0, P1): הפרויקט עובד לפי אזורים
+  const gl = (ch) => ({ PARTNAME: 'X-1', PDES: 'פריט', BUD_SUBCHAPTERNAME: ch, BUD_SUBTOPICNAME: '20-10' });
+  const pr = priority(t, { reads: { projectChapters: async () => null,
+    receiptLines: async () => [{ DOC: 1, DOCNO: 'GR1', PROJDOCNO: 'PR2', lines: [gl('S0'), gl('S0'), gl('P1')] }] } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  let r = await say('נהריה מגרש 12');
+  assert.match(r.text, /לאיזה אזור בפרויקט שייכת הסחורה\?\* \(תת פרק\)/);
+  assert.match(r.text, /• מבנה A \(S0\)\n• חניון משותף \(P1\)\n• כללי \(101\)\n• מבנה B \(S11\)/, 'רק האזורים (של הפרויקט קודם) — בלי "20 שלד"');
+  assert.doesNotMatch(r.text, /• שלד/);
+  H.assertButtons(r.buttons, ['מבנה A', 'חניון משותף', 'כללי'], 'האזורים שבשימוש בפרויקט — ראשונים');
+  assert.equal(pr.writes.length, 0);
+  r = await say('חניון');
+  assert.match(r.text, /📍 אזור בפרויקט: \*חניון משותף\* \(P1\)/);
+  assert.match(r.text, /נספחים/);
+  r = await say(BTN.done);
+  assert.match(r.text, /📍 אזור בפרויקט: חניון משותף \(P1\)/);
+  const [line] = pr.wrote('addFreeLine');
+  assert.deepEqual(line.args[2], { part: 'B-30', qty: 5, price: 200, discount: 0, chapter: 'P1', topic: '20-10' });
+  // האזור נזכר לפרויקט — משותף עם דרישת הרכש
+  assert.equal(Prefs.of(u.id, 'test11').buildings.PR2, 'P1');
+});
+
+test('📍 באג (סקירה 6.12.26): לחיצה על כפתור של אזור ("חניון משותף") בוחרת אותו; "מחסן" בשאלת האזור — רשימת המחסנים, ואז חוזרים לאזור', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const Reports = require('../../../server/integrations/priority-reports');
+  const row = (des, code) => `<tr><td></td><td></td><td>${des}</td><td>${code}</td></tr>`;
+  const html = '<table><tr><th>תאור עץ מרכזי רווח</th><th>קוד עץ מרכזי רווח</th><th>תאור מרכז רווח</th><th>מרכז רווח</th></tr>'
+    + '<tr><td>חתך: 3</td></tr>' + row('מבנה A', 'S0') + row('חניון משותף', 'P1') + row('כללי', '101') + '</table>';
+  t.mock.method(Reports, 'available', () => true);
+  t.mock.method(Reports, 'run', async (c, name) => { if (name === 'PROFITCENTERS') return { html, empty: false }; throw new Error('לא בבדיקה'); });
+  t.mock.method(console, 'error', () => {});
+  const gl = (ch) => ({ PARTNAME: 'X-1', PDES: 'פריט', BUD_SUBCHAPTERNAME: ch, BUD_SUBTOPICNAME: '20-10' });
+  const pr = priority(t, { reads: { projectChapters: async () => null,
+    receiptLines: async () => [{ DOC: 1, DOCNO: 'GR1', PROJDOCNO: 'PR2', lines: [gl('S0'), gl('P1')] }] } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  let r = await say('נהריה מגרש 12');
+  assert.match(r.text, /לאיזה אזור בפרויקט/);
+  assert.ok(r.buttons.includes('חניון משותף'), r.buttons.join(','));
+  // "מחסן" — רשימת המחסנים, לא שם של אזור
+  r = await say('מחסן');
+  assert.doesNotMatch(r.text, /לא מצאתי אזור/);
+  assert.match(r.text, /לאיזה מחסן/);
+  r = await say('ראשי');
+  assert.match(r.text, /המחסן שונה ל\*ראשי\*/);
+  assert.match(r.text, /לאיזה אזור בפרויקט/, 'אחרי המחסן — חוזרים לשאלת האזור');
+  // הכפתור עצמו — בדיוק הכיתוב
+  r = await say('חניון משותף');
+  assert.doesNotMatch(r.text, /לא מצאתי אזור/);
+  assert.match(r.text, /📍 אזור בפרויקט: \*חניון משותף\* \(P1\)/);
+  r = await say(BTN.done);
+  const [line] = pr.wrote('addFreeLine');
+  assert.equal(line.args[2].chapter, 'P1');
+  assert.equal(pr.wrote('createReceipt')[0].args[1].warehouse, 'Main');
+});
+
+test('📍 קבלה בלי הזמנה בפרויקט שלא עובד לפי אזורים ("200 בדק"): בלי שאלה — תת הפרק שלו, בטיוטא; "תת פרק …" משנה', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const Reports = require('../../../server/integrations/priority-reports');
+  const row = (des, code) => `<tr><td></td><td></td><td>${des}</td><td>${code}</td></tr>`;
+  const html = '<table><tr><th>תאור עץ מרכזי רווח</th><th>קוד עץ מרכזי רווח</th><th>תאור מרכז רווח</th><th>מרכז רווח</th></tr>'
+    + '<tr><td>חתך: 3</td></tr>' + row('שלד', '20') + row('כללי', '101') + row('בדק', '200') + row('מבנה A', 'S0')
+    + '<tr><td>חתך: 4</td></tr>' + row('בטון', '20-10') + row('אינסטלציה', '200-07') + '</table>';
+  t.mock.method(Reports, 'available', () => true);
+  t.mock.method(Reports, 'run', async (c, name) => { if (name === 'PROFITCENTERS') return { html, empty: false }; throw new Error('לא בבדיקה'); });
+  t.mock.method(console, 'error', () => {});
+  const gl = (ch, tp) => ({ PARTNAME: 'X-1', PDES: 'פריט', BUD_SUBCHAPTERNAME: ch, BUD_SUBTOPICNAME: tp });
+  const pr = priority(t, { reads: { projectChapters: async () => null,
+    receiptLines: async () => [{ DOC: 1, DOCNO: 'GR1', PROJDOCNO: 'PR2', lines: [gl('200', '200-07'), gl('200', '200-07')] }] } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  let r = await say('נהריה מגרש 12');
+  assert.doesNotMatch(r.text, /לאיזה אזור/);
+  assert.match(r.text, /נספחים/);
+  r = await say('תת פרק כללי');
+  assert.match(r.text, /📍 אזור בפרויקט: \*כללי\* \(101\)/);
+  r = await say('תת פרק בדק');
+  r = await say(BTN.done);
+  assert.match(r.text, /📍 אזור בפרויקט: בדק \(200\)/);
+  assert.equal(pr.wrote('addFreeLine')[0].args[2].chapter, '200');
+});
+
+test('📍 קבלה בלי הזמנה, תת הפרק לפי הפרויקט — מוצג בטיוטא "כמו בקבלות של הפרויקט"', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const Reports = require('../../../server/integrations/priority-reports');
+  const row = (des, code) => `<tr><td></td><td></td><td>${des}</td><td>${code}</td></tr>`;
+  const html = '<table><tr><th>תאור עץ מרכזי רווח</th><th>קוד עץ מרכזי רווח</th><th>תאור מרכז רווח</th><th>מרכז רווח</th></tr>'
+    + '<tr><td>חתך: 3</td></tr>' + row('כללי', '101') + row('מטה', '150') + row('מבנה A', 'S0') + '<tr><td>חתך: 4</td></tr>' + row('הנהלה', '150-10') + '</table>';
+  t.mock.method(Reports, 'available', () => true);
+  t.mock.method(Reports, 'run', async (c, name) => { if (name === 'PROFITCENTERS') return { html, empty: false }; throw new Error('לא בבדיקה'); });
+  t.mock.method(console, 'error', () => {});
+  const pr = priority(t, { reads: { projectChapters: async () => null,
+    receiptLines: async () => [{ DOC: 1, DOCNO: 'GR1', PROJDOCNO: 'PR2', lines: [{ PARTNAME: 'X', PDES: 'x', BUD_SUBCHAPTERNAME: '150', BUD_SUBTOPICNAME: '150-10' }] }] } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  await say('נהריה מגרש 12');
+  const r = await say(BTN.done);
+  assert.match(r.text, /📍 תת פרק: מטה \(150\) — כמו בקבלות של הפרויקט/);
+  assert.equal(pr.wrote('addFreeLine')[0].args[2].chapter, '150');
+});
+
+test('📍 אין אזורים (הדוח ריק) — קבלה בלי הזמנה בלי שאלת אזור, כמו קודם', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const Reports = require('../../../server/integrations/priority-reports');
+  const run = t.mock.method(Reports, 'run', async (c, name) => { if (name === 'PROFITCENTERS') return { html: '', empty: true }; throw new Error('לא בבדיקה'); });
+  t.mock.method(console, 'error', () => {});
+  t.mock.method(Reports, 'available', () => true);
+  priority(t, { reads: { projectChapters: async () => null } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  const r = await say('נהריה מגרש 12');
+  assert.match(r.text, /נספחים/, 'אין אזורים — כמו קודם');
+  assert.ok(run.mock.calls.some((c) => c.arguments[1] === 'PROFITCENTERS'));
+});
+
 test('👍 על הטיוטא = מאשר, ו-👍 על "להפוך לסופית?" = כן: ה-GR הופך לסופי', async (t) => {
   H.companies(t, 'test11');
   const u = H.worker();
@@ -753,7 +889,11 @@ test('פער 4 (25.11.26): קבלה בלי הזמנה עם 000 — בלי שאל
   const u = grWorker();
   let built = false;
   const NEW = { PARTNAME: 'B-31', PARTDES: 'בטון ב-30 מובא', STATDES: 'פעיל', BUD_SUBCHAPTERNAME: '20', BUD_SUBCHAPTERDES: 'שלד', BUD_SUBTOPICNAME: '20-10', BUD_SUBTOPICDES: 'בטון' };
-  const pr = priority(t, { reads: { findPartExact: async () => null, searchParts: async () => (built ? [{ p: NEW, score: 2, full: true }] : []) } });
+  const pr = priority(t, { reads: {
+    findPartExact: async () => null,
+    searchParts: async () => (built ? [{ p: NEW, score: 2, full: true }] : []),
+    newParts: H.Fakes.newParts(() => (built ? [NEW] : []))
+  } });
   ai(t, doc());
   const sent = buyer(t);
   const { say, wa } = H.chat(t, u);
@@ -1072,4 +1212,108 @@ test('ספק שנבחר ידנית לשם שבמסמך — בפעם הבאה, ב
   r = await say('קבלת סחורה', { file: H.photo('b.jpg') });
   assert.doesNotMatch(r.text, /לא מצאתי בפריוריטי ספק/);
   assert.match(r.text, /ספק: \*חברת חשמל לישראל\* \(S100\) — כמו בפעם הקודמת/);
+});
+
+// רעיון מסקירה 25.11 (נבנה 26.11): "כן, לסגור ✅" על שאלה מאתמול (GR שעוד טיוטא) — "השאלה כבר לא פתוחה", ו"לסגור תעודת
+// קבלת סחורה" פתח קליטה חדשה; הטיוטא נשארה פתוחה. עכשיו: הבוט שואל שוב על אותה תעודה, ו"כן" סוגר אותה.
+test('"כן, לסגור" על GR ישן שעדיין טיוטא — הבוט שואל שוב "להפוך את GR… לסופית?", ו"כן" סוגר', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const pr = priority(t, { reads: { receiptStatus: async (c, docno) => (docno === 'GR26000337' ? 'טיוטא' : null) } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  // שאלה ישנה על GR אחר (לא זו שבשיחה) — כמו לחיצה על כפתור מאתמול
+  const Q = require('../../../server/whatsapp/wa-questions');
+  Q.record(u.id, 'OLDGR', { owner: 'goods_receipt', draft: { doc: 'GR26000337' } });
+  let r = await say(BTN.confirmFinal, { press: 'OLDGR' });
+  assert.match(r.text, /GR26000337\* עדיין טיוטא/);
+  assert.match(r.text, /להפוך אותה לסופית\?/);
+  H.assertButtons(r.buttons, [BTN.confirmFinal, BTN.no]);
+  assert.equal(pr.wrote('finalizeReceipt').length, 0, 'עוד לא — רק שאלה');
+  r = await say(BTN.confirmFinal);
+  assert.match(r.text, /GR26000337\* נקלטה כסופית/);
+  assert.deepEqual(pr.wrote('finalizeReceipt').map((w) => w.args), [['test11', 'GR26000337']]);
+});
+
+// 🔒 סריקת אבטחה 01.12.26: מספרי GR רצים בנפרד בכל חברה. "כן, לסגור" על שאלה ישנה חיפש את המספר בכל החברות הפתוחות
+// לכתיבה ולקח את הראשונה שנמצאה — טיוטא באותו מספר בחברה אחרת הייתה נסגרת במקומה. עכשיו: רק בחברה של השאלה, ושמה בשאלה.
+test('"כן, לסגור" על GR ישן — נבדק ונסגר רק בחברה שעליה נשאלה השאלה, גם כשבחברה אחרת יש טיוטא באותו מספר', async (t) => {
+  H.companies(t, 'raba,test11');
+  const u = H.worker();
+  const pr = priority(t, { reads: { receiptStatus: async () => 'טיוטא' } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  const Q = require('../../../server/whatsapp/wa-questions');
+  Q.record(u.id, 'OLDGR2', { owner: 'goods_receipt', draft: { doc: 'GR26000338', company: 'test11' } });
+  let r = await say(BTN.confirmFinal, { press: 'OLDGR2' });
+  assert.match(r.text, /GR26000338\* עדיין טיוטא/);
+  assert.match(r.text, /סביבת בדיקה/, 'שם החברה מופיע בשאלה');
+  r = await say(BTN.confirmFinal);
+  assert.deepEqual(pr.wrote('finalizeReceipt').map((w) => w.args), [['test11', 'GR26000338']]);
+});
+
+test('"כן, לסגור" על GR ישן משאלה בלי חברה (לפני התיקון) — לא נסגר כשהמספר קיים ביותר מחברה אחת', async (t) => {
+  H.companies(t, 'raba,test11');
+  const u = H.worker();
+  const pr = priority(t, { reads: { receiptStatus: async () => 'טיוטא' } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  const Q = require('../../../server/whatsapp/wa-questions');
+  Q.record(u.id, 'OLDGR3', { owner: 'goods_receipt', draft: { doc: 'GR26000339' } });
+  const r = await say(BTN.confirmFinal, { press: 'OLDGR3' });
+  assert.doesNotMatch(r.text, /להפוך אותה לסופית/);
+  assert.equal(pr.wrote('finalizeReceipt').length, 0);
+});
+
+test('באג (סקירה 2.12): שם פרויקט לבד בשלב הנספחים ("נהריה") — הפרויקט משתנה, ולא "שלחו נספח"', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  Prefs.remember(u.id, { company: 'test11', project: { code: 'PR1', des: 'אלעד 49 צפון' }, warehouse: 'W1' });
+  const pr = priority(t);
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+
+  let r = await toProject(say);
+  assert.match(r.text, /הבחירה האחרונה שלך/);
+  r = await say('נהריה');
+  assert.doesNotMatch(r.text, /שלחו נספח, או/);
+  assert.match(r.text, /נהריה מגרש 12\* \(PR2\)/);
+  assert.match(r.text, /נספחים/, 'נשארים בשלב הנספחים');
+
+  await say(BTN.done);
+  const [head] = pr.wrote('createReceipt');
+  assert.equal(head.args[1].project, 'PR2');
+  assert.equal(head.args[1].warehouse, 'W2', 'המחסן נבחר מחדש לפי הפרויקט');
+});
+
+test('שלב הנספחים: מילה שאינה פרויקט ("תודה") — כמו קודם, "שלחו נספח, או סיום"', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  Prefs.remember(u.id, { company: 'test11', project: { code: 'PR1', des: 'אלעד 49 צפון' }, warehouse: 'W1' });
+  priority(t);
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  const r = await say('תודה');
+  assert.match(r.text, /שלחו נספח, או/);
+});
+
+test('באג (סקירה 2.12): "פרויקט נהריה" בטיוטא — לא "רשמתי": מוסבר שאי אפשר לשנות פרויקט בטיוטא מהבוט', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  Prefs.remember(u.id, { company: 'test11', project: { code: 'PR1', des: 'אלעד 49 צפון' }, warehouse: 'W1' });
+  priority(t);
+  H.claude(t, {
+    extract: () => doc(),
+    project: () => ({ codes: [], question: '', unrelated: false }),
+    reply: () => ({ action: 'none', question: 'רשמתי את הפרויקט. לאשר?' })
+  });
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  let r = await say(BTN.done);
+  assert.match(r.text, /טיוטא/);
+  r = await say('פרויקט נהריה');
+  assert.doesNotMatch(r.text, /רשמתי/);
+  assert.match(r.text, /אלעד 49 צפון/);
+  assert.match(r.text, /ביטול/);
 });

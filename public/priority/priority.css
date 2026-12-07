@@ -9,6 +9,8 @@
   --accent: #c2410c; --accent-bg: #fff3eb;
   --ok: #15803d; --ok-bg: #f0fdf4; --warn: #b45309; --warn-bg: #fffbeb; --bad: #b91c1c; --bad-bg: #fef2f2; --info: #2563eb; --info-bg: #eff6ff;
   --shadow: 0 4px 14px rgba(15, 23, 42, .08);
+  /* פריוריטי: הטורקיז של הלוגו (‎#5BCEFB‎) לכפתורים שפותחים אותה, והסגול של השם */
+  --prio: #5bcefb; --prio-hover: #38bdf8; --on-prio: #072a3f; --prio-ink: #075985; --prio-name: #3b35e3;
   --r: 10px; --r-lg: 14px;
   font-family: "Segoe UI", "Assistant", "Rubik", Arial, sans-serif;
   color-scheme: light;
@@ -21,6 +23,7 @@
     --accent: #fb923c; --accent-bg: #3a2210;
     --ok: #4ade80; --ok-bg: #11301d; --warn: #fbbf24; --warn-bg: #36270e; --bad: #f87171; --bad-bg: #3a1618; --info: #60a5fa; --info-bg: #12233d;
     --shadow: 0 4px 14px rgba(0, 0, 0, .35);
+    --prio: #38bdf8; --prio-hover: #7dd3fc; --on-prio: #04202f; --prio-ink: #7dd3fc; --prio-name: #8f8bff;
     color-scheme: dark;
   }
 }
@@ -49,9 +52,8 @@ code, .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px;
 /* הלוגו המשותף: הסמל של משימון | הסמל של פריוריטי (‎priority-mark.svg‎). סמל הלשונית — ‎logo.svg‎ */
 .brand-mesimon { width: 30px; height: 30px; border-radius: 8px; display: block; }
 .brand-x { width: 1px; height: 22px; background: var(--border-strong); }
-.brand-prio { display: inline-flex; align-items: center; gap: 6px; color: #3b35e3; font-weight: 700; font-size: 16px; }
+.brand-prio { display: inline-flex; align-items: center; gap: 6px; color: var(--prio-name); font-weight: 700; font-size: 16px; }
 .brand-prio img { width: 19px; height: 23px; display: block; }
-@media (prefers-color-scheme: dark) { .brand-prio { color: #8f8bff; } }
 .tabs { display: flex; gap: 4px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; min-width: 0; }
 .tabs::-webkit-scrollbar { display: none; }
 .tabs a { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px; border-radius: 8px; color: var(--soft); text-decoration: none; font-weight: 600; white-space: nowrap; flex: none; }
@@ -140,7 +142,6 @@ table.t input[type="text"] { border: 1px solid var(--border); border-radius: 7px
 .tpls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 13.5px; color: var(--mute); }
 .dirty { color: var(--accent); font-weight: 700; font-size: 13.5px; }
 
-.log li { margin-bottom: 6px; }
 .toast:empty { display: none; }
 .toast { position: fixed; bottom: calc(18px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 9px 18px; border-radius: 10px; font-weight: 600; box-shadow: var(--shadow); z-index: 20; max-width: calc(100% - 32px); }
 .toast.bad { background: var(--bad); color: #fff; }
@@ -366,6 +367,11 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: flex; flex-directio
 .appr .wt-ic { width: 28px; height: 28px; border-radius: 8px; background: var(--brand-light); color: var(--brand-ink); display: grid; place-items: center; flex: none; }
 .appr .wt-ic svg { width: 16px; height: 16px; }
 .appr .alt { color: var(--warn); font-size: 12px; font-weight: 600; }
+/* 🏗️ בפרויקט שלך — מישהו אחר הכין (03.12.26) */
+.appr .alt.via-proj { color: var(--brand-ink); }
+#pj-box td .sub { display: block; color: var(--mute); font-size: 12.5px; }
+#pj-box td select { max-width: 360px; }
+
 .appr .wo { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; white-space: nowrap; }
 .appr-done, .appr-done td { background: var(--ok-bg); color: var(--ok); font-weight: 700; }
 .appr-cards { display: none; }
@@ -383,30 +389,87 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: flex; flex-directio
 
 /* 💰 תשלומים ל-15 */
 .pay { display: flex; flex-direction: column; gap: 14px; }
-.pay-buckets { display: flex; gap: 8px; flex-wrap: wrap; }
-.pay-b { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; border-radius: 12px; padding: 8px 14px; min-width: 120px; text-align: start; }
-.pay-b b { font-size: 15px; display: inline-flex; align-items: center; gap: 5px; }
-.pay-b b .ico { width: 15px; height: 15px; }
-.pay-b .pay-b-sum { font-size: 16px; font-weight: 700; color: var(--text); }
-.pay-b .pay-b-n { font-size: 12.5px; color: var(--mute); font-weight: 600; }
-.pay-b[aria-pressed="true"] .pay-b-sum, .pay-b[aria-pressed="true"] .pay-b-n { color: var(--on-brand); }
-.pay-b.late:not([aria-pressed="true"]) { border-color: var(--bad); }
-.pay-b.late:not([aria-pressed="true"]) b { color: var(--bad); }
+/* 🎯 תשלומים — שקעים ואריחים (03.12.26). בהשראת "Segmented Control" (affectUI) ו-"KPI Stat Card" מ-21st.dev:
+   מגש אפור עם גלולה לבנה מורמת, מונה קטן; אריחים בכרטיס אחד — נקודת צבע, סכום גדול שנספר, הנבחר מורם */
+.pay-bar { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; justify-content: space-between; }
+.seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 12px; background: color-mix(in oklab, var(--text) 6%, var(--surface)); max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.seg::-webkit-scrollbar { display: none; }
+.seg-o { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 32px; padding: 0 12px; border: 0; border-radius: 9px; background: none; font: inherit; font-size: 13.5px; font-weight: 500; color: var(--soft); cursor: pointer; white-space: nowrap; transition: color .2s, background-color .2s, box-shadow .2s; }
+.seg-o .ico { width: 15px; height: 15px; }
+.seg-o:hover:not([aria-checked="true"]) { color: var(--text); }
+.seg-o[aria-checked="true"] { background: var(--surface); color: var(--text); font-weight: 650; box-shadow: 0 0 0 .5px rgba(0,0,0,.08), 0 1px 2px rgba(0,0,0,.08), 0 2px 8px -2px rgba(0,0,0,.06); }
+.seg-o:focus-visible { outline: 2px solid color-mix(in oklab, var(--brand) 45%, transparent); outline-offset: 0; }
+.seg-n { display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 6px; border-radius: 9px; background: color-mix(in oklab, var(--text) 7%, transparent); font-size: 11.5px; font-weight: 650; color: var(--soft); font-variant-numeric: tabular-nums; }
+.seg-o[aria-checked="true"] .seg-n { background: var(--brand-light); color: var(--brand-ink); }
+.pay-kpis { display: grid; grid-template-columns: 1fr 1.35fr 1fr; gap: 6px; padding: 6px; border: 1px solid var(--border); border-radius: 20px; background: var(--surface); box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 12px 32px -14px rgba(15,23,42,.14); }
+.kpi { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; padding: 12px 14px; border: 1px solid transparent; border-radius: 15px; background: none; font: inherit; color: var(--text); text-align: start; cursor: pointer; transition: background-color .2s, border-color .2s; }
+button.kpi:hover:not([aria-pressed="true"]) { background: var(--surface-2); }
+.kpi[aria-pressed="true"] { background: var(--surface-2); border-color: var(--border); box-shadow: inset 0 1px 0 rgba(255,255,255,.8); }
+.kpi-h { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: var(--soft); }
+.kpi-h b { color: var(--text); font-weight: 700; }
+.kpi-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--mute); }
+.kpi-dot.bad { background: var(--bad); box-shadow: 0 0 0 3px color-mix(in oklab, var(--bad) 18%, transparent); }
+.kpi-dot.brand { background: var(--brand); box-shadow: 0 0 0 3px color-mix(in oklab, var(--brand) 18%, transparent); }
+.kpi-v { font-size: 22px; font-weight: 750; letter-spacing: -.02em; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.kpi-n { font-size: 12.5px; color: var(--mute); font-weight: 600; }
+.kpi-tag { font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: var(--brand-light); color: var(--brand-ink); }
+.kpi[data-b="unpaid"] .kpi-v { color: var(--bad); }
+/* ה-15: כפתור אחד — כל לחיצה על הנבחר עוברת ל-15 הבא (בלי חצים, 06.12.26); הנקודות — איפה אני */
+.kpi-dots { display: flex; gap: 4px; margin-top: 4px; }
+.kpi-dots i { width: 6px; height: 6px; border-radius: 3px; background: color-mix(in oklab, var(--text) 14%, transparent); transition: width .2s, background-color .2s; }
+.kpi-dots i.on { width: 16px; background: var(--brand); }
+.kpi:focus-visible { outline: 2px solid color-mix(in oklab, var(--brand) 45%, transparent); outline-offset: 1px; }
+.pay-warn { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 12px; background: var(--warn-bg); color: var(--warn); border: 1px solid color-mix(in oklab, var(--warn) 30%, transparent); font-size: 14px; }
+.pay-warn > .ico { width: 17px; height: 17px; flex: none; }
+.pay-warn > span { flex: 1; }
+.pay-warn.on { box-shadow: 0 0 0 2px color-mix(in oklab, var(--warn) 45%, transparent); }
+/* 📅 המועד — כפתור לכספים: לחיצה ← להזיז לחודש אחר (06.12.26) */
+.pay-date { display: inline-flex; align-items: center; gap: 3px; padding: 2px 6px; margin: -2px -6px; border: 1px solid transparent; border-radius: 8px; background: none; font: inherit; color: inherit; cursor: pointer; }
+.pay-date .ico { width: 14px; height: 14px; color: var(--mute); }
+.pay-date:hover { background: var(--surface-2); border-color: var(--border); }
+.pay-date:focus-visible { outline: 2px solid color-mix(in oklab, var(--brand) 45%, transparent); }
+.pay-acts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.pay-pop { position: absolute; z-index: 60; width: min(340px, calc(100vw - 16px)); max-height: min(420px, 70vh); overflow: auto; padding: 12px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); box-shadow: 0 1px 2px rgba(0,0,0,.06), 0 16px 40px -12px rgba(15,23,42,.28); }
+.pay-pop-h { font-weight: 700; margin-bottom: 8px; }
+.pay-months { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 8px; }
+.pay-month { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 8px 4px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); font: inherit; color: var(--text); cursor: pointer; }
+.pay-month span { font-size: 12px; color: var(--mute); }
+.pay-month:hover { border-color: var(--border-strong); background: var(--surface-2); }
+.pay-month.on { border-color: var(--brand); background: var(--brand-light); color: var(--brand-ink); }
+.pay-month.orig:not(.on) { border-style: dashed; }
+.pay-links { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.pay-link-o { display: grid; gap: 2px; width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); font: inherit; color: var(--text); text-align: start; cursor: pointer; }
+.pay-link-o:hover { border-color: var(--border-strong); background: var(--surface-2); }
+.pay-link-o.on { border-color: var(--ok); background: var(--ok-bg); }
+.pay-link-a { font-weight: 700; }
+.pay-link-m { font-size: 13px; color: var(--soft); }
+.pay-link-m .ico { width: 14px; height: 14px; }
+.pay-link-t { font-size: 12px; color: var(--warn); }
+@media (prefers-reduced-motion: reduce) { .seg-o, .kpi, .kpi-dots i { transition: none; } }
 .pay-f { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
 .pay-f .pay-mine { justify-content: flex-end; }
 .pay-f .pay-mine span { display: inline-flex; gap: 6px; align-items: center; min-height: 36px; color: var(--soft); font-size: 14px; }
 .pay-body { display: flex; flex-direction: column; gap: 14px; }
 .pay-amt { font-weight: 700; }
-.pay-t td { vertical-align: top; white-space: normal; min-width: 70px; }
-.pay-t td:nth-child(3) { min-width: 140px; }
-.pay-t td.pay-amt, .pay-t td.num { white-space: nowrap; }
+/* לוח התשלומים — לכל רוחב המסך (‎.main.full‎), והטבלה נכנסת בלי גלילה לרוחב (02.12.26): טקסט ארוך יורד שורה, לא מרחיב */
+.main.full { max-width: none; }
+.pay-t th { white-space: normal; }
+.pay-t td { vertical-align: top; white-space: normal; min-width: 0; padding-inline: 6px; }
+.pay-t td.pay-sup { min-width: 120px; }
+.pay-t td.pay-amt, .pay-t td.num, .pay-t td.pay-day { white-space: nowrap; }
+.pay-t td.pay-inv { white-space: nowrap; width: 1%; }
+.pay-t td .ltr-inline { overflow-wrap: anywhere; }
 
 .pay-head .row-actions { flex: none; }
+/* שולם — ירוק; לא שולם — פס אדום בצד בלבד, בלי רקע (הוחלט 02.12.26: ב"ממתין" כמעט הכל לא שולם, והטבלה הייתה כולה ורודה) */
+.pay-t tr.pay-paid td { background: var(--ok-bg); }
 @media (max-width: 760px) {
-  /* כרטיסי המועד: פס אחד שגולל לרוחב, במקום שלוש שורות */
-  .pay-buckets { flex-wrap: nowrap; overflow-x: auto; scroll-snap-type: x proximity; margin-inline: -16px; padding: 2px 16px 6px; scrollbar-width: none; }
-  .pay-buckets::-webkit-scrollbar { display: none; }
-  .pay-b { flex: none; min-width: 132px; scroll-snap-align: start; }
+  /* האריחים: טרם שולם והכל בשורה, ה-15 — שורה מלאה מתחת */
+  .pay-kpis { grid-template-columns: 1fr 1fr; }
+  .kpi-run { grid-column: 1 / -1; order: 3; }
+  .kpi-v { font-size: 19px; }
+  .pay-bar .seg { width: 100%; }
+  .pay-bar .seg-o { flex: 1 0 auto; justify-content: center; padding: 0 8px; gap: 5px; }
   .pay-head .row-actions { width: 100%; }
   .pay-head .row-actions .btn { flex: 1; }
   .pay-f { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -418,6 +481,9 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: flex; flex-directio
   .pay-t thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .pay-t tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 12px 2px; border-top: 1px solid var(--border); }
   .pay-t tbody tr:first-child { border-top: 0; }
+  .pay-t tr.pay-paid { background: var(--ok-bg); }
+  .pay-t tr.pay-paid { padding-inline: 10px; border-radius: 10px; margin-top: 6px; border-top: 0; }
+  table.t.pay-t tr td { background: none; }
   table.t.pay-t td { display: inline; border: 0; padding: 0; white-space: normal; min-width: 0 !important; font-size: 13px; color: var(--soft); order: 3; }
   table.t.pay-t td .small { display: inline; font-size: 12.5px; }
   table.t.pay-t td .small::before { content: " · "; }
@@ -472,3 +538,373 @@ table.defs td.ltr { text-align: right; direction: ltr; unicode-bidi: isolate; }
 .appr .chip-alt { margin-inline-start: auto; border-style: dashed; }
 .appr .chip-alt + .chip-alt { margin-inline-start: 0; }
 .appr-none { padding: 14px 18px; }
+
+/* 📊 צריכת טרנזקציות — שני גרפים (קריאה / כתיבה), מונה חודשי מצטבר. הצבעים מהטוקנים — מצב כהה לבד */
+.u-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.u-card { position: relative; border: 1px solid var(--border); border-radius: var(--r); padding: 12px 14px 10px; background: var(--surface); min-width: 0; }
+.u-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+.u-title { font-size: 13px; color: var(--mute); }
+.u-big { font-size: 24px; font-weight: 700; color: var(--text); line-height: 1.2; }
+.u-big .muted { font-size: 15px; font-weight: 600; }
+.u-ok { background: var(--ok-bg); color: var(--ok); }
+.u-warn { background: var(--warn-bg); color: var(--warn); }
+.u-bad { background: var(--bad-bg); color: var(--bad); }
+.pill .ico { width: 14px; height: 14px; }
+.u-svg { width: 100%; height: auto; display: block; direction: ltr; margin-top: 6px; touch-action: pan-y; }
+.u-svg .u-gl { stroke: var(--border); stroke-width: 1; }
+.u-axis { fill: var(--mute); font-size: 11px; font-variant-numeric: tabular-nums; }
+.u-area { fill: var(--brand); opacity: .12; }
+.u-line { fill: none; stroke: var(--brand); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.u-proj { fill: none; stroke: var(--brand); stroke-width: 2; stroke-dasharray: 5 5; opacity: .6; }
+.u-dot, .u-hdot { fill: var(--brand); stroke: var(--surface); stroke-width: 2; }
+.u-ref { stroke-width: 1.5; }
+.u-ref.warn { stroke: var(--warn); stroke-dasharray: 2 4; }
+.u-ref.bad { stroke: var(--bad); stroke-dasharray: 8 4; }
+.u-ref-t { fill: var(--soft); font-size: 11px; font-weight: 600; }
+.u-cross { stroke: var(--border-strong); stroke-width: 1; }
+.u-hit { fill: transparent; cursor: crosshair; }
+.u-tip { position: absolute; pointer-events: none; z-index: 2; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px;
+  padding: 6px 9px; font-size: 12.5px; line-height: 1.45; box-shadow: var(--shadow); white-space: nowrap; color: var(--text); }
+.u-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--soft); margin-top: 4px; }
+.u-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.u-legend .k { display: inline-block; width: 18px; height: 0; border-top: 2px solid var(--brand); }
+.u-legend .k.proj { border-top-style: dashed; opacity: .6; }
+.u-legend .k.warn { border-top: 2px dotted var(--warn); }
+.u-legend .k.bad { border-top: 2px dashed var(--bad); }
+.u-more summary { cursor: pointer; font-size: 14px; color: var(--soft); padding: 4px 0; }
+.u-months { gap: 6px; }
+
+/* 🧾 חשבונית ספק — החלון שמבקש את מספר החשבונית, כשאין במסמך */
+.pay-inv-dlg { border: 1px solid var(--border-strong); border-radius: 14px; padding: 20px; width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; background: var(--surface); color: var(--text); }
+.pay-inv-dlg::backdrop { background: rgb(0 0 0 / 35%); }
+.pay-inv-f { display: grid; gap: 10px; }
+.pay-inv-f h2 { margin: 0; font-size: 18px; }
+.pay-inv-f label { display: grid; gap: 4px; font-weight: 700; }
+/* 🧾 חלון "חשבונית ספק" — אפשרויות */
+.pay-inv-f fieldset { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; margin: 0; display: grid; gap: 4px; }
+.pay-inv-f legend { font-weight: 700; padding: 0 4px; }
+.pay-inv-opt { display: flex !important; align-items: flex-start; gap: 8px; font-weight: 400 !important; }
+.pay-inv-opt input { margin-top: 4px; }
+.pay-inv-opt a { margin-inline-start: 6px; }
+/* 💸 תשלום: שני כפתורים בשורה (העברה / המחאה) */
+.pay-pay-btns { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.pay-inv-f select { font: inherit; padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--text); }
+.pay-inv-f [hidden] { display: none !important; }
+/* 📄 סריקה שנגררת לחלון "חשבונית ספק" */
+.pay-drop { display: block !important; border: 2px dashed var(--border-strong); border-radius: 10px; padding: 14px; text-align: center; font-weight: 400 !important; cursor: pointer; }
+.pay-drop.over, .pay-drop:focus-within { border-color: var(--prio); background: color-mix(in srgb, var(--prio) 12%, transparent); }
+.pay-scan-out .pill { margin-top: 4px; white-space: normal; }
+.pay-confirm, .pay-unconfirm { margin-top: 4px; }
+/* 🔗 הצעות סגירה */
+.pay-close-l { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.pay-close-l li { border-top: 1px solid var(--border); padding-top: 8px; }
+.pay-close-l li:first-child { border-top: 0; padding-top: 0; }
+.pay-close-l .btn { margin-top: 4px; }
+.pay-inv-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pay-inv-checks .note { margin: 0; }
+.pay-inv-twin .btn { margin-inline-start: 6px; }
+@media (max-width: 520px) { .pay-inv-row { grid-template-columns: 1fr; } }
+
+/* כפתורים שפותחים את פריוריטי — בכחול הטורקיז של פריוריטי (הלוגו: ‎#5BCEFB‎), גם בלוח התשלומים וגם ב"ממתין לאישורך" */
+.btn.prio { background: var(--prio); border-color: var(--prio); color: var(--on-prio); }
+.btn.prio:hover:not(:disabled) { background: var(--prio-hover); border-color: var(--prio-hover); color: var(--on-prio); }
+
+/* 📤 ששלחתי לאישור — מצב בצבע (01.12.26): 🟠 ממתין · 🟢 אושר · 🔴 נדחה */
+.sent-sum { display: flex; gap: 8px; flex-wrap: wrap; padding: 12px 18px 0; }
+.sent-sum .sbtn { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 10px; padding: 5px 12px; background: var(--surface); font-weight: 600; }
+.sent-sum .sbtn b { font-size: 16px; }
+.sent-sum .sbtn[aria-pressed="true"] { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
+.appr .sdot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; display: inline-block; }
+/* אמצעי התשלום בשורה (המחאה / העברה) */
+.pay-how .ico { width: 15px; height: 15px; }
+.pay-how { display: inline-flex; align-items: center; gap: 4px; }
+.appr-t tr.st-ok td:first-child { box-shadow: inset -4px 0 0 var(--ok); }
+.appr-t tr.st-bad td:first-child { box-shadow: inset -4px 0 0 var(--bad); }
+.appr-t tr.st-wait td:first-child { box-shadow: inset -4px 0 0 var(--warn); }
+.appr-card.st-ok { box-shadow: inset -4px 0 0 var(--ok); }
+.appr-card.st-bad { box-shadow: inset -4px 0 0 var(--bad); }
+.appr-card.st-wait { box-shadow: inset -4px 0 0 var(--warn); }
+.appr-t td .sub { display: block; }
+
+/* ✍️ שתי לשוניות שוות — ממתין לאישורי · שלחתי לאישור (01.12.26) */
+.appr .seg { display: flex; padding: 0 18px; border-bottom: 1px solid var(--border); overflow-x: auto; }
+.appr .seg-t { border: 0; background: none; padding: 12px 16px 10px; font-weight: 700; font-size: 16px; color: var(--soft); border-bottom: 3px solid transparent; display: inline-flex; gap: 8px; align-items: center; white-space: nowrap; }
+.appr .seg-t[aria-selected="true"] { color: var(--brand-ink); border-bottom-color: var(--brand); }
+.appr .seg-t .cnt { background: var(--surface-2); color: var(--text); border-radius: 999px; padding: 0 8px; font-size: 13px; }
+.appr .seg-t[aria-selected="true"] .cnt { background: var(--brand); color: var(--on-brand); }
+
+/* ---------- 🎨 סבב עיצוב 02.12.26 (21st + ui-ux-pro-max): אייקונים בכפתורים, צבעים רגועים בטבלאות, ריווח ---------- */
+/* כפתור אייקון בלבד — ריבועי, לפחות 32px (נגיעה), עם aria-label ו-title */
+.btn.icon-only { padding: 0; width: 36px; flex: none; }
+.btn.small.icon-only { width: 32px; min-height: 32px; }
+.btn.small .ico { width: 15px; height: 15px; }
+.btn.small { gap: 5px; }
+/* פריוריטי בתוך שורות הטבלה — רך (גוון ומסגרת), כדי ששלושה כפתורים בשורה לא יצעקו. הכפתור המלא — לפעולה הראשית בחלון */
+.pay-t .btn.prio, .appr-t .btn.prio, .pay-close-l .btn.prio {
+  background: color-mix(in srgb, var(--prio) 16%, var(--surface)); border-color: color-mix(in srgb, var(--prio) 65%, var(--surface)); color: var(--prio-ink); }
+.pay-t .btn.prio:hover:not(:disabled), .appr-t .btn.prio:hover:not(:disabled), .pay-close-l .btn.prio:hover:not(:disabled) {
+  background: var(--prio); border-color: var(--prio); color: var(--on-prio); }
+/* המונה בצ'יפ הנבחר נקרא (היה אפור על ירוק — לא נראה) */
+.chip .cnt { font-weight: 700; opacity: .8; margin-inline-start: 2px; }
+.chip[aria-pressed="true"] .cnt { color: inherit; opacity: 1; }
+.pay-t tr.pay-unpaid td:first-child { box-shadow: inset -3px 0 0 var(--bad); }
+.pay-t tr.pay-paid td:first-child { box-shadow: inset -3px 0 0 var(--ok); }
+.pay-t td.pay-inv, .pay-t td.pay-pay { vertical-align: middle; }
+/* ריווח: כותרת המסך, הסינון והטבלה — מרווח אחיד */
+.pay { gap: 16px; }
+.pay-head p { margin-top: 4px; max-width: 80ch; }
+.pay-f label { color: var(--soft); font-weight: 600; }
+@media (max-width: 760px) {
+  /* באג (02.12.26): ה"·" שמפריד בין פרטים בכרטיס נכנס גם לכפתורים ("· העברה"), והכפתורים עלו זה על זה */
+  table.t.pay-t td .btn.small::before { content: none; }
+  table.t.pay-t td .btn.small { display: inline-flex; font-size: 13px; }
+  table.t.pay-t tr td:first-child { box-shadow: none; }
+  table.t.pay-t td.pay-inv, table.t.pay-t td.pay-pay { order: 4; display: inline-flex; flex-wrap: wrap; gap: 6px; width: auto; margin-top: 4px; }
+  table.t.pay-t td.pay-inv:empty, table.t.pay-t td.pay-pay:empty { display: none; }
+  /* כרטיס "לא שולם" בטלפון: פס אדום בצד הכרטיס */
+  .pay-t tr.pay-unpaid { box-shadow: inset -3px 0 0 var(--bad); padding-inline: 10px 2px; }
+  /* בטלפון: "רענון" ו"ייצוא" — אייקון וכיתוב קצר באותה שורה */
+  .pay-head .row-actions .btn { min-height: 40px; }
+}
+
+/* ---------- 🎨 סבב עיצוב — מחירונים (02.12.26) ---------- */
+input[type="checkbox"] { accent-color: var(--brand); }
+.pl-h { display: flex; align-items: center; gap: 10px; }
+.pl-h .wt-ic { width: 32px; height: 32px; border-radius: 9px; background: var(--brand-light); color: var(--brand-ink); display: grid; place-items: center; flex: none; }
+.pl-h .wt-ic svg { width: 18px; height: 18px; }
+.pl-ord { color: var(--soft); font-weight: 600; font-size: 15px; margin-inline-start: 4px; }
+/* הטבלה לא נמתחת לכל הרוחב — המחיר צמוד לפריט */
+.pl-offer table.t { width: auto; min-width: min(100%, 560px); }
+.pl-offer table.t th:first-child, .pl-offer table.t td:first-child { width: 36px; }
+.pl-item { display: flex; flex-direction: column; gap: 1px; cursor: pointer; font-weight: 600; }
+.pl-part { font-family: ui-monospace, Consolas, monospace; font-size: 12px; font-weight: 400; color: var(--mute); }
+/* פריט שלא נבחר — מעומעם, כדי שיהיה ברור מה ייכנס */
+.pl-offer tr:has(.pl-pick:not(:checked)) .pl-item, .pl-offer tr:has(.pl-pick:not(:checked)) .pl-unit { color: var(--mute); }
+.pl-offer tr:has(.pl-pick:not(:checked)) .pl-price { opacity: .6; }
+.pl-multi { color: var(--warn); display: flex; white-space: normal; align-items: center; gap: 4px; margin-top: 2px; }
+.pl-multi .ico { width: 13px; height: 13px; }
+.pl-offer .grid-form { margin-top: 2px; }
+.pl-n { background: color-mix(in srgb, var(--on-brand) 22%, transparent); border-radius: 999px; padding: 0 7px; font-size: 12.5px; margin-inline-start: 2px; }
+.pl-recent .btn.confirm { background: var(--bad); border-color: var(--bad); color: #fff; }
+.pl-nolist .btn.confirm { background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
+.pl-nolist td { white-space: normal; padding-block: 10px; }
+.pl-filters { margin: 4px 0 12px; flex-wrap: wrap; align-items: end; }
+.pl-back .row-actions { flex-wrap: wrap; align-items: end; }
+.pl-offer[hidden] { display: none; }
+.pl-recent td { padding-block: 10px; }
+@media (max-width: 560px) {
+  .pl-offer table.t { width: 100%; min-width: 0; }
+  .pl-offer .row-actions .btn { white-space: nowrap; }
+  .pl-offer .row-actions .pl-write { flex: 1 1 auto; }
+  .pl-offer .row-actions .pl-decline { flex: 0 1 auto; }
+  .pl-h { font-size: 16px; }
+}
+
+/* ---------- 🎨 סבב עיצוב — הגדרות (02.12.26) ---------- */
+/* כותרת אזור: אייקון בריבוע בגוון המותג, כמו בכרטיסי הבית */
+.sec-h { display: flex; align-items: center; gap: 10px; }
+.sec-ic { width: 32px; height: 32px; border-radius: 9px; background: var(--brand-light); color: var(--brand-ink); display: grid; place-items: center; flex: none; }
+.sec-ic .ico { width: 18px; height: 18px; }
+.panel-h p { line-height: 1.6; }
+table.t input.co-name { min-width: 180px; }
+/* "מי עוד מקבל שולם" — שורה לכל צירוף, עם הסרה באייקון */
+#cc-list { gap: 6px; }
+.cc-row { display: flex; align-items: center; gap: 8px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 4px 6px 4px 12px; width: fit-content; max-width: 100%; }
+/* יומן שינויים — מתי · מי · מה, בלי תבליטים */
+ul.log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+ul.log li { display: grid; grid-template-columns: 120px 90px minmax(0, 1fr); gap: 4px 12px; padding: 8px 0; border-top: 1px solid var(--border); font-size: 14px; }
+ul.log li:first-child { border-top: 0; }
+ul.log time { color: var(--mute); direction: ltr; text-align: right; }
+table.defs td:last-child { font-weight: 600; }
+@media (max-width: 560px) {
+  ul.log li { grid-template-columns: auto minmax(0, 1fr); }
+  ul.log li span { grid-column: 1 / -1; }
+  .savebar #save { flex: 1; }
+}
+
+/* ---------- 🎨 סבב עיצוב — הרשאות וסוגי אישורים (02.12.26) ---------- */
+.sec-ic svg:not(.ico) { width: 18px; height: 18px; }
+/* תיבת ההרשאה: אייקון SVG במקום התו ✓ — לבן על ירוק, שקוף כשכבוי */
+.ck { display: inline-grid; place-items: center; }
+.ck .ico { width: 16px; height: 16px; stroke-width: 3; }
+input.aa-name { max-width: 280px; }
+.pill .ico { margin-inline-end: 2px; }
+/* מסך העבודה: ההסבר בראש — רמז ניטרלי (היה גלולה ירוקה, כאילו מצב "תקין") */
+.ctx-hint { color: var(--soft); background: var(--surface-2); border: 1px solid var(--border); font-size: 13px; font-weight: 600; }
+.pv-open { gap: 4px; font-weight: 600; }
+.mbtns .btn .ico, .qa .btn .ico { width: 14px; height: 14px; }
+
+/* 🔗 סגירת חשבוניות — התזכורת לספק בשורה; 📅 להעביר ל-15 אחר */
+.pay-nag-c { min-width: 170px; }
+.pay-nag-c .btn { display: flex; margin-top: 4px; }
+/* 🔗 סגירת חשבוניות (03.12.26): מיון בכותרות, סיכום, גרירת קובץ לשורה */
+.pay-sort { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; border-radius: 4px; }
+.pay-sort span { font-size: 11px; opacity: .55; }
+.pay-sort:hover { color: var(--text); }
+.pay-sort:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+th[aria-sort="ascending"] .pay-sort, th[aria-sort="descending"] .pay-sort { color: var(--brand); }
+th[aria-sort="ascending"] .pay-sort span, th[aria-sort="descending"] .pay-sort span { opacity: 1; }
+.pay-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+.pay-stats > div { background: var(--surface-2, var(--surface)); border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; display: grid; gap: 2px; }
+.pay-stats span { color: var(--mute); font-size: 12.5px; }
+.pay-stats b { font-size: 19px; }
+.pay-stats.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.pay-prop .pay-acts { margin-top: 6px; }
+.pay-close-t tr.drop-over td { background: color-mix(in srgb, var(--prio) 16%, transparent) !important; }
+.pay-close-t tr.drop-over { outline: 2px dashed var(--prio); outline-offset: -2px; }
+@media (max-width: 760px) {
+  .pay-stats { grid-template-columns: 1fr 1fr; }
+  .pay-stats > div:last-child { grid-column: 1 / -1; }
+  .pay-stats.four { grid-template-columns: 1fr 1fr; }
+  .pay-stats.four > div:last-child { grid-column: auto; }
+  table.t.pay-close-t td[data-label="חברה"], table.t.pay-close-t td[data-label="חשבונית במייל"], table.t.pay-close-t td[data-label="תזכורת לספק"], table.t.pay-close-t td.pay-inv { flex-basis: 100%; }
+  table.t.pay-close-t td[data-label="חשבונית במייל"]:has(.muted), table.t.pay-close-t td[data-label="תזכורת לספק"]:has(> .muted:only-child) { display: none; }
+  table.t.pay-close-t .btn { min-height: 44px; }
+  table.t.pay-close-t td.pay-inv .btn, table.t.pay-close-t td[data-label="חשבונית במייל"] .btn { width: 100%; justify-content: center; }
+}
+
+/* ---------------------------------------------------------------- טוען (לפי Loader של Kokonut UI ב-21st.dev, בצבעי המותג) */
+.loader { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 48px 24px; color: var(--brand); }
+.loader.sm { flex-direction: row; gap: 10px; padding: 8px 0; justify-content: flex-start; }
+.loader-ring { position: relative; width: 56px; height: 56px; animation: ld-breathe 4s cubic-bezier(.4, 0, .6, 1) infinite; }
+.loader.sm .loader-ring { width: 26px; height: 26px; }
+.loader-ring i { position: absolute; inset: 0; border-radius: 50%; }
+.loader-ring i:nth-child(1) { background: conic-gradient(from 0deg, transparent 0deg, currentColor 90deg, transparent 180deg); -webkit-mask: radial-gradient(circle, transparent 35%, #000 37%, #000 39%, transparent 41%); mask: radial-gradient(circle, transparent 35%, #000 37%, #000 39%, transparent 41%); opacity: .8; animation: ld-spin 3s linear infinite; }
+.loader-ring i:nth-child(2) { background: conic-gradient(from 0deg, transparent 0deg, currentColor 120deg, color-mix(in srgb, currentColor 50%, transparent) 240deg, transparent 360deg); -webkit-mask: radial-gradient(circle, transparent 42%, #000 44%, #000 48%, transparent 50%); mask: radial-gradient(circle, transparent 42%, #000 44%, #000 48%, transparent 50%); opacity: .9; animation: ld-spin 2.5s cubic-bezier(.4, 0, .6, 1) infinite; }
+.loader-ring i:nth-child(3) { background: conic-gradient(from 180deg, transparent 0deg, currentColor 45deg, transparent 90deg); -webkit-mask: radial-gradient(circle, transparent 52%, #000 54%, #000 56%, transparent 58%); mask: radial-gradient(circle, transparent 52%, #000 54%, #000 56%, transparent 58%); opacity: .35; animation: ld-spin 4s cubic-bezier(.4, 0, .6, 1) infinite reverse; }
+.loader-ring i:nth-child(4) { background: conic-gradient(from 270deg, transparent 0deg, currentColor 20deg, transparent 40deg); -webkit-mask: radial-gradient(circle, transparent 61%, #000 62%, #000 63%, transparent 64%); mask: radial-gradient(circle, transparent 61%, #000 62%, #000 63%, transparent 64%); opacity: .5; animation: ld-spin 3.5s linear infinite; }
+.loader-t { color: var(--mute); font-size: 14px; animation: ld-fade 3s cubic-bezier(.4, 0, .6, 1) infinite; }
+@keyframes ld-spin { to { transform: rotate(360deg); } }
+@keyframes ld-breathe { 50% { transform: scale(1.03); } }
+@keyframes ld-fade { 50% { opacity: .6; } }
+@media (prefers-reduced-motion: reduce) { .loader-ring, .loader-t { animation: none; } .loader-ring i { animation-duration: 6s; } }
+.loader:not(.sm) .loader-ring { width: 64px; height: 64px; }
+
+/* ---------------------------------------------------------------- הכותרת: שם המשתמש וחזרה למשימון (לפי Origin UI ו-SHSF UI ב-21st.dev) */
+.user-chip { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding-inline: 3px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); font-weight: 600; font-size: 13.5px; white-space: nowrap; }
+.user-av { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--brand-light); color: var(--brand-ink); font-size: 12px; font-weight: 800; letter-spacing: 0; }
+.back-btn { position: relative; display: inline-flex; align-items: stretch; min-height: 32px; border-radius: 10px; overflow: hidden; background: var(--brand); color: var(--on-brand); text-decoration: none; font-weight: 700; font-size: 13.5px; }
+.back-btn-t { display: inline-flex; align-items: center; gap: 6px; padding-inline: 12px; transition: padding .25s ease; }
+.back-btn-t img { border-radius: 5px; background: #fff; }
+.back-btn-ar { position: absolute; inset-block: 0; inset-inline-end: 0; width: 34px; display: grid; place-items: center; background: color-mix(in srgb, #000 18%, var(--brand)); transform: translateX(-100%); transition: transform .25s ease; }
+.back-btn-ar svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; transform: scaleX(-1); }
+.back-btn:hover .back-btn-ar, .back-btn:focus-visible .back-btn-ar { transform: translateX(0); }
+.back-btn:hover .back-btn-t, .back-btn:focus-visible .back-btn-t { padding-inline-end: 44px; }
+@media (prefers-reduced-motion: reduce) { .back-btn-ar, .back-btn-t { transition: none; } }
+@media (max-width: 640px) { .user-n { display: none; } .user-chip { padding-inline-end: 3px; } }
+
+/* ---------------------------------------------------------------- סינון הפרויקטים (לפי Tabs with Count Badge של coss ו-Role Filter Chips של Cnippet ב-21st.dev) */
+.pf-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.pf-tabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--border); }
+.pf-tab { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 12px; border: 0; border-radius: 9px; background: transparent; color: var(--soft); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.pf-tab:hover { color: var(--text); }
+.pf-tab[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(15, 23, 42, .12); }
+.pf-tab.warn .ico { color: var(--warn); }
+.pf-n { display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 6px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface); color: var(--text); font-size: 12px; font-weight: 700; line-height: 1; }
+.pf-tab.warn .pf-n { border-color: var(--warn); color: var(--warn); background: var(--warn-bg); }
+.pf-search { position: relative; display: inline-flex; align-items: center; margin-inline-start: auto; }
+.pf-search .ico { position: absolute; inset-inline-start: 10px; color: var(--mute); pointer-events: none; }
+.pf-search input { min-width: 240px; min-height: 36px; padding-inline: 32px 10px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); }
+.pf-search input:focus { border-color: var(--brand); outline: 2px solid var(--brand-light); outline-offset: 0; }
+.pf-res { font-size: 13px; white-space: nowrap; }
+.pf-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 10px 0 14px; border-top: 1px dashed var(--border); margin-bottom: 4px; }
+.pf-lbl { display: inline-flex; align-items: center; gap: 5px; color: var(--mute); font-size: 13px; font-weight: 600; margin-inline-end: 4px; }
+.pf-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding-inline: 11px 4px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--soft); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; transition: border-color .15s, background .15s; }
+.pf-chip .pf-n { height: 22px; border-radius: 999px; border-color: transparent; background: var(--surface-2); }
+.pf-chip:hover { border-color: var(--brand); color: var(--text); }
+.pf-chip[aria-pressed="true"] { background: var(--brand-light); border-color: var(--brand); color: var(--brand-ink); }
+.pf-chip[aria-pressed="true"] .pf-n { background: var(--brand); color: var(--on-brand); }
+.pf-chip.zero { opacity: .65; }
+.pf-more { display: inline-flex; align-items: center; min-height: 30px; padding: 0 11px; border: 1px dashed var(--border-strong); border-radius: 999px; background: transparent; color: var(--mute); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.pf-more:hover { color: var(--text); border-color: var(--brand); }
+@media (max-width: 640px) { .pf-search, .pf-search input { width: 100%; min-width: 0; margin: 0; } }
+@media (prefers-reduced-motion: reduce) { .pf-chip { transition: none; } }
+
+/* ---------------------------------------------------------------- פריטים למחירון (06.12.26, לפי Approval Queue של karaui ו-Receipt של ShadcnSpace ב-21st.dev) */
+.fld { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--mute); }
+.fld-in { position: relative; display: flex; align-items: center; }
+.fld-in .ico { position: absolute; inset-inline-start: 10px; color: var(--mute); pointer-events: none; }
+.fld-in input, .fld-in select { min-height: 38px; min-width: 170px; padding-inline: 32px 10px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); color: var(--text); font-size: 14px; font-weight: 500; }
+.fld-in select { min-width: 200px; }
+.fld-in input:focus, .fld-in select:focus { border-color: var(--brand); outline: 2px solid var(--brand-light); outline-offset: 0; }
+.fld-in input:disabled { opacity: .6; }
+.pl-back .row-actions { gap: 12px; }
+.pl-bf { display: inline-flex; align-items: center; gap: 7px; min-height: 30px; padding: 0 12px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); color: var(--soft); font-size: 13px; }
+.pl-bf i { width: 8px; height: 8px; border-radius: 50%; background: var(--mute); flex: none; }
+.pl-bf.ok i { background: var(--ok); } .pl-bf.err { color: var(--bad); background: var(--bad-bg); } .pl-bf.err i { background: var(--bad); }
+.pl-bf.run i { background: var(--brand); animation: ld-fade 1.2s ease-in-out infinite; }
+.pl-filters { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; margin: 4px 0 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); }
+.pl-f-lbl { display: inline-flex; align-items: center; gap: 6px; align-self: center; color: var(--soft); font-weight: 700; font-size: 14px; margin-inline-end: 4px; }
+.pl-mine { align-self: center; display: inline-flex; gap: 6px; align-items: center; min-height: 38px; font-size: 14px; }
+.pl-count { margin-inline-start: auto; align-self: center; padding: 2px 10px; border-radius: 999px; background: var(--brand-light); color: var(--brand-ink); font-size: 13px; font-weight: 700; }
+.pl-count:empty { display: none; }
+
+.pl-offer { padding: 0; overflow: hidden; }
+.pl-head { display: flex; gap: 12px; align-items: flex-start; padding: 16px 18px 12px; }
+.pl-tile { width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; flex: none; background: var(--brand-light); color: var(--brand-ink); }
+.pl-tile svg { width: 20px; height: 20px; }
+.pl-head-t { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.pl-offer .pl-h { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0; font-size: 17px; }
+.pl-sup { font-weight: 800; }
+.pl-offer .pl-ord { margin: 0; padding: 2px 8px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface-2); color: var(--soft); font: 600 12.5px ui-monospace, Consolas, monospace; }
+.pl-meta { display: flex; gap: 6px; flex-wrap: wrap; }
+.pl-m { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; background: var(--surface-2); color: var(--soft); font-size: 12.5px; }
+.pl-m .ico { width: 13px; height: 13px; color: var(--mute); }
+.pl-m.tag { background: var(--info-bg); color: var(--info); } .pl-m.tag .ico { color: inherit; }
+.pl-offer .scroll { padding: 0 18px; }
+.pl-offer table.t { width: 100%; min-width: 0; }
+.pl-offer table.t th { font-size: 12.5px; color: var(--mute); font-weight: 600; }
+.pl-offer table.t td { padding-block: 10px; vertical-align: middle; }
+.pl-offer tr:has(.pl-pick:checked) td { background: color-mix(in srgb, var(--brand-light) 35%, transparent); }
+.pl-offer .pl-pick { appearance: none; -webkit-appearance: none; width: 20px; height: 20px; margin: 0; border: 1.5px solid var(--border-strong); border-radius: 6px; background: var(--surface); display: grid; place-items: center; cursor: pointer; transition: background .15s, border-color .15s; }
+.pl-offer .pl-pick::after { content: ""; width: 10px; height: 6px; border: solid var(--on-brand); border-width: 0 0 2px 2px; transform: rotate(-45deg) translate(1px, -1px); opacity: 0; }
+.pl-offer .pl-pick:checked { background: var(--brand); border-color: var(--brand); }
+.pl-offer .pl-pick:checked::after { opacity: 1; }
+.pl-offer .pl-pick:hover { border-color: var(--brand); }
+.pl-u { display: inline-block; padding: 1px 8px; border-radius: 6px; background: var(--surface-2); color: var(--soft); font-size: 12.5px; }
+.pl-money { display: inline-flex; align-items: center; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--surface); overflow: hidden; }
+.pl-money:focus-within { border-color: var(--brand); outline: 2px solid var(--brand-light); }
+.pl-money .cell-in, .pl-money .cell-in:hover, .pl-money .cell-in:focus { border: 0; outline: 0; border-radius: 0; background: transparent; }
+.pl-cur { padding: 0 8px; align-self: stretch; display: grid; place-items: center; background: var(--surface-2); color: var(--mute); font-size: 12.5px; border-inline-end: 1px solid var(--border); }
+.pl-foot { margin-top: 6px; padding: 14px 18px 16px; border-top: 1px solid var(--border); background: var(--surface-2); display: flex; flex-direction: column; gap: 10px; }
+.pl-foot .grid-form { max-width: 420px; margin: 0; }
+.pl-foot select.pl-list { min-height: 38px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); padding: 0 10px; color: var(--text); }
+.pl-hint { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--mute); font-size: 12.5px; }
+.pl-hint .ico { width: 13px; height: 13px; flex: none; }
+.pl-foot .row-actions { margin: 0; }
+@media (max-width: 640px) {
+  .pl-head { padding: 12px; } .pl-offer .scroll { padding: 0 8px; } .pl-foot { padding: 12px; }
+  .fld, .fld-in, .fld-in input, .fld-in select { width: 100%; min-width: 0; }
+  .pl-count { margin-inline-start: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .pl-bf.run i { animation: none; } .pl-offer .pl-pick { transition: none; } }
+.fld-in.date input { padding-inline: 10px; }
+.pl-offer table.t td { white-space: normal; }
+.pl-offer table.t td.pl-pr { white-space: nowrap; }
+@media (max-width: 640px) { .pl-cur { padding: 0 5px; font-size: 11.5px; } .pl-offer table.t td { padding-block: 9px; } }
+
+/* ---------------------------------------------------------------- ⚙️ הגדרות: כרטסת קבועה מימין (06.12.26, לפי Settings sidebar ב-21st.dev) */
+.main.wide-set { max-width: 1360px; }
+.set-shell { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 22px; align-items: start; }
+.set-rail { position: sticky; top: 78px; max-height: calc(100vh - 96px); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 14px 10px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow); }
+.set-rail-h { display: flex; align-items: center; gap: 8px; padding: 2px 8px 10px; border-bottom: 1px solid var(--border); font-weight: 800; font-size: 16px; color: var(--text); }
+.set-rail-h .ico { width: 18px; height: 18px; color: var(--brand-ink); }
+.set-grp { display: flex; flex-direction: column; gap: 2px; }
+.set-grp-h { padding: 0 10px 4px; font-size: 11.5px; font-weight: 700; letter-spacing: .02em; color: var(--mute); }
+.set-item { position: relative; display: flex; align-items: center; gap: 9px; min-height: 36px; padding: 0 10px; border-radius: 9px; color: var(--soft); text-decoration: none; font-size: 14px; font-weight: 600; }
+.set-item .ico { width: 16px; height: 16px; color: var(--mute); }
+.set-item:hover { background: var(--surface-2); color: var(--text); }
+.set-item[aria-current="page"] { background: var(--brand-light); color: var(--brand-ink); }
+.set-item[aria-current="page"] .ico { color: var(--brand-ink); }
+.set-item[aria-current="page"]::before { content: ""; position: absolute; inset-inline-start: -10px; inset-block: 7px; width: 3px; border-radius: 3px; background: var(--brand); }
+.set-body { min-width: 0; display: flex; flex-direction: column; gap: 18px; }
+.set-body > .greet h1 { font-size: 22px; }
+.set-body [data-set][hidden] { display: none; }
+@media (max-width: 900px) {
+  .set-shell { grid-template-columns: 1fr; gap: 12px; }
+  .set-rail { position: sticky; top: 56px; z-index: 3; max-height: none; flex-direction: row; overflow-x: auto; gap: 4px; padding: 6px; box-shadow: none; }
+  .set-rail-h, .set-grp-h { display: none; }
+  .set-grp { flex-direction: row; gap: 4px; }
+  .set-item { white-space: nowrap; min-height: 34px; }
+  .set-item[aria-current="page"]::before { display: none; }
+}

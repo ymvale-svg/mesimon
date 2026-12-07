@@ -122,7 +122,10 @@ test('scanCompany — סריקה ראשונה רק רושמת, בלי לשלוח
 });
 
 test('scanCompany — הזמנה חדשה אחרי הסריקה הראשונה: מטופלת; כשל נרשם כשגיאה', async (t) => {
-  t.mock.method(Priority, 'finalOrders', async () => [{ ORDNAME: 'PO-1', CURVERSION: 2 }, { ORDNAME: 'PO-3' }]);
+  // באותו יום — רק הזמנות חדשות (‎ORD‎ אחרי האחרונה), לא הרשימה המלאה
+  const fo = t.mock.method(Priority, 'finalOrders', async () => [{ ORDNAME: 'PO-1', CURVERSION: 2 }, { ORDNAME: 'PO-3' }]);
+  t.mock.method(Priority, 'ordersSince', async () => [{ ORD: 9, ORDNAME: 'PO-3', STATDES: 'אושרה' }]);
+  t.mock.method(Priority, 'ordersByName', async () => []);
   const notice = t.mock.method(Priority, 'orderForNotice', async () => { throw new Error('אין גישה'); });
   await scanCompany('raba');
   assert.equal(notice.mock.callCount(), 1);
@@ -131,16 +134,39 @@ test('scanCompany — הזמנה חדשה אחרי הסריקה הראשונה: 
   assert.equal(row.status, 'error');
   assert.equal(row.attempts, 1);
   assert.match(row.error, /אין גישה/);
+  assert.equal(fo.mock.callCount(), 0, 'הרשימה המלאה — פעם ביום בלבד');
 });
 
-test('scanCompany — גרסה חדשה של הזמנה מוכרת: מטופלת שוב', async (t) => {
+test('scanCompany — גרסה חדשה של הזמנה מוכרת: מטופלת שוב (בסריקה המלאה של היום)', async (t) => {
+  D.setSetting('po_notify_watch', {});                 // יום חדש — הסריקה המלאה
   t.mock.method(Priority, 'finalOrders', async () => [{ ORDNAME: 'PO-1', CURVERSION: 3 }]);
   const notice = t.mock.method(Priority, 'orderForNotice', async () => { throw new Error('x'); });
   await scanCompany('raba');
   assert.equal(notice.mock.callCount(), 1);
 });
 
+test('💰 במשך היום: הזמנה חדשה שעוד לא סופית — נזכרת, ונבדקת לפי מספר עד שהיא סופית; אז — מטופלת', async (t) => {
+  D.setSetting('po_notify_watch', { raba: { last: 9, day: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date()), pending: {} } });
+  const fo = t.mock.method(Priority, 'finalOrders', async () => []);
+  let status = 'טיוטא';
+  const since = t.mock.method(Priority, 'ordersSince', async (c, ord) => (ord < 10 ? [{ ORD: 10, ORDNAME: 'PO-10', STATDES: status }] : []));
+  const byName = t.mock.method(Priority, 'ordersByName', async (c, names) => names.map((n) => ({ ORD: 10, ORDNAME: n, STATDES: status })));
+  const notice = t.mock.method(Priority, 'orderForNotice', async () => { throw new Error('x'); });
+  await scanCompany('raba');
+  assert.equal(notice.mock.callCount(), 0, 'טיוטא — עוד לא');
+  assert.deepEqual(Object.keys(D.getSetting('po_notify_watch', {}).raba.pending), ['PO-10']);
+  assert.equal(D.getSetting('po_notify_watch', {}).raba.last, 10);
+  status = 'אושרה';
+  await scanCompany('raba');
+  assert.deepEqual(byName.mock.calls.at(-1).arguments[1], ['PO-10'], 'רק הממתינה, לפי מספר');
+  assert.equal(since.mock.calls.at(-1).arguments[1], 10, 'וחדשות — רק אחרי האחרונה');
+  assert.equal(notice.mock.callCount(), 1);
+  assert.deepEqual(D.getSetting('po_notify_watch', {}).raba.pending, {}, 'סופית — יוצאת מהממתינות');
+  assert.equal(fo.mock.callCount(), 0);
+});
+
 test('scanCompany — קריאה נכשלה: החברה נדחית', async (t) => {
+  D.setSetting('po_notify_watch', {});
   const fo = t.mock.method(Priority, 'finalOrders', async () => { throw new Error('API סגור'); });
   t.mock.method(console, 'error', () => {});
   await scanCompany('elad1');
@@ -293,4 +319,32 @@ test('prepare — כרטיס הספק או המחסן לא נקראים: ההז�
   assert.equal(p.ctx.supplierPhone, '');
   assert.equal(p.ctx.address, '');
   assert.ok(p.file.buf.length > 0);
+});
+
+test('prepare — ה-PDF הוא ההדפסה הרשמית של פריוריטי (WWWSHOWPORDER), כמו שהספק קיבל (01.12.26)', async (t) => {
+  const OFFICIAL = Buffer.from('%PDF-1.4 official purchase order');
+  t.mock.method(Priority, 'orderForNotice', async () => order({ OWNERLOGIN: '' }));
+  t.mock.method(Priority, 'projectManager', async () => null);
+  t.mock.method(Priority, 'demandForNotice', async () => null);
+  t.mock.method(Priority, 'supplierContact', async () => null);
+  t.mock.method(Priority, 'warehouseAddress', async () => '');
+  const print = t.mock.method(Priority, 'printOrder', async () => OFFICIAL);
+  const p = await PO.prepare('mordot', 'PO26000045');
+  assert.deepEqual(print.mock.calls[0].arguments, ['mordot', 'PO26000045']);
+  assert.ok(p.file.buf.equals(OFFICIAL));
+  assert.equal(p.file.fileName, 'PO26000045.pdf');
+  assert.equal(p.ctx.official, true);
+});
+
+test('prepare — ההדפסה הרשמית נכשלה: ה-PDF של משימון במקומה, וההתראה לא נעצרת', async (t) => {
+  t.mock.method(Priority, 'orderForNotice', async () => order({ OWNERLOGIN: '' }));
+  t.mock.method(Priority, 'projectManager', async () => null);
+  t.mock.method(Priority, 'demandForNotice', async () => null);
+  t.mock.method(Priority, 'supplierContact', async () => null);
+  t.mock.method(Priority, 'warehouseAddress', async () => '');
+  t.mock.method(Priority, 'printOrder', async () => { throw new Error('אין חיבור ל-Web SDK של פריוריטי'); });
+  const p = await PO.prepare('mordot', 'PO26000045');
+  assert.equal(p.ctx.official, false);
+  assert.equal(p.file.buf.subarray(0, 5).toString(), '%PDF-');
+  assert.equal(p.file.fileName, 'PO26000045.pdf');
 });

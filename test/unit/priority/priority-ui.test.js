@@ -74,7 +74,7 @@ test('✍️ ממתין לאישורך: אין ממתינים — האזור ל�
   assert.match(css, /#waiting:empty \{ display: none; \}/);
   const home = js.slice(js.indexOf('async function home()'), js.indexOf('const Waiting = (() => {'));
   assert.ok(home.indexOf('<div id="waiting"></div>') < home.indexOf('<div class="tiles">'), 'האזור מעל האריחים');
-  assert.match(w, /target="_blank" rel="noopener" data-open=/);
+  assert.match(w, /target="_blank" rel="noopener"\$\{w\.id > 0 \? ` data-open=/);
   assert.match(w, /visibilitychange/);
   assert.match(css, /@media \(max-width: 760px\) \{\n  \.appr-wide \{ display: none; \}/, 'בטלפון — כרטיסים');
 });
@@ -97,16 +97,100 @@ test('כפתור שהוא קישור (ייצוא לאקסל) נראה ככפתו
   assert.match(js, /\$\{ui\('refresh'\)\}<span>רענון מפריוריטי/);
 });
 
-test('תשלומים בטלפון: הטבלה הופכת לכרטיסים, וכרטיסי המועד בפס שגולל', () => {
+test('תשלומים בטלפון: הטבלה הופכת לכרטיסים, והאריחים בשתי עמודות', () => {
   assert.match(js, /<table class="t pay-t"><thead>/);
   for (const l of ['מועד', 'סוג', 'ספק', 'סכום', 'פרויקט', 'יוזם']) assert.match(js, new RegExp(`data-label="${l}"`));
   // 💰 שלב 2: ממתין לתשלום · בחשבונית · שולם — והעמודה הראשונה מתחלפת לפי התצוגה
   assert.match(js, /pending: 'ממתין לתשלום', invoiced: 'בחשבונית', paid: 'שולם'/);
   assert.match(js, /נראה ששולם/);
-  const mob = css.slice(css.indexOf('/* כרטיסי המועד'));
-  assert.match(mob, /\.pay-buckets \{[^}]*overflow-x: auto/);
+  const mob = css.slice(css.indexOf('/* האריחים: טרם שולם'));
+  assert.match(mob, /\.pay-kpis \{ grid-template-columns: 1fr 1fr; \}/);
+  assert.match(mob, /\.kpi-run \{ grid-column: 1 \/ -1;/);
   assert.match(mob, /\.pay-t thead \{[^}]*position: absolute/);
   assert.match(mob, /table\.t\.pay-t td \{[^}]*border: 0/);
+});
+
+test('תשלומים: כל שורה — שולם (ירוק, עם התאריך) או לא שולם (פס אדום בצד, בלי רקע — 02.12.26)', () => {
+  const pay = js.slice(js.indexOf('async function payments('), js.indexOf('// ---------------------------------------------------------------- 📊'));
+  // תשלום באותו סכום לאותו ספק (עד חצי שקל) — שולם, בירוק, גם לפני שיש חשבונית (הוחלט 02.12.26)
+  assert.match(pay, /const isPaid = \(i\) => r\.view === 'paid' \|\| Boolean\(i\.paidAt\)/);
+  assert.match(pay, /if \(i\.paidHow === 'guess'\) return `<span class="pill p-ok"/);
+  assert.match(pay, /עוד בלי חשבונית ספק/);
+  assert.match(pay, /<tr class="\$\{isPaid\(i\) \? 'pay-paid' : 'pay-unpaid'\}">/);
+  assert.match(pay, /שולם \$\{dm\(i\.paidAt\)\}/);
+  assert.match(pay, /לא שולם/);
+  assert.match(css, /\.pay-t tr\.pay-paid td \{[^}]*background: var\(--ok-bg\)/);
+  assert.match(css, /\.pay-t tr\.pay-unpaid td:first-child \{ box-shadow: inset -3px 0 0 var\(--bad\); \}/);
+  assert.doesNotMatch(css, /tr\.pay-unpaid( td)? \{[^}]*background/, 'לא שולם — בלי רקע');
+  // בטלפון השורה היא כרטיס — הצבע על הכרטיס כולו
+  const mob = css.slice(css.indexOf('/* האריחים: טרם שולם'));
+  assert.match(mob, /\.pay-t tr\.pay-paid \{[^}]*background: var\(--ok-bg\)/);
+  assert.match(mob, /\.pay-t tr\.pay-unpaid \{ box-shadow: inset -3px 0 0 var\(--bad\)/);
+});
+
+test('תשלומים — אמצעי התשלום במגש: הכל · שולם · המחאה · העברה (בלי "לא שולם" — יש "טרם שולם" באריח), ואייקון לאמצעי התשלום (03.12.26)', () => {
+  const pay = js.slice(js.indexOf('async function payments('), js.indexOf('// ---------------------------------------------------------------- 📊'));
+  assert.match(pay, /<div class="seg pay-st" role="radiogroup" aria-label="אמצעי התשלום">/);
+  for (const [k, l] of [['all', 'הכל'], ['paid', 'שולם'], ['CH', 'המחאה'], ['BT', 'העברה']]) assert.match(pay, new RegExp(`stBtn\\('${k}', '${l}'`));
+  assert.doesNotMatch(pay, /stBtn\('unpaid'/);
+  // אמצעי התשלום — מהדוח, ובלעדיו לפי הקידומת של מספר התשלום
+  assert.match(pay, /const kindOf = \(i\) => i\.payKind \|\| \(\/\^CH\/i\.test\(i\.paymentRef\) \? 'CH' : \/\^BT\/i\.test\(i\.paymentRef\) \? 'BT' : ''\)/);
+  assert.match(pay, /\$\{ui\('cheque'\)\}המחאה/);
+  assert.match(pay, /\$\{ui\('transfer'\)\}העברה/);
+  assert.match(pay, /ללא מע״מ/, 'שולם בלי מע"מ — מסומן');
+  assert.match(pay, /const shown = r\.items\.filter\(/);
+  assert.match(pay, /shown\.map\(\(i\) => `<tr class=/);
+  // מגש (Segmented Control): גלולה מורמת לנבחר, מונה קטן, ניווט בחצים
+  assert.match(pay, /role="radio" class="seg-o/);
+  assert.match(pay, /aria-checked="\$\{on\}" tabindex="\$\{on \? 0 : -1\}"/);
+  assert.match(css, /\.seg-o\[aria-checked="true"\] \{[^}]*box-shadow/);
+  assert.match(css, /\.seg-n \{/);
+});
+
+test('תשלומים — שלושה אריחים: טרם שולם · לתשלום ב-15 (כפתור אחד — כל לחיצה עליו ה-15 הבא, בלי חצים) · הכל; "חסר תנאי תשלום" — פס אזהרה לכספים בלבד (03.12.26)', () => {
+  const pay = js.slice(js.indexOf('async function payments('), js.indexOf('// ---------------------------------------------------------------- 📊'));
+  assert.match(pay, /class="kpi" data-b="unpaid"/);
+  assert.match(pay, /טרם שולם/);
+  assert.match(pay, /לתשלום ב-/);
+  assert.match(pay, /class="kpi" data-b=""/);
+  // לחיצה על ה-15 הנבחר — ה-15 הבא, ובסוף חוזר לראשון
+  assert.match(pay, /\(ri \+ 1\) % runs\.length/);
+  // לחיצה על הכפתור עצמו — בלי חצים (06.12.26); הנקודות — איפה אני
+  assert.match(pay, /class="kpi kpi-run" data-run=/);
+  assert.doesNotMatch(pay, /kpi-step/);
+  assert.match(pay, /class="kpi-dots"/);
+  assert.doesNotMatch(pay, /data-b="late"/, '"באיחור" הוחלף ב"טרם שולם"');
+  // חסר תנאי תשלום — רק למי שמאשר (כספים)
+  assert.match(pay, /\$\{r\.canConfirm && r\.byBucket\?\.none\?\.count \? `<div class="pay-warn/);
+  assert.match(css, /\.pay-kpis \{[^}]*grid-template-columns/);
+  assert.match(css, /\.kpi\[aria-pressed="true"\] \{/);
+  assert.match(css, /\.pay-warn \{/);
+  assert.match(css, /prefers-reduced-motion: reduce\) \{ \.seg-o, \.kpi/);
+});
+
+test('תשלומים — המועד: בלי "באיחור" / "לא שולם" מתחתיו; לכספים — התאריך כפתור שמזיז לחודש אחר, ו"שיוך לתשלום" שכבר יצא (06.12.26)', () => {
+  const pay = js.slice(js.indexOf('async function payments('), js.indexOf('// ---------------------------------------------------------------- 📊'));
+  const dayCell = pay.slice(pay.indexOf('const dayCell'), pay.indexOf('const firstCol'));
+  assert.doesNotMatch(dayCell, /באיחור|לא שולם/);
+  assert.doesNotMatch(pay, /<span class="pill p-bad">באיחור<\/span>/);
+  assert.match(dayCell, /r\.canConfirm \? `<button type="button" class="pay-date num" data-ref=/);
+  // בלי "נדחה / הוקדם מ-…" מתחת לתאריך (06.12.26) — המקורי רק בחלונית
+  assert.doesNotMatch(dayCell, /נדחה|הוקדם|pay-moved/);
+  assert.match(dayCell, /data-orig="\$\{esc\(i\.movedFrom \|\| ''\)\}"/);
+  // החלונית: מה-15 הקודם ועד חצי שנה; חזרה למקור; ‎POST /move‎ (‎movePayDay‎ — מי העביר ומתי, לכולם)
+  assert.match(pay, /for \(let m = from; m <= last; m = run15\(m, 1\)\)/);
+  assert.doesNotMatch(pay, /class="pay-move small"/, 'במקום הרשימה הנפתחת — לחיצה על התאריך');
+  assert.match(pay, /חזרה למועד המקורי/);
+  assert.match(pay, /api\('POST', '\/api\/priority\/payments\/move', \{ ref: b\.dataset\.ref, to: m\.dataset\.m \}\)/);
+  // שיוך לתשלום — לכספים, גם "שיוך אחר" ל"נראה ששולם"
+  assert.match(pay, /class="btn small ghost pay-link"/);
+  assert.match(pay, /'שיוך אחר' : 'שיוך לתשלום'/);
+  assert.match(pay, /api\('POST', '\/api\/priority\/payments\/link', \{ ref: b\.dataset\.ref, payment: x\.dataset\.p \}\)/);
+  assert.match(pay, /כבר משויך ל-/);
+  // נסגרת ב-Esc ובלחיצה בחוץ
+  assert.match(pay, /ev\.key === 'Escape'/);
+  assert.match(css, /\.pay-pop \{[^}]*position: absolute/);
+  assert.match(css, /\.pay-months \{[^}]*grid-template-columns: repeat\(4, 1fr\)/);
 });
 
 test('שם קובץ בעברית ואנגלית נקרא כמו שנכתב: "תעודת משלוח 881.jpg" (לא "jpg.881")', () => {
@@ -138,15 +222,108 @@ test('הגדרות: פס שמירה עם רקע, בלי ריק מתחת לטבל
 test('✍️ ממתין לאישורך: "הכל" והמונה — רק מה שהעובד חותם בו; כמחליף — רק בכפתור "כמחליף"', () => {
   const w = js.slice(js.indexOf('const Waiting = (() => {'), js.indexOf('return { mount };'));
   assert.match(w, /const items = data\.items\.filter\(\(w\) => \(w\.role \?\? \(w\.altFor \? 'alt' : 'sign'\)\) === 'sign'\);/);
-  assert.match(w, /const shown = filter === ALT \? alt : filter === SENT \? sent : items\.filter/);
-  assert.match(w, /badge num">\$\{items\.length\}/);
+  assert.match(w, /const shown = isSent \? sentShown : filter === ALT \? alt : items\.filter/);
+  // המונה של "ממתין לאישורי" — רק מה שהעובד חותם בו (בלשונית, מאז 01.12.26)
+  assert.match(w, /tabBtn\('mine', 'ממתין לאישורי', items\.length\)/);
   assert.match(w, /data-f="\$\{ALT\}"[^>]*>כמחליף <b/);
 });
 
 test('✍️ ממתין לאישורך: "ששלחתי לאישור" — כפתור סינון נפרד, לא במונה ולא ב"הכל", עם אצל מי', () => {
   const w = js.slice(js.indexOf('const Waiting = (() => {'), js.indexOf('return { mount };'));
   assert.match(w, /const sent = data\.items\.filter\(\(w\) => w\.role === 'sent'\);/);
-  assert.match(w, /filter === SENT \? sent/);
-  assert.match(w, /data-f="\$\{SENT\}"[^>]*>ששלחתי לאישור <b/);
-  assert.match(w, /ממתין ל\$\{esc\(w\.waitingFor\)\}/);
+  assert.match(w, /const isSent = tab === 'sent';/);
+  // שתי לשוניות שוות (הוחלט 01.12.26): ממתין לאישורי · שלחתי לאישור, כל אחת עם המונה שלה
+  assert.match(w, /tabBtn\('mine', 'ממתין לאישורי', items\.length\)\}\$\{tabBtn\('sent', 'שלחתי לאישור', sent\.length\)/);
+  assert.match(w, /role="tab" class="seg-t" data-t=/);
+  assert.doesNotMatch(w, /chip-sent/);
+  assert.match(w, /ממתין ל<b>\$\{esc\(w\.waitingFor\)\}<\/b>/);
+});
+
+test('📤 ששלחתי לאישור (01.12.26): מצב בצבע — ממתין / אושר / נדחה, סינון לפי מצב, ומי אישר או דחה', () => {
+  const w = js.slice(js.indexOf('const Waiting = (() => {'), js.indexOf('return { mount };'));
+  assert.match(w, /const STATE = \{ wait: \['ממתין', 'p-warn'\], ok: \['אושר', 'p-ok'\], bad: \['נדחה', 'p-bad'\] \};/);
+  assert.match(w, /sbtn\('ok', 'אושר', 'p-ok'\)/);
+  assert.match(w, /נדחה ב-\$\{esc\(dmy\(w\.decidedAt\)\)\}\$\{who\}/);
+  assert.match(w, /const ORDER = \{ wait: 0, bad: 1, ok: 2 \};/);
+  assert.match(css, /tr\.st-bad td:first-child \{ box-shadow: inset -4px 0 0 var\(--bad\); \}/);
+  // אושר — בלי "פתיחה בפריוריטי"; ממתין ונדחה — עם
+  assert.match(w, /const openBtn = \(w, compact = false\) => \(w\.role === 'sent' && stateOf\(w\) === 'ok' \? '' :/);
+});
+
+test('לוח התשלומים — לכל רוחב המסך, והטבלה בלי גלילה לרוחב (באג 02.12.26: הכפתור "חשבונית ספק" הוסתר)', () => {
+  assert.match(js, /async function payments\(refresh = false\) \{\n\s+main\.classList\.add\('full'\)/, 'המסך מקבל את כל הרוחב');
+  assert.match(js, /main\.classList\.remove\('wide', 'full'\)/, 'ובמסך אחר — חוזר לרוחב הרגיל');
+  assert.match(css, /\.main\.full \{ max-width: none; \}/);
+  assert.match(css, /\.pay-t td \{[^}]*white-space: normal;[^}]*min-width: 0;/, 'טקסט ארוך יורד שורה ולא מרחיב');
+  assert.match(css, /\.pay-t td\.pay-inv \{[^}]*white-space: nowrap;/, 'הכפתור לא נשבר');
+});
+
+test('🎨 סבב עיצוב 02.12.26: אייקונים בכפתורים, פריוריטי רך בטבלה, ובטלפון בלי "·" על הכפתורים', () => {
+  // כפתור אייקון בלבד — תמיד עם שם (aria-label או טקסט לקוראי מסך) ו-title
+  assert.match(js, /class="btn small icon-only" id="appr-refresh" aria-label="רענון" title="רענון">\$\{ui\('refresh'\)\}/);
+  assert.match(js, /title="פתיחה בפריוריטי"' : ''\}>/);
+  assert.match(js, /<span class="sr-only">\$\{compact \? 'פתיחה בפריוריטי' : ''\}/);
+  for (const k of ['invoice', 'transfer', 'cheque', 'undo']) assert.match(js, new RegExp(`\\$\\{ui\\('${k}'\\)\\}<span>`), k);
+  assert.doesNotMatch(js, /שולם ✓/, 'סימן ✓ כתו — SVG');
+  // החלפת הכיתוב בזמן טעינה — רק ב-span, האייקון נשאר
+  assert.match(js, /goLabel\.textContent = 'רגע…'/);
+  // הצבעים של פריוריטי — טוקנים, גם במצב לילה; בלי hex גולמי בלוגו
+  assert.match(css, /--prio: #5bcefb;[^}]*--prio-ink:/);
+  assert.match(css, /prefers-color-scheme: dark\) \{\s*:root \{[^}]*--prio:/);
+  assert.match(css, /\.brand-prio \{[^}]*color: var\(--prio-name\)/);
+  assert.match(css, /\.pay-t \.btn\.prio, \.appr-t \.btn\.prio/);
+  // המונה בצ'יפ הנבחר נקרא
+  assert.match(css, /\.chip\[aria-pressed="true"\] \.cnt \{ color: inherit/);
+  // באג בטלפון: "· העברה" והכפתורים עולים זה על זה
+  assert.match(css, /table\.t\.pay-t td \.btn\.small::before \{ content: none; \}/);
+  assert.match(css, /table\.t\.pay-t td \.btn\.small \{ display: inline-flex/);
+});
+
+test('🎨 מחירונים (02.12.26): שם הפריט הוא תווית לתיבה, מונה נבחרים בכפתור, אייקונים, והמטבע בכותרת', () => {
+  const pl = js.slice(js.indexOf('async function pricelist()'), js.indexOf('// ---------------------------------------------------------------- 💰'));
+  assert.match(pl, /<label class="pl-item" for="pl-\$\{o\.id\}-\$\{it\.n\}">/, 'לחיצה על השם מסמנת');
+  assert.match(pl, /class="pl-n cnt num"/);
+  assert.match(pl, /const pickN = \(\) =>/);
+  assert.match(pl, /\$\{ui\('x'\)\}<span>לא להוסיף<\/span>/);
+  assert.match(pl, /\$\{ui\('undo'\)\}<span>ביטול<\/span>/);
+  assert.match(pl, /btn\.querySelector\('span'\)\.textContent = 'ללחוץ שוב לביטול'/, 'האייקון נשאר');
+  assert.match(pl, /מחיר נטו \(\$\{esc\(o\.currency\)\}\)/);
+  assert.match(css, /\.pl-offer tr:has\(\.pl-pick:not\(:checked\)\) \.pl-item/, 'פריט שלא נבחר — מעומעם');
+  assert.match(css, /input\[type="checkbox"\] \{ accent-color: var\(--brand\); \}/);
+});
+
+test('🎨 הגדרות (02.12.26): כותרת למסך, אייקון לכל אזור, אייקונים בכפתורים, הסרה באייקון עם שם, ויומן מתי · מי · מה', () => {
+  const st = js.slice(js.indexOf('  async function settings() {'), js.indexOf('// ---------------------------------------------------------------- הרשאות'));
+  assert.match(st, /<h1>הגדרות פריוריטי<\/h1>/);
+  assert.equal((st.match(/<h2 class="sec-h"><span class="sec-ic">\$\{ui\('/g) ?? []).length, 9, 'אייקון לכל אחד מתשעת האזורים (03.12.26 — נוספו 📎 תיבת החשבוניות ו"סגירת חשבוניות — תזכורות לספקים")');
+  for (const k of ['chart', 'plug', 'building', 'cart', 'users', 'sliders', 'history', 'save']) assert.match(js, new RegExp(`^    ${k}: '`, 'm'), k);
+  assert.match(st, /id="c-test">\$\{ui\('plug'\)\}<span>בדיקת חיבור<\/span>/);
+  assert.match(st, /id="save">\$\{ui\('save'\)\}<span>שמירה<\/span>/);
+  assert.match(st, /class="btn small icon-only" data-cc-del="[^"]*" aria-label="להסיר: /, 'הסרה באייקון — עם שם');
+  assert.doesNotMatch(st, /style="min-width/, 'בלי עיצוב בתוך ה-HTML');
+  assert.match(st, /<li><time class="num">/);
+  assert.match(css, /ul\.log li \{ display: grid;/);
+});
+
+test('🎨 הרשאות, סוגי אישורים ומסך העבודה (02.12.26): כותרת למסך, אייקונים, ✓ כ-SVG, והסבר ניטרלי', () => {
+  const ac = js.slice(js.indexOf('  async function access() {'), js.indexOf('  render();\n})();'));
+  assert.match(ac, /<h1>הרשאות<\/h1>/);
+  assert.match(ac, /<span class="sec-ic">\$\{ui\('shield'\)\}<\/span>/);
+  assert.match(ac, /id="save" disabled>\$\{ui\('save'\)\}<span>שמירה<\/span>/);
+  assert.doesNotMatch(ac, />✓<\/button>/, 'תיבת ההרשאה — SVG, לא התו ✓');
+  const aa = js.slice(js.indexOf('  async function approvals() {'), js.indexOf('  async function access() {'));
+  assert.match(aa, /<h1>סוגי אישורים<\/h1>/);
+  assert.equal((aa.match(/<h2 class="sec-h"><span class="sec-ic">/g) ?? []).length, 2);
+  assert.match(aa, /data-map="\$\{i\}">\$\{ui\('check'\)\}<span>שמירה<\/span>/);
+  const ws = js.slice(js.indexOf('  async function workspace(d) {'), js.indexOf('// ---------------------------------------------------------------- 🏷️'));
+  assert.match(ws, /\$\{ui\('play'\)\}<span>להתחיל כאן<\/span>/);
+  assert.match(ws, /\$\{ui\('x'\)\}<span>לא רלוונטי<\/span>/);
+  assert.match(ws, /\$\{ui\('ext'\)\}<span>פתיחה בחלון<\/span>/);
+  assert.match(ws, /class="ctx-note ctx-hint"/, 'ההסבר — לא גלולה ירוקה של "תקין"');
+  assert.match(js, /play: '<path d="M17 4v16L4 12z"\/>'/, 'מימין לשמאל — קדימה פונה שמאלה');
+});
+
+test('"בדוק עכשיו" בלשונית סוגי אישורים (03.12.26) — גילוי מחדש וסבב, למנהלים', () => {
+  assert.match(js, /id="wt-recheck">\$\{ui\('refresh'\)\}<span>בדוק עכשיו<\/span>/);
+  assert.match(js, /api\('POST', '\/api\/priority\/waiting\/recheck'\)/);
 });

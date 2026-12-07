@@ -21,17 +21,21 @@ const Rfq = require('../priority').Rfq;
 const PoPricelist = require('../priority').PoPricelist;
 const MyDocs = require('../priority').MyDocs;
 const PdParts = require('../priority').PdParts;
+const GoodsReceipt = require('../priority').GoodsReceipt;
+const WaQuestions = require('./wa-questions');
 const Notice = require('./notice');
 const SentFollowup = require('../mail').SentFollowup;
 const MailThread = require('../mail').MailThread;
 const MailFiles = require('../mail').MailFiles;
-const { Gmail } = require('../integrations');
+const { Gmail, Whatsapp } = require('../integrations');
+const Agents = require('../agents').Agents;
 const Claude = require('../integrations').Claude;
 const Reminders = require('./reminders');
 const MailActions = require('../mail').MailActions;
 const MeetingAudio = require('../meetings').MeetingAudio;
 const MeetingFollowup = require('../meetings').MeetingFollowup;
 const Meetings = require('../meetings').Meetings;
+const CalendarChat = require('../meetings').CalendarChat;
 const Solve = require('./solve');
 const MailInsights = require('../mail').MailInsights;
 const Range = require('../mail').InsightWindow;
@@ -39,9 +43,9 @@ const Instinct = require('./instinct');
 const { appRoot, currentMsg, incoming, doneEmoji, emailText, enqueueAs, firstName, hooks, localDate, log, react, reactNow, recentFiles, signatureFields, taskLink, WALK, MSG_BREAK } = require('./wa-base');
 const { actionOf, CANCEL, checkDraft, draftText, featuresText, helpText, localDay, PLAIN_FEATURES, PLAIN_GREETING, PLAIN_HELP, PLAIN_INSIGHTS, PLAIN_LIST, PLAIN_TODAY, READ_ALOUD, shortDate, YES } = require('./wa-private');
 const { meetCoordRun, pushToUser, rfqHandoff, rfqPrepare, rfqSend } = require('./wa-proactive');
-const { businessCommand, closeAlerted, closureDecision, confirmPending, contactOf, draftEmail, findRecipients, sendPlainMail, replyOffer, MAIL_WALK_BTN, isMailWalkStart, mailWalkIntro, mailWalkAt, mailWalkEnd, startGoodsFromMail, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON } = require('./wa-mail');
-const { agentsText, cut, menuButtons, menuOptions, menuText, parseClosureCommand, parseSuggestionCommand, PLAIN_AGENTS, walkAction, walkButtons, walkText } = require('./wa-menu');
-const { meetingAudioAllowed, meetingAudioTurn, timelessAudioCheck, TRANSLATE } = require('./wa-meeting');
+const { businessCommand, closeAlerted, closureDecision, confirmPending, contactOf, draftEmail, findRecipients, sendPlainMail, replyOffer, MAIL_WALK_BTN, isMailWalkStart, mailWalkIntro, mailWalkAt, mailWalkEnd, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON } = require('./wa-mail');
+const { agentsText, cut, menuButtons, pairsOf, menuOptions, menuText, parseClosureCommand, parseSuggestionCommand, PLAIN_AGENTS, walkAction, walkButtons, walkText } = require('./wa-menu');
+const { meetingAudioAllowed, meetingAudioRelink, meetingSummaryEdit, meetingAudioTurn, timelessAudioCheck, TRANSLATE } = require('./wa-meeting');
 
 /** "לא שלי — הזרימה הבאה" */
 const NEXT = Symbol('NEXT');
@@ -193,7 +197,8 @@ async function flowOnMeetCoord(ctx) {
 }
 
 async function flowMeetCoordRequest({ actor, dry, out, t }) {
-  if (WaActions.allowed(actor, 'meet_coord') && MeetCoord.isRequest(t)) {
+  // מועד מפורש ("… מחר ב-10") — קביעה ישירה ביומן (‎flowCalendarChatRequest‎), לא 3 מועדים במייל
+  if (WaActions.allowed(actor, 'meet_coord') && MeetCoord.isRequest(t) && !(WaActions.allowed(actor, 'calendar_chat') && CalendarChat.hasExplicitTime(t))) {
     if (dry) return out('(בדיקה) הייתי מציע מועדים.', {}, { action: 'meet_coord', status: 'ok', result: 'בדיקה' });
     const r = await MeetCoord.start(actor, t, { searchContacts: hooks.mail?.searchContacts }).catch((err) => ({ text: 'משהו השתבש בתיאום הפגישה. נסו שוב בעוד רגע 🙏', result: `שגיאה: ${err.message}`, error: true }));
     if (r) return out(r.text, { draft: r.draft ?? null, awaiting: Boolean(r.awaiting) }, { action: 'meet_coord', status: r.error ? 'error' : 'ok', result: String(r.result ?? '').slice(0, 300), buttons: r.buttons });
@@ -372,6 +377,24 @@ async function flowOnSentFollowup(ctx) {
   return NEXT;
 }
 
+// 🔒 "להפוך את GR… (טיוטא ישנה) לסופית?" — "כן, לסגור" סוגר; "לא" — נשארת טיוטא (‎GoodsReceipt.finalizeOld‎)
+async function flowOnGrFinalOld(ctx) {
+  let { actor, user, dry, keep, out, state, t } = ctx;
+  if (state.awaiting && state.draft?.kind === 'gr_final_old') {
+    const d = state.draft;
+    const yes = WaUi.sameLabel(t, WaUi.BTN.confirmFinal) || /^(כן|לסגור|סגור|תסגור|מאשר|מאשרת|👍)([\s,.!✅]|$)/.test(t);
+    if (yes) {
+      const r = dry ? { text: '', status: 'ok', result: 'dry' } : await GoodsReceipt.finalizeOld(user ?? actor, d.company, d.docno);
+      return out(r.text, { draft: null }, { action: 'goods_receipt', status: r.status, result: r.result });
+    }
+    if (WaQuestions.isNo(t)) return out(`בסדר — *${d.docno}* נשארת טיוטא.`, { draft: null }, { action: 'goods_receipt', status: 'ok', result: `${d.docno} נשארת טיוטא` });
+    keep.draft = null;
+    state = { ...state, draft: null, awaiting: false };
+  }
+  ctx.state = state;
+  return NEXT;
+}
+
 // 🏷️ הוספה למחירון ספק מהזמנה (‎po-pricelist.js‎): ההודעה היזומה למי שברשימה "רכש — מחירונים"
 PoPricelist.setHooks({ push: (userId, m) => pushToUser(userId, m, 'po_pricelist') });
 
@@ -538,22 +561,9 @@ async function flowOnPaceOffer(ctx) {
   return NEXT;
 }
 
-// 🔕 "להפסיק לשלוח לך הצעות לקבלת סחורה?" — אחרי 5 הצעות בלי תשובה
-async function flowOnGoodsStop(ctx) {
+async function flowOnMailRemind(ctx) {
   let { actor, dry, keep, out, state, t } = ctx;
-  if (state.awaiting && state.draft?.kind === 'goods_stop') {
-    const r = dry ? null : MailActions.answerGoodsStop(actor.id, t);
-    if (r) return out(r.text, { draft: null }, { action: 'goods_offer', status: 'ok', result: r.result });
-    keep.draft = null;
-    state = { ...state, draft: null, awaiting: false };
-  }
-  ctx.state = state;
-  return NEXT;
-}
-
-async function flowOnMailRemindOrGoods(ctx) {
-  let { actor, dry, keep, out, state, t, user } = ctx;
-  if (state.awaiting && ['mail_remind', 'goods_offer'].includes(state.draft?.kind)) {
+  if (state.awaiting && state.draft?.kind === 'mail_remind') {
     const d = state.draft;
     if (d.kind === 'mail_remind') {
       const r = dry ? null : MailActions.answerReminder(actor.id, d, t, { closeAlerted });
@@ -581,15 +591,8 @@ async function flowOnMailRemindOrGoods(ctx) {
         if (q) return out(`${r.text}\n\n${q.text}`, { draft: q.draft, awaiting: true }, { action: 'mail_deadline', status: 'ok', result: `${r.result.slice(0, 200)} — להשתיק?`, buttons: [WaUi.BTN.yes, WaUi.BTN.no] });
         return out(r.text, { draft: null }, { action: 'mail_deadline', status: 'ok', result: r.result.slice(0, 300) });
       }
-    } else {
-      const r = dry ? null : MailActions.answerGoods(d, t);
-      if (r) {
-        if (r.start) startGoodsFromMail(user, d.goodsId);
-        return out(r.text, { draft: null }, { action: 'goods_offer', status: 'ok', result: r.result.slice(0, 300), react: r.react });
-      }
     }
-    // כל דבר אחר — נושא חדש; השאלה יורדת. חשבונית שלא נענתה — לא שואלים שוב (הוחלט 11.11.26: "התעלם — אז התעלם")
-    if (d.kind === 'goods_offer') D.run("UPDATE mail_goods_docs SET status = 'ignored' WHERE id = ? AND status = 'asked'", d.goodsId);
+    // כל דבר אחר — נושא חדש; השאלה יורדת
     keep.draft = null;
     state = { ...state, draft: null, awaiting: false };
   }
@@ -597,10 +600,23 @@ async function flowOnMailRemindOrGoods(ctx) {
   return NEXT;
 }
 
+// ✏️ "בבולט השישי, זה לא …", סיכום מתוקן שהודבק, "תשלח לי שוב את הסיכום" — אחרי סיכום של הקלטת פגישה (סקירה 1.12.26)
+async function flowMeetingSummaryEdit({ actor, dry, out, state, t }) {
+  const r = await meetingSummaryEdit(actor, t, state, { dry, out });
+  return r ?? NEXT;
+}
+
+// 🔗 "לשייך את ההקלטה לפגישה אחרת" — גם באמצע שאלה על ההקלטה
+async function flowMeetingAudioRelink({ actor, dry, out, state, t }) {
+  if (state.draft?.kind === 'meeting_audio_pick') return NEXT; // עוד לא שויכה — זו התשובה לשאלה
+  const r = await meetingAudioRelink(actor, t, state, { dry, out });
+  return r ?? NEXT;
+}
+
 // 🎙 הקלטת פגישה מוואטסאפ: "לאיזו פגישה?", "לפתוח את המשימות?", ו"הקלטת פגישה" (ההקלטה הבאה)
 async function flowMeetingAudioAnswer(ctx) {
   let { actor, converse, dry, keep, out, state, t, user } = ctx;
-  if (['meeting_audio_pick', 'meeting_audio_tasks'].includes(state.draft?.kind)) {
+  if (['meeting_audio_pick', 'meeting_audio_tasks', 'meeting_audio_relink', 'meeting_summary_edit'].includes(state.draft?.kind)) {
     const r = await meetingAudioTurn(user, actor, t, state, { dry, out, converse });
     if (r) return r;
     // כל דבר אחר — נושא חדש; השאלה יורדת
@@ -759,9 +775,71 @@ async function flowMeetingFollowupRequest({ actor, dry, out, state, t }) {
   return NEXT;
 }
 
+// 📅 "הפגישה נדחתה ל-10" / "תזיז את הפגישה עם גולן ל-10:30" — מהיומן, אחרי "כן" (‎Meetings.moveAsk‎ / ‎moveConfirm‎)
+async function flowCalendarMoveRequest({ actor, out, state, t }) {
+  if (actor?.type !== 'user' || (state.awaiting && state.draft && state.draft.kind !== 'menu')) return NEXT;
+  // 🔒 לעובד — רק מה שהוא יכול לפתור (‎MeetingError‎); תקלה טכנית — ליומן הבוט (סריקת אבטחה 01.12.26)
+  const calErr = (err) => (err instanceof Meetings.MeetingError
+    ? { text: `לא הצלחתי לקרוא את היומן: ${err.message}` }
+    : { text: 'לא הצלחתי לקרוא את היומן כרגע. נסו שוב בעוד כמה דקות 🙏', error: String(err?.message ?? err) });
+  // "מתי הפגישה שלי עם ידלין?" — תשובה מהיומן (לא חיפוש במייל)
+  const when = await Meetings.whenAnswer(actor, t).catch((err) => ({ error: true, ...calErr(err) }));
+  if (when) return out(when.text, {}, { action: 'calendar_when', status: when.error ? 'error' : 'ok', result: (typeof when.error === 'string' ? when.error : when.text.split('\n')[0]).slice(0, 200) });
+  const r = await Meetings.moveAsk(actor, t).catch(calErr);
+  if (r?.error) return out(r.text, { draft: null }, { action: 'calendar_move', status: 'error', result: r.error.slice(0, 200) });
+  if (!r) return NEXT;
+  if (!r.draft) return out(r.text, { draft: null }, { action: 'calendar_move', status: 'unclear', result: r.text.split('\n')[0].slice(0, 200) });
+  return out(r.text, { draft: r.draft, awaiting: true }, { action: 'calendar_move', status: 'ok', result: `שאלה: להזיז "${r.draft.title}"`, buttons: [WaUi.BTN.yes, WaUi.BTN.no] });
+}
+
+async function flowOnCalendarMove(ctx) {
+  const { actor, dry, keep, out, state, t } = ctx;
+  if (!(state.awaiting && state.draft?.kind === 'calendar_move')) return NEXT;
+  const d = state.draft;
+  const n = WaUi.normalize(t);
+  if (WaUi.sameLabel(t, WaUi.BTN.yes) || WaUi.YES.test(n)) {
+    if (dry) return out('', { draft: null }, { action: 'calendar_move', status: 'ok', result: 'dry' });
+    try {
+      const text = await Meetings.moveConfirm(actor, d);
+      return out(text, { draft: null }, { action: 'calendar_move', status: 'ok', result: `${d.self ? 'הוזזה' : 'בקשה למארגן'}: ${d.title}`.slice(0, 200) });
+    } catch (err) {
+      const text = err instanceof Meetings.MeetingError ? `לא הצלחתי להזיז את הפגישה: ${err.message}` : 'לא הצלחתי להזיז את הפגישה כרגע. נסו שוב בעוד כמה דקות 🙏';
+      return out(text, { draft: null }, { action: 'calendar_move', status: 'error', result: String(err?.message ?? err).slice(0, 200) });
+    }
+  }
+  if (WaUi.sameLabel(t, WaUi.BTN.no) || WaUi.NO.test(n)) return out('בסדר — הפגישה נשארת כמו שהיא.', { draft: null }, { action: 'calendar_move', status: 'ok', result: 'לא הוזזה' });
+  keep.draft = null;
+  ctx.state = { ...state, draft: null, awaiting: false };
+  return NEXT;
+}
+
+// 📅 היומן בשפה חופשית: "מה יש לי ביום חמישי?", "מתי נפגשתי לאחרונה עם גולן?", "תקבע לי פגישה מחר ב-10 עם דני",
+// "תבטל את הפגישה עם רזבר" (‎CalendarChat‎). אחרי ההזזה / "מתי" / "מי משתתף" — הם תופסים את הניסוחים שלהם קודם
+const calendarOut = (out, r, action) => out(r.text, { draft: r.draft ?? null, awaiting: Boolean(r.awaiting) },
+  { action, status: r.error ? 'error' : 'ok', result: String(r.result ?? '').slice(0, 200), buttons: r.buttons?.length ? r.buttons : undefined });
+async function flowCalendarChatRequest({ actor, out, state, t }) {
+  if (actor?.type !== 'user' || !WaActions.allowed(actor, 'calendar_chat') || (state.awaiting && state.draft && state.draft.kind !== 'menu')) return NEXT;
+  if (!CalendarChat.isAbout(t)) return NEXT;
+  const r = await CalendarChat.answer(actor, t, { searchContacts: hooks.mail?.searchContacts })
+    .catch((err) => ({ text: 'לא הצלחתי להגיע ליומן כרגע. נסו שוב בעוד כמה דקות 🙏', result: err.message, error: true }));
+  return r ? calendarOut(out, r, 'calendar_chat') : NEXT;
+}
+
+async function flowOnCalendarChat(ctx) {
+  const { actor, dry, keep, out, state, t } = ctx;
+  if (!(state.awaiting && CalendarChat.KINDS.includes(state.draft?.kind))) return NEXT;
+  const r = await CalendarChat.reply(actor, state.draft, t, { dry, searchContacts: hooks.mail?.searchContacts })
+    .catch((err) => ({ text: 'לא הצלחתי להגיע ליומן כרגע. נסו שוב בעוד כמה דקות 🙏', draft: null, result: err.message, error: true }));
+  if (r) return calendarOut(out, r, 'calendar_chat');
+  // נושא חדש — הטיוטה של היומן יורדת
+  keep.draft = null;
+  ctx.state = { ...state, draft: null, awaiting: false };
+  return NEXT;
+}
+
 // 📅 "מי משתתף בפגישה?" — מהיומן (גם פגישות שלא נקבעו ממשימון)
 async function flowMeetingReminderRequest({ actor, out, state, t }) {
-  if (WaActions.byKey('meeting_reminder')?.enabled && !(state.awaiting && state.draft)) {
+  if (WaActions.byKey('meeting_reminder')?.enabled && !(state.awaiting && state.draft && state.draft.kind !== 'menu')) {
     const who = await Meetings.participantsAnswer(actor.id, t).catch(() => null);
     if (who) return out(who, {}, { action: 'meeting_reminder', status: 'ok', result: who.split('\n')[0] });
   }
@@ -1037,6 +1115,41 @@ async function flowFeaturesRequest({ actor, out, t }) {
 }
 
 // "סוכנים" — הרשימה, בלי AI
+/*
+ * 📐 כתב כמויות / הצעת קבלן / חשבון חלקי עם קובץ (29.11.26) — הקובץ שנשלח עם הבקשה, או עד 15 דקות לפניה,
+ * מגיע לסוכנים יחד עם השאלה (בלי זה "שאל" בוואטסאפ רואה רק את הטקסט). הניתוב לסוכן — כרגיל, ב-Agents.ask.
+ * בלי קובץ — NEXT: השאלה ממשיכה לניתוב הרגיל (קובץ שהגיע במייל — דרך הזיכרון של המייל).
+ */
+const BOQ_REQUEST = /כתבי?\s+(?:ה)?כמויות|הצע(?:ת|ות)\s+(?:ה)?מחיר\s+של\s+(?:ה)?קבל(?:ן|נ)|השוואת\s+(?:ה)?הצעות|חשבון\s+(?:ה)?(?:חלקי|ביניים|מצטבר)|\bBOQ\b/i;
+const AGENT_FILE_MS = 15 * 60 * 1000;
+
+async function flowBoqFile({ actor, dry, out, state, t, user }) {
+  if (!BOQ_REQUEST.test(t) || actor.type !== 'user' || !WaActions.allowed(actor, 'mail_ask')) return NEXT;
+  const recent = recentFiles.get(user.id);
+  if (!recent?.file?.url || Date.now() - recent.at > AGENT_FILE_MS) return NEXT;
+  const name = recent.file.name || 'הקובץ';
+  const meta = (status, result) => ({ action: 'mail_ask', status, result: `📐 ${name}: ${result}`.slice(0, 300) });
+  if (dry) return out(`(בדיקה) הייתי בודק את "${name}" עם סוכן כתבי הכמויות`, {}, meta('ok', 'בדיקה'));
+  recentFiles.delete(user.id); // הקובץ נצרך — לא ייקלט שוב כקבלת סחורה
+  let data;
+  try {
+    data = await Whatsapp.download(recent.file.url);
+  } catch (err) {
+    return out('לא הצלחתי להוריד את הקובץ מוואטסאפ. שלחו אותו שוב, בבקשה 🙏', {}, meta('error', err.message));
+  }
+  try {
+    const attachments = [{ filename: name, mime: recent.file.mime || 'application/octet-stream', data }];
+    const r = await Agents.ask(user, actor, t, { channel: 'whatsapp', attachments, history: pairsOf(state.history) });
+    const [first, draft] = Agents.asMessages(r);
+    return out(first, {}, {
+      ...meta('ok', r.agent?.title ?? 'כללי'),
+      ...(draft ? { readyText: draft, followUps: [async () => ({ text: draft })] } : {})
+    });
+  } catch (err) {
+    return out(err.message, {}, meta('error', err.message));
+  }
+}
+
 async function flowAgentsList({ actor, out, t }) {
   if (PLAIN_AGENTS.test(t) && actor.type === 'user' && WaActions.allowed(actor, 'mail_ask')) return out(agentsText(actor), {}, { action: 'mail_ask', status: 'ok', result: 'רשימת הסוכנים' });
   return NEXT;
@@ -1091,10 +1204,15 @@ async function flowGreeting({ actor, firstToday, t, todayReply, u, user }) {
   return NEXT;
 }
 
-async function flowIntentOther({ actor, out, u }) {
+// התשובה מזמינה לאשר את הטיוטה שמחכה: "(השב *כן*)", "השיבו כן", "כתבו כן"
+const INVITES_YES = /(?:השב|השיבו|תשיב|תשיבי|כתוב|כתבו|תכתוב|תכתבי|ענה|ענו)\s+\*?כן\*?/;
+
+async function flowIntentOther({ actor, out, state, u }) {
   if (u.intent === 'other') {
     // יש תשובה — רק היא, בלי התפריט (באג 15.11.26, ישראל: "למה אני מקבל את כל התפריט עוד הפעם ועוד הפעם?")
-    if (u.reply) return out(u.reply, {}, { action: 'other', status: 'unclear', result: 'לא זוהתה פעולה — ענה בלי התפריט' });
+    // טיוטה שחיכתה ל"כן", והתשובה מזמינה "השב כן" — ממשיכה לחכות, ו"כן" פותח אותה (סקירה 1.12.26: "כן" הציג שוב את הטיוטה)
+    const still = Boolean(state?.awaiting && state.draft && INVITES_YES.test(u.reply ?? ''));
+    if (u.reply) return out(u.reply, still ? { awaiting: true } : {}, { action: 'other', status: 'unclear', result: 'לא זוהתה פעולה — ענה בלי התפריט' });
     const options = menuOptions(actor);
     if (options.length) {
       return out([u.reply, menuText(options)].filter(Boolean).join('\n\n'), { draft: { kind: 'menu', options: options.map((o) => o.key) } },
@@ -1165,7 +1283,7 @@ async function flowInstinctExplicit({ user, actor, dry, out, t }) {
 /**
  * 🤖 אינסטינקט שאל בסוף התשובה שלו ("…להכין כך?") — מה שהעובד כותב עכשיו הוא התשובה, ויוצא אליו בציטוט של השאלה, בלי
  * לעבור בהבנת הבקשה (באג 17.11.26: "כן, אבל על העמוד השני" לא הגיע לאינסטינקט). לא כשהבוט עצמו שאל משהו אחר מאז,
- * ולא "ביטול" / "תפריט".
+ * ולא "ביטול" / "תפריט". מ-30.11.26 (אבטחה #238) — רק בציטוט של ההודעה שלו, או בתשובה קצרה; השאר — להבנת הבקשה.
  */
 const NOT_A_REPLY = /^(?:ביטול|בטל|תפריט|עזרה|🗑️|👎)\s*$/;
 /**
@@ -1173,25 +1291,65 @@ const NOT_A_REPLY = /^(?:ביטול|בטל|תפריט|עזרה|🗑️|👎)\s*$
  * הדברים הבאים בשעה עשר וחצי. אחד: …" אחרי "מה לברר אצל אייל?" יצאה לאינסטינקט, וחזרה רשימה ב-files.instinct.com)
  */
 const WORK_REQUEST = /(?:^|[\s,.:"])(?:ת?זכיר(?:י|ו)?\s+(?:לי|ל[א-ת]+)|תזכור(?:ת|ות)|משימ(?:ה|ות|ון))/;
+/** תשובה קצרה — עד 4 מילים ("כן", "לא", "את השנייה") */
+const SHORT_REPLY_WORDS = 4;
+/** הציטוט שנוסף לטקסט כשעונים בציטוט (‎textOf‎ ב-wa-bot) — לא נספר במילים */
+const QUOTE_TAIL = /\n\(בתגובה ל: "[\s\S]*"\)\s*$/;
 async function flowInstinctReply({ user, actor, dry, out, state, t }) {
   if (!user || state.awaiting || NOT_A_REPLY.test(t) || WORK_REQUEST.test(t) || !Instinct.allowed(actor)) return NEXT;
   const asked = Instinct.awaitingReply(user.id);
   if (!asked) return NEXT;
+  // 🔒 אבטחה #238: רק ציטוט של ההודעה של אינסטינקט, או תשובה קצרה (כן / לא / בחירה) — כל הודעה אחרת עוברת בהבנת
+  // הבקשה, ולא יוצאת החוצה מעצמה. והעובד יודע שזה נשלח (לא רק תגובה)
+  const quoted = Instinct.isReplyTo(asked, incoming.get(actor.id)?.replyTo);
+  const words = t.replace(QUOTE_TAIL, '').trim().split(/\s+/).filter(Boolean).length;
+  if (!quoted && words > SHORT_REPLY_WORDS) return NEXT;
   if (dry) return out(`🤖 (בדיקה) תשובה לאינסטינקט: "${Instinct.redact(t)}"`, {}, { action: 'instinct', status: 'ok', result: 'תשובה לשאלה (בדיקה — לא נשלח)' });
   Instinct.request(user, t, { question: asked, ref: currentMsg.get(actor.id) });
-  return out('', {}, { action: 'instinct', status: 'ok', result: 'תשובה לשאלה שבסוף התשובה של אינסטינקט — ברקע', react: '📤' });
+  return out('📤 נשלח לאינסטינקט', {}, { action: 'instinct', status: 'ok', result: `תשובה לשאלה שבסוף התשובה של אינסטינקט (${quoted ? 'בציטוט' : 'קצרה'}) — ברקע` });
 }
 
-/** בקשה שמדברת על הקובץ ששלחו ("תתקן את המסמך", "תעשה אותה כהה") */
-const FILE_REF = /מסמך|קובץ|תמונ|pdf|צילום|סריקה|הזה|הזאת|אותו|אותה/i;
+/**
+ * בקשה שמדברת על הקובץ ששלחו ("תתקן את המסמך", "תתקן את התמונה"). בלי "הזה" / "אותו" (אבטחה #238): משפט רגיל ("תעביר
+ * את זה") שלח את הקובץ לאינסטינקט. וגם כשיש התאמה — שואלים קודם (‎flowOnInstinctFile‎)
+ */
+const FILE_REF = /מסמך|קובץ|תמונ|pdf|צילום|סריקה/i;
+const FILE_ASK = 'לשלוח את הקובץ לאינסטינקט?';
 
 async function flowInstinct({ user, actor, dry, out, t, u }) {
   if (!Instinct.allowed(actor)) return NEXT;
   // 📎 קובץ שנשלח עכשיו, והבקשה עליו — לאינסטינקט גם כשה-AI לא זיהה ("אחר"): אצלנו אין מה לעשות בקובץ, והתשובה
   // "אין לי גישה למסמך" שגויה (באג 17.11.26 — גם עם שורת הקובץ בפרומפט, ה-AI ענה כך כשבשיחה כבר נאמר שאין גישה)
-  const aboutFile = u.intent === 'other' && FILE_REF.test(t) && Boolean(Instinct.peekFile(user.id));
-  if (u.intent !== 'instinct' && !aboutFile) return NEXT;
+  const file = u.intent === 'other' && FILE_REF.test(t) ? Instinct.peekFile(user.id) : null;
+  if (u.intent !== 'instinct' && !file) return NEXT;
+  // 🔒 ה-AI לא סיווג כבקשה לאינסטינקט — הקובץ לא יוצא החוצה בלי שהעובד אישר (אבטחה #238)
+  if (u.intent !== 'instinct') {
+    return out(`📎 ${FILE_ASK}`, { draft: { kind: 'instinct_file', text: u.request || t, file }, awaiting: true },
+      { action: 'instinct', status: 'ok', result: `בקשה על קובץ (${file.name || 'קובץ'}) — נשאל אם לשלוח לאינסטינקט`, buttons: WaUi.yesNo() });
+  }
   return instinctSend({ user, actor, dry, out, text: u.request || t });
+}
+
+// 📎 "לשלוח את הקובץ לאינסטינקט?": "כן" — יוצא עם הבקשה; "לא" — לא יוצא; משהו אחר — נושא חדש
+async function flowOnInstinctFile(ctx) {
+  let { user, actor, dry, keep, out, state, t } = ctx;
+  if (state.draft?.kind === 'instinct_file' && state.awaiting) {
+    const n = WaUi.normalize(t);
+    if (WaUi.YES.test(n) && user && Instinct.allowed(actor)) {
+      const { text, file } = state.draft;
+      if (dry) return out(`🤖 (בדיקה) בקשה לאינסטינקט + קובץ: "${Instinct.redact(text)}"`, { draft: null }, { action: 'instinct', status: 'ok', result: 'בקשה + קובץ (בדיקה — לא נשלח)' });
+      Instinct.takeFile(user.id);
+      Instinct.request(user, text, { file, ref: currentMsg.get(actor.id) });
+      return out('📤 נשלח לאינסטינקט', { draft: null }, { action: 'instinct', status: 'ok', result: `בקשה לאינסטינקט + קובץ (${file?.name || 'קובץ'}) — אושר, ברקע` });
+    }
+    if (WaUi.NO.test(n) || CANCEL.test(t)) {
+      return out('בסדר, הקובץ לא נשלח 👍', { draft: null }, { action: 'instinct', status: 'ok', result: 'לא: קובץ לאינסטינקט' });
+    }
+    keep.draft = null;
+    state = { ...state, draft: null, awaiting: false };
+  }
+  ctx.state = state;
+  return NEXT;
 }
 
 async function flowIntentDenied({ actor, out, u }) {
@@ -1214,5 +1372,5 @@ const switchCancels = () => Boolean(D.getSetting('wa_topic_switch_cancels', true
 const DRAFT_ONLY = /(?:(?:בלי|לא\s+משנה|אין\s+לי\s+(?:את\s+)?|עזוב(?:\s+את)?)\s*ה?(?:כתובת|מייל|נמען)|רק\s+ת?(?:נסח|כתוב)|ת?נסח\s+(?:לי\s+)?(?:רק\s+)?(?:את\s+)?ה?(?:מלל|טקסט|נוסח))/;
 
 module.exports = {
-  SEND_NOW, DRAFT_ONLY, flowAgentsList, flowMyDocsRequest, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowNoticeToInstinct, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRequest, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnGoodsStop, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemindOrGoods, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels
+  SEND_NOW, DRAFT_ONLY, BOQ_REQUEST, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels
 };

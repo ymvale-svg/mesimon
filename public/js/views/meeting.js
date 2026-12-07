@@ -206,7 +206,7 @@ const MeetingView = (() => {
     // --- שורת הזמינות
     function availabilityBox() {
       const a = state.avail;
-      if (!a) return el('div.mt-avail.mute-sm', { text: 'טוען זמינות…' });
+      if (!a) return el('div.mt-avail.mute-sm', {}, [el('span.spinner-sm'), ' טוען זמינות…']);
       if (a.error) return el('div.mt-avail.mute-sm', { text: a.error });
       const [fh, fm] = a.hours.from.split(':').map(Number);
       const [th, tm] = a.hours.to.split(':').map(Number);
