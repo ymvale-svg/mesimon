@@ -113,7 +113,8 @@ test('תשלומים בטלפון: הטבלה הופכת לכרטיסים, וה�
 test('תשלומים: כל שורה — שולם (ירוק, עם התאריך) או לא שולם (פס אדום בצד, בלי רקע — 02.12.26)', () => {
   const pay = js.slice(js.indexOf('async function payments('), js.indexOf('// ---------------------------------------------------------------- 📊'));
   // תשלום באותו סכום לאותו ספק (עד חצי שקל) — שולם, בירוק, גם לפני שיש חשבונית (הוחלט 02.12.26)
-  assert.match(pay, /const isPaid = \(i\) => r\.view === 'paid' \|\| Boolean\(i\.paidAt\)/);
+  // הצעה (תשלום עד חודש לפני הוראת ההעברה, 07.12.26) — עוד לא "שולם"
+  assert.match(pay, /const isPaid = \(i\) => r\.view === 'paid' \|\| \(Boolean\(i\.paidAt\) && !i\.paySuggest\)/);
   assert.match(pay, /if \(i\.paidHow === 'guess'\) return `<span class="pill p-ok"/);
   assert.match(pay, /עוד בלי חשבונית ספק/);
   assert.match(pay, /<tr class="\$\{isPaid\(i\) \? 'pay-paid' : 'pay-unpaid'\}">/);
