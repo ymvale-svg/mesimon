@@ -346,3 +346,14 @@ test('✍️ החותמת — בטבלת החברות ליד הלוגו (07.12.2
   assert.doesNotMatch(st, /data-stamp=/, 'לא באזור מורשי החתימה');
   assert.match(fs.readFileSync(path.join(DIR, 'index.html'), 'utf8'), /<script src="\/priority\/stamp\.js"><\/script>\s*<script src="\/priority\/priority\.js">/);
 });
+
+test('כל מסכי פריוריטי — לכל רוחב המסך (07.12.26), גם ההגדרות', () => {
+  assert.match(css, /^\.main \{ max-width: none;/m, 'בלי תקרת רוחב');
+  assert.match(css, /\.main\.wide-set \{ max-width: none; \}/, 'ההגדרות — לכל הרוחב');
+});
+
+test('לוגו / חותמת בטבלת החברות — תצוגה מקדימה בתיבה קבועה, לחיצה — בגודל מלא (באג 07.12.26: החותמת לא נראתה)', () => {
+  assert.match(js, /<a class="co-img" href="\$\{src\}" target="_blank"[^>]*><img src="\$\{src\}"/);
+  assert.match(css, /\.co-img \{[^}]*width: 110px; height: 40px;/, 'גודל קבוע — תמונה צרה לא נעלמת');
+  assert.match(css, /\.co-img img \{[^}]*object-fit: contain;/);
+});
