@@ -1540,7 +1540,7 @@
           <fieldset class="pay-sign"><legend>שליחה לחתימה</legend><div class="pay-sign-st" aria-live="polite"></div>
             ${o.signers ? `<div class="pay-inv-row"><label>לשלוח ב<select name="channel"><option value="both">וואטסאפ ומייל</option><option value="wa">וואטסאפ</option><option value="mail">מייל</option></select></label>
               <button class="btn" type="submit" value="sign" ${o.blocked ? 'disabled' : ''}>${ui('transfer')}<span>שליחה ל${o.signers === 1 ? 'מורשה החתימה' : `${o.signers} מורשי החתימה`}</span></button></div>
-              <p class="muted small">${o.signMode === 'any' ? 'נשלח לכולם — הראשון שחותם מאשר.' : 'לפי הסדר — חתם אחד, עובר לבא.'} בסוף — מייל עם ה-PDF החתום, ומקבלת סחורה, חשבון חלקי או חשבונית ספק — גם לנספחים בפריוריטי.</p>`
+              <p class="muted small">${o.signMode === 'any' ? 'נשלח לכולם — הראשון שחותם מאשר.' : 'נשלח לכולם במקביל — כשכולם חתמו, ה-PDF עם כל החתימות יוצא.'} בסוף — מייל עם ה-PDF החתום, ומקבלת סחורה, חשבון חלקי או חשבונית ספק — גם לנספחים בפריוריטי.</p>`
     : '<p class="muted small">לא הוגדרו מורשי חתימה לחברה — בהגדרות פריוריטי ← מורשי חתימה.</p>'}</fieldset>
           <div class="row-actions"><button class="btn pri" type="submit" value="ok" ${o.blocked ? 'disabled' : ''}>${ui('download')}<span>הורדת המכתב (PDF)</span></button><button class="btn" type="submit" value="cancel" formnovalidate>ביטול</button></div>
         </form>`;
@@ -1951,7 +1951,7 @@
       </section>
 
       <section class="panel" data-set="signers">
-        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('transfer')}</span>מורשי חתימה — הוראות העברה</h2><p>לכל חברה בנפרד: מי חותם על הוראת העברה (משתמשי משימון, עם התפקיד שמופיע מתחת לחתימה במכתב). "שליחה לחתימה" בחלון הוראת העברה שולחת לכל אחד קישור בוואטסאפ או במייל, עם המסמך ומקום לחתימה. כולם לפי הסדר — או הראשון שחותם. בסוף, מי שמקבל/ת את ההוראה החתומה מקבל/ת מייל עם ה-PDF (אין — מי ששלח). חותמת החברה (בטבלת החברות, ליד הלוגו) נכנסת בסוף הסבב — על חתימת המנכ"ל, או על החותם היחיד. נשמר בכפתור "שמירה".</p></div>
+        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('transfer')}</span>מורשי חתימה — הוראות העברה</h2><p>לכל חברה בנפרד: מי חותם על הוראת העברה (משתמשי משימון, או מורשה חתימה נוסף מחוץ למשימון — שם וטלפון או מייל; עם התפקיד שמופיע מתחת לחתימה במכתב). "שליחה לחתימה" בחלון הוראת העברה שולחת לכל אחד קישור בוואטסאפ או במייל, עם המסמך ומקום לחתימה. לכולם במקביל: כולם חותמים, או הראשון שחותם. בסוף, מי ששלח (ומי שמקבל/ת את ההוראה החתומה) מקבל מייל עם ה-PDF המאוחד, עם כל החתימות. חותמת החברה (בטבלת החברות, ליד הלוגו) נכנסת בסוף הסבב — על חתימת המנכ"ל, או על החותם היחיד. נשמר בכפתור "שמירה".</p></div>
         <div id="sg-list"></div>
       </section>
 
@@ -2155,11 +2155,15 @@
         const i = companies.indexOf(c);
         const list = c.signers ?? [];
         return `<fieldset class="sg-co"><legend>${esc(c.name || c.code)}</legend>
-          ${list.length ? `<ol class="sg-rows">${list.map((x, j) => `<li><select data-sg="${i}:${j}:userId" aria-label="מורשה חתימה ${j + 1} — ${esc(c.name)}">${suOpts(x.userId, 'לבחור…')}</select>
+          ${list.length ? `<ol class="sg-rows">${list.map((x, j) => `<li${x.ext ? ' class="sg-ext"' : ''}>${x.ext
+            ? `<span class="sg-tag">מורשה חתימה נוסף</span><input type="text" data-sg="${i}:${j}:name" value="${esc(x.name ?? '')}" placeholder="שם מלא" maxlength="60" aria-label="שם מורשה החתימה הנוסף — ${esc(c.name)}">
+            <input type="tel" class="ltr" data-sg="${i}:${j}:phone" value="${esc(x.phone ?? '')}" placeholder="טלפון (וואטסאפ)" maxlength="20" aria-label="טלפון">
+            <input type="email" class="ltr" data-sg="${i}:${j}:email" value="${esc(x.email ?? '')}" placeholder="מייל" maxlength="120" aria-label="מייל">`
+            : `<select data-sg="${i}:${j}:userId" aria-label="מורשה חתימה ${j + 1} — ${esc(c.name)}">${suOpts(x.userId, 'לבחור…')}</select>`}
             <input type="text" data-sg="${i}:${j}:title" value="${esc(x.title ?? '')}" placeholder="תפקיד (מנכ״ל, סמנכ״ל כספים…)" maxlength="30" aria-label="תפקיד">
             <button type="button" class="btn small icon-only" data-sg-del="${i}:${j}" aria-label="הסרה" title="הסרה">${ui('x')}</button></li>`).join('')}</ol>` : '<p class="muted small">אין מורשי חתימה — אי אפשר לשלוח לחתימה בחברה הזו.</p>'}
-          <div class="row-actions"><button type="button" class="btn small" data-sg-add="${i}">${ui('plus')}<span>מורשה חתימה</span></button></div>
-          <div class="grid-form"><label>מי צריך לחתום<select data-sgf="${i}:signMode"><option value="all" ${c.signMode !== 'any' ? 'selected' : ''}>כולם, לפי הסדר</option><option value="any" ${c.signMode === 'any' ? 'selected' : ''}>אחד מהם — הראשון שחותם</option></select></label>
+          <div class="row-actions"><button type="button" class="btn small" data-sg-add="${i}">${ui('plus')}<span>מורשה חתימה</span></button><button type="button" class="btn small" data-sg-add-ext="${i}" title="מי שאינו משתמש במשימון — מקבל את הקישור לחתימה בוואטסאפ או במייל">${ui('plus')}<span>מורשה חתימה נוסף (מחוץ למשימון)</span></button></div>
+          <div class="grid-form"><label>מי צריך לחתום<select data-sgf="${i}:signMode"><option value="all" ${c.signMode !== 'any' ? 'selected' : ''}>כולם — במקביל</option><option value="any" ${c.signMode === 'any' ? 'selected' : ''}>אחד מהם — הראשון שחותם</option></select></label>
             <label>מקבל/ת את ההוראה החתומה (מייל עם PDF)<select data-sgf="${i}:signNotify">${suOpts(c.signNotify, 'מי ששלח לחתימה')}</select></label></div>
         </fieldset>`;
       }).join('') || '<p class="muted">אין חברות.</p>';
@@ -2181,6 +2185,8 @@
     $('#sg-list').addEventListener('click', (e) => {
       const a = e.target.closest('[data-sg-add]');
       if (a) { const c = companies[+a.dataset.sgAdd]; c.signers = [...(c.signers ?? []), { userId: null, title: '' }]; drawSigners(); return; }
+      const ax = e.target.closest('[data-sg-add-ext]');
+      if (ax) { const c = companies[+ax.dataset.sgAddExt]; c.signers = [...(c.signers ?? []), { ext: true, name: '', phone: '', email: '', title: '' }]; drawSigners(); $(`[data-sg="${ax.dataset.sgAddExt}:${c.signers.length - 1}:name"]`)?.focus(); return; }
       const d = e.target.closest('[data-sg-del]');
       if (d) { const [i, j] = d.dataset.sgDel.split(':'); companies[+i].signers.splice(+j, 1); drawSigners(); }
     });
