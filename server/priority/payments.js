@@ -570,7 +570,7 @@ const json = (s, fb) => { try { return JSON.parse(s); } catch { return fb; } };
 const stageInfo = (r) => {
   const info = json(r.paid_info, {});
   return { invoices: json(r.invoices, []), paidAt: r.paid_at || '', paymentRef: r.payment_ref || '', paidHow: r.paid_how || '',
-    payKind: info.kind || '', checkNo: info.check || '', checkCleared: info.cleared ?? null, ambiguous: Boolean(info.ambiguous), payOptions: info.options ?? [], exVat: Boolean(info.exVat), payGroup: info.group ?? [], linked: Boolean(info.linked) };
+    payKind: info.kind || '', checkNo: info.check || '', checkCleared: info.cleared ?? null, checkClearedOn: info.clearedOn || '', ambiguous: Boolean(info.ambiguous), payOptions: info.options ?? [], exVat: Boolean(info.exVat), payGroup: info.group ?? [], linked: Boolean(info.linked) };
 };
 
 /**
@@ -767,7 +767,7 @@ async function linkPayment(actor, ref, paymentRef) {
   if (!p) throw httpErr(404, 'התשלום לא נמצא אצל הספק הזה');
   if (p.invoiced || closedRefs(row.company).has(p.ref)) throw httpErr(409, 'התשלום כבר משויך לחשבונית ספק — סטטוס סופי');
   if (!['open', 'gone', 'invoiced'].includes(row.stage) && row.paid_how !== 'manual') throw httpErr(409, 'השורה כבר שולמה בפריוריטי — לרענן את הלוח');
-  const info = JSON.stringify({ kind: p.kind, check: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, linked: true });
+  const info = JSON.stringify({ kind: p.kind, check: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, ...(p.kind === 'CH' && p.cleared_on ? { clearedOn: p.cleared_on } : {}), linked: true });
   const was = row.stage;
   D.run("UPDATE payment_items SET stage = 'paid', paid_how = 'manual', paid_at = ?, payment_ref = ?, paid_info = ?, stage_at = ? WHERE ref = ?", p.pay_date, p.ref, info, D.nowIso(), row.ref);
   console.log(`[משימון] תשלומים: ${row.ref} שויך ל-${p.ref}${row.payment_ref && row.payment_ref !== p.ref ? ` (היה ${row.payment_ref})` : ''} (משתמש ${actor.id})`);

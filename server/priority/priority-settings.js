@@ -123,13 +123,12 @@ function generalCoding(org = DEFAULT_ORG) {
   const G = Priority.GENERAL;
   return { chapter: d.chapter, chapterDes: d.chapter === G.chapter ? G.chapterDes : '', topic: d.topic, topicDes: d.topic === G.topic ? G.topicDes : '' };
 }
-// ‎checksAccount‎ — החשבון שההמחאות לספקים נרשמות אליו עד שנפרעות ("צ'קים לפירעון", או הבנק), לבדיקת "המחאה נפרעה" (02.12.26)
 // ‎address / phone‎ — לתחתית המכתבים (הוראת העברה, 07.12.26; פקס — לא רלוונטי). לא נשמר עדיין — מהרשימה הקבועה (‎Priority.COMPANIES‎).
 // ‎logo‎ — שם קובץ הלוגו של החברה (‎uploads/logos‎), מועלה בהגדרות; לא נקבע מהמסך הכללי אלא ב-‎setLogo / clearLogo‎
 const seedOf = (code) => SEED_COMPANIES.find((x) => x.code === code) ?? {};
 const letterOf = (c) => ({ address: c.address || seedOf(c.code).address || '', phone: c.phone || seedOf(c.code).phone || '', logo: c.logo || '', stamp: c.stamp || '',
   signers: Array.isArray(c.signers) ? c.signers : [], signMode: c.signMode === 'any' ? 'any' : 'all', signNotify: c.signNotify ?? null });
-const companies = (org = DEFAULT_ORG) => raw(org).companies.map((c) => ({ code: c.code, name: c.name, vat: c.vat, sandbox: c.sandbox || '', test: Boolean(c.test), checksAccount: c.checksAccount || '',
+const companies = (org = DEFAULT_ORG) => raw(org).companies.map((c) => ({ code: c.code, name: c.name, vat: c.vat, sandbox: c.sandbox || '', test: Boolean(c.test),
   ...letterOf(c) }));
 
 /**
@@ -221,7 +220,7 @@ function save(input, { org = DEFAULT_ORG, by = null } = {}) {
       seen.add(code);
       return {
         code, name: str(c.name) || code, vat: str(c.vat, 20).replace(/\D/g, ''),
-        sandbox: str(c.sandbox, 32), test: Boolean(c.test), checksAccount: str(c.checksAccount, 20).replace(/[^\w-]/g, ''),
+        sandbox: str(c.sandbox, 32), test: Boolean(c.test),
         address: str(c.address, 120), phone: str(c.phone, 30), logo: cur.companies.find((x) => x.code === code)?.logo || '', stamp: cur.companies.find((x) => x.code === code)?.stamp || '',
         ...signersOf(c, code),
         write: Boolean(c.write), poNotify: Boolean(c.poNotify), pdNotify: Boolean(c.pdNotify)
@@ -324,7 +323,7 @@ function log(org, by, before, after) {
     for (const [f, label] of [['write', 'כתיבה'], ['poNotify', 'התראות הזמנות רכש'], ['pdNotify', 'התראה לחותם']]) {
       if (Boolean(o[f]) !== Boolean(c[f])) changes.push(`${c.code}: ${label} ${c[f] ? 'נפתחה' : 'נסגרה'}`);
     }
-    if (o.name !== c.name || o.vat !== c.vat || (o.sandbox || '') !== (c.sandbox || '') || (o.checksAccount || '') !== (c.checksAccount || '') || (o.address || '') !== (c.address || '') || (o.phone || '') !== (c.phone || '')) changes.push(`${c.code}: פרטי החברה עודכנו`);
+    if (o.name !== c.name || o.vat !== c.vat || (o.sandbox || '') !== (c.sandbox || '') || (o.address || '') !== (c.address || '') || (o.phone || '') !== (c.phone || '')) changes.push(`${c.code}: פרטי החברה עודכנו`);
   }
   for (const c of after.companies) {
     const o = bc.get(c.code);

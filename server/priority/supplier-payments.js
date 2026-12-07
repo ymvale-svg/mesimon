@@ -52,20 +52,51 @@ function parse(html) {
   return out.filter((p) => !cancelled.has(p.ref));
 }
 
-/** ההמחאות שעוד לא נפרעו: מספרי ‎CH…‎ שבדוח "תנועות לא מותאמות" של החשבון */
-const openChecks = (html) => new Set(String(html ?? '').match(/\bCH\d{6,}\b/g) ?? []);
+/** מספר המחאה להשוואה: ספרות בלבד, בלי אפסים מובילים */
+const checkKey = (s) => String(s ?? '').replace(/\D/g, '').replace(/^0+/, '');
+const BANK_BACK_DAYS = 7;   // דפי הבנק נקראים מחדש שבוע אחורה (דף שנטען באיחור)
 
 /**
- * "המחאה נפרעה" (הוחלט 02.12.26): כשההמחאה יוצאת — לחובת הספק ולזכות "צ'קים לפירעון"; כשנפרעת בבנק — לחובת "צ'קים לפירעון".
- * המחאה שעוד לא הותאמה בחשבון (בדוח "תנועות לא מותאמות", ‎ACCNOTRECON_CURR‎) — טרם נפרעה; אחרת — נפרעה. החשבון — לכל חברה
- * בהגדרות (‎checksAccount‎; ב-a160226 ההמחאות נרשמות ישר לבנק 405017 — שם, לא מותאמת = טרם נפרעה). בלי חשבון — לא ידוע.
+ * "המחאה נפרעה" (07.12.26; החליף את "חשבון צ'קים לפירעון" בהגדרות): המחאה שמספרה מופיע בדפי הבנק ("משיכת שק 31492", מכל
+ * חשבונות הבנק של החברה) — נפרעה, בתאריך שבבנק; אחרת — טרם נפרעה. דפי הבנק נקראים מהיום האחרון שנקרא פחות שבוע (בפעם
+ * הראשונה — מתחילת החלון), ונשמרים ב-‎bank_checks‎. כל עוד לא נקראו אף פעם — לא ידוע (‎NULL‎).
  */
-async function syncCleared(company, account, now = D.nowIso()) {
-  if (!account) return null;
-  const { html } = await Reports.run(company, 'ACCNOTRECON_CURR', { fields: { 'עד תאריך': iso(now), 'חשבון': account } });
-  const open = openChecks(html);
-  D.run("UPDATE supplier_payments SET cleared = CASE WHEN ref IN (SELECT value FROM json_each(?)) THEN 0 ELSE 1 END WHERE company = ? AND kind = 'CH'", JSON.stringify([...open]), company);
-  return open.size;
+async function syncBank(company, now = D.nowIso()) {
+  const st = D.getSetting(STATE, {}) ?? {};
+  const last = st.bank?.[company];
+  const from = last ? iso(Date.parse(last) - BANK_BACK_DAYS * DAY) : windowFrom(now);
+  const list = await Reports.bankChecks(company, from);
+  for (const c of list) {
+    D.run(`INSERT INTO bank_checks (company, check_no, cleared_on, amount, account) VALUES (?,?,?,?,?)
+      ON CONFLICT (company, check_no, account) DO UPDATE SET cleared_on = excluded.cleared_on, amount = excluded.amount`, company, checkKey(c.check), c.date, c.amount, c.account);
+  }
+  const cur = D.getSetting(STATE, {}) ?? {};
+  D.setSetting(STATE, { ...cur, bank: { ...(cur.bank ?? {}), [company]: now } });
+  return list.length;
+}
+
+/**
+ * המחאות (CH) של החברה ← נפרעה / טרם נפרעה, לפי ‎bank_checks‎; וגם בשורות של הלוח שכבר שויכו להמחאה (‎paid_info‎).
+ * דפי הבנק עוד לא נקראו לחברה — לא נוגעים (לא ידוע)
+ */
+function applyCleared(company) {
+  if (!(D.getSetting(STATE, {}) ?? {}).bank?.[company]) return;
+  const bank = new Map();
+  for (const b of D.all('SELECT check_no, cleared_on FROM bank_checks WHERE company = ? ORDER BY cleared_on', company)) bank.set(b.check_no, b.cleared_on);
+  const byRef = new Map();
+  for (const p of D.all("SELECT ref, check_no FROM supplier_payments WHERE company = ? AND kind = 'CH'", company)) {
+    const on = bank.get(checkKey(p.check_no)) ?? '';
+    const cleared = p.check_no && bank.has(checkKey(p.check_no)) ? 1 : 0;
+    D.run('UPDATE supplier_payments SET cleared = ?, cleared_on = ? WHERE company = ? AND ref = ?', cleared, on, company, p.ref);
+    byRef.set(p.ref, { cleared: Boolean(cleared), clearedOn: on });
+  }
+  for (const r of D.all("SELECT ref, payment_ref, paid_info FROM payment_items WHERE company = ? AND payment_ref LIKE 'CH%'", company)) {
+    const c = byRef.get(r.payment_ref);
+    if (!c) continue;
+    let info; try { info = JSON.parse(r.paid_info || '{}'); } catch { continue; }
+    if (info.kind !== 'CH' || (info.cleared === c.cleared && (info.clearedOn ?? '') === c.clearedOn)) continue;
+    D.run('UPDATE payment_items SET paid_info = ? WHERE ref = ?', JSON.stringify({ ...info, cleared: c.cleared, clearedOn: c.clearedOn }), r.ref);
+  }
 }
 
 /** חברה אחת: הדוח מתחילת החלון (‎windowFrom‎) ← ‎supplier_payments‎ (מחליף את מה שהיה בטווח). ‎{ company, count }‎ */
@@ -80,13 +111,13 @@ async function syncCompany(company, now = D.nowIso()) {
     D.run(`INSERT OR REPLACE INTO supplier_payments (company, ref, supname, kind, check_no, gross, wtax, net, pay_date, updated_at, invoiced)
       VALUES (?,?,?,?,?,?,?,?,?,?,?)`, company, p.ref, p.supname, p.kind, p.check_no, p.gross, p.wtax, p.net, p.pay_date, now, invoiced.has(p.ref) ? 1 : 0);
   }
-  const account = Settings.companies().find((c) => c.code === company)?.checksAccount || '';
-  let open = null;
-  try { open = await syncCleared(company, account, now); } catch (err) { console.error(`[משימון] המחאות לפירעון — ${company}:`, err.message); }
+  let checks = null;
+  try { checks = await syncBank(company, now); } catch (err) { console.error(`[משימון] דפי הבנק — ${company}:`, err.message); }
+  applyCleared(company);
   const st = D.getSetting(STATE, {}) ?? {};
   // ‎from‎ — מאיזה יום נקרא (כשהחלון מתרחב — נקרא מחדש מיד, לא מחכים ליום הבא)
   D.setSetting(STATE, { ...st, [company]: now, from: { ...(st.from ?? {}), [company]: from } });
-  return { company, count: list.length, ...(open == null ? {} : { openChecks: open }) };
+  return { company, count: list.length, ...(checks == null ? {} : { bankChecks: checks }) };
 }
 
 /**
@@ -112,9 +143,9 @@ async function sync({ force = false, now = D.nowIso() } = {}) {
 function matching(company, supname, amount, { since = '' } = {}) {
   const a = Number(amount) || 0;
   if (!a) return [];
-  return D.all('SELECT ref, kind, check_no, gross, net, wtax, pay_date, cleared FROM supplier_payments WHERE company = ? AND supname = ? AND pay_date >= ? ORDER BY pay_date DESC',
+  return D.all('SELECT ref, kind, check_no, gross, net, wtax, pay_date, cleared, cleared_on FROM supplier_payments WHERE company = ? AND supname = ? AND pay_date >= ? ORDER BY pay_date DESC',
     company, String(supname ?? ''), since)
     .filter((p) => Math.abs(p.gross - a) <= TOL || Math.abs(p.net - a) <= TOL);
 }
 
-module.exports = { parse, openChecks, syncCleared, syncCompany, sync, matching, windowFrom, FROM, TOL, STATE };
+module.exports = { parse, checkKey, syncBank, applyCleared, syncCompany, sync, matching, windowFrom, FROM, TOL, STATE };
