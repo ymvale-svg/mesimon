@@ -1396,8 +1396,10 @@ function askArea(s, head = '📍 *לאיזה אזור בפרויקט שייכת 
 /** תשובה ל"לאיזה אזור?" — כפתור, קוד, שם; כמה התאמות — כפתורים */
 async function onArea(s, t) {
   const list = s.areas ?? [];
-  const byBtn = (s.areaOptions ?? []).find((x) => sameLabel(t, x.btn));
   const n = String(t ?? '').trim();
+  // כפתור שנלחץ מגיע לכאן כמספר האפשרות ("2" — ‎s.choices‎ בראש ‎step‎; סקירה 6.12.26: "לא מצאתי אזור כזה" על הכפתור עצמו)
+  const byNum = /^\d{1,2}$/.test(n) && !list.some((x) => x.chapter === n) ? (s.areaOptions ?? [])[Number(n) - 1] : null;
+  const byBtn = byNum ?? (s.areaOptions ?? []).find((x) => sameLabel(t, x.btn));
   let a = byBtn ? list.find((x) => x.chapter === byBtn.chapter) : list.find((x) => x.chapter === n || areaName(x) === n);
   if (!a) {
     const hits = Lists.matchAreas(list, n);
@@ -2570,9 +2572,22 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
       return askProject(s);
     }
 
-    case 'area':
+    case 'area': {
       if (file) return reply(s, 'קודם האזור בפרויקט — ואז הנספחים.');
+      // 🏬 "מחסן" בשאלת האזור — רשימת המחסנים, ואחרי הבחירה חוזרים לאזור (סקירה 6.12.26: נקלט כשם של אזור)
+      if (/^(מחסן|מחסנים|שנה מחסן|לשנות מחסן|החלף מחסן|פירוט מחסנים|רשימת מחסנים)([\s,.!?]|$)/.test(t.trim())) return listWarehouses(s);
+      if (s.warehouseChoices) {
+        const choices = s.warehouseChoices;
+        s.warehouseChoices = null;
+        const w = (/^\d{1,2}$/.test(t.trim()) && choices[Number(t) - 1])
+          || (t.trim().length >= 2 ? choices.find((x) => x.code === t.trim() || (x.name ?? '').includes(t.trim())) : null);
+        if (w) {
+          s.warehouse = w.code;
+          return askArea(s, `🏬 המחסן שונה ל*${w.name || w.code}* (${w.code}).\n\n📍 *לאיזה אזור בפרויקט שייכת הסחורה?* (תת פרק)`);
+        }
+      }
       return onArea(s, t);
+    }
 
     case 'project': {
       t = t.replace(/^\s*(?:פרו+י+קט|פרוקט)(?:\s+אחר)?\s*[:\-–]?\s*/, '').trim() || t;
