@@ -107,6 +107,14 @@ async function exclusions(userId, boxes) {
   return { labelIds, ignored };
 }
 
+/*
+ * 📎 בקשה מפורשת לקרוא / לסכם קובץ — הקבצים נקראים, בלי קשר להחלטת התכנון (סקירה 8.12.26: "תיכנס למייל, שם יש קובץ,
+ * תקרא ותסכם" — המודל המהיר של התכנון החליט שלא צריך מסמכים, והתשובה הייתה "תוכן הקובץ לא הגיע אליי").
+ */
+const FILE_WORD = /קובץ|קבצים|מצורף|מצורפים|שצורף|צורף|צרופה|נספח|אקסל|excel|גיליון|טבלה|pdf|וורד|word|מסמך|חוזה|הצעת\s+מחיר/i;
+const READ_VERB = /(?:^|\s)(?:ת?קרא|לקרוא|תקראי|ת?סכם|לסכם|תסכמי|סיכום|ת?פתח|לפתוח|תיכנס|להיכנס|מה\s+(?:כתוב|יש|רשום))(?=[\s,.:;!?]|$)/;
+const wantsDocuments = (q) => FILE_WORD.test(String(q ?? '')) && READ_VERB.test(String(q ?? ''));
+
 /**
  * @param {object} user        ‎{id, full_name, email}‎
  * @param {string} question
@@ -142,6 +150,7 @@ async function ask(user, question, history = [], { context = '' } = {}) {
     // תכנון חיפוש הוא משימה פשוטה — המודל המהיר והזול
     model: String(D.getSetting('mail_ask_plan_model', 'claude-haiku-5-5') || '').trim() || null
   });
+  if (wantsDocuments(q)) plan.needs_documents = true;
 
   const boxes = Gmail.boxesOf(user.id, 'mail');
   const ex = await exclusions(user.id, boxes);
@@ -322,4 +331,4 @@ function asText(r) {
   return [r.answer, src.length ? '' : null, ...src].filter((l) => l !== null).join('\n');
 }
 
-module.exports = { ask, asText, sourceLine, available, recent, clearRecent };
+module.exports = { ask, asText, sourceLine, available, recent, clearRecent, _internal: { wantsDocuments } };
