@@ -274,8 +274,13 @@ test('💵 אקסל (06.12.26): לפני מע"מ, כולל מע"מ, ניכוי �
   assert.deepEqual([fromDraft.wtax, fromDraft.net, fromDraft.wtaxFrom], [59, 1121, 'draft']);
   const old = Payments.moneyOf({ ...byDoc.GR80, beforeVat: undefined }, { today: TODAY });
   assert.deepEqual([old.beforeVat, old.vatGuess], [1000, true], 'מסמך שנשמר לפני השדה — חלקי 1.18');
-  const text = Payments.toXlsx(r).toString('utf8');
+  const text = Payments.toXlsx(r, { banks: true }).toString('utf8');
   for (const s of ['ניכוי במקור', 'נטו לתשלום', 'סניף', '595558', '1130.00', 'העברה לאפקון', 'כרטיס הספק עוד לא נקרא']) assert.ok(text.includes(s), s);
+  // 🔒 אבטחה (08.12.26): מי שלא בכספים (עובד, מנהל מחלקה או פרויקט — רואה רק את השורות שלו) — האקסל בלי פרטי הבנק של הספק
+  const safe = Payments.toXlsx(r).toString('utf8');
+  assert.ok(!safe.includes('595558'), 'בלי ‎banks‎ — אין מספר חשבון');
+  assert.ok(!safe.includes('736'), 'בלי ‎banks‎ — אין סניף');
+  assert.ok(safe.includes('1130.00') && safe.includes('סניף'), 'שאר העמודות — כרגיל');
 });
 
 test('"תשלומים" הוא דוח — אי אפשר להעלות אליו מסמך', () => {
