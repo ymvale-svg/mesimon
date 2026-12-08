@@ -293,6 +293,8 @@ async function reject(token, b = {}) {
   r.status = 'rejected';
   r.done_at = D.nowIso();
   store(r);
+  // 🔒 כמו בסוף סבב שאושר: הקישורים של שאר החותמים נסגרים (פרטי הבנק וה-PDF — בלי התחברות); מי שדחה — רואה "לא אושרה"
+  D.run('DELETE FROM transfer_sign_tokens WHERE sign_id = ? AND idx != ?', r.id, x.i);
   const by = userOf(r.info.by?.id);
   const subject = `הוראת העברה לשם ${r.supplier} — לא אושרה`;
   const m = card(r, `${s.name} לא אישר/ה את ההוראה${s.reason ? `: ${s.reason}` : ''}`, '', '');
