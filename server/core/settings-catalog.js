@@ -180,8 +180,6 @@ const INTERNAL = new Set([
   'priority_waiting_found', // ✍️ המסכים עם סבב מאשרים שנמצאו בפריוריטי (פעם ביום) — priority-waiting.js
   'priority_supplier_cards', // 🏦 כרטיסי ספקים מפריוריטי — חשבון בנק וניכוי במקור, לאקסל התשלומים ול"מוכנות להעברה" — supplier-cards.js
   'payments_invoice_nag', // 🔗 סגירת חשבוניות — תזכורות לספקים: כמה נשלחו, מתי, לאן, הופסק (לפי חברה:ספק) — invoice-closing.js
-  'payments_other_payer',   // 🏢 הצעות "שולם ע"י אשל" — הוראת תשלום בחברה אחרת ותשלום באשל באותו סכום — payments-paid.js
-  'payments_other_payer_no', // 🏢 הצעות "שולם ע"י אשל" שנדחו ("לא זה") — payments-paid.js
   'payments_pay_day_moved', // 📅 שורות בלוח התשלומים שהכספים העבירו ל-15 אחר (מ→אל) — payments.js
   'payments_notify_from', // 💰 מאיזה יום שולחים "שולם" / "לא שולם ב-15" — payments-notify.js
   'priority_waiting_state', // ✍️ מתי רץ הסבב האחרון של "ממתין לאישורך", ומה נכשל

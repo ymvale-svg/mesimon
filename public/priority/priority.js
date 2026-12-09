@@ -1111,11 +1111,13 @@
         : k === 'BT' ? `<span class="pay-how">${ui('transfer')}העברה</span>` : '';
       return how || i.exVat ? `<div class="muted small">${how}${i.exVat ? `${how ? ' · ' : ''}<span title="התשלום בסכום שלפני המע״מ — המע״מ ישולם עם חשבונית המס">ללא מע״מ</span>` : ''}</div>` : '';
     };
+    // 🏢 "שולם מחשבון אשל" (09.12.26) — הסמל של אשל ושם החברה (להחזיר לה)
+    const payerLine = (i) => (i.payer ? `<div class="pay-payer" title="שולם מחשבון ${esc(company(i.payer))} — להחזיר ל${esc(company(i.payer))}"><img src="/img/eshel-mark.svg" alt="" width="16" height="16">מחשבון ${esc(company(i.payer))}</div>` : '');
     const payCell = (i) => {
       if (i.paidHow === 'guess') return `<span class="pill p-ok" title="תשלום ${esc(i.paymentRef)} באותו סכום לאותו ספק — עוד לא הותאם לחשבונית בפריוריטי">שולם ${dm(i.paidAt)}</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${checkLine(i)}<div class="muted small">עוד בלי חשבונית ספק</div>`;
       if (i.paidHow === 'board') return `<span class="pill p-ok" title="התשלום נפתח מהלוח ונסגר בפריוריטי — מחכים לחשבונית המס">שולם ${dm(i.paidAt)}</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${checkLine(i)}<div class="muted small">עוד בלי חשבונית מס</div>`;
-      if (r.view === 'paid' && i.paidHow === 'manual') return `<span class="pill p-ok">שולם ${dm(i.paidAt)}</span>${i.paymentRef ? `<div class="muted small ltr-inline">${esc(i.paymentRef)}</div>` : ''}<div class="muted small">${i.payer ? `שולם ע"י ${esc(company(i.payer))} — להחזיר ל${esc(company(i.payer))}` : 'סומן ביד'}</div>${r.canConfirm ? `<button type="button" class="btn small pay-unconfirm" data-ref="${esc(i.ref)}">${ui('undo')}<span>להחזיר לממתין</span></button>` : ''}`;
-      if (r.view === 'paid') return `<span class="pill p-ok">שולם ${dm(i.paidAt)}</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${checkLine(i)}${i.paidHow === 'amount' ? '<div class="muted small">זוהה לפי סכום</div>' : ''}`;
+      if (r.view === 'paid' && i.paidHow === 'manual') return `<span class="pill p-ok">שולם ${dm(i.paidAt)}</span>${i.paymentRef ? `<div class="muted small ltr-inline">${esc(i.paymentRef)}</div>` : ''}${i.payer ? payerLine(i) : '<div class="muted small">סומן ביד</div>'}${r.canConfirm ? `<button type="button" class="btn small pay-unconfirm" data-ref="${esc(i.ref)}">${ui('undo')}<span>להחזיר לממתין</span></button>` : ''}`;
+      if (r.view === 'paid') return `<span class="pill p-ok">שולם ${dm(i.paidAt)}</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${payerLine(i)}${checkLine(i)}${i.paidHow === 'amount' ? '<div class="muted small">זוהה לפי סכום</div>' : ''}`;
       if (r.view === 'invoiced') return `<span class="pill p-bad">לא שולם</span><div class="muted small ltr-inline">${esc((i.invoices ?? []).join(', '))}</div>`;
       return '';
     };
@@ -1128,12 +1130,8 @@
     };
     // העמודה הראשונה: ממתין — המועד (ו"נראה ששולם"); בחשבונית — החשבונית; שולם — מתי ובמה
     const firstCol = { pending: 'מועד', invoiced: 'בחשבונית', paid: 'שולם', closing: 'שולם' }[r.view];
-    // 🏢 "שולם ע"י אשל?" — בלוח רק סימן קטן ליד המועד (09.12.26: "הטבלה עמוסה"); ההצעה והכפתורים — ב"סגירת חשבוניות"
-    const otherCell = (i) => (i.otherPay && r.canConfirm
-      ? ` <a class="pay-other-flag" href="?view=closing" title="ייתכן ששולם ע״י ${esc(i.otherPay.payerName)} (${esc(i.otherPay.ref)} · ${dm(i.otherPay.date)}) — לבדיקה ב״סגירת חשבוניות״">${ui('alert')}</a>`
-      : '');
     const first = (i) => (r.view === 'pending'
-      ? `${dayCell(i)}${otherCell(i)}${i.paidHow === 'guess' || i.paidHow === 'board' ? `<div>${payCell(i)}</div>` : ''}${r.canConfirm ? `<div class="pay-acts">${i.paidHow === 'guess' || i.paidHow === 'board' ? `<button type="button" class="btn small pay-confirm" data-ref="${esc(i.ref)}" title="שולם בוודאות — להוציא מ'ממתין לתשלום'">${ui('check')}<span>שולם</span></button>` : ''}${i.paidHow === 'board' ? '' : `<button type="button" class="btn small ghost pay-link" data-ref="${esc(i.ref)}" title="${i.paidHow === 'guess' ? 'לא התשלום הזה? לשייך לתשלום אחר שיצא' : 'לשייך לתשלום שכבר יצא (העברה / המחאה)'}">${ui('link')}<span>${i.paidHow === 'guess' ? 'שיוך אחר' : 'שיוך לתשלום'}</span></button>`}</div>` : ''}`
+      ? `${dayCell(i)}${i.paidHow === 'guess' || i.paidHow === 'board' ? `<div>${payCell(i)}</div>` : ''}${r.canConfirm ? `<div class="pay-acts">${i.paidHow === 'guess' || i.paidHow === 'board' ? `<button type="button" class="btn small pay-confirm" data-ref="${esc(i.ref)}" title="שולם בוודאות — להוציא מ'ממתין לתשלום'">${ui('check')}<span>שולם</span></button>` : ''}${i.paidHow === 'board' ? '' : `<button type="button" class="btn small ghost pay-link" data-ref="${esc(i.ref)}" title="${i.paidHow === 'guess' ? 'לא התשלום הזה? לשייך לתשלום אחר שיצא' : 'לשייך לתשלום שכבר יצא (העברה / המחאה)'}">${ui('link')}<span>${i.paidHow === 'guess' ? 'שיוך אחר' : 'שיוך לתשלום'}</span></button>`}</div>` : ''}`
       : payCell(i));
     // 🧾 "חשבונית ספק" (כספים ומנהל מערכת): טיוטא שכבר נוצרה — קישור; אחרת כפתור (בינתיים — קבלות סחורה)
     // טיוטא שכבר נוצרה — מי יצר ומתי ("API VPLANS" בפריוריטי בלבל — 02.12.26)
@@ -1186,9 +1184,7 @@
     };
     const closingHead = `<tr>${COLS.map(([k, label]) => `<th scope="col" aria-sort="${closeSort.key === k ? (closeSort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="pay-sort" data-k="${k}">${esc(label)}<span aria-hidden="true">${closeSort.key === k ? (closeSort.dir === 'asc' ? '▲' : '▼') : '↕'}</span></button></th>`).join('')}<th scope="col"><span class="sr-only">חשבונית ספק</span></th></tr>`;
     // 💡 הצעה (06.12.26): נמצא תשלום באותו סכום (מההעברות וההמחאות מתחילת 2026) — "שולם" לאשר, "שיוך אחר" לתקן
-    const proposalCell = (i) => (i.proposal && i.payer
-      ? `<div><span class="pill p-warn" title="העברה / המחאה של ${esc(i.payerName)} לאותו ספק (לפי הח.פ.) באותו סכום — אם שולם: להחזיר ל${esc(i.payerName)}, לא לשלם שוב">${ui('alert')} הצעה · שולם ע״י ${esc(i.payerName)}${i.ambiguous ? ' — לבדיקה' : ''}</span></div>${r.canConfirm ? `<div class="pay-acts"><button type="button" class="btn small pay-confirm" data-ref="${esc(i.ref)}" title="${esc(i.payerName)} שילמה — לסמן שולם (להחזיר ל${esc(i.payerName)})">${ui('check')}<span>שולם</span></button><button type="button" class="btn small ghost pay-other-no" data-ref="${esc(i.ref)}" title="לא התשלום הזה — להוריד את ההצעה">${ui('x')}<span>לא זה</span></button></div>` : ''}`
-      : i.proposal
+    const proposalCell = (i) => (i.proposal
       ? `<div><span class="pill ${i.ambiguous ? 'p-warn' : 'p-brand'}" title="תשלום באותו סכום לאותו ספק — עוד לא אושר">${ui('alert')} ${i.ambiguous ? 'הצעה — לבדיקה' : 'הצעה · לפי סכום'}</span>${i.exVat ? '<div class="muted small">ללא מע״מ</div>' : ''}</div>${r.canConfirm ? `<div class="pay-acts"><button type="button" class="btn small pay-confirm" data-ref="${esc(i.ref)}" title="זה התשלום — לסמן שולם">${ui('check')}<span>שולם</span></button><button type="button" class="btn small ghost pay-link" data-ref="${esc(i.ref)}" title="לא התשלום הזה? לשייך לתשלום אחר שיצא">${ui('link')}<span>שיוך אחר</span></button></div>` : ''}`
       : '');
     const closingRow = (i) => `<tr class="pay-paid pay-close-r${i.proposal ? ' pay-prop' : ''}" data-ref="${esc(i.ref)}">
@@ -1684,13 +1680,17 @@
           <span class="pay-link-m"><span class="ltr-inline">${esc(p.ref)}</span> · ${dm(p.date)} · <span class="pay-how">${kindL(p)}</span></span>
           ${p.takenBy.length ? `<span class="pay-link-t">כבר משויך ל-<span class="ltr-inline">${esc(p.takenBy.join(', '))}</span></span>` : ''}</button></li>`).join('')}</ul>`
         : '<p class="muted">אין לספק הזה תשלום שעוד לא משויך לחשבונית ספק (חצי השנה האחרונה).</p>';
-      const { pop, close } = popAt(b, `<div class="pay-pop-h">שיוך לתשלום שיצא · ₪${shekel(o.amount)}</div><div class="muted small">${esc(o.supplier.name || o.supplier.code || '')} · <span class="ltr-inline">${esc(o.docno)}</span> · רק תשלומים שעוד לא משויכים לחשבונית ספק</div>${list}`, 'שיוך לתשלום');
+      // 🏢 תשלומים של אשל לאותו ספק (לפי הח.פ.) — "שולם מחשבון אשל"
+      const payerList = (o.fromPayer ?? []).length ? `<div class="pay-pop-sub"><img src="/img/eshel-mark.svg" alt="" width="16" height="16">שולם מחשבון ${esc(o.fromPayer[0].payerName)}</div><ul class="pay-links">${o.fromPayer.map((p) => `<li><button type="button" class="pay-link-o" data-p="${esc(p.ref)}" data-payer="${esc(p.payer)}">
+          <span class="pay-link-a num">₪${shekel(p.gross)}${p.match ? ' <span class="pill p-ok">תואם</span>' : ''}</span>
+          <span class="pay-link-m"><span class="ltr-inline">${esc(p.ref)}</span> · ${dm(p.date)} · <span class="pay-how">${kindL(p)}</span></span></button></li>`).join('')}</ul>` : '';
+      const { pop, close } = popAt(b, `<div class="pay-pop-h">שיוך לתשלום שיצא · ₪${shekel(o.amount)}</div><div class="muted small">${esc(o.supplier.name || o.supplier.code || '')} · <span class="ltr-inline">${esc(o.docno)}</span> · רק תשלומים שעוד לא משויכים לחשבונית ספק</div>${list}${payerList}`, 'שיוך לתשלום');
       pop.addEventListener('click', (ev) => {
         const x = ev.target.closest('.pay-link-o');
         if (!x) return;
         x.disabled = true;
-        api('POST', '/api/priority/payments/link', { ref: b.dataset.ref, payment: x.dataset.p })
-          .then((res) => { close(); toast(`שויך ל-${res.paymentRef} — עבר ל"שולם"`); return payments(); })
+        api('POST', '/api/priority/payments/link', { ref: b.dataset.ref, payment: x.dataset.p, payer: x.dataset.payer || '' })
+          .then((res) => { close(); toast(`שויך ל-${res.paymentRef}${x.dataset.payer ? ' (מחשבון אשל)' : ''} — עבר ל"שולם"`); return payments(); })
           .catch((err) => { x.disabled = false; toast(err.message, true); });
       });
     };
@@ -1738,14 +1738,6 @@
           .catch((err) => { ng.disabled = false; toast(err.message, true); });
       }
       // ✅ "שולם" ביד / להחזיר
-      const no = e.target.closest('.pay-other-no');
-      if (no) {
-        no.disabled = true;
-        api('POST', '/api/priority/payments/reject-other-pay', { ref: no.dataset.ref })
-          .then(() => { toast('ההצעה ירדה — התשלום הזה לא יוצע שוב לשורה'); return payments(); })
-          .catch((err) => { no.disabled = false; toast(err.message, true); });
-        return;
-      }
       const cf = e.target.closest('.pay-confirm, .pay-unconfirm');
       if (cf) {
         const undo = cf.classList.contains('pay-unconfirm');
