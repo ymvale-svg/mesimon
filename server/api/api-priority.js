@@ -236,7 +236,7 @@ function register(router) {
     }
     const r = await Payments.report(actor, f);
     if (sp.get('format') !== 'xlsx') return sendJson(res, 200, r);
-    const buf = Payments.toXlsx(r);
+    const buf = Payments.toXlsx(r, { banks: ToPayment.allowed(actor) });
     res.writeHead(200, {
       'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       'content-length': buf.length,
