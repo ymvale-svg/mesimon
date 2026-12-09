@@ -1330,7 +1330,7 @@ async function handleDirectAs(msg) {
     const doc = await Instinct.looksLikeDocument(msg.file);
     clearTimeout(slowPhoto);
     if (!doc) {
-      Instinct.offerFile(user.id, msg.file);
+      Instinct.offerFile(user.id, msg.file, { asked: true });
       rememberFile(user.id, msg.file); // "קבלת סחורה 📦" — אם הבדיקה טעתה
       const ask = '📷 מה לעשות עם התמונה?';
       log({ ...base, text: `[📷 ${msg.file.name || 'תמונה'}]`, action: 'instinct', status: 'unclear', result: 'תמונה רגילה בלי כיתוב — נשאל מה לעשות', reply: ask });

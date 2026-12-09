@@ -163,12 +163,21 @@ async function looksLikeDocument(file) {
 const files = new Map(); // userId → { list: [file], at }
 const FILES_MAX = 5;
 
-/** קובץ שהעובד שלח — לבקשה שאחריו. כמה קבצים ברצף (בתוך ‎FILE_MS‎) נשמרים יחד, לפי הסדר (סקירה 7.12.26: "לאחד שני קבצים") */
-function offerFile(userId, file) {
+/**
+ * קובץ שהעובד שלח — לבקשה שאחריו. כמה קבצים ברצף (בתוך ‎FILE_MS‎) נשמרים יחד, לפי הסדר (סקירה 7.12.26: "לאחד שני קבצים").
+ * ‎asked‎ — הבוט שאל עליו "📷 מה לעשות עם התמונה?": התשובה היא ההוראה לקובץ, והעובד כבר יודע שהוא יוצא איתה (סקירה 8.12.26)
+ */
+function offerFile(userId, file, { asked = false } = {}) {
   if (!file?.url) return;
   const cur = files.get(userId);
   const list = cur && Date.now() - cur.at < cfg.FILE_MS ? cur.list.filter((f) => f.url !== file.url) : [];
-  files.set(userId, { list: [...list, file].slice(-FILES_MAX), at: Date.now() });
+  files.set(userId, { list: [...list, file].slice(-FILES_MAX), at: Date.now(), asked });
+}
+
+/** הקובץ שהבוט שאל עליו "מה לעשות?" ועוד מחכה לתשובה — בלי לקחת אותו */
+function askedFile(userId) {
+  const f = files.get(userId);
+  return f?.asked && Date.now() - f.at < cfg.FILE_MS ? f.list.at(-1) ?? null : null;
 }
 
 const live = (userId) => { const f = files.get(userId); return f && Date.now() - f.at < cfg.FILE_MS ? f.list : []; };
@@ -614,7 +623,7 @@ function reset() {
 }
 
 module.exports = {
-  DEFAULT_PHONE, TRIGGER, MENTION, phone, isInstinct, allowed, redact, checkFile, offerFile, peekFile, takeFile, takeFiles, fileCount, requestFiles, request, search, receive, openQuestion, awaitingReply, isReplyTo, inConversation, looksLikeDocument,
+  DEFAULT_PHONE, TRIGGER, MENTION, phone, isInstinct, allowed, redact, checkFile, offerFile, askedFile, peekFile, takeFile, takeFiles, fileCount, requestFiles, request, search, receive, openQuestion, awaitingReply, isReplyTo, inConversation, looksLikeDocument,
   NO_GUESS,
   _internal: { cfg, reset, targetOf, classify, expire }
 };
