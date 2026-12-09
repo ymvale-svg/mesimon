@@ -1,7 +1,7 @@
 'use strict';
 /**
- * ✍️ הוראת העברה לחתימה (‎server/priority/transfer-sign.js‎, 07.12.26): קישור לכל מורשה חתימה (וואטסאפ / מייל), לפי הסדר או הראשון
- * שחותם; בסוף — מייל "אושרה" עם ה-PDF החתום לקבלת ההוראה ולמי ששלח, ומקבלת סחורה / חשבון חלקי / חשבונית ספק — גם לנספחים בפריוריטי.
+ * ✍️ הוראת העברה לחתימה (‎server/priority/transfer-sign.js‎, 07.12.26): קישור לכל מורשה חתימה (וואטסאפ / מייל), כולם במקביל או הראשון
+ * שחותם; בסוף — מייל "מאושרת" עם ה-PDF החתום לקבלת ההוראה ולמי ששלח, ומקבלת סחורה / חשבון חלקי / חשבונית ספק — גם לנספחים בפריוריטי.
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -48,38 +48,40 @@ function setup(t, { mode = 'all', notify = books.id, signers = [[ceo.id, 'מנכ
 const body = { ref: 'raba:receipt:GR1', approved: 20000, pct: 6, cashname: '91012742', cashdes: 'הבינלאומי 12742', date: '2026-12-15', details: 'תשלום שלב 2' };
 const tokenOf = (i) => JSON.parse(D.get('SELECT signers FROM transfer_signs ORDER BY id DESC LIMIT 1').signers)[i].token;
 
-test('כולם לפי הסדר: קישור לראשון (וואטסאפ ומייל), חתם — עובר לשני; בסוף — מייל "אושרה" עם PDF, ולנספחים של קבלת הסחורה', async (t) => {
+test('כולם — במקביל (07.12.26): קישור לכולם יחד (וואטסאפ ומייל); כל אחד חותם בזמן שלו, ורק כשכולם חתמו — מייל "<החברה> - הוראת העברה ל… מאושרת" עם PDF מאוחד, ולנספחים', async (t) => {
   const { wa, mails, pr } = setup(t);
   const st = await S.start(actor(admin), { ...body, channel: 'both' });
   assert.equal(st.status, 'pending');
-  assert.deepEqual(st.signers.map((s) => s.state), ['sent', 'waiting']);
-  assert.equal(wa.length, 1);
+  assert.deepEqual(st.signers.map((s) => s.state), ['sent', 'sent'], 'לשניהם יחד');
+  assert.equal(wa.length, 1, 'לשנייה אין טלפון');
   assert.equal(wa[0].chatId, '972500000001@c.us');
   assert.match(wa[0].text, /הוראת העברה לשם שוורץ אדריכלים — לחתימתך/);
   assert.match(wa[0].text, /https:\/\/app\.example\.com\/sign\.html\?t=[0-9a-f]{36}/);
+  assert.deepEqual(mails.map((m) => m.to).sort(), ['dana@example.com', 'gilad@example.com']);
   assert.equal(mails[0].subject, 'הוראת העברה לשם שוורץ אדריכלים — לחתימתך');
-  assert.equal(mails[0].to, 'gilad@example.com');
 
-  // מה החותם רואה: למי, איך, כמה, למה
+  // מה החותם רואה: למי, איך, כמה, למה — ושניהם יכולים לחתום כבר עכשיו
   const v = S.view(tokenOf(0));
   assert.equal(v.can, 'sign');
   assert.deepEqual([v.supplier, v.supplierBank.account, v.net, v.wtax, v.doc.type, v.doc.docno, v.doc.project, v.doc.details], ['שוורץ אדריכלים', '133584', 18800, 1200, 'קבלת סחורה', 'GR1', 'נשר מגורים', 'תשלום שלב 2']);
-  assert.equal(S.view(tokenOf(1)).can, 'later', 'השני — עוד לא תורו');
-  await assert.rejects(() => S.sign(tokenOf(1), { image: PNG }), (e) => e.status === 409);
+  assert.equal(S.view(tokenOf(1)).can, 'sign');
   await assert.rejects(() => S.sign(tokenOf(0), { image: 'data:image/png;base64,aGVsbG8=' }), (e) => e.status === 400);
 
+  // השנייה חותמת קודם — לא נשלח כלום, ממתינים לראשון
   mails.length = 0;
-  const after1 = await S.sign(tokenOf(0), { image: PNG });
+  const after1 = await S.sign(tokenOf(1), { image: PNG });
   assert.equal(after1.can, 'done');
-  assert.equal(mails.length, 1, 'לשנייה (בלי טלפון) — מייל');
-  assert.equal(mails[0].to, 'dana@example.com');
+  assert.equal(after1.status, 'pending');
+  assert.equal(mails.length, 0, 'עוד לא כולם חתמו');
+  assert.equal(pr.wrote('attachFile').length, 0);
+  await assert.rejects(() => S.sign(tokenOf(1), { image: PNG }), (e) => e.status === 409, 'פעמיים — לא');
 
-  mails.length = 0;
-  await S.sign(tokenOf(1), { image: PNG });
+  await S.sign(tokenOf(0), { image: PNG });
   const done = S.statusOf('raba:receipt:GR1');
   assert.equal(done.status, 'approved');
-  assert.deepEqual(mails.map((m) => m.to).sort(), ['books@example.com', 'sarit@example.com']);
-  assert.equal(mails[0].subject, 'הוראת העברה לשם שוורץ אדריכלים אושרה');
+  assert.deepEqual(done.signers.map((s) => s.state), ['signed', 'signed']);
+  assert.deepEqual(mails.map((m) => m.to), ['sarit@example.com', 'books@example.com'], 'מי ששלח — ראשון; ומקבלת ההוראה');
+  assert.equal(mails[0].subject, 'רבץ רכסים - הוראת העברה לשוורץ אדריכלים מאושרת');
   const pdf = mails[0].attachments[0];
   assert.equal(pdf.mime, 'application/pdf');
   assert.equal((await K.L().PDFDocument.load(pdf.buf)).getPageCount(), 1);
@@ -88,6 +90,41 @@ test('כולם לפי הסדר: קישור לראשון (וואטסאפ ומיי
   assert.deepEqual(att[0].args.slice(0, 3), ['raba', 'receipt', 'GR1']);
   assert.deepEqual(done.attached, { ok: true, num: 7 });
   assert.equal(S.view(tokenOf(0)).can, 'closed');
+});
+
+test('כולם — במקביל: שניים חותמים באותו רגע — שתי החתימות נשמרות, וה-PDF המאוחד יוצא פעם אחת', async (t) => {
+  const { mails, pr } = setup(t, { notify: null });
+  await S.start(actor(admin), body);
+  mails.length = 0;
+  await Promise.all([S.sign(tokenOf(0), { image: PNG }), S.sign(tokenOf(1), { image: PNG })]);
+  const done = S.statusOf('raba:receipt:GR1');
+  assert.equal(done.status, 'approved');
+  assert.deepEqual(done.signers.map((s) => s.state), ['signed', 'signed']);
+  assert.equal(mails.length, 1, 'מייל "מאושרת" אחד — למי ששלח');
+  assert.equal(pr.wrote('attachFile').length, 1);
+});
+
+test('מורשה חתימה נוסף מחוץ למשימון: נשמר בהגדרות (שם + טלפון / מייל), מקבל קישור כמו כולם, ושמו מתחת לחתימה', async (t) => {
+  const { wa, mails } = setup(t, { notify: null });
+  Settings.save({ companies: Settings.companies().map((c) => (c.code === 'raba' ? { ...c, signers: [{ userId: ceo.id, title: 'מנכ"ל' }, { ext: true, name: 'אלכס כהן', phone: '052-1234567', email: 'Alex@Example.com', title: 'דירקטור' }] } : c)) });
+  const saved = Settings.companies().find((c) => c.code === 'raba').signers[1];
+  assert.deepEqual(saved, { ext: true, name: 'אלכס כהן', phone: '052-1234567', email: 'alex@example.com', title: 'דירקטור' });
+  const st = await S.start(actor(admin), { ...body, channel: 'both' });
+  assert.deepEqual(st.signers.map((s) => [s.name, s.title, s.state]), [['גלעד', 'מנכ"ל', 'sent'], ['אלכס כהן', 'דירקטור', 'sent']]);
+  assert.deepEqual(wa.map((w) => w.chatId).sort(), ['972500000001@c.us', '972521234567@c.us'], 'הטלפון — לפורמט של וואטסאפ');
+  assert.ok(mails.some((m) => m.to === 'alex@example.com' && m.toName === 'אלכס כהן'));
+  assert.equal(S.view(tokenOf(1)).you.name, 'אלכס כהן');
+  await S.sign(tokenOf(1), { image: PNG });
+  await S.sign(tokenOf(0), { image: PNG });
+  assert.equal(S.statusOf('raba:receipt:GR1').status, 'approved');
+});
+
+test('מורשה חתימה נוסף — בלי שם, בלי טלפון ומייל, או מספר לא תקין: לא נשמר', () => {
+  const put = (x) => () => Settings.save({ companies: Settings.companies().map((c) => (c.code === 'raba' ? { ...c, signers: [{ ext: true, ...x }] } : c)) });
+  assert.throws(put({ phone: '0521234567' }), /חסר שם/);
+  assert.throws(put({ name: 'אלכס' }), /חסר טלפון \(וואטסאפ\) או מייל/);
+  assert.throws(put({ name: 'אלכס', phone: '12' }), /הטלפון אינו תקין/);
+  assert.throws(put({ name: 'אלכס', email: 'alex@' }), /המייל אינה תקינה/);
 });
 
 test('אחד מהם: נשלח לכולם, הראשון שחותם סוגר — והשאר "לא נדרש"', async (t) => {
@@ -118,6 +155,10 @@ test('לא לאשר: נסגר, ומי ששלח מקבל את הסיבה; בקש�
   assert.match(mails[0].subject, /לא אושרה/);
   assert.match(mails[0].text, /הסכום לא תואם לחשבון/);
   assert.equal(mails[0].to, 'sarit@example.com');
+  // 🔒 אבטחה (08.12.26): כמו בסוף סבב שאושר — הקישורים של שאר החותמים נסגרים (בלי פרטי הבנק ובלי ה-PDF דרכם); מי שדחה — רואה "לא אושרה"
+  assert.equal(S.view(tokenOf(1)), null, 'הקישור של חותם אחר — כבר לא בתוקף');
+  assert.equal(await S.pdfOf(tokenOf(1)), null, 'גם ה-PDF');
+  assert.equal(S.view(tokenOf(0)).can, 'closed');
 });
 
 test('בלי מורשי חתימה לחברה / בלי כתובת האתר — לא שולחים; ביטול מהלוח', async (t) => {

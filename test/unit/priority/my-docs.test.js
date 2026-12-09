@@ -104,7 +104,7 @@ test('קבלת סחורה ששולמה — "כן, שולם", התאריך ומס
   assert.deepEqual(r.buttons, [MyDocs.MINE_BTN]);
 });
 
-test('לא שולם: ישולם ב-15 · בחשבונית · באיחור · "נראה ששולם" (לפי סכום — לא ודאי)', async (t) => {
+test('לא שולם: ישולם ב-15 · בחשבונית · באיחור · לפי סכום — "שולם" (08.12.26: לא "נראה ששולם"); לא חד-משמעי — "בבדיקה"', async (t) => {
   reset(); fake(t);
   const u = user({ role: 'employee' });
   pay('receipt', 'GR1', [u.id], {}, { supplier: { name: 'אפקון' } });
@@ -120,9 +120,15 @@ test('לא שולם: ישולם ב-15 · בחשבונית · באיחור · "נ
   r = await ask(u, 'שולמה הקבלה של מלט ישראל?');
   assert.match(r.text, /באיחור/);
   assert.match(r.text, /היה אמור להיות משולם ב-15\.11\.26/);
+  pay('receipt', 'GR5', [u.id], { paid_at: '2026-11-16', payment_ref: 'BT10', paid_how: 'guess' }, { supplier: { name: 'צבעי אורנים' } });
+  D.run(`UPDATE payment_items SET paid_info = '{"ambiguous":true}' WHERE docno = 'GR5'`);
   r = await ask(u, 'שולמה הקבלה של בטון הגליל?');
-  assert.match(r.text, /נראה שכן/);
-  assert.match(r.text, /עוד לא ודאי/);
+  assert.match(r.text, /כן, שולם/);
+  assert.match(r.text, /שולם ב-\*15\.11\.26\* \(BT9\)/);
+  assert.doesNotMatch(r.text, /נראה/);
+  r = await ask(u, 'שולמה הקבלה של צבעי אורנים?');
+  assert.match(r.text, /בבדיקה/);
+  assert.doesNotMatch(r.text, /נראה/);
 });
 
 test('חשבון עסקה — מתי ישולם', async (t) => {

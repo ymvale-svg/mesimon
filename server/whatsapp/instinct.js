@@ -160,20 +160,57 @@ async function looksLikeDocument(file) {
 // קבצים שהעובד שלח — לבקשה שאחריהם
 // ---------------------------------------------------------------------------
 
-const files = new Map(); // userId → { file, at }
+const files = new Map(); // userId → { list: [file], at }
+const FILES_MAX = 5;
 
-function offerFile(userId, file) { if (file?.url) files.set(userId, { file, at: Date.now() }); }
+/**
+ * קובץ שהעובד שלח — לבקשה שאחריו. כמה קבצים ברצף (בתוך ‎FILE_MS‎) נשמרים יחד, לפי הסדר (סקירה 7.12.26: "לאחד שני קבצים").
+ * ‎asked‎ — הבוט שאל עליו "📷 מה לעשות עם התמונה?": התשובה היא ההוראה לקובץ, והעובד כבר יודע שהוא יוצא איתה (סקירה 8.12.26)
+ */
+function offerFile(userId, file, { asked = false } = {}) {
+  if (!file?.url) return;
+  const cur = files.get(userId);
+  const list = cur && Date.now() - cur.at < cfg.FILE_MS ? cur.list.filter((f) => f.url !== file.url) : [];
+  files.set(userId, { list: [...list, file].slice(-FILES_MAX), at: Date.now(), asked });
+}
 
-/** הקובץ שממתין לבקשה — בלי לקחת אותו (להבנת הבקשה: "תתקן את המסמך" מתייחס אליו) */
-function peekFile(userId) {
+/** הקובץ שהבוט שאל עליו "מה לעשות?" ועוד מחכה לתשובה — בלי לקחת אותו */
+function askedFile(userId) {
   const f = files.get(userId);
-  return f && Date.now() - f.at < cfg.FILE_MS ? f.file : null;
+  return f?.asked && Date.now() - f.at < cfg.FILE_MS ? f.list.at(-1) ?? null : null;
+}
+
+const live = (userId) => { const f = files.get(userId); return f && Date.now() - f.at < cfg.FILE_MS ? f.list : []; };
+
+/** הקובץ שממתין לבקשה — בלי לקחת אותו (להבנת הבקשה: "תתקן את המסמך" מתייחס אליו). כמה — האחרון */
+function peekFile(userId) {
+  return live(userId).at(-1) ?? null;
+}
+
+/** כמה קבצים ממתינים לבקשה */
+function fileCount(userId) { return live(userId).length; }
+
+/** כל הקבצים שממתינים לבקשה, לפי הסדר — ולוקחים אותם */
+function takeFiles(userId) {
+  const list = live(userId);
+  files.delete(userId);
+  return list;
 }
 
 function takeFile(userId) {
-  const f = files.get(userId);
-  files.delete(userId);
-  return f && Date.now() - f.at < cfg.FILE_MS ? f.file : null;
+  return takeFiles(userId).at(-1) ?? null;
+}
+
+/**
+ * בקשה עם כמה קבצים: הראשון יוצא עם הבקשה, וכל אחד אחריו — אחרי שהקודם נשלח, "בהמשך לבקשה הקודמת" (כמו קובץ
+ * שנשלח באמצע שיחה עם אינסטינקט). מחזיר את הבקשה הראשונה.
+ */
+function requestFiles(user, text, list, opts = {}) {
+  const [first = null, ...rest] = list ?? [];
+  const head = request(user, text, { ...opts, file: first });
+  let chain = head.done;
+  for (const file of rest) chain = chain.then(() => request(user, '', { file, ref: opts.ref ?? null }).done);
+  return head;
 }
 
 
@@ -586,7 +623,7 @@ function reset() {
 }
 
 module.exports = {
-  DEFAULT_PHONE, TRIGGER, MENTION, phone, isInstinct, allowed, redact, checkFile, offerFile, peekFile, takeFile, request, search, receive, openQuestion, awaitingReply, isReplyTo, inConversation, looksLikeDocument,
+  DEFAULT_PHONE, TRIGGER, MENTION, phone, isInstinct, allowed, redact, checkFile, offerFile, askedFile, peekFile, takeFile, takeFiles, fileCount, requestFiles, request, search, receive, openQuestion, awaitingReply, isReplyTo, inConversation, looksLikeDocument,
   NO_GUESS,
   _internal: { cfg, reset, targetOf, classify, expire }
 };

@@ -525,11 +525,14 @@ async function meetingRecording(zoomMeetingId) {
  */
 function recordingScope(actor) {
   if (P.can(actor, 'manage_users')) return { all: true, hosts: D.all('SELECT id FROM zoom_users').map((z) => z.id), meetingIds: new Set() };
-  const email = String(D.get('SELECT email FROM users WHERE id = ?', actor.id)?.email ?? '').toLowerCase();
+  // ההזמנה יכולה להיות לכתובת הפרטית או לכתובת העבודה (סקירה 8.12.26)
+  const u = D.get('SELECT email, work_email FROM users WHERE id = ?', actor.id) ?? {};
+  const [email, work] = [u.email, u.work_email].map((e) => String(e ?? '').trim().toLowerCase());
   const mine = D.all(
     `SELECT zoom_user_id, zoom_meeting_id FROM meetings
-      WHERE zoom_meeting_id IS NOT NULL AND (owner_id = ? OR created_by = ? OR via_user_id = ? OR (? <> '' AND lower(attendees) LIKE ?))`,
-    actor.id, actor.id, actor.id, email, `%"${email}"%`
+      WHERE zoom_meeting_id IS NOT NULL AND (owner_id = ? OR created_by = ? OR via_user_id = ?
+        OR (? <> '' AND lower(attendees) LIKE ?) OR (? <> '' AND lower(attendees) LIKE ?))`,
+    actor.id, actor.id, actor.id, email, `%"${email}"%`, work, `%"${work}"%`
   );
   return {
     all: false,

@@ -262,7 +262,8 @@ function payOf(row, d, run) {
   const base = { payDay: row.pay_day || d.payDay || '', paidAt: row.paid_at || '', paymentRef: row.payment_ref || '',
     invoices: json(row.invoices, []), amount: Number(row.amount ?? d.amount ?? 0), currency: d.currency || ILS, terms: d.terms || '' };
   if (row.stage === 'paid') return { ...base, state: 'paid', how: row.paid_how || '' };
-  if (row.stage === 'open' && row.paid_how === 'guess') return { ...base, state: 'guess' };
+  // לפי סכום, חד-משמעי — "שולם" (08.12.26: לא "נראה ששולם"); לא חד-משמעי / הצעה — בבדיקה בהנהלת החשבונות
+  if (row.stage === 'open' && row.paid_how === 'guess') return json(row.paid_info, {}).ambiguous ? { ...base, state: 'guess' } : { ...base, state: 'paid', how: 'guess' };
   if (row.stage === 'open' && row.paid_how === 'board') return { ...base, state: 'paid', how: 'board' };   // תשלום מהלוח שנסגר — עוד בלי חשבונית
   if (row.stage === 'invoiced') return { ...base, state: 'invoiced' };
   if (row.stage === 'cancelled') return { ...base, state: 'cancelled' };
@@ -552,7 +553,7 @@ function headline(it, q, docs) {
       return '❌ *עוד לא שולם* — ועוד לא ברשימת התשלומים';
     }
     return {
-      paid: '✅ *כן, שולם*', guess: '🤔 *נראה שכן* — זוהה לפי הסכום, עוד לא ודאי', late: '⚠️ *עוד לא שולם* — וזה באיחור',
+      paid: '✅ *כן, שולם*', guess: '💡 *בבדיקה* — נמצא תשלום באותו סכום, הנהלת החשבונות מאשרת', late: '⚠️ *עוד לא שולם* — וזה באיחור',
       cancelled: `🗑️ ${gender(it, 'בוטל', 'בוטלה')}`
     }[p.state] ?? '❌ *עוד לא שולם*';
   }
@@ -568,8 +569,8 @@ function payLine(p) {
   if (!p) return '';
   const amt = p.amount ? ` · ${money(p.amount, p.currency)}` : '';
   switch (p.state) {
-    case 'paid': return `💰 שולם ב-*${dmy(p.paidAt) || '—'}*${p.paymentRef ? ` (${p.paymentRef})` : ''}${amt}${p.how === 'amount' ? ' — זוהה לפי סכום' : p.how === 'board' ? ' — עוד בלי חשבונית מס' : ''}`;
-    case 'guess': return `💰 נראה ששולם ב-${dmy(p.paidAt)}${p.paymentRef ? ` (${p.paymentRef})` : ''}${amt} — זוהה לפי סכום, עוד לא ודאי`;
+    case 'paid': return `💰 שולם ב-*${dmy(p.paidAt) || '—'}*${p.paymentRef ? ` (${p.paymentRef})` : ''}${amt}${p.how === 'amount' ? ' — זוהה לפי סכום' : p.how === 'board' || p.how === 'guess' ? ' — עוד בלי חשבונית מס' : ''}`;
+    case 'guess': return `💡 נמצא תשלום באותו סכום ב-${dmy(p.paidAt)}${p.paymentRef ? ` (${p.paymentRef})` : ''}${amt} — בבדיקה בהנהלת החשבונות`;
     case 'invoiced': return `🧾 בחשבונית ${p.invoices.join(', ') || 'ספק'}${p.payDay ? ` · ישולם ב-*${dmy(p.payDay)}*` : ''}${amt}`;
     case 'scheduled': return `📅 ישולם ב-*${dmy(p.payDay)}*${amt}${p.terms ? ` (${p.terms})` : ''}`;
     case 'late': return `⚠️ היה אמור להיות משולם ב-${dmy(p.payDay)}${amt}. כדאי לבדוק עם הנהלת החשבונות`;
@@ -645,7 +646,7 @@ async function mineSummary(actor, { today } = {}) {
   const monthAgo = new Date(Date.now() - 30 * DAY).toISOString().slice(0, 10);
   const paid = withPay.filter((d) => d.pay.state === 'paid' && d.pay.paidAt >= monthAgo);
   if (!open.length && !paid.length) return { text: 'אין כרגע מסמכים שלך שמחכים לתשלום, ולא שולם לך כלום בחודש האחרון.', buttons: [], result: 'התשלומים שלי — ריק' };
-  const state = (d) => ({ late: '⚠️ באיחור', none: 'בלי מועד', invoiced: `בחשבונית · ${dmy(d.pay.payDay)}`, guess: '🤔 נראה ששולם' }[d.pay.state] ?? dmy(d.pay.payDay));
+  const state = (d) => ({ late: '⚠️ באיחור', none: 'בלי מועד', invoiced: `בחשבונית · ${dmy(d.pay.payDay)}`, guess: '💡 בבדיקה' }[d.pay.state] ?? dmy(d.pay.payDay));
   const lines = [`💰 *התשלומים שלך*${open.length ? ` — ${open.length} ממתינים` : ''}`];
   for (const d of open.slice(0, 8)) lines.push(`• ${KINDS[d.kind].label} ${d.docno} · ${d.about} · ${money(d.pay.amount, d.pay.currency)} — ${state(d)}`);
   if (open.length > 8) lines.push(`ועוד ${open.length - 8}…`);

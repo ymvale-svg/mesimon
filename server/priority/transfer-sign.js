@@ -5,8 +5,10 @@
  * מהחלון "הוראת העברה" בלוח — "שליחה לחתימה": לכל מורשה חתימה של החברה (בהגדרות פריוריטי) נשלח **קישור משלו**, בוואטסאפ או במייל:
  * "הוראת העברה לשם <המוטב> — לחתימתך". בקישור (‎/sign.html?t=…‎, בלי התחברות — מוגן באסימון) — המסמך, למי מעבירים, איך (בנק / סניף /
  * חשבון), כמה (מאושר, ניכוי, נטו), למה (המסמך, הפרויקט, הפרטים), ומקום לחתימה (קנבס).
- *   • ‎all‎ — כולם, לפי הסדר: חתם — עובר לבא אחריו. ‎any‎ — נשלח לכולם, הראשון שחותם סוגר.
- *   • בסוף — מקבל/ת ההוראה (‎signNotify‎ בהגדרות; אין — מי ששלח) מקבלת מייל "הוראת העברה לשם … אושרה" עם ה-PDF החתום, וגם מי ששלח.
+ *   • נשלח לכל מורשי החתימה **במקביל** (07.12.26). ‎all‎ — כולם חותמים, כל אחד בקישור שלו ובזמן שלו; ההוראה מאושרת כשהאחרון
+ *     חתם, וה-PDF המאוחד (כל החתימות) יוצא. ‎any‎ — הראשון שחותם סוגר.
+ *   • מורשה חתימה נוסף מחוץ למשימון (שם, טלפון / מייל בהגדרות) — מקבל קישור כמו כולם.
+ *   • בסוף — מי ששלח, ומקבל/ת ההוראה (‎signNotify‎ בהגדרות), מקבלים מייל "<החברה> - הוראת העברה ל<המוטב> מאושרת" עם ה-PDF החתום.
  *   • נפתח מקבלת סחורה, חשבון חלקי או חשבונית ספק — ה-PDF החתום נכנס גם לנספחים של המסמך בפריוריטי (חברה פתוחה לכתיבה בלבד).
  *   • **חותמת החברה** (הגדרות ← מורשי חתימה) — מתווספת בסוף הסבב: "אחד מהם" — על החותם; "כולם" — על חתימת המנכ"ל (‎stampAt‎).
  *   • "לא לאשר" — הבקשה נסגרת, ומי ששלח מקבל הודעה עם הסיבה.
@@ -17,6 +19,7 @@ const D = require('../core').Db;
 const Ports = require('../core').Ports;
 const Priority = require('../integrations').Priority;
 const Mailer = require('../integrations').Mailer;
+const Whatsapp = require('../integrations').Whatsapp;
 const T = require('../core').MailTemplates;
 const Settings = require('./priority-settings');
 const Letter = require('./transfer-letter');
@@ -39,6 +42,8 @@ const linkOf = (token) => `${baseUrl()}/sign.html?t=${token}`;
 const newToken = () => crypto.randomBytes(18).toString('hex');
 const nis = (v) => `₪${Letter.money(v)}`;
 const userOf = (id) => D.get("SELECT id, full_name, email, phone FROM users WHERE id = ? AND status = 'active'", id);
+/** לאן שולחים למורשה החתימה: משתמש משימון — מהמשתמש; מורשה חתימה נוסף — מה שנרשם בהגדרות */
+const contactOf = (s) => (s.ext ? { id: null, full_name: s.name, phone: s.phone || '', email: s.email || '' } : userOf(s.userId));
 
 function load(id) {
   const r = D.get('SELECT * FROM transfer_signs WHERE id = ?', id);
@@ -56,7 +61,9 @@ function store(r) {
 async function wa(user, text) {
   if (!user?.phone || !Ports.has('waBot')) return false;
   const bot = Ports.get('waBot');
-  const chatId = `${String(user.phone).replace(/\D/g, '')}@c.us`;
+  const phone = Whatsapp.normalizePhone(user.phone);
+  if (!phone) return false;
+  const chatId = `${phone}@c.us`;
   try {
     const sent = await bot.sendText(chatId, text);
     bot.log?.({ channel: 'direct', chatId, userId: user.id, who: user.full_name, action: 'transfer_sign', status: sent ? 'ok' : 'skipped', result: text.split('\n')[0].slice(0, 300) });
@@ -98,7 +105,7 @@ function card(r, intro, link, linkText) {
 /** הקישור למורשה החתימה ‎i‎ — בערוץ שנבחר. מחזיר באילו ערוצים יצא */
 async function ask(r, i) {
   const s = r.signers[i];
-  const u = userOf(s.userId);
+  const u = contactOf(s);
   const subject = `הוראת העברה לשם ${r.supplier} — לחתימתך`;
   const link = linkOf(s.token);
   const via = [];
@@ -114,12 +121,15 @@ async function ask(r, i) {
   return via;
 }
 
-/** מי הבא: ‎all‎ — הראשון שעוד לא קיבל; ‎any‎ — כולם */
+/** שליחה לכל מי שעוד לא קיבל — במקביל, בשני המצבים */
 async function dispatch(r) {
-  const waiting = r.signers.map((s, i) => [s, i]).filter(([s]) => s.state === 'waiting');
-  const next = r.mode === 'any' ? waiting : waiting.slice(0, 1);
-  for (const [, i] of next) await ask(r, i);
-  store(r);
+  for (const [, i] of r.signers.map((s, j) => [s, j]).filter(([s]) => s.state === 'waiting')) await ask(r, i);
+  // חותם שחתם בינתיים (הקישור שלו כבר אצלו) — המצב שלו נשמר: מעדכנים רק את מה שהשליחה שינתה
+  const cur = load(r.id);
+  if (cur) {
+    for (const [i, s] of r.signers.entries()) if (cur.signers[i]?.state === 'waiting') cur.signers[i] = { ...cur.signers[i], state: s.state, sentAt: s.sentAt, via: s.via };
+    store(cur);
+  } else store(r);
 }
 
 // ---------------------------------------------------------------------------
@@ -134,7 +144,10 @@ async function start(actor, b = {}) {
   if (!co?.signers?.length) throw new SignError('אין מורשי חתימה לחברה — מוסיפים בהגדרות פריוריטי ← מורשי חתימה', 409);
   if (!baseUrl()) throw new SignError('חסרה כתובת האתר (public_url בהגדרות המערכת) — בלעדיה אין קישור לחתימה', 409);
   for (const p of D.all("SELECT id FROM transfer_signs WHERE ref = ? AND status = 'pending'", row.ref)) cancelRow(p.id, actor, 'נשלחה הוראה חדשה');
-  const signers = co.signers.map((x) => ({ userId: x.userId, name: userOf(x.userId)?.full_name ?? '', title: x.title || '', token: newToken(), state: 'waiting' }));
+  const signers = co.signers.map((x) => ({
+    ...(x.ext ? { ext: true, name: x.name, phone: x.phone || '', email: x.email || '' } : { userId: x.userId, name: userOf(x.userId)?.full_name ?? '' }),
+    title: x.title || '', token: newToken(), state: 'waiting'
+  }));
   const info = {
     companyName: Letter.companyOf(row.company).name, typeLabel: Payments.typeLabel(row.type), project: row.it.project?.name ?? '',
     by: { id: actor.id, name: actor.name ?? '' }, notify: co.signNotify ?? null
@@ -192,13 +205,13 @@ function byToken(token) {
   return { r, i: t.idx, s: r.signers[t.idx] };
 }
 
-/** מה החותם רואה: המסמך ופרטיו, מי כבר חתם, ומה הוא יכול לעשות (‎can‎: sign / done / closed / later) */
+/** מה החותם רואה: המסמך ופרטיו, מי כבר חתם, ומה הוא יכול לעשות (‎can‎: sign / done / closed). נשלח לכולם במקביל — אין "עוד לא תורך" */
 function view(token) {
   const x = byToken(token);
   if (!x) return null;
   const { r, s } = x;
   const L = r.letter;
-  const can = r.status !== 'pending' ? 'closed' : s.state === 'signed' ? 'done' : s.state === 'sent' ? 'sign' : 'later';
+  const can = r.status !== 'pending' ? 'closed' : s.state === 'signed' ? 'done' : ['sent', 'waiting'].includes(s.state) ? 'sign' : 'closed';
   return {
     can, status: r.status, mode: r.mode,
     you: { name: s.name, title: s.title },
@@ -245,7 +258,7 @@ async function sign(token, b = {}) {
   const { r, s } = x;
   if (r.status !== 'pending') throw new SignError('ההוראה כבר נסגרה', 409);
   if (s.state === 'signed') throw new SignError('כבר חתמת על ההוראה הזו', 409);
-  if (s.state !== 'sent') throw new SignError('עוד לא הגיע תורך לחתום', 409);
+  if (s.state !== 'sent' && s.state !== 'waiting') throw new SignError('אי אפשר לחתום על ההוראה הזו עכשיו', 409);
   const buf = Buffer.from(String(b.image ?? '').split(',').pop(), 'base64');
   if (!buf.length || buf[0] !== 0x89 || buf.toString('latin1', 1, 4) !== 'PNG') throw new SignError('החתימה חסרה');
   if (buf.length > SIG_MAX) throw new SignError('החתימה גדולה מדי');
@@ -254,14 +267,17 @@ async function sign(token, b = {}) {
   s.sig = buf.toString('base64');
   const done = r.mode === 'any' || r.signers.every((y) => y.state === 'signed');
   if (r.mode === 'any') for (const y of r.signers) if (y.state !== 'signed') y.state = 'skipped';
+  // נשמר מיד (בלי ‎await‎ באמצע): שני חותמים במקביל — כל אחד קורא את המצב העדכני, והאחרון הוא שסוגר
   if (done) {
     r.status = 'approved';
     r.done_at = D.nowIso();
-    store(r);
+  }
+  store(r);
+  if (done) {
     // מי שחתם — הקישור שלו נשאר (רואה "אושרה"); מי שלא נדרש — הקישור נסגר
     for (const [i, y] of r.signers.entries()) if (y.state !== 'signed') D.run('DELETE FROM transfer_sign_tokens WHERE sign_id = ? AND idx = ?', r.id, i);
     await complete(r);
-  } else await dispatch(r);
+  }
   return view(token);
 }
 
@@ -270,13 +286,15 @@ async function reject(token, b = {}) {
   const x = byToken(token);
   if (!x) throw new SignError('הקישור אינו תקין או שפג תוקפו', 404);
   const { r, s } = x;
-  if (r.status !== 'pending' || s.state !== 'sent') throw new SignError('אי אפשר לדחות את ההוראה הזו עכשיו', 409);
+  if (r.status !== 'pending' || !['sent', 'waiting'].includes(s.state)) throw new SignError('אי אפשר לדחות את ההוראה הזו עכשיו', 409);
   s.state = 'rejected';
   s.at = D.nowIso();
   s.reason = String(b.reason ?? '').trim().slice(0, 300);
   r.status = 'rejected';
   r.done_at = D.nowIso();
   store(r);
+  // 🔒 כמו בסוף סבב שאושר: הקישורים של שאר החותמים נסגרים (פרטי הבנק וה-PDF — בלי התחברות); מי שדחה — רואה "לא אושרה"
+  D.run('DELETE FROM transfer_sign_tokens WHERE sign_id = ? AND idx != ?', r.id, x.i);
   const by = userOf(r.info.by?.id);
   const subject = `הוראת העברה לשם ${r.supplier} — לא אושרה`;
   const m = card(r, `${s.name} לא אישר/ה את ההוראה${s.reason ? `: ${s.reason}` : ''}`, '', '');
@@ -300,11 +318,11 @@ async function complete(r) {
       console.error(`[משימון] הוראת העברה ${r.id} — צירוף לנספחים ב-${r.company} ${r.docno}:`, err.message);
     }
   }
-  const subject = `הוראת העברה לשם ${r.supplier} אושרה`;
+  const subject = `${r.info.companyName} - הוראת העברה ל${r.supplier} מאושרת`;
   const names = r.signers.filter((s) => s.state === 'signed').map((s) => s.name).join(', ');
   const intro = `${subject} — נחתמה על ידי ${names}.${result.attached?.ok ? ` צורפה לנספחים של ${r.docno} בפריוריטי.` : ''}`;
   const m = card(r, intro, '', '');
-  for (const id of [...new Set([r.info.notify, r.info.by?.id].filter(Boolean))]) {
+  for (const id of [...new Set([r.info.by?.id, r.info.notify].filter(Boolean))]) {
     const u = userOf(id);
     if (!u) continue;
     if (await mail(u, { subject, html: m.html, text: m.text, attachments: [{ buf, fileName, mime: 'application/pdf' }] })) result.mailed.push(u.full_name);

@@ -250,7 +250,22 @@ function isBotLabel(text) {
 
 /** פגישה בשפה חופשית: "נושא עם א, ב ו-ג" — המשתתפים: עובדים שהשם שלהם מופיע */
 function freeMeeting(text) {
-  const t = WaUi.normalize(text);
+  const t = WaUi.normalize(text).replace(/[.!?]+$/, '').trim();
+  /*
+   * "פגישה / ישיבה עם X, <נושא>[, <תאריך>]" ו"פגישה עם X בנושא <נושא>" (סקירה 7.12.26: "פגישה עם איציק, סטטוס משימות תפעול,
+   * השביעי לשתים עשרה" נשמרה כ"פגישה" — הנושא אבד). הנושא — שם הפגישה; X — המשתתפים; מה שאחרי הנושא (תאריך) — לא בשם.
+   */
+  const lead = /^(?:ה?פגישה|ה?ישיבה)\s+עם\s+(.+)$/.exec(t);
+  if (lead) {
+    const about = /^(.*?)\s+(?:בנושא|לגבי|על)\s+(.+)$/.exec(lead[1]);
+    const parts = about ? [about[1], about[2]] : lead[1].split(/\s*,\s*/);
+    const who = parts[0].trim();
+    const topic = String(parts[1] ?? '').trim();
+    return {
+      source: 'free', ref: '', title: (topic ? `פגישה: ${topic}` : `פגישה עם ${who}`).slice(0, 200),
+      start: null, end: null, taskId: null, people: peopleFromText(who)
+    };
+  }
   const m = /^(.*?)\s+עם\s+(.+)$/.exec(t);
   const title = (m ? m[1] : t).replace(/^(?:זו|זאת|זה|ה?פגישה\s+של)\s+/, '').trim() || 'פגישה';
   const people = peopleFromText(m ? m[2] : t);

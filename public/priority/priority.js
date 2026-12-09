@@ -558,8 +558,18 @@
         : esc(l.description));
       const delCell = (l) => (ed?.remove
         ? `<td><button type="button" class="btn small${confirmLine === l.n ? ' confirm' : ''}" data-del-line="${l.n}" aria-label="הסרת שורה ${l.n}: ${esc(l.description)}">${confirmLine === l.n ? 'להסיר?' : ui('x')}</button></td>` : '');
-      const lines = v.lines?.length ? `${ed ? '<p class="hint">אפשר לתקן כמות או תיאור ישירות בטבלה — Enter שומר, Esc מחזיר.</p>' : ''}<div class="scroll"><table class="t lines"><thead><tr><th>#</th><th>פריט</th><th>כמות</th>${d.key === 'receipt' ? '<th>מחיר</th>' : '<th>מק"ט</th>'}${ed?.remove ? '<th><span class="sr-only">הסרה</span></th>' : ''}</tr></thead><tbody>
-        ${v.lines.map((l) => `<tr${l.unclear || l.open ? ' class="unclear"' : ''}><td class="num">${l.n}</td><td class="wrap">${desCell(l)}${l.unclear ? ' <span class="pill p-warn">לא ברור</span>' : ''}${l.open ? ' <span class="pill p-warn">לבחור</span>' : ''}</td><td class="num qty">${qtyCell(l)}</td><td class="num">${d.key === 'receipt' ? num(l.price) : esc(l.part ?? '')}</td>${delCell(l)}</tr>`).join('')}
+      // 📋 דרישת רכש: רשימה נפתחת בכל שורה — האפשרויות מהקטלוג, ובסוף "שלח לרכש לבנייה" (נשלח למנוע: "שורה 2 מק"ט …")
+      const pick = d.key === 'demand' && v.choose && !deskBusy;
+      const partCell = (l) => {
+        if (!pick) return l.build ? '<span class="pill p-mute">לבנייה ברכש</span>' : l.open ? '' : `<span class="ltr-inline">${esc(l.part ?? '')}</span>`;
+        const cur = l.build ? '__build' : l.open ? '' : l.part;
+        const opts = [l.open ? '<option value="" selected disabled>— לבחור —</option>' : '',
+          ...(l.choices ?? []).map((c) => `<option value="${esc(c.code)}"${c.code === cur ? ' selected' : ''}>${esc(c.des)} (${esc(c.code)})</option>`),
+          `<option value="__build"${cur === '__build' ? ' selected' : ''}>${esc(v.buildLabel ?? 'שלח לרכש לבנייה')}</option>`];
+        return `<select class="cell-in pick-in" data-pick="${l.n}" data-orig="${esc(cur)}" aria-label="פריט מהקטלוג — שורה ${l.n}: ${esc(l.description)}">${opts.join('')}</select>`;
+      };
+      const lines = v.lines?.length ? `${ed ? `<p class="hint">אפשר לתקן כמות או תיאור ישירות בטבלה — Enter שומר, Esc מחזיר.${pick ? ' בעמודת המק"ט — לבחור פריט מהקטלוג או לשלוח לרכש לבנייה; אפשר גם לחזור ולשנות.' : ''}</p>` : ''}<div class="scroll"><table class="t lines"><thead><tr><th>#</th><th>פריט</th><th>כמות</th>${d.key === 'receipt' ? '<th>מחיר</th>' : '<th>מק"ט</th>'}${ed?.remove ? '<th><span class="sr-only">הסרה</span></th>' : ''}</tr></thead><tbody>
+        ${v.lines.map((l) => `<tr${l.unclear || l.open ? ' class="unclear"' : ''}><td class="num">${l.n}</td><td class="wrap">${desCell(l)}${l.unclear ? ' <span class="pill p-warn">לא ברור</span>' : ''}${l.open ? ' <span class="pill p-warn">לבחור</span>' : ''}</td><td class="num qty">${qtyCell(l)}</td><td class="${d.key === 'receipt' ? 'num' : 'pick'}">${d.key === 'receipt' ? num(l.price) : partCell(l)}</td>${delCell(l)}</tr>`).join('')}
         </tbody></table></div>` : '';
       const totals = v.totals && v.totals.total !== null ? `<p class="totals num">לפני מע"מ ${num(v.totals.beforeVat)} · מע"מ ${num(v.totals.vat)} · <b>סה"כ ${num(v.totals.total)} ₪</b></p>` : '';
       const last = [...desk.messages].reverse().find((m) => m.from === 'bot');
@@ -607,6 +617,15 @@
         refocus = `[data-cell="des"][data-line="${line}"]`;
         deskSend(`שורה ${line} תיאור: ${val.replace(/[;\n]+/g, ' ')}`);
       }
+    }
+
+    function commitPick(el) {
+      const line = Number(el.dataset.pick);
+      const val = el.value;
+      if (!val || val === el.dataset.orig || deskBusy) return;
+      el.dataset.orig = val;
+      refocus = `[data-pick="${line}"]`;
+      deskSend(val === '__build' ? `שורה ${line} לבנייה` : `שורה ${line} מק"ט ${val}`);
     }
 
     /** ‎docId‎ — השיחה של מסמך מסוים מהתור; בלי — המסמך שבעבודה */
@@ -743,9 +762,12 @@
     $('#file-in').addEventListener('change', (e) => { incoming([...e.target.files]); e.target.value = ''; });
     ws.addEventListener('change', (e) => { if (e.target.id === 'attach-in') { attachFiles([...e.target.files]); e.target.value = ''; } });
 
-    main.querySelector('.ws').addEventListener('change', (e) => { if (e.target.matches('.cell-in')) commitCell(e.target); });
+    main.querySelector('.ws').addEventListener('change', (e) => {
+      if (e.target.matches('.pick-in')) return commitPick(e.target);
+      if (e.target.matches('.cell-in')) commitCell(e.target);
+    });
     main.querySelector('.ws').addEventListener('keydown', (e) => {
-      if (!e.target.matches('.cell-in')) return;
+      if (!e.target.matches('.cell-in') || e.target.matches('.pick-in')) return;
       if (e.key === 'Escape') { e.target.value = e.target.dataset.orig; e.target.blur(); }
       if (e.key === 'Enter') { e.preventDefault(); commitCell(e.target); }
     });
@@ -766,6 +788,10 @@
       if (e.target.closest('#attach-btn')) return $('#attach-in')?.click();
       const sy = e.target.closest('[data-say]');
       if (sy) return deskSend(sy.dataset.say);
+      // לחיצה על שורה בדרישת רכש — פותחת את הבחירה שלה
+      const row = !e.target.closest('input, select, button, a') && e.target.closest('table.lines tr');
+      const sel = row?.querySelector('.pick-in');
+      if (sel) { sel.focus(); try { sel.showPicker?.(); } catch { /* דפדפן ישן — המיקוד מספיק */ } return; }
       const dl = e.target.closest('[data-del-line]');
       if (dl) {
         const n = Number(dl.dataset.delLine);
@@ -1100,7 +1126,7 @@
     const segBtn = (cls, attr, k, on, label, n, icon = '') => `<button type="button" role="radio" class="seg-o ${cls}" ${attr}="${k}" aria-checked="${on}" tabindex="${on ? 0 : -1}">${icon ? ui(icon) : ''}<span>${label}</span><span class="seg-n num">${n}</span></button>`;
     const views = Object.entries(VIEW_LABEL).map(([k, label]) => segBtn('pay-v', 'data-v', k, r.view === k, esc(label), payViews.counts[k] ?? 0)).join('');
     // שולם (ירוק, עם התאריך) או לא שולם (פס אדום בצד) — לכל שורה. תשלום באותו סכום לאותו ספק (עד ₪2) — שולם, בירוק (02.12.26)
-    const isPaid = (i) => r.view === 'paid' || Boolean(i.paidAt);
+    const isPaid = (i) => r.view === 'paid' || (Boolean(i.paidAt) && !i.paySuggest);
     // המחאה: המספר, ונפרעה (מתי) / טרם נפרעה — לפי "משיכת שק" בדפי הבנק (07.12.26)
     // אמצעי התשלום — מהדוח "תשלומים לספקים", ובלעדיו לפי הקידומת של מספר התשלום
     const kindOf = (i) => i.payKind || (/^CH/i.test(i.paymentRef) ? 'CH' : /^BT/i.test(i.paymentRef) ? 'BT' : '');
@@ -1112,9 +1138,12 @@
       return how || i.exVat ? `<div class="muted small">${how}${i.exVat ? `${how ? ' · ' : ''}<span title="התשלום בסכום שלפני המע״מ — המע״מ ישולם עם חשבונית המס">ללא מע״מ</span>` : ''}</div>` : '';
     };
     const payCell = (i) => {
-      if (i.paidHow === 'guess') return `<span class="pill p-ok" title="תשלום ${esc(i.paymentRef)} באותו סכום לאותו ספק — עוד לא הותאם לחשבונית בפריוריטי">שולם ${dm(i.paidAt)}</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${checkLine(i)}<div class="muted small">עוד בלי חשבונית ספק</div>`;
+      // 📅 הצעה (07.12.26): תשלום באותו סכום עד חודש לפני הוראת ההעברה — עוד לא "שולם"; 🏦 שולם מאשל — מחשבון של חברה אחרת
+      const via = i.payVia ? `<div class="muted small">מ${esc(i.payViaName || i.payVia)}</div>` : '';
+      if (i.paidHow === 'guess' && i.paySuggest) return `<span class="pill p-warn" title="תשלום ${esc(i.paymentRef)} באותו סכום לאותו ספק, עד חודש לפני הוראת ההעברה — לבדוק ולאשר">${ui('alert')} הצעה: שולם ${dm(i.paidAt)}?</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${via}${checkLine(i)}`;
+      if (i.paidHow === 'guess') return `<span class="pill p-ok" title="תשלום ${esc(i.paymentRef)} באותו סכום לאותו ספק — עוד לא הותאם לחשבונית בפריוריטי">שולם ${dm(i.paidAt)}</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${via}${checkLine(i)}<div class="muted small">עוד בלי חשבונית ספק</div>`;
       if (i.paidHow === 'board') return `<span class="pill p-ok" title="התשלום נפתח מהלוח ונסגר בפריוריטי — מחכים לחשבונית המס">שולם ${dm(i.paidAt)}</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${checkLine(i)}<div class="muted small">עוד בלי חשבונית מס</div>`;
-      if (r.view === 'paid' && i.paidHow === 'manual') return `<span class="pill p-ok">שולם ${dm(i.paidAt)}</span>${i.paymentRef ? `<div class="muted small ltr-inline">${esc(i.paymentRef)}</div>` : ''}<div class="muted small">סומן ביד</div>${r.canConfirm ? `<button type="button" class="btn small pay-unconfirm" data-ref="${esc(i.ref)}">${ui('undo')}<span>להחזיר לממתין</span></button>` : ''}`;
+      if (r.view === 'paid' && i.paidHow === 'manual') return `<span class="pill p-ok">שולם ${dm(i.paidAt)}</span>${i.paymentRef ? `<div class="muted small ltr-inline">${esc(i.paymentRef)}</div>` : ''}<div class="muted small">${i.payOrder ? `לפי הוראת העברה${i.payVia ? ` · מ${esc(i.payViaName || i.payVia)}` : ''}` : 'סומן ביד'}</div>${r.canConfirm ? `<button type="button" class="btn small pay-unconfirm" data-ref="${esc(i.ref)}">${ui('undo')}<span>להחזיר לממתין</span></button>` : ''}`;
       if (r.view === 'paid') return `<span class="pill p-ok">שולם ${dm(i.paidAt)}</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${checkLine(i)}${i.paidHow === 'amount' ? '<div class="muted small">זוהה לפי סכום</div>' : ''}`;
       if (r.view === 'invoiced') return `<span class="pill p-bad">לא שולם</span><div class="muted small ltr-inline">${esc((i.invoices ?? []).join(', '))}</div>`;
       return '';
@@ -1540,7 +1569,7 @@
           <fieldset class="pay-sign"><legend>שליחה לחתימה</legend><div class="pay-sign-st" aria-live="polite"></div>
             ${o.signers ? `<div class="pay-inv-row"><label>לשלוח ב<select name="channel"><option value="both">וואטסאפ ומייל</option><option value="wa">וואטסאפ</option><option value="mail">מייל</option></select></label>
               <button class="btn" type="submit" value="sign" ${o.blocked ? 'disabled' : ''}>${ui('transfer')}<span>שליחה ל${o.signers === 1 ? 'מורשה החתימה' : `${o.signers} מורשי החתימה`}</span></button></div>
-              <p class="muted small">${o.signMode === 'any' ? 'נשלח לכולם — הראשון שחותם מאשר.' : 'לפי הסדר — חתם אחד, עובר לבא.'} בסוף — מייל עם ה-PDF החתום, ומקבלת סחורה, חשבון חלקי או חשבונית ספק — גם לנספחים בפריוריטי.</p>`
+              <p class="muted small">${o.signMode === 'any' ? 'נשלח לכולם — הראשון שחותם מאשר.' : 'נשלח לכולם במקביל — כשכולם חתמו, ה-PDF עם כל החתימות יוצא.'} בסוף — מייל עם ה-PDF החתום, ומקבלת סחורה, חשבון חלקי או חשבונית ספק — גם לנספחים בפריוריטי.</p>`
     : '<p class="muted small">לא הוגדרו מורשי חתימה לחברה — בהגדרות פריוריטי ← מורשי חתימה.</p>'}</fieldset>
           <div class="row-actions"><button class="btn pri" type="submit" value="ok" ${o.blocked ? 'disabled' : ''}>${ui('download')}<span>הורדת המכתב (PDF)</span></button><button class="btn" type="submit" value="cancel" formnovalidate>ביטול</button></div>
         </form>`;
@@ -1951,7 +1980,7 @@
       </section>
 
       <section class="panel" data-set="signers">
-        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('transfer')}</span>מורשי חתימה — הוראות העברה</h2><p>לכל חברה בנפרד: מי חותם על הוראת העברה (משתמשי משימון, עם התפקיד שמופיע מתחת לחתימה במכתב). "שליחה לחתימה" בחלון הוראת העברה שולחת לכל אחד קישור בוואטסאפ או במייל, עם המסמך ומקום לחתימה. כולם לפי הסדר — או הראשון שחותם. בסוף, מי שמקבל/ת את ההוראה החתומה מקבל/ת מייל עם ה-PDF (אין — מי ששלח). חותמת החברה (בטבלת החברות, ליד הלוגו) נכנסת בסוף הסבב — על חתימת המנכ"ל, או על החותם היחיד. נשמר בכפתור "שמירה".</p></div>
+        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('transfer')}</span>מורשי חתימה — הוראות העברה</h2><p>לכל חברה בנפרד: מי חותם על הוראת העברה (משתמשי משימון, או מורשה חתימה נוסף מחוץ למשימון — שם וטלפון או מייל; עם התפקיד שמופיע מתחת לחתימה במכתב). "שליחה לחתימה" בחלון הוראת העברה שולחת לכל אחד קישור בוואטסאפ או במייל, עם המסמך ומקום לחתימה. לכולם במקביל: כולם חותמים, או הראשון שחותם. בסוף, מי ששלח (ומי שמקבל/ת את ההוראה החתומה) מקבל מייל עם ה-PDF המאוחד, עם כל החתימות. חותמת החברה (בטבלת החברות, ליד הלוגו) נכנסת בסוף הסבב — על חתימת המנכ"ל, או על החותם היחיד. נשמר בכפתור "שמירה".</p></div>
         <div id="sg-list"></div>
       </section>
 
@@ -2155,11 +2184,15 @@
         const i = companies.indexOf(c);
         const list = c.signers ?? [];
         return `<fieldset class="sg-co"><legend>${esc(c.name || c.code)}</legend>
-          ${list.length ? `<ol class="sg-rows">${list.map((x, j) => `<li><select data-sg="${i}:${j}:userId" aria-label="מורשה חתימה ${j + 1} — ${esc(c.name)}">${suOpts(x.userId, 'לבחור…')}</select>
+          ${list.length ? `<ol class="sg-rows">${list.map((x, j) => `<li${x.ext ? ' class="sg-ext"' : ''}>${x.ext
+            ? `<span class="sg-tag">מורשה חתימה נוסף</span><input type="text" data-sg="${i}:${j}:name" value="${esc(x.name ?? '')}" placeholder="שם מלא" maxlength="60" aria-label="שם מורשה החתימה הנוסף — ${esc(c.name)}">
+            <input type="tel" class="ltr" data-sg="${i}:${j}:phone" value="${esc(x.phone ?? '')}" placeholder="טלפון (וואטסאפ)" maxlength="20" aria-label="טלפון">
+            <input type="email" class="ltr" data-sg="${i}:${j}:email" value="${esc(x.email ?? '')}" placeholder="מייל" maxlength="120" aria-label="מייל">`
+            : `<select data-sg="${i}:${j}:userId" aria-label="מורשה חתימה ${j + 1} — ${esc(c.name)}">${suOpts(x.userId, 'לבחור…')}</select>`}
             <input type="text" data-sg="${i}:${j}:title" value="${esc(x.title ?? '')}" placeholder="תפקיד (מנכ״ל, סמנכ״ל כספים…)" maxlength="30" aria-label="תפקיד">
             <button type="button" class="btn small icon-only" data-sg-del="${i}:${j}" aria-label="הסרה" title="הסרה">${ui('x')}</button></li>`).join('')}</ol>` : '<p class="muted small">אין מורשי חתימה — אי אפשר לשלוח לחתימה בחברה הזו.</p>'}
-          <div class="row-actions"><button type="button" class="btn small" data-sg-add="${i}">${ui('plus')}<span>מורשה חתימה</span></button></div>
-          <div class="grid-form"><label>מי צריך לחתום<select data-sgf="${i}:signMode"><option value="all" ${c.signMode !== 'any' ? 'selected' : ''}>כולם, לפי הסדר</option><option value="any" ${c.signMode === 'any' ? 'selected' : ''}>אחד מהם — הראשון שחותם</option></select></label>
+          <div class="row-actions"><button type="button" class="btn small" data-sg-add="${i}">${ui('plus')}<span>מורשה חתימה</span></button><button type="button" class="btn small" data-sg-add-ext="${i}" title="מי שאינו משתמש במשימון — מקבל את הקישור לחתימה בוואטסאפ או במייל">${ui('plus')}<span>מורשה חתימה נוסף (מחוץ למשימון)</span></button></div>
+          <div class="grid-form"><label>מי צריך לחתום<select data-sgf="${i}:signMode"><option value="all" ${c.signMode !== 'any' ? 'selected' : ''}>כולם — במקביל</option><option value="any" ${c.signMode === 'any' ? 'selected' : ''}>אחד מהם — הראשון שחותם</option></select></label>
             <label>מקבל/ת את ההוראה החתומה (מייל עם PDF)<select data-sgf="${i}:signNotify">${suOpts(c.signNotify, 'מי ששלח לחתימה')}</select></label></div>
         </fieldset>`;
       }).join('') || '<p class="muted">אין חברות.</p>';
@@ -2181,6 +2214,8 @@
     $('#sg-list').addEventListener('click', (e) => {
       const a = e.target.closest('[data-sg-add]');
       if (a) { const c = companies[+a.dataset.sgAdd]; c.signers = [...(c.signers ?? []), { userId: null, title: '' }]; drawSigners(); return; }
+      const ax = e.target.closest('[data-sg-add-ext]');
+      if (ax) { const c = companies[+ax.dataset.sgAddExt]; c.signers = [...(c.signers ?? []), { ext: true, name: '', phone: '', email: '', title: '' }]; drawSigners(); $(`[data-sg="${ax.dataset.sgAddExt}:${c.signers.length - 1}:name"]`)?.focus(); return; }
       const d = e.target.closest('[data-sg-del]');
       if (d) { const [i, j] = d.dataset.sgDel.split(':'); companies[+i].signers.splice(+j, 1); drawSigners(); }
     });
