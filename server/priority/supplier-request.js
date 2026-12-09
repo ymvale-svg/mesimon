@@ -80,7 +80,6 @@ function requestMail(user, req, { total = null } = {}) {
     ['המסמך', [req.doc_label, total ? `סה"כ ${Number(total).toLocaleString('he-IL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₪` : ''].filter(Boolean).join(' · ')]
   ].filter(([, v]) => v);
   const docLines = DOCS.map((d) => (req.docs.includes(d.kind) ? `✅ ${d.name} — מצורף` : `❌ ${d.name} — חסר, נא לבקש מהספק`));
-  const missing = DOCS.some((d) => !req.docs.includes(d.kind));
   const auto = req.vat
     ? `כשהספק ייפתח בפריוריטי, משימון יזהה אותו לבד לפי הח.פ., ויודיע ל${user.full_name} להמשיך בקבלת הסחורה.`
     : `במסמך אין ח.פ. — משימון יזהה את הספק לפי השם. נא לפתוח אותו בשם שבמסמך, ומשימון יודיע ל${user.full_name} להמשיך בקבלת הסחורה.`;
@@ -89,7 +88,7 @@ function requestMail(user, req, { total = null } = {}) {
     `${user.full_name} קלט/ה מסמך מספק שאינו קיים בפריוריטי. נא לפתוח ספק חדש:`, '',
     ...facts.map(([k, v]) => `${k}: ${v}`), '',
     'המסמכים לפתיחת הספק:', ...docLines, '',
-    `מצורפים: ${req.doc_label || 'המסמך'}${missing ? '' : ', אישור ניהול חשבון ואישור ניהול ספרים'}${req.extra ? ` ועוד ${req.extra} נספחים` : ''}.`,
+    `מצורפים: ${[req.doc_label || 'המסמך', ...DOCS.filter((d) => req.docs.includes(d.kind)).map((d) => d.name)].join(', ')}${req.extra ? ` ועוד ${req.extra} נספחים` : ''}.`,
     auto, '', 'בברכה,', 'משימון'
   ].join('\n');
   const td = 'style="border:1px solid #ccc;padding:6px 8px"';
