@@ -110,3 +110,15 @@ test('🔗 "שיוך לתשלום" מציע גם את התשלומים של אש
   assert.deepEqual([how(`${OTHER}:receipt:GR8`).stage, how(`${OTHER}:receipt:GR8`).payment_ref, info(`${OTHER}:receipt:GR8`).payer], ['paid', 'BT26000801', ESHEL]);
   assert.deepEqual(Payments.linkOptions(act(fin), `${OTHER}:receipt:GR9`).fromPayer, [], 'נתפס');
 });
+
+test('💰 הסכומים בראש הלוח (09.12.26): מה שזוהה ששולם (ירוק) — בממתין, אבל לא ב"לתשלום ב-15", לא ב"הכל" ולא בסה"כ; בנפרד ב-‎paidOut‎', async (t) => {
+  reset(t);
+  row(`${OTHER}:receipt:GR20`, { data: { amount: 1000 } });
+  row(`${OTHER}:receipt:GR21`, { data: { amount: 5900 } });
+  D.run(`UPDATE payment_items SET paid_how = 'guess', paid_at = '2026-11-20', payment_ref = 'BT9', paid_info = '{"kind":"BT","ambiguous":false}' WHERE ref = '${OTHER}:receipt:GR21'`);
+  const r = await Payments.report(act(user({ role: 'admin' })), { today: '2026-12-02', bucket: '' });
+  assert.deepEqual(r.items.map((i) => i.docno).sort(), ['GR20', 'GR21'], 'שתיהן בממתין');
+  assert.deepEqual([r.byBucket['2026-12-15'].count, r.byBucket['2026-12-15'].ils], [1, 1000]);
+  assert.deepEqual([r.totals.all.count, r.totals.all.ils], [1, 1000]);
+  assert.deepEqual([r.paidOut.count, r.paidOut.ils], [1, 5900]);
+});

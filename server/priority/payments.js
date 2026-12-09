@@ -643,7 +643,9 @@ async function report(actor, f = {}) {
   // המועדים: באיחור, כל חודש שיש בו תשלום (ולפחות שלושת הקרובים), חסר תנאי תשלום
   const runs = view !== 'pending' ? [] : [...new Set([0, 1, 2].map((n) => addRuns(run, n)).concat(filtered.map((i) => i.bucket).filter((b) => /^\d{4}-/.test(b))))].sort();
   const keys = view !== 'pending' ? [] : ['late', ...runs, 'none'];
-  const byBucket = Object.fromEntries(keys.map((b) => [b, totals(filtered.filter((i) => i.bucket === b)).all]));
+  // 💰 "לתשלום" (09.12.26): מה שזוהה ששולם (לפי סכום / מהלוח — ירוק) עוד ב"ממתין" (אין חשבונית ספק), אבל לא בסכומים — לא לשלם שוב
+  const toPay = (i) => view !== 'pending' || !(i.paidHow === 'guess' || i.paidHow === 'board');
+  const byBucket = Object.fromEntries(keys.map((b) => [b, totals(filtered.filter((i) => i.bucket === b && toPay(i))).all]));
   // ‎unpaid‎ — "טרם שולם": המועד עבר (לפני ה-15 הקרוב) ולא נמצא לו תשלום. עודכן 06.12.26 — היה "בלי קשר למועד", וכך ₪3.5 מיליון
   //   מתוך ₪5.6 מיליון היו מסמכים שמועדם עוד לא הגיע; עתידי — ב"לתשלום ב-15", חסר תנאי — בפס האזהרה
   const unpaid = (i) => !i.paidAt && i.bucket === 'late';
@@ -655,7 +657,7 @@ async function report(actor, f = {}) {
   else shown.sort((a, b) => (a.payDay || '9999').localeCompare(b.payDay || '9999') || a.supplier.name.localeCompare(b.supplier.name, 'he') || a.docno.localeCompare(b.docno));
   return {
     scope: all ? 'all' : team.size || proj.size ? 'team' : 'mine', view, viewCounts, today: f.today ?? todayIL(), run, runs, bucket,
-    at: new Date(data.at).toISOString(), refreshing: refreshing(), types: TYPES, facets, byBucket, totals: totals(shown), items: shown,
+    at: new Date(data.at).toISOString(), refreshing: refreshing(), types: TYPES, facets, byBucket, totals: totals(shown.filter(toPay)), paidOut: view === 'pending' ? totals(shown.filter((i) => !toPay(i))).all : null, items: shown,
     errors: all ? data.errors : [],
     // 🧾 "לחשבונית ספק" — רק לכספים ולמנהל המערכת; ליד כל שורה שאפשר, והטיוטא שכבר נוצרה (‎to-invoice.js‎)
     toInvoice: ToInvoice.allowed(actor) && (view === 'pending' || view === 'closing')

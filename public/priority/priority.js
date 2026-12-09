@@ -1214,7 +1214,9 @@
     const shown = r.items.filter(ST[payState]);
     const stBtn = (k, label, icon = '') => segBtn('pay-s', 'data-st', k, payState === k, label, r.items.filter(ST[k]).length, icon);
     const stBoard = r.view === 'invoiced' ? '' : `<div class="seg pay-st" role="radiogroup" aria-label="אמצעי התשלום">${stBtn('all', 'הכל')}${stBtn('paid', 'שולם', 'check')}${stBtn('CH', 'המחאה', 'cheque')}${stBtn('BT', 'העברה', 'transfer')}</div>`;
-    const ilsOf = (xs) => xs.reduce((s, i) => s + (i.currency === 'ש"ח' ? Number(i.amount) || 0 : 0), 0);
+    // 💰 ב"ממתין" — מה שזוהה ששולם (ירוק) לא בסכום (09.12.26), רק במספר המסמכים
+    const ilsOf = (xs) => xs.reduce((s, i) => s + (i.currency === 'ש"ח' && !(r.view === 'pending' && (i.paidHow === 'guess' || i.paidHow === 'board')) ? Number(i.amount) || 0 : 0), 0);
+    const paidOutNote = r.paidOut?.count ? ` <span class="muted small">(מתוכם ${r.paidOut.count === 1 ? 'אחד שולם' : `${r.paidOut.count} שולמו`} — ₪${shekel(r.paidOut.ils)}, לא בסכום)</span>` : '';
     const rows = r.view === 'closing' ? sortClosing(r.items).map(closingRow).join('') : shown.map((i) => `<tr class="${isPaid(i) ? 'pay-paid' : 'pay-unpaid'}">
         ${r.view === 'pending' ? `<td class="num pay-day" data-label="מועד">${first(i)}</td>` : `<td class="num pay-day" data-label="${firstCol}">${first(i)}</td>`}
         <td class="pay-type" data-label="סוג"><span class="pill p-brand">${esc(typeLabel(i.type))}</span></td>
@@ -1248,7 +1250,7 @@
         ${r.scope !== 'mine' ? `<label class="pay-mine"><span><input type="checkbox" data-f="mine" ${payFilter.mine ? 'checked' : ''}> רק מה שיזמתי</span></label>` : ''}
       </div>
       <div class="pay-body">
-        <section class="panel"><div class="panel-h"><h2>${payState === 'all' ? `${r.items.length} מסמכים · ${money(r.totals.all)}` : `${shown.length} מתוך ${r.items.length} מסמכים · ₪${shekel(ilsOf(shown))}`}</h2><p>כולל מע״מ. עודכן ${fmtAt(r.at)}${r.refreshing ? ' · <span class="pill p-brand">מתעדכן מפריוריטי ברקע…</span>' : ''}.</p></div>
+        <section class="panel"><div class="panel-h"><h2>${payState === 'all' ? `${r.items.length} מסמכים · ${money(r.totals.all)}${paidOutNote}` : `${shown.length} מתוך ${r.items.length} מסמכים · ₪${shekel(ilsOf(shown))}`}</h2><p>כולל מע״מ. עודכן ${fmtAt(r.at)}${r.refreshing ? ' · <span class="pill p-brand">מתעדכן מפריוריטי ברקע…</span>' : ''}.</p></div>
           ${rows && r.view === 'closing' ? `${closingStats(r.items)}<div class="scroll"><table class="t pay-t pay-close-t"><thead>${closingHead}</thead><tbody>${rows}</tbody></table></div>`
             : rows ? `<div class="scroll"><table class="t pay-t"><thead><tr><th scope="col">${firstCol}</th><th scope="col">סוג</th><th scope="col">ספק</th><th scope="col">מסמך</th><th scope="col">תאריך · תנאי</th><th scope="col">סכום</th><th scope="col">פרויקט</th><th scope="col">יוזם</th>${r.toInvoice ? '<th scope="col">חשבונית ספק</th>' : ''}${r.toPayment ? '<th scope="col">תשלום</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="muted">${r.view === 'pending' ? 'אין מסמכים במועד הזה.' : r.view === 'closing' ? 'אין כרגע תשלום שמחכה לחשבונית ספק.' : 'אין מסמכים כאן.'}</p>`}
         </section>
