@@ -6,6 +6,7 @@
 // קובץ שרץ לבד (‎node --test <קובץ>‎, בלי ‎--require ./test/setup.js‎) — ההגנות נטענות כאן, לפני מסד הנתונים,
 // אחרת הבדיקה כותבת ל-data/ האמיתי ומשאירה מצב לריצה הבאה. עם ‎--require‎ — אותו מודול, נטען פעם אחת.
 require('../setup');
+const crypto = require('node:crypto');
 const D = require('../../server/core/db');
 
 let booted = false;
@@ -15,6 +16,16 @@ function boot() {
 }
 
 let seq = 0;
+let emailSeq = 0;
+/**
+ * כתובת מייל ייחודית לבדיקה — מונה + מזהה אקראי, לא ‎Date.now()‎: שתי קריאות באותה אלפית שנייה (או בזמן מזויף)
+ * נתנו אותה כתובת ו-‎UNIQUE constraint failed: users.email‎.
+ */
+function uniqueEmail(prefix = 'user', domain = 'test.local') {
+  emailSeq += 1;
+  return `${prefix}-${emailSeq}-${crypto.randomUUID().slice(0, 8)}@${domain}`;
+}
+
 /** משתמש לבדיקה. ‎role‎: admin / manager / member … */
 function user(overrides = {}) {
   boot();
@@ -22,7 +33,7 @@ function user(overrides = {}) {
   const now = new Date().toISOString();
   const row = {
     full_name: `משתמש ${seq}`,
-    email: `user${seq}-${Date.now()}@test.local`,
+    email: uniqueEmail(`user${seq}`),
     role: 'member',
     ...overrides
   };
@@ -34,4 +45,4 @@ function user(overrides = {}) {
   return D.get('SELECT * FROM users WHERE id = ?', Number(info.lastInsertRowid));
 }
 
-module.exports = { boot, user, D };
+module.exports = { boot, user, uniqueEmail, D };
