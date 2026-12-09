@@ -2146,3 +2146,37 @@ test('דרישה שמחכה לתשובה על פריט: תשובה קצרה אח
     assert.doesNotMatch(r.text, /כתבו \*דרישת רכש\*/, how);
   }
 });
+
+// סקירה לילית 7.12.26 (מתן): "דיקטים" ← "התכוונת ל: דיקט טגו…" ← "לא טגו" — הבוט הפך את הפריט לפריט בשם "לא טגו",
+// שלח אותו לרכש לבנייה ושאל "מה הפריט 'לא טגו'?". שלילה היא הבהרה, לא שם חדש: התיאור נשאר, והאפשרויות שנשללו יורדות.
+test('"התכוונת ל…": "לא ב-30" — לא שם חדש לפריט; נשארות האפשרויות האחרות', async (t) => {
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  priority(t);
+  ai(t);
+  const { say } = H.chat(t, u);
+  await toItems(say);
+  let r = await say('10 שקי מלט, 5 קוב בטון לתקרה');
+  assert.match(r.text, /התכוונת ל/);
+  r = await say('לא ב-30');
+  assert.doesNotMatch(r.text, /\*לא ב-30\*/);
+  assert.match(r.text, /🔎 \*בטון\*/);
+  assert.match(r.text, /בטון ב-40/);
+  assert.doesNotMatch(r.text, /• \*בטון ב-30\*/);
+  r = await say('בטון ב-40');
+  assert.match(r.text, /בטון — 5 קוב _\(לתקרה\)_\n {3}✅ C-40/);
+});
+
+test('"התכוונת ל…": כל האפשרויות נשללו ("לא ב-30", "בלי ב-40") — התיאור המקורי עם ההבהרה יוצא לרכש', async (t) => {
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  priority(t);
+  ai(t);
+  const { say } = H.chat(t, u);
+  await toItems(say);
+  await say('10 שקי מלט, 5 קוב בטון לתקרה');
+  await say('לא ב-30');
+  const r = await say('בלי ב-40');
+  assert.doesNotMatch(r.text, /\*(?:לא|בלי) ב-40\*|🆕 (?:לא|בלי) ב-/);
+  assert.match(r.text, /🆕 בטון — לא ב-30, ב-40 ← לא בקטלוג/);
+});

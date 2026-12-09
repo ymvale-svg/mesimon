@@ -883,7 +883,9 @@ function payText(i) {
 /**
  * אקסל: גיליון "הכל", ועוד גיליון לכל חברה (הוחלט 24.11.26 — "לפי חברה"). בסוף כל גיליון — סה"כ, ובגיליון "הכל" גם סה"כ לכל חברה.
  */
-function toXlsx(r) {
+function toXlsx(r, { banks = false } = {}) {
+  // 🔒 בנק / סניף / חשבון של הספק — רק כשהקורא מורשה (‎ToPayment.allowed‎: כספים, הנהלה, מנהל מערכת). עובד או מנהל מחלקה / פרויקט רואה
+  //   בלוח רק את השורות שלו, אבל בלי פרטי הבנק (כמו בחבילה עם הנספחים ובהוראת ההעברה). ברירת המחדל — בלי
   const company = (c) => Settings.companies().find((x) => x.code === c)?.name ?? c;
   const moneyRow = moneyRows();
   const note = (i, m) => [
@@ -893,11 +895,12 @@ function toXlsx(r) {
     !m.card ? 'כרטיס הספק עוד לא נקרא' : !m.bank ? 'אין חשבון בנק בכרטיס הספק' : ''
   ].filter(Boolean).join(' · ');
   const row = (i) => {
-    const m = moneyRow(i);
+    const m0 = moneyRow(i);
+    const m = banks ? m0 : { ...m0, bank: null };
     return [dmy(i.payDay) || 'חסר תנאי תשלום', typeLabel(i.type), company(i.company), i.supplier.name || i.supplier.code, i.docno, i.booknum,
       dmy(i.date), i.terms, fix(m.beforeVat), fix(m.total), fix(m.wtax), fix(m.net), i.currency,
       m.bank ? `${m.bank.bank}${m.bank.bankName ? ` ${m.bank.bankName}` : ''}` : '', m.bank?.branch ?? '', m.bank?.account ?? '',
-      ToPayment.detailsOf('bt', i.supplier.name || i.supplier.code), i.project.name, i.initiatorName, note(i, m), payText(i)];
+      ToPayment.detailsOf('bt', i.supplier.name || i.supplier.code), i.project.name, i.initiatorName, note(i, m0), payText(i)];
   };
   const totalRow = (label, n, items) => {
     const t = totals(items).all;

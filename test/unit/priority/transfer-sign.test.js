@@ -155,6 +155,10 @@ test('לא לאשר: נסגר, ומי ששלח מקבל את הסיבה; בקש�
   assert.match(mails[0].subject, /לא אושרה/);
   assert.match(mails[0].text, /הסכום לא תואם לחשבון/);
   assert.equal(mails[0].to, 'sarit@example.com');
+  // 🔒 אבטחה (08.12.26): כמו בסוף סבב שאושר — הקישורים של שאר החותמים נסגרים (בלי פרטי הבנק ובלי ה-PDF דרכם); מי שדחה — רואה "לא אושרה"
+  assert.equal(S.view(tokenOf(1)), null, 'הקישור של חותם אחר — כבר לא בתוקף');
+  assert.equal(await S.pdfOf(tokenOf(1)), null, 'גם ה-PDF');
+  assert.equal(S.view(tokenOf(0)).can, 'closed');
 });
 
 test('בלי מורשי חתימה לחברה / בלי כתובת האתר — לא שולחים; ביטול מהלוח', async (t) => {

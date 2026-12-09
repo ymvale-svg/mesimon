@@ -65,6 +65,8 @@ const descOf = (t) => {
 const NONE = /^(אף אחד|אף אחת|אף אחד מהם|לא אלה|אחר|כללי|מק"?ט כללי|שלח לבנייה|לבנייה|לרכש|לבנות מק"?ט)([\s,.!❌🆕]|$)/;
 // ב"התכוונת ל…": אף אחת מהאפשרויות ← הפריט נשלח לרכש לבניית מק"ט (בתיקון דרישה שהוחזרה — מק"ט כללי, כמו קודם)
 const BTN_NONE = 'שלח לבנייה לרכש 🆕';
+// "לא טגו" / "בלי טגו" / "אבל לא חום" בשאלת "התכוונת ל…" — שלילה של אפשרות, לא תיאור חדש. "לא" לבד, "לא אלה", "לא צריך" — לא כאן
+const NEGATE = /^(?:אבל\s+|רק\s+)?(?:לא|בלי|ללא)\s+(?!אלה(?:\s|$)|צריך|רוצה|משנה|יודע|תודה|עכשיו|כרגע)(\S.*)$/;
 const BTN_NONE_EDIT = 'אף אחד ❌';
 const BTN_DROP = 'להסיר את הפריט';
 // 🌐 "איזה מהמוצרים של <יצרן>?" — אף אחד: הפריט יוצא לרכש כמו שהעובד כתב
@@ -1547,6 +1549,24 @@ async function onPick(user, s, t, { reaction = false } = {}) {
     it.part = partOf(p, 'נבחר ע"י העובד'); it.status = 'ok'; it.options = null;
     if (s.building) codeForBuilding(s, it);
     return nextQuestion(s, [`✅ ${it.description} ← ${it.part.des} (${it.part.code})`, '']);
+  }
+  // 🚫 "לא טגו" / "בלי טגו" — הבהרה, לא שם חדש לפריט (סקירה 7.12.26: הפריט נקרא "לא טגו" ויצא כך לרכש).
+  // האפשרויות שנשללו יורדות; לא נשאר כלום — התיאור המקורי עם ההבהרה יוצא לרכש לבנייה
+  const neg = NEGATE.exec(normalize(t));
+  if (neg) {
+    const terms = neg[1].replace(/[.,!]+$/, '').trim();
+    it.exclude = [...new Set([...(it.exclude ?? []), terms])];
+    const words = it.exclude.flatMap((x) => x.split(/[\s,]+/)).filter((w) => w.length > 1);
+    const left = (it.options ?? []).filter((p) => !words.some((w) => normalize(p.des).includes(w)));
+    if (left.length) {
+      it.options = left;
+      return nextQuestion(s, [`👌 לא ${terms} — אולי אחד מאלה? אם לא — *${s.editOf ? BTN_NONE_EDIT : BTN_NONE}*, או כתבו מה בדיוק.`, '']);
+    }
+    it.description = `${it.base ?? it.description} — לא ${it.exclude.join(', ')}`.slice(0, 120);
+    setGeneral(it, 'לא בקטלוג — נבחר ע"י העובד');
+    if (s.building) codeForBuilding(s, it);
+    await checkDetail(s, [it]);
+    return nextQuestion(s, [s.editOf ? `🆕 ${it.description} ← מק"ט כללי 000` : `🆕 ${it.description} ← לא בקטלוג, יישלח לרכש לבניית מק"ט`, '']);
   }
   // תשובה ארוכה שאינה תיאור — אולי תיקון לרשימה או בקשה אחרת
   if (t.split(/\s+/).length >= 7) return onText(user, s, t);
