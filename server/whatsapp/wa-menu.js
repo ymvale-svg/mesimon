@@ -10,6 +10,7 @@ const MailInsights = require('../mail').MailInsights;
 const MailPush = require('../mail').MailPush;
 const Insights = require('../agents').Insights;
 const Calendar = require('../meetings').Calendar;
+const TimelessStore = require('../meetings').TimelessStore;
 const Range = require('../mail').InsightWindow;
 const Zoom = require('../integrations').Zoom;
 const WaUi = require('./wa-ui');
@@ -46,7 +47,19 @@ async function recordingReply(actor, query, date) {
   const from = date ? ymd(Date.parse(date) - day) : ymd(Date.now() - RECORDINGS_DAYS * day);
   const to = date ? ymd(Date.parse(date) + day) : ymd(Date.now());
   const { recordings, errors } = await Zoom.recordingsFor(actor, from, to);
-  let list = recordings.filter((r) => r.files.some((f) => f.ready) && (!date || ilDate(r.start) === date));
+  const zoom = recordings.filter((r) => r.files.some((f) => f.ready) && (!date || ilDate(r.start) === date));
+  // 🎞 גם פגישות שהוקלטו ב-Timeless (סקירה 8.12.26: פגישת Zoom מהיומן, שלא נקבעה ממשימון, לא נמצאה) — לפי ההרשאה של Timeless
+  const tl = await TimelessStore.list(actor.id, date || ilDate(Date.now() - RECORDINGS_DAYS * day), date || ilDate(Date.now())).catch((err) => {
+    console.error('[משימון] חיפוש הקלטות ב-Timeless נכשל:', err.message);
+    return [];
+  });
+  // אותה פגישה בשני המקומות — פעם אחת, עם הווידאו של Zoom
+  const nearZoom = (m) => zoom.some((r) => Math.abs(Date.parse(r.start) - Date.parse(m.start)) <= 20 * 60 * 1000);
+  const fromTl = tl.filter((m) => !nearZoom(m)).map((m) => ({
+    timelessId: m.id, topic: m.title, start: m.start, minutes: m.durationMinutes, host: {}, files: [],
+    meeting: { title: m.title, attendees: (m.participants ?? []).map(String) }
+  }));
+  let list = [...zoom, ...fromTl].sort((a, b) => String(b.start).localeCompare(String(a.start)));
 
   const words = query.toLowerCase().split(/[\s,.־-]+/).filter((w) => w.length > 1);
   if (words.length) {
@@ -61,7 +74,8 @@ async function recordingReply(actor, query, date) {
   const what = [query ? `של "${query}"` : null, date ? `מ-${date.split('-').reverse().join('.')}` : `מ-${RECORDINGS_DAYS} הימים האחרונים`].filter(Boolean).join(' ');
   if (!list.length) {
     const why = errors.length ? `\n⚠️ ${errors[0]}` : '';
-    return { found: false, text: `לא מצאתי הקלטה ${what}. אפשר לנסות לפי נושא הפגישה, שם משתתף או יום.${why}`, log: `לא נמצאה הקלטה ${what}` };
+    const scope = '\n_אני רואה הקלטות Zoom של פגישות שקבעת או שהוזמנת אליהן במשימון, והקלטות Timeless של פגישות שהשתתפת בהן._';
+    return { found: false, text: `לא מצאתי הקלטה ${what}. אפשר לנסות לפי נושא הפגישה, שם משתתף או יום.${scope}${why}`, log: `לא נמצאה הקלטה ${what}` };
   }
 
   const root = appRoot();
@@ -69,9 +83,11 @@ async function recordingReply(actor, query, date) {
   const blocks = shown.map((r) => {
     const when = new Intl.DateTimeFormat('he-IL', { timeZone: TZ, weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(r.start));
     const video = r.files.find((f) => f.kind === 'video' && f.ready) ?? r.files.find((f) => f.ready);
-    const inApp = root && video ? `${root}/api/zoom/recordings/file?uuid=${encodeURIComponent(r.uuid)}&file=${encodeURIComponent(video.id)}` : '';
+    // Timeless — הנגן במשימון (בודק הרשאה בכל צפייה)
+    const inApp = r.timelessId ? (root ? `${root}/?rec=${encodeURIComponent(r.timelessId)}` : '')
+      : root && video ? `${root}/api/zoom/recordings/file?uuid=${encodeURIComponent(r.uuid)}&file=${encodeURIComponent(video.id)}` : '';
     return [
-      `🎥 *${r.meeting?.title || r.topic || 'פגישת Zoom'}*`,
+      `${r.timelessId ? '🎞' : '🎥'} *${r.meeting?.title || r.topic || 'פגישת Zoom'}*`,
       `${when}${r.minutes ? ` · ${r.minutes} דק׳` : ''}`,
       // רק הקישור הפנימי, שבודק הרשאה בכל צפייה — לא קישור השיתוף של Zoom עם הקוד (issue #65)
       inApp ? `▶ ${inApp}` : null,
