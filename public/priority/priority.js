@@ -558,8 +558,18 @@
         : esc(l.description));
       const delCell = (l) => (ed?.remove
         ? `<td><button type="button" class="btn small${confirmLine === l.n ? ' confirm' : ''}" data-del-line="${l.n}" aria-label="הסרת שורה ${l.n}: ${esc(l.description)}">${confirmLine === l.n ? 'להסיר?' : ui('x')}</button></td>` : '');
-      const lines = v.lines?.length ? `${ed ? '<p class="hint">אפשר לתקן כמות או תיאור ישירות בטבלה — Enter שומר, Esc מחזיר.</p>' : ''}<div class="scroll"><table class="t lines"><thead><tr><th>#</th><th>פריט</th><th>כמות</th>${d.key === 'receipt' ? '<th>מחיר</th>' : '<th>מק"ט</th>'}${ed?.remove ? '<th><span class="sr-only">הסרה</span></th>' : ''}</tr></thead><tbody>
-        ${v.lines.map((l) => `<tr${l.unclear || l.open ? ' class="unclear"' : ''}><td class="num">${l.n}</td><td class="wrap">${desCell(l)}${l.unclear ? ' <span class="pill p-warn">לא ברור</span>' : ''}${l.open ? ' <span class="pill p-warn">לבחור</span>' : ''}</td><td class="num qty">${qtyCell(l)}</td><td class="num">${d.key === 'receipt' ? num(l.price) : esc(l.part ?? '')}</td>${delCell(l)}</tr>`).join('')}
+      // 📋 דרישת רכש: רשימה נפתחת בכל שורה — האפשרויות מהקטלוג, ובסוף "שלח לרכש לבנייה" (נשלח למנוע: "שורה 2 מק"ט …")
+      const pick = d.key === 'demand' && v.choose && !deskBusy;
+      const partCell = (l) => {
+        if (!pick) return l.build ? '<span class="pill p-mute">לבנייה ברכש</span>' : l.open ? '' : `<span class="ltr-inline">${esc(l.part ?? '')}</span>`;
+        const cur = l.build ? '__build' : l.open ? '' : l.part;
+        const opts = [l.open ? '<option value="" selected disabled>— לבחור —</option>' : '',
+          ...(l.choices ?? []).map((c) => `<option value="${esc(c.code)}"${c.code === cur ? ' selected' : ''}>${esc(c.des)} (${esc(c.code)})</option>`),
+          `<option value="__build"${cur === '__build' ? ' selected' : ''}>${esc(v.buildLabel ?? 'שלח לרכש לבנייה')}</option>`];
+        return `<select class="cell-in pick-in" data-pick="${l.n}" data-orig="${esc(cur)}" aria-label="פריט מהקטלוג — שורה ${l.n}: ${esc(l.description)}">${opts.join('')}</select>`;
+      };
+      const lines = v.lines?.length ? `${ed ? `<p class="hint">אפשר לתקן כמות או תיאור ישירות בטבלה — Enter שומר, Esc מחזיר.${pick ? ' בעמודת המק"ט — לבחור פריט מהקטלוג או לשלוח לרכש לבנייה; אפשר גם לחזור ולשנות.' : ''}</p>` : ''}<div class="scroll"><table class="t lines"><thead><tr><th>#</th><th>פריט</th><th>כמות</th>${d.key === 'receipt' ? '<th>מחיר</th>' : '<th>מק"ט</th>'}${ed?.remove ? '<th><span class="sr-only">הסרה</span></th>' : ''}</tr></thead><tbody>
+        ${v.lines.map((l) => `<tr${l.unclear || l.open ? ' class="unclear"' : ''}><td class="num">${l.n}</td><td class="wrap">${desCell(l)}${l.unclear ? ' <span class="pill p-warn">לא ברור</span>' : ''}${l.open ? ' <span class="pill p-warn">לבחור</span>' : ''}</td><td class="num qty">${qtyCell(l)}</td><td class="${d.key === 'receipt' ? 'num' : 'pick'}">${d.key === 'receipt' ? num(l.price) : partCell(l)}</td>${delCell(l)}</tr>`).join('')}
         </tbody></table></div>` : '';
       const totals = v.totals && v.totals.total !== null ? `<p class="totals num">לפני מע"מ ${num(v.totals.beforeVat)} · מע"מ ${num(v.totals.vat)} · <b>סה"כ ${num(v.totals.total)} ₪</b></p>` : '';
       const last = [...desk.messages].reverse().find((m) => m.from === 'bot');
@@ -607,6 +617,15 @@
         refocus = `[data-cell="des"][data-line="${line}"]`;
         deskSend(`שורה ${line} תיאור: ${val.replace(/[;\n]+/g, ' ')}`);
       }
+    }
+
+    function commitPick(el) {
+      const line = Number(el.dataset.pick);
+      const val = el.value;
+      if (!val || val === el.dataset.orig || deskBusy) return;
+      el.dataset.orig = val;
+      refocus = `[data-pick="${line}"]`;
+      deskSend(val === '__build' ? `שורה ${line} לבנייה` : `שורה ${line} מק"ט ${val}`);
     }
 
     /** ‎docId‎ — השיחה של מסמך מסוים מהתור; בלי — המסמך שבעבודה */
@@ -743,9 +762,12 @@
     $('#file-in').addEventListener('change', (e) => { incoming([...e.target.files]); e.target.value = ''; });
     ws.addEventListener('change', (e) => { if (e.target.id === 'attach-in') { attachFiles([...e.target.files]); e.target.value = ''; } });
 
-    main.querySelector('.ws').addEventListener('change', (e) => { if (e.target.matches('.cell-in')) commitCell(e.target); });
+    main.querySelector('.ws').addEventListener('change', (e) => {
+      if (e.target.matches('.pick-in')) return commitPick(e.target);
+      if (e.target.matches('.cell-in')) commitCell(e.target);
+    });
     main.querySelector('.ws').addEventListener('keydown', (e) => {
-      if (!e.target.matches('.cell-in')) return;
+      if (!e.target.matches('.cell-in') || e.target.matches('.pick-in')) return;
       if (e.key === 'Escape') { e.target.value = e.target.dataset.orig; e.target.blur(); }
       if (e.key === 'Enter') { e.preventDefault(); commitCell(e.target); }
     });
@@ -766,6 +788,10 @@
       if (e.target.closest('#attach-btn')) return $('#attach-in')?.click();
       const sy = e.target.closest('[data-say]');
       if (sy) return deskSend(sy.dataset.say);
+      // לחיצה על שורה בדרישת רכש — פותחת את הבחירה שלה
+      const row = !e.target.closest('input, select, button, a') && e.target.closest('table.lines tr');
+      const sel = row?.querySelector('.pick-in');
+      if (sel) { sel.focus(); try { sel.showPicker?.(); } catch { /* דפדפן ישן — המיקוד מספיק */ } return; }
       const dl = e.target.closest('[data-del-line]');
       if (dl) {
         const n = Number(dl.dataset.delLine);

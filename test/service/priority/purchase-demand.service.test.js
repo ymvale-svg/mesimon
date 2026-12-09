@@ -393,6 +393,61 @@ test('עריכה ישירה בטבלה: "שורה 1 כמות 4" ו"שורה 2 ה
   assert.equal(edits, before, 'לא נקרא AI לעריכה');
 });
 
+test('📋 רשימה נפתחת בשורה (09.12.26): "שורה 2 מק"ט C-40" באמצע "התכוונת ל…", חזרה ל"לבנייה" ושוב למק"ט — בלי AI; 000 אף פעם לא אפשרות', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const pr = priority(t, { partByCode: async (c, code) => (code === '000' ? part('000', 'מוצר כללי') : null) });
+  let edits = 0;
+  H.claude(t, {
+    edit: () => { edits += 1; return { action: 'add', adds: [{ description: 'שק מלט', qty: 10, unit: 'שק', note: '' }, { description: 'בטון', qty: 5, unit: 'קוב', note: 'לתקרה' }], updates: [], removes: [], question: '' }; },
+    match: (input) => ({ results: input.items.map((it) => (it.description === 'בטון'
+      ? { line: it.line, kind: 'close', codes: ['C-30', 'C-40'], chapter: '20', topic: '20-10', why: '' }
+      : { line: it.line, kind: 'exact', codes: [it.candidates[0]?.code ?? ''], chapter: '20', topic: '20-10', why: '' })) })
+  });
+  const PD = require('../../../server/priority/purchase-demand');
+  const { say } = H.chat(t, u);
+  await toItems(say);
+  let r = await say('10 שקי מלט, 5 קוב בטון לתקרה');
+  assert.match(r.text, /התכוונת ל/);
+  const before = edits;
+
+  // המסך: לכל שורה — האפשרויות מהקטלוג (בלי 000), והשורה הפתוחה מסומנת
+  let v = PD.view(u.id);
+  assert.equal(v.choose, true);
+  assert.equal(v.buildLabel, 'שלח לרכש לבנייה');
+  assert.deepEqual(v.lines[1].choices.map((c) => c.code), ['C-30', 'C-40']);
+  assert.equal(v.lines[1].open, true);
+  assert.equal(v.lines[0].part, 'M-1');
+
+  // בחירה מהרשימה הנפתחת — עונה על השאלה, וממשיכים לסיכום
+  r = await say('שורה 2 מק"ט C-40');
+  assert.match(r.text, /✅ שורה 2: בטון ← בטון ב-40 \(C-40\)/);
+  assert.match(r.text, /בטון — 5 קוב _\(לתקרה\)_\n {3}✅ C-40/);
+  H.assertButtons(r.buttons, [BTN.done, BTN.cancel]);
+
+  // חזרה אחורה: לבנייה ברכש, ושוב למק"ט — האפשרויות נשמרו
+  r = await say('שורה 2 לבנייה');
+  assert.match(r.text, /🆕 שורה 2: בטון ← לא בקטלוג, יישלח לרכש לבניית מק"ט/);
+  v = PD.view(u.id);
+  assert.equal(v.lines[1].build, true);
+  assert.equal(v.lines[1].part, '', 'בלי 000 במסך');
+  assert.deepEqual(v.lines[1].choices.map((c) => c.code), ['C-30', 'C-40']);
+  r = await say('שורה 2 מק"ט C-30');
+  assert.match(r.text, /✅ C-30/);
+
+  // 000 — לא בשום דרך
+  r = await say('שורה 1 מק"ט 000');
+  assert.match(r.text, /לא יוצאת עם מק"ט כללי/);
+  assert.equal(PD.view(u.id).lines[0].part, 'M-1');
+  r = await say('שורה 9 לבנייה');
+  assert.match(r.text, /אין שורה 9/);
+  assert.equal(edits, before, 'בלי AI');
+
+  r = await say(BTN.done);
+  assert.match(r.text, /נפתחה ועברה \*לאישור\*/);
+  assert.deepEqual(pr.wrote('addDemandLine').map((w) => w.args[2].part), ['M-1', 'C-30']);
+});
+
 // ---------------------------------------------------------------------------
 // 🔒 תשובה מאוחרת או על הודעה אחרת לא שולחת דרישת רכש (#171)
 // ---------------------------------------------------------------------------

@@ -374,7 +374,8 @@ async function resolveItems0(s, items) {
     const exact = await Priority.findPartExact(s.company, it.description).catch(() => null);
     const found = await Priority.searchParts(s.company, it.description).catch(() => []);
     const seen = new Set();
-    it.candidates = [exact, ...found.slice(0, 12).map((c) => c.p)].filter((p) => p && (p.STATDES ?? 'פעיל') === 'פעיל' && !seen.has(p.PARTNAME) && seen.add(p.PARTNAME));
+    // 🚫 המק"ט הכללי (000 "מוצר כללי") אינו מועמד — דרישה לא יוצאת עליו (09.12.26: הוצע לעובד כאפשרות)
+    it.candidates = [exact, ...found.slice(0, 12).map((c) => c.p)].filter((p) => p && !isGeneralCode(p.PARTNAME) && (p.STATDES ?? 'פעיל') === 'פעיל' && !seen.has(p.PARTNAME) && seen.add(p.PARTNAME));
     // התאמה מלאה — רק לפריט פעיל (שנשאר במועמדים)
     it.exactHit = exact && it.candidates.some((p) => p.PARTNAME === exact.PARTNAME) ? exact.PARTNAME : null;
   });
@@ -396,6 +397,7 @@ async function resolveItems0(s, items) {
       || (r?.topic && pairs.filter((p) => p.topic === r.topic).length === 1 && pairs.find((p) => p.topic === r.topic)) || null;
     it.general = pair ? { chapter: pair.chapter, chapterDes: pair.chapterDes, topic: pair.topic, topicDes: pair.topicDes } : { ...gen };
     it.generalFrom = pair ? 'ai' : 'default';
+    it.alts = altsOf(it, r ? (r.codes ?? []).map(byCode).filter(Boolean) : []);
     if (it.exactHit) { it.part = partOf(byCode(it.exactHit), 'תיאור זהה בקטלוג'); it.status = 'ok'; continue; }
     if (r?.kind === 'exact' && byCode(r.codes?.[0])) { it.part = partOf(byCode(r.codes[0]), r.why || 'אותו פריט בקטלוג'); it.status = 'ok'; continue; }
     const close = (r ? (r.codes ?? []).map(byCode) : it.candidates.slice(0, 3)).filter(Boolean).slice(0, 3);
@@ -414,6 +416,20 @@ async function resolveItems0(s, items) {
   for (const it of items) { delete it.candidates; delete it.exactHit; }
   if (s.building) for (const it of items) codeForBuilding(s, it);
   await checkDetail(s, items);
+}
+
+/** המק"ט הכללי (000, או מה שהוגדר) — לעולם לא אפשרות לבחירה בדרישת רכש */
+const isGeneralCode = (code) => { const c = String(code ?? '').trim(); return !c || c === '000' || c === String(Settings.defaults()?.generalPart ?? '000'); };
+
+/**
+ * 📋 כל האפשרויות מהקטלוג לשורה (עד ‎ALTS‎) — הקרובות שה-AI בחר קודם, אחריהן שאר המועמדים. נשמרות גם אחרי הבחירה,
+ * כדי שאפשר יהיה לחזור ולשנות: הרשימה הנפתחת בשורה במסך, ו"שורה 2 מק"ט …" בדו-שיח (09.12.26).
+ */
+const ALTS = 8;
+function altsOf(it, first = []) {
+  const seen = new Set();
+  return [...first, ...(it.candidates ?? [])].filter((p) => p && !isGeneralCode(p.PARTNAME) && !seen.has(p.PARTNAME) && seen.add(p.PARTNAME))
+    .slice(0, ALTS).map((p) => partOf(p, 'נבחר ע"י העובד'));
 }
 
 /** 🏗️ הצירופים של בניין: תת הפרק שלו, וכל משאב מתחתיו */
@@ -1527,6 +1543,61 @@ async function onPickFile(user, s, file, t) {
   return nextQuestion(s, [`📎 הצילום נשמר כמפרט ל*${it.description}* — יישלח עם הפריט. אחד מאלה הוא? בחרו אותו. אם לא — *${none}*.`, '']);
 }
 
+/*
+ * 📋 בחירה לשורה מסוימת (09.12.26) — "שורה 2 מק"ט C-30" / "שורה 2 לבנייה". הרשימה הנפתחת בשורה במסך שולחת את זה,
+ * ואפשר גם להקליד בדו-שיח. בכל שלב של הרשימה, גם באמצע "התכוונת ל…" על שורה אחרת, וגם לשורה שכבר נבחרה (חזרה אחורה).
+ * אחרי הבחירה — השאלה הפתוחה הבאה; נגמרו — הסיכום, ומשם "רק המזוהים" / "לחכות לרכש".
+ */
+const LINE_PICK = /^שורה\s*(\d{1,3})\s*[:\-–]?\s*(?:מק"?ט|מקט|פריט)\s*[:\-–]?\s*(\S+)$/;
+const LINE_BUILD = /^שורה\s*(\d{1,3})\s*[:\-–]?\s*(?:לבנייה|לבניה|לרכש|שלח לבנייה(?: לרכש)?|לבניית מק"?ט|לבנייה ברכש|אף אחד)\s*[🆕❌]?$/u;
+const LINE_STEPS = ['items', 'review', 'pick', 'maker', 'detail', 'topic'];
+function lineChoice(t) {
+  const x = String(t ?? '').trim();
+  let m = LINE_BUILD.exec(x);
+  if (m) return { line: Number(m[1]), build: true };
+  m = LINE_PICK.exec(x);
+  return m ? { line: Number(m[1]), code: m[2] } : null;
+}
+
+async function onLineChoice(user, s, cmd) {
+  const it = (s.items ?? []).find((x) => x.n === cmd.line);
+  if (!it) return reply(s, `אין שורה ${cmd.line} ברשימה.`, s.lastButtons ?? []);
+  // האפשרויות של שאלה פתוחה נשמרות — כדי שאפשר יהיה לחזור אליהן
+  if (it.options?.length) {
+    const opts = it.options.map(({ btn, ...p }) => p);
+    it.alts = [...opts, ...(it.alts ?? []).filter((a) => !opts.some((o) => o.code === a.code))];
+  }
+  if (cmd.build) {
+    if (it.status === 'general' && !it.vague) return nextQuestion(s, [`🆕 שורה ${it.n} (${it.description}) כבר תישלח לרכש לבניית מק"ט.`, '']);
+    setGeneral(it, 'לא בקטלוג — נבחר ע"י העובד');
+    it.topicPicked = null;
+    if (s.building) codeForBuilding(s, it);
+    await checkDetail(s, [it]);
+    return nextQuestion(s, [s.editOf ? `🆕 שורה ${it.n}: ${it.description} ← מק"ט כללי 000` : `🆕 שורה ${it.n}: ${it.description} ← לא בקטלוג, יישלח לרכש לבניית מק"ט`, '']);
+  }
+  const want = cmd.code.toUpperCase();
+  if (isGeneralCode(want)) return reply(s, `דרישת רכש לא יוצאת עם מק"ט כללי. לשורה ${it.n} — בחרו פריט מהקטלוג, או *לבנייה* (יישלח לרכש לבניית מק"ט).`, s.lastButtons ?? []);
+  let part = (it.alts ?? []).find((p) => String(p.code).toUpperCase() === want) ?? null;
+  if (!part) {
+    const p = await Priority.partByCode(s.company, want).catch(() => null);
+    if (!p || isGeneralCode(p.PARTNAME)) return reply(s, `אין מק"ט ${cmd.code} בחברה הזו. בחרו מהרשימה, או *לבנייה*.`, s.lastButtons ?? []);
+    if ((p.STATDES ?? 'פעיל') !== 'פעיל') return reply(s, `המק"ט ${p.PARTNAME} לא פעיל בפריוריטי. בחרו פריט אחר, או *לבנייה*.`, s.lastButtons ?? []);
+    part = partOf(p, 'נבחר ע"י העובד');
+  }
+  const was = it.status;
+  it.part = { ...part };
+  it.status = 'ok';
+  it.options = null;
+  it.vague = false;
+  it.makerPending = null;
+  it.topicPicked = null;
+  if (s.building) codeForBuilding(s, it);
+  const sent = was === 'general' && it.reqSent;
+  it.reqSent = false;
+  return nextQuestion(s, [`✅ שורה ${it.n}: ${it.description} ← ${part.des} (${part.code})`,
+    sent ? `_הפריט כבר נשלח לרכש לבניית מק"ט — ${s.sentTo || 'הרכש'} יראו שנבחר מק"ט קיים._` : null, ''].filter((x) => x !== null));
+}
+
 /** תשובה ל"התכוונת ל…" — כפתור, "אף אחד", או תיאור אחר (חיפוש מחדש) */
 async function onPick(user, s, t, { reaction = false } = {}) {
   const it = s.items.find((x) => x.n === s.pickLine && x.status === 'ask');
@@ -1546,6 +1617,7 @@ async function onPick(user, s, t, { reaction = false } = {}) {
   if (code) {
     const p = await Priority.partByCode(s.company, code.toUpperCase()).catch(() => null);
     if (!p) return reply(s, `אין מק"ט ${code} בחברה הזו. בחרו מהכפתורים, *אף אחד* ❌, או תיאור אחר.`, s.lastButtons ?? []);
+    if (isGeneralCode(p.PARTNAME)) return reply(s, `דרישת רכש לא יוצאת עם מק"ט כללי. בחרו מהכפתורים, או *${s.editOf ? BTN_NONE_EDIT : BTN_NONE}*.`, s.lastButtons ?? []);
     it.part = partOf(p, 'נבחר ע"י העובד'); it.status = 'ok'; it.options = null;
     if (s.building) codeForBuilding(s, it);
     return nextQuestion(s, [`✅ ${it.description} ← ${it.part.des} (${it.part.code})`, '']);
@@ -2038,6 +2110,9 @@ async function step(user, s, t, file, { reaction, stale = false }) {
     const h = await headerCommand(s, t);
     if (h) return h;
   }
+  // 📋 "שורה 2 מק"ט …" / "שורה 2 לבנייה" — הרשימה הנפתחת במסך, או מוקלד
+  const lc = !file && !s.prdno && LINE_STEPS.includes(s.step) ? lineChoice(t) : null;
+  if (lc) return onLineChoice(user, s, lc);
   switch (s.step) {
     case 'company': {
       const hit = pickCompany(s, t);
@@ -2170,7 +2245,15 @@ function view(userId) {
     // דף נוסף של הרשימה — נקרא ומוסיף פריטים (וגם נשמר כנספח לדרישה)
     attachments: (s.files ?? []).length,
     canAttach: ['items', 'review'].includes(s.step) && !s.paused && !s.prdno,
-    lines: (s.items ?? []).map((x) => ({ n: x.n, description: x.description, qty: x.qty, unit: x.unit ?? '', part: x.part?.code ?? '', open: x.status === 'ask' }))
+    // 📋 הרשימה הנפתחת בשורה: האפשרויות מהקטלוג, ובסוף "שלח לרכש לבנייה" (‎choose‎ — אפשר לבחור עכשיו)
+    choose: !s.paused && !s.prdno && LINE_STEPS.includes(s.step),
+    buildLabel: s.editOf ? 'אף אחד — מק"ט כללי' : 'שלח לרכש לבנייה',
+    lines: (s.items ?? []).map((x) => ({ n: x.n, description: x.description, qty: x.qty, unit: x.unit ?? '',
+      part: x.status === 'ok' ? x.part?.code ?? '' : '', partDes: x.status === 'ok' ? x.part?.des ?? '' : '',
+      build: x.status === 'general', open: x.status === 'ask',
+      choices: [...(x.status === 'ok' && x.part ? [x.part] : []), ...(x.options ?? []), ...(x.alts ?? [])]
+        .filter((p, i, a) => p?.code && !isGeneralCode(p.code) && a.findIndex((q) => q.code === p.code) === i).slice(0, ALTS + 1)
+        .map((p) => ({ code: p.code, des: p.des })) }))
   };
 }
 

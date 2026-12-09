@@ -157,6 +157,17 @@ test('resolveItems — קרובים: שואלים, עד 3', async (t) => {
   assert.deepEqual(items[0].options.map((o) => o.code), ['B-1', 'B-2', 'B-3']);
 });
 
+test('resolveItems — המק"ט הכללי 000 לעולם אינו מוצע ואינו משויך (09.12.26)', async (t) => {
+  mockCatalog(t, { exact: { 'מוצר כללי': part('000', 'מוצר כללי') }, search: { 'מוצר כללי': [part('000', 'מוצר כללי'), part('G-1', 'מוצר ניקוי')], 'מוצר': [part('000', 'מוצר כללי')] } });
+  const items = [{ n: 1, description: 'מוצר כללי', qty: 1 }, { n: 2, description: 'מוצר', qty: 1 }];
+  await PD._resolveItems({ company: 'test11' }, items);
+  assert.equal(items[0].status, 'ask');
+  assert.deepEqual(items[0].options.map((o) => o.code), ['G-1']);
+  assert.deepEqual(items[0].alts.map((o) => o.code), ['G-1']);
+  assert.equal(items[1].status, 'general', 'רק 000 נמצא — לבנייה ברכש');
+  assert.deepEqual(items[1].alts, []);
+});
+
 test('resolveItems — פריט זהה לא פעיל אינו משויך', async (t) => {
   mockCatalog(t, { exact: { 'ברז': part('X-1', 'ברז', 'לא פעיל') }, search: { 'ברז': [part('X-1', 'ברז', 'לא פעיל')] } });
   const items = [{ n: 1, description: 'ברז', qty: 1 }];

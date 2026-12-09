@@ -136,7 +136,9 @@ test('התצוגה של דרישת הרכש', () => {
     items: [{ n: 1, description: 'מלט', qty: 10, unit: 'שק', part: { code: '000' }, status: 'general' }, { n: 2, description: 'בטון', qty: 5, unit: 'קוב', status: 'ask' }] });
   const v = PurchaseDemand.view(u.id);
   assert.equal(v.project, 'אלעד סנטר');
-  assert.deepEqual(v.lines.map((l) => [l.part, l.open]), [['000', false], ['', true]]);
+  // פריט לבנייה ברכש — בלי 000 בעמודת המק"ט (09.12.26), ובשורה רשימה נפתחת
+  assert.deepEqual(v.lines.map((l) => [l.part, l.build, l.open]), [['', true, false], ['', false, true]]);
+  assert.equal(v.choose, true);
 });
 
 test('נספח מהמסך: המנוע מקבל "נספח" + הקובץ (בלי ניחוש); בדרישת רכש — בלי כיתוב (דף נוסף לרשימה)', async (t) => {
