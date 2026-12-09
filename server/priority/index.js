@@ -36,6 +36,7 @@ module.exports = {
   get SupplierCards() { return require('./supplier-cards'); },
   get InvoiceScan() { return require('./invoice-scan'); },
   get SupplierIndex() { return require('./supplier-index'); },
+  get SupplierRequest() { return require('./supplier-request'); },
   get MailInvoices() { return require('./mail-invoices'); },
   get InvoiceInbox() { return require('./invoice-inbox'); },
   get SupplierPayments() { return require('./supplier-payments'); },
