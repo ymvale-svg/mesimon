@@ -29,6 +29,7 @@ const Gmail = require('../integrations').Gmail;
 const Settings = require('./priority-settings');
 const ToInvoice = require('./to-invoice');
 const MailInvoices = require('./mail-invoices');
+const Paid = require('./payments-paid');
 
 const ORG = 1;
 const NAG = 'payments_invoice_nag';        // { "חברה:ספק": { count, last, sent: [יום], to, threadId, stopped, stoppedBy, missing } } — מצב פנימי
@@ -104,6 +105,27 @@ function proposalRows(companies = null) {
     });
 }
 
+/**
+ * 🏢 הצעות "שולם ע"י אשל" (09.12.26): הוראת תשלום בלי חשבונית ספק, ובאשל תשלום לאותו ספק באותו סכום (‎Paid.otherPayer‎). **כאן ולא
+ * בלוח** — הלוח עמוס; שם רק סימן קטן ליד המועד. "שולם ✅" — נרשם עם התשלום של אשל; "לא זה" — יורדת.
+ */
+function otherRows(companies = null) {
+  const ops = Paid.otherPays();
+  const refs = Object.keys(ops);
+  if (!refs.length) return [];
+  const names = Object.fromEntries(Settings.companies().map((c) => [c.code, c.name]));
+  return D.all(`SELECT * FROM payment_items WHERE org_id = ? AND stage = 'open' AND paid_how NOT IN ('guess', 'board', 'manual') AND ref IN (${refs.map(() => '?').join(',')})`, ORG, ...refs)
+    .map((r) => ({ r, it: json(r.data, null) }))
+    .filter(({ r, it }) => it?.ref && it.supplier?.code && !json(r.invoices, []).length && (!companies || companies.includes(r.company)))
+    .map(({ r, it }) => {
+      const op = ops[r.ref];
+      return {
+        ...it, ref: r.ref, stage: r.stage, paidAt: op.date || '', paymentRef: op.ref, paidHow: 'other', proposal: true, payer: op.payer, payerName: names[op.payer] ?? op.payer,
+        ambiguous: Boolean(op.ambiguous), exVat: Boolean(op.exVat), payKind: op.kind || '', checkNo: op.check_no || '', cashname: '', draft: null
+      };
+    });
+}
+
 const groupKey = (it) => `${it.company}:${it.supplier.code}`;
 function groups(rows) {
   const m = new Map();
@@ -165,7 +187,7 @@ function nagView(key, due, cfg, today) {
  */
 function rows(companies = null, today = todayIL()) {
   const cfg = config();
-  const all = [...paidRows(companies), ...proposalRows(companies)];
+  const all = [...paidRows(companies), ...proposalRows(companies), ...otherRows(companies)];
   const items = [];
   for (const [key, list] of groups(all)) {
     const hits = mailHits(list);
@@ -389,4 +411,4 @@ async function nagAction(actor, key, { action, email } = {}) {
   return { key: k, sent: true, count: r.count };
 }
 
-module.exports = { rows, paidRows, proposalRows, nagInfo, nagStart, nagMessage, nagRound, nagAction, senderOf, allowed, ClosingError, NAG };
+module.exports = { rows, paidRows, proposalRows, otherRows, nagInfo, nagStart, nagMessage, nagRound, nagAction, senderOf, allowed, ClosingError, NAG };

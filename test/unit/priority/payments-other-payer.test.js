@@ -10,6 +10,7 @@ const Fakes = require('../../fakes');
 const Paid = require('../../../server/priority/payments-paid');
 const Payments = require('../../../server/priority/payments');
 const S = require('../../../server/core/spreadsheet');
+const Closing = require('../../../server/priority/invoice-closing');
 
 boot();
 const TODAY = '2026-12-02';
@@ -110,4 +111,16 @@ test('🔎 אקסל "ממתין": מה שזוהה ששולם / הצעה של א�
   assert.match(s2, /GR21/);
   assert.match(s2, /הצעה: שולם ע&quot;י אשל הירדן 01\.11\.2026 \(BT26000800\)/);
   assert.match(sheets.get('xl/workbook.xml').toString('utf8'), /לבדיקה — לא לתשלום/);
+});
+
+test('🏢 ההצעה — במסך "סגירת חשבוניות" (לא בלוח, 09.12.26): התשלום של אשל, מי שילם, הצעה; אחרי "לא זה" — יורדת', async (t) => {
+  reset(t);
+  const fin = user({ role: 'admin' });
+  row(`${OTHER}:partial:PC30`);
+  sp(ESHEL, 'BT26000900', 'E7', 1000, '2026-10-16');
+  await Paid.resolvePaid([OTHER], { today: TODAY, pool });
+  const it = Closing.rows().find((x) => x.docno === 'PC30');
+  assert.deepEqual([it?.proposal, it?.paymentRef, it?.paidAt, it?.payer, it?.payerName, it?.nag.on], [true, 'BT26000900', '2026-10-16', ESHEL, 'אשל הירדן יזום ובנין', false], 'בלי תזכורת לספק');
+  Payments.rejectOtherPay(act(fin), `${OTHER}:partial:PC30`);
+  assert.equal(Closing.rows().some((x) => x.docno === 'PC30'), false);
 });
