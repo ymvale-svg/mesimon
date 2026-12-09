@@ -874,6 +874,35 @@ CREATE TABLE IF NOT EXISTS priority_suppliers (
 CREATE INDEX IF NOT EXISTS idx_priority_suppliers_vat ON priority_suppliers(vat);
 
 /*
+ * 🆕 בקשות לרכש לפתוח ספק (‎server/priority/supplier-request.js‎): קבלת סחורה מספק שאינו בפריוריטי. ‎state‎ — מצב הקליטה
+ * (JSON), להמשך כשהספק נפתח; ‎docs‎ — האישורים שנשלחו (‎account‎ / ‎books‎); ‎skip‎ — ספקים שהוצעו ונדחו; ‎found‎ — הצעות.
+ * ‎status‎: pending / opened / maybe / asked / resumed / cancelled / expired. ‎mailed‎ = 0 — הצטרף לבקשה קיימת לאותו ספק.
+ */
+CREATE TABLE IF NOT EXISTS supplier_requests (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  company       TEXT    NOT NULL,
+  user_id       INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  supplier_name TEXT    NOT NULL DEFAULT '',
+  vat           TEXT    NOT NULL DEFAULT '',
+  doc_label     TEXT    NOT NULL DEFAULT '',
+  docs          TEXT    NOT NULL DEFAULT '[]',
+  skip          TEXT    NOT NULL DEFAULT '[]',
+  found         TEXT    NOT NULL DEFAULT '[]',
+  state         TEXT    NOT NULL DEFAULT '{}',
+  status        TEXT    NOT NULL DEFAULT 'pending',
+  mailed        INTEGER NOT NULL DEFAULT 1,
+  supname       TEXT,
+  supdes        TEXT,
+  created_at    TEXT    NOT NULL,
+  checked_at    TEXT,
+  reminded_at   TEXT,
+  opened_at     TEXT,
+  notified_at   TEXT,
+  done_at       TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_supplier_requests_status ON supplier_requests(status);
+
+/*
  * 💸 תשלומים לספקים (‎server/priority/supplier-payments.js‎) — מהדוח "תשלומים לספקים — פירוט" (‎SUPPAYMENT2‎, Web SDK — לא נספר
  * במכסה), פעם ביום: העברות (BT) **וגם המחאות (CH)**. להצעת התשלום שמתאים לחשבונית בחלון "חשבונית ספק".
  */
