@@ -31,6 +31,7 @@ test('‎requestMail‎ — הספק, הח.פ., הסביבה, מי ביקש, ו�
   assert.match(m.text, /סה"כ 1,180\.00/);
   assert.match(m.text, /❌ אישור ניהול חשבון — חסר, נא לבקש מהספק/);
   assert.match(m.text, /✅ אישור ניהול ספרים — מצורף/);
+  assert.match(m.text, /מצורפים: חשבונית 7, אישור ניהול ספרים\./, 'האישור שצורף — ברשימת המצורפים');
   assert.match(m.text, /יזהה אותו לבד לפי הח\.פ\./);
   const noVat = SupReq.requestMail({ full_name: 'דני' }, { company: 'test11', supplier_name: 'פלדה', vat: '', doc_label: '', docs: [] });
   assert.match(noVat.text, /ח\.פ\.: לא מופיע במסמך/);
