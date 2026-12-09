@@ -133,7 +133,21 @@ const afterTrigger = (t) => (ASK.test(t) ? t.replace(ASK, '') : t.replace(TRIGGE
 // הבקשה נחסמה כ"בקשה אחרת" והדרישה נזרקה)
 const RESUME = /(?:^|\s)(?:ת?שלח|תשלחי|תוציא|להוציא|לשלוח|ת?משיך|להמשיך|נמשיך|תסיים|לסיים)\s+(?:\S+\s+){0,3}?(?:כ?דריש(?:ה|ת|ות)|ה?דרישה)|^\P{L}*(?:איך\s+)?(?:להמשיך|תמשיך|נמשיך|ממשיכים)\P{L}*$/u;
 const resumes = (userId, text) => Boolean(userId && RESUME.test(String(text ?? '').trim()) && (() => { const s = load(userId); return fresh(s) && s.paused; })());
-const opens = (text, userId = null) => (isTrigger(text) && !notOpening(text)) || resumes(userId, text) || Boolean(userId && (Return.owns(userId, text) || Parts.owns(userId, text)));
+/*
+ * דרישה שמחכה לתשובה על פריט ("מה צריך בדיוק?" / "התכוונת ל…?"), והעובד ענה רק אחרי הפסקה (סקירה 7.12: "דיקט צהוב תלת שכבתי"
+ * כמה שעות אחרי השאלה נענה "הדרישה שמורה — כתבו דרישת רכש", והעובד כתב את התשובה פעמיים). תשובה קצרה, שאינה שאלה,
+ * פקודה מוכרת או בקשה אחרת — ממשיכה את הדרישה מהשאלה שחיכתה.
+ */
+const ANSWER_STEPS = ['detail', 'pick'];
+const NOT_ANSWER = /^\P{L}*(?:ת?פתח|תפתחי|תזכיר|תזכירי|ת?שלח|תשלחי|תעביר|תקבע|תבדוק|תמצא|תכתוב|כתוב|תענה|תתקשר|מה|מי|מתי|איפה|למה|כמה|האם|איך|היי|שלום|בוקר|ערב|תודה|כן|לא|אוקי|סבבה|ok|👍|👎)(?=[\s,.!?]|$)/iu;
+function answersQuestion(userId, text) {
+  const t = String(text ?? '').trim();
+  if (!userId || !t || /[?？]/.test(t) || t.split(/\s+/).length > 6 || NOT_ANSWER.test(t) || isTrigger(t) || GR_TRIGGER.test(t) || CANCEL.test(t)) return false;
+  const s = load(userId);
+  if (!fresh(s) || !ANSWER_STEPS.includes(s.step)) return false;
+  return Boolean(s.paused || Date.now() - (s.at ?? 0) >= idleMs());
+}
+const opens = (text, userId = null) => (isTrigger(text) && !notOpening(text)) || resumes(userId, text) || answersQuestion(userId, text) || Boolean(userId && (Return.owns(userId, text) || Parts.owns(userId, text)));
 
 /** הודעה בנושא אחר כשיש דרישה פתוחה — הדרישה יורדת (עוד לא נכתב כלום בפריוריטי). מחזיר שורת הודעה */
 function abandon(user) {
@@ -1975,6 +1989,8 @@ async function handle({ user, text = '', file = null, reaction = false, voice = 
   // ⏳ 15 דקות בלי תנועה — 👍 / "סיום" לא שולחים: מציגים שוב את הדרישה ושואלים מחדש (#171)
   const stale = Date.now() - (s.at ?? 0) >= idleMs();
   const resumed = s.paused && !file && RESUME.test(t);
+  // תשובה לשאלה שחיכתה, אחרי הפסקה — ממשיכים מאותה שאלה (נבדק לפני שההשהיה יורדת)
+  const answered = !file && !resumed && !isTrigger(t) && answersQuestion(user.id, t);
   if (s.paused) s.paused = false;
   if ((isTrigger(t) || resumed) && !file && s.step !== 'code') return finish(user, s, s.lastPrompt ? reply(s, `🛒 ממשיכים בדרישת הרכש:\n\n${s.lastPrompt}`, s.lastButtons ?? []) : showList(s), 'המשך');
   if (GR_TRIGGER.test(t)) { save(user.id, { ...s, paused: true }); return { pass: true, replies: [], status: 'ok', result: 'מעבר לקבלת סחורה' }; }
@@ -2005,6 +2021,7 @@ async function handle({ user, text = '', file = null, reaction = false, voice = 
   out = await sendMissingNow(user, out);
   out = await withFirstItems(user, out.s, out);
   out = await withChatItems(user, out.s, out, []);
+  if (answered && out.replies?.length) out.replies[0] = `🛒 ממשיכים בדרישת הרכש:\n\n${out.replies[0]}`;
   if (heard.length && out.replies?.length) out.replies[0] = `${heard.join('\n')}\n${out.replies[0]}`;
   return finish(user, s, out);
 }
