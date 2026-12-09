@@ -277,6 +277,17 @@ function register(router) {
       sendJson(res, err.status, { error: err.message });
     }
   });
+  // 🏢 "לא זה" — הצעה "שולם ע"י אשל" נדחית (כספים ומנהל מערכת): ‎{ ref }‎
+  router.post('/api/priority/payments/reject-other-pay', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, Payments.rejectOtherPay(actor, b?.ref));
+    } catch (err) {
+      if (!err.status) throw err;
+      sendJson(res, err.status, { error: err.message });
+    }
+  });
   // 📅 להעביר שורה ל-15 אחר (כספים ומנהל מערכת): ‎{ ref, to }‎ — ‎to‎ ריק: חזרה למועד המחושב
   router.post('/api/priority/payments/move', async (req, res, ctx) => {
     const actor = userOnly(ctx);

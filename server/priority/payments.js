@@ -570,7 +570,7 @@ const json = (s, fb) => { try { return JSON.parse(s); } catch { return fb; } };
 const stageInfo = (r) => {
   const info = json(r.paid_info, {});
   return { invoices: json(r.invoices, []), paidAt: r.paid_at || '', paymentRef: r.payment_ref || '', paidHow: r.paid_how || '',
-    payKind: info.kind || '', checkNo: info.check || '', checkCleared: info.cleared ?? null, checkClearedOn: info.clearedOn || '', ambiguous: Boolean(info.ambiguous), payOptions: info.options ?? [], exVat: Boolean(info.exVat), payGroup: info.group ?? [], linked: Boolean(info.linked) };
+    payKind: info.kind || '', checkNo: info.check || '', checkCleared: info.cleared ?? null, checkClearedOn: info.clearedOn || '', ambiguous: Boolean(info.ambiguous), payOptions: info.options ?? [], exVat: Boolean(info.exVat), payGroup: info.group ?? [], linked: Boolean(info.linked), payer: info.payer || '' };
 };
 
 /**
@@ -580,8 +580,15 @@ function withGuess(items) {
   const g = new Map(D.all("SELECT ref, paid_at, payment_ref, paid_how, paid_info, invoices FROM payment_items WHERE org_id = ? AND stage = 'open' AND paid_how IN ('guess', 'board')", ORG).map((r) => [r.ref, r]));
   // "שולם" ביד / שויך לתשלום (‎manual‎) — כבר ב"שולם", גם כשהרשימה בזיכרון עוד מהרענון הקודם (באג עד 06.12.26: נשאר בממתין עד הרענון)
   const done = new Set(D.all("SELECT ref FROM payment_items WHERE org_id = ? AND stage = 'paid' AND paid_how = 'manual'", ORG).map((r) => r.ref));
-  return items.filter((it) => !done.has(it.ref)).map((it) => (g.has(it.ref) ? { ...it, ...stageInfo(g.get(it.ref)), invoices: it.invoices } : it));
+  // 🏢 "שולם ע"י אשל" — הצעה בלבד (09.12.26): השורה נשארת ממתינה, עם ‎otherPay‎ — רק לשורה שאין לה תשלום משלה
+  const other = Paid.otherPays();
+  return items.filter((it) => !done.has(it.ref)).map((it) => {
+    const x = g.has(it.ref) ? { ...it, ...stageInfo(g.get(it.ref)), invoices: it.invoices } : it;
+    const op = !g.has(it.ref) && !(it.invoices ?? []).length ? other[it.ref] : null;
+    return op ? { ...x, otherPay: { ...op, payerName: companyName(op.payer) } } : x;
+  });
 }
+const companyName = (c) => Settings.companies().find((x) => x.code === c)?.name ?? c;
 
 /** בחשבונית / שולם — מהמסד (מה שכבר יצא מהרשימה של פריוריטי) */
 function fromStage(view, today) {
@@ -689,10 +696,24 @@ async function confirmPaid(actor, ref, { undo = false } = {}) {
     return { ref: row.ref, stage: 'open' };
   }
   if (row.stage !== 'open') { const e = new Error('השורה כבר לא ממתינה לתשלום — לרענן את הלוח'); e.status = 409; throw e; }
-  D.run("UPDATE payment_items SET stage = 'paid', paid_how = 'manual', paid_at = ?, stage_at = ? WHERE ref = ?", row.paid_at || todayIL(), D.nowIso(), row.ref);
-  console.log(`[משימון] תשלומים: ${row.ref} סומן "שולם" ביד${row.payment_ref ? ` (${row.payment_ref})` : ''} (משתמש ${actor.id})`);
+  // 🏢 הצעה "שולם ע"י אשל" — מאושרת: התשלום של אשל נרשם בשורה (מי שילם — ב-‎paid_info.payer‎)
+  const op = !row.payment_ref ? Paid.otherPayOf(row.ref) : null;
+  if (op) {
+    D.run("UPDATE payment_items SET stage = 'paid', paid_how = 'manual', paid_at = ?, payment_ref = ?, paid_info = ?, stage_at = ? WHERE ref = ?", op.date || todayIL(), op.ref,
+      JSON.stringify({ kind: op.kind, check: op.check_no, cleared: op.cleared, payer: op.payer, ...(op.exVat ? { exVat: true } : {}) }), D.nowIso(), row.ref);
+    Paid.dropOther(row.ref);
+  } else D.run("UPDATE payment_items SET stage = 'paid', paid_how = 'manual', paid_at = ?, stage_at = ? WHERE ref = ?", row.paid_at || todayIL(), D.nowIso(), row.ref);
+  console.log(`[משימון] תשלומים: ${row.ref} סומן "שולם" ביד${op ? ` (${op.ref} — שולם ע"י ${op.payer})` : row.payment_ref ? ` (${row.payment_ref})` : ''} (משתמש ${actor.id})`);
   try { await Notify.paid([row.ref]); } catch (err) { console.error('[משימון] תשלומים — הודעת "שולם":', err.message); }
   return { ref: row.ref, stage: 'paid' };
+}
+
+/** 🏢 "לא זה" על הצעה "שולם ע"י אשל" — ההצעה יורדת, ואותו תשלום לא מוצע שוב לשורה. מי: כמו "שולם" */
+function rejectOtherPay(actor, ref) {
+  if (!ToInvoice.allowed(actor)) { const e = new Error('רק מחלקת כספים ומנהל המערכת'); e.status = 403; throw e; }
+  if (!Paid.rejectOther(String(ref ?? ''))) { const e = new Error('אין הצעה לשורה הזו — לרענן את הלוח'); e.status = 404; throw e; }
+  console.log(`[משימון] תשלומים: ${ref} — ההצעה "שולם ע"י אשל" נדחתה (משתמש ${actor.id})`);
+  return { ref: String(ref) };
 }
 
 /**
@@ -823,8 +844,9 @@ function moneyRows() {
 
 /** עמודת "תשלום": שולם / נראה ששולם / בחשבונית / ממתין */
 function payText(i) {
+  if (i.otherPay) return `הצעה: שולם ע"י ${i.otherPay.payerName || i.otherPay.payer} ${dmy(i.otherPay.date)} (${i.otherPay.ref}) — לבדיקה בהנהלת החשבונות`;
   if (i.paidHow === 'guess') return `שולם ${dmy(i.paidAt)} (${i.paymentRef}) — לפי סכום, עוד בלי חשבונית ספק${i.ambiguous ? ' — שיוך לבדיקה' : ''}`;
-  if (i.paidAt || i.paymentRef) return `שולם ${dmy(i.paidAt)}${i.paymentRef ? ` (${i.paymentRef})` : ''}${i.paidHow === 'amount' ? ' — לפי סכום' : i.paidHow === 'board' ? ' — עוד בלי חשבונית מס' : i.paidHow === 'manual' ? ' — סומן ביד' : ''}`;
+  if (i.paidAt || i.paymentRef) return `שולם ${dmy(i.paidAt)}${i.paymentRef ? ` (${i.paymentRef})` : ''}${i.payer ? ` ע"י ${companyName(i.payer)}` : ''}${i.paidHow === 'amount' ? ' — לפי סכום' : i.paidHow === 'board' ? ' — עוד בלי חשבונית מס' : i.paidHow === 'manual' ? ' — סומן ביד' : ''}`;
   if (i.invoices?.length && !i.partialInvoiced) return `בחשבונית ${i.invoices.join(', ')}`;
   return 'ממתין';
 }
@@ -832,7 +854,7 @@ function payText(i) {
 /**
  * אקסל: גיליון "הכל", ועוד גיליון לכל חברה (הוחלט 24.11.26 — "לפי חברה"). בסוף כל גיליון — סה"כ, ובגיליון "הכל" גם סה"כ לכל חברה.
  * "שיתנהג כמו אקסל" (07.12.26): הסכומים מספרים, והסה"כ נוסחאות (‎SUM‎ / ‎SUMIF‎) — מוחקים שורה והסה"כ מתעדכן.
- * מסמך במטבע זר — הסכום כטקסט עם המטבע (לא נכנס לסה"כ בשקלים).
+ * מסמך במטבע זר — הסכום כטקסט עם המטבע (לא נכנס לסה"כ בשקלים). ב"ממתין" — מה שזוהה ששולם, או שאשל שילמה, בגיליון נפרד (09.12.26).
  */
 function toXlsx(r) {
   const company = (c) => Settings.companies().find((x) => x.code === c)?.name ?? c;
@@ -882,17 +904,24 @@ function toXlsx(r) {
     }
     return { name, rows, widths: WIDTHS, bold };
   };
-  const cos = totals(r.items).companies;
+  // 🔎 ממתין לתשלום (09.12.26 — טוב האימרין, רועי הרם: "כתוב שולם" ויצא לאקסל): מה שזוהה ששולם (לפי סכום / מהלוח) או שיש לו
+  // הצעה "שולם ע"י אשל" — לא בגיליונות לתשלום ולא בסה"כ; גיליון נפרד "לבדיקה — לא לתשלום", עם הסיבה
+  const pending = !r.view || r.view === 'pending';
+  const held = (i) => pending && (i.paidHow === 'guess' || i.paidHow === 'board' || Boolean(i.otherPay));
+  const pay = r.items.filter((i) => !held(i));
+  const hold = r.items.filter(held);
+  const cos = totals(pay).companies;
   return Xlsx.buildBook([
-    sheet('הכל', r.items, cos.length > 1),
-    ...(cos.length > 1 ? cos.map((c) => sheet(company(c.company), r.items.filter((i) => i.company === c.company))) : [])
+    sheet('הכל', pay, cos.length > 1),
+    ...(cos.length > 1 ? cos.map((c) => sheet(company(c.company), pay.filter((i) => i.company === c.company))) : []),
+    ...(hold.length ? [{ name: 'לבדיקה — לא לתשלום', rows: [[...HEAD, 'למה'], ...hold.map((i) => [...row(i), payText(i)])], widths: [...WIDTHS, 50] }] : [])
   ]);
 }
 
 module.exports = {
   TYPES, STAGES, SOURCES, RESOLVERS,
   payDay, addRuns, nextRun, bucketOf, todayIL,
-  dueToday, fromReceipt, fromPartial, fromDeal, fromInvoice, readOpenInvoices, dropCovered, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx, moneyOf, moneyRows, payText, typeLabel,
+  dueToday, fromReceipt, fromPartial, fromDeal, fromInvoice, readOpenInvoices, dropCovered, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx, moneyOf, moneyRows, payText, typeLabel, rejectOtherPay,
   attachOwners, hasMine, start, reload, stage2, VIEWS, confirmPaid, movePayDay, MOVED, linkOptions, linkPayment,
   _reset
 };

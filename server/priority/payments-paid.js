@@ -23,6 +23,7 @@ const D = require('../core').Db;
 const Priority = require('../integrations').Priority;
 const Settings = require('./priority-settings');
 const FromReports = require('./payments-reports');
+const SupplierIndex = require('./supplier-index');
 
 const ORG = 1;
 const TOL = 0.05;
@@ -46,6 +47,16 @@ const VAT = 0.18;   // מע"מ מ-1.1.2025 — רק כשאין לחשבון הח
 const nearG = (a, b) => Math.abs(Number(a) - Number(b)) <= GUESS_TOL;
 // תשלום עד 3 ימים לפני תאריך המסמך עוד נחשב (תשלום מקדים)
 const GUESS_EARLY_DAYS = 3;
+/*
+ * 🏢 "שולם ע"י אשל" (09.12.26): אשל משלמת לפעמים לספק בשביל חברה אחרת, ואחר כך מתחשבנים ("להחזיר לאשל"). הוראת תשלום בחברה
+ * אחרת, בלי חשבונית ספק, ובאשל העברה / המחאה לאותו ספק (לפי הח.פ.) באותו סכום — **הצעה בלבד להנהלת החשבונות**, לא "שולם":
+ * השורה נשארת "ממתין", בלי הודעה ליוזם, עד "שולם ✅" (‎confirmPaid‎). חשבונית ספק שנקשרה לתשלום — סוגרת את המעגל כרגיל (לא כאן).
+ * התשלום של אשל יכול להקדים את המסמך (שילמה ואז דרשה) — עד ‎PAYER_EARLY_DAYS‎.
+ */
+const PAYER = 'a160226';                      // אשל הירדן
+const PAYER_EARLY_DAYS = 90;
+const OTHER_KEY = 'payments_other_payer';     // ‎{ ref: { payer, ref, date, kind, check_no, cleared, ambiguous, options, exVat?, group? } }‎
+const OTHER_NO_KEY = 'payments_other_payer_no'; // ‎{ ref: [מספרי תשלום שנדחו] }‎ — "לא זה"
 const addDays = (iso, n) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const maxDate = (xs) => xs.reduce((m, x) => (x > m ? x : m), '');
 const uniq = (xs) => [...new Set(xs.filter(Boolean))];
@@ -141,7 +152,7 @@ const parse = (s, fb) => { try { return JSON.parse(s); } catch { return fb; } };
  * מספר שונה (שתי העברות למסמך אחד, או מסמך שני בלי תשלום) — השיוך מוצע ו"לא חד-משמעי".
  * ‎{ paid: Map(ref → { date, ref, kind, check_no, ambiguous, options }), ambiguous: [{ supplier, amount, items, payments, pairs }] }‎.
  */
-function guessPaid({ items, payments }) {
+function guessPaid({ items, payments, early = GUESS_EARLY_DAYS }) {
   const paid = new Map();
   const ambiguous = [];
   const used = new Set();
@@ -157,14 +168,14 @@ function guessPaid({ items, payments }) {
       if (g) g.items.push(it); else groups.push({ amount: Number(it.amount), beforeVat: Number(it.beforeVat) || 0, items: [it] });
     }
     for (const g of groups) {
-      const from = addDays(String(g.items[0].date || '0000-01-01').slice(0, 10), -GUESS_EARLY_DAYS);
+      const from = addDays(String(g.items[0].date || '0000-01-01').slice(0, 10), -early);
       const hits = (p, a) => a > 0 && (nearG(p.gross, a) || nearG(p.net, a));
       const exVat = (p) => !hits(p, g.amount) && hits(p, g.beforeVat);   // שולם בלי מע"מ
       const cands = pays.filter((p) => !used.has(p.ref) && p.date >= from && (hits(p, g.amount) || hits(p, g.beforeVat)));
       if (!cands.length) continue;
       const pairs = [];
       for (const it of g.items) {
-        const p = cands.find((c) => !used.has(c.ref) && c.date >= addDays(String(it.date || '0000-01-01').slice(0, 10), -GUESS_EARLY_DAYS));
+        const p = cands.find((c) => !used.has(c.ref) && c.date >= addDays(String(it.date || '0000-01-01').slice(0, 10), -early));
         if (!p) continue;
         used.add(p.ref);
         pairs.push([it.ref, p.ref]);
@@ -180,7 +191,7 @@ function guessPaid({ items, payments }) {
     //    כולם "שולם" באותו תשלום. יותר מצירוף אחד — לא חד-משמעי (השיוך הראשון מוצע, הנהלת החשבונות מקבלת התראה)
     for (const p of pays) {
       if (used.has(p.ref)) continue;
-      const free = its.filter((it) => !paid.has(it.ref) && Number(it.amount) > 0 && p.date >= addDays(String(it.date || '0000-01-01').slice(0, 10), -GUESS_EARLY_DAYS));
+      const free = its.filter((it) => !paid.has(it.ref) && Number(it.amount) > 0 && p.date >= addDays(String(it.date || '0000-01-01').slice(0, 10), -early));
       const found = [p.gross, p.net].filter((a, k, xs) => a > 0 && xs.indexOf(a) === k).flatMap((a) => itemsFor(free, a));
       if (!found.length) continue;
       const pick = found[0];
@@ -437,8 +448,76 @@ async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) 
       }
     }
     for (const a of g.ambiguous) ambiguous.push({ company, ...a });
+    // 🏢 מה שלא נמצא לו תשלום בחברה עצמה — אולי אשל שילמה (הצעה בלבד)
+    if (company !== PAYER) otherPayer(company, open3.filter((x) => !g.paid.has(x.row.ref)).map((x) => x.item));
   }));
   return { newlyPaid, errors, ambiguous };
 }
 
-module.exports = { refreshInvoiced, INVOICES_KEY, invoicesPlan, LEDGER_KEY, LEDGER_RECHECK_DAYS, ledgerPlan, matchLedger, matchReports, guessPaid, subsetFor, resolvePaid, scopeOf, LOOKBACK_DAYS, EARLY_DAYS, GUESS_TOL };
+/**
+ * 🏢 הצעות "שולם ע"י אשל" לחברה אחת (נכתב מחדש בכל רענון): ‎items‎ — המסמכים בלי תשלום בחברה עצמה. הספק — לפי הח.פ. (מספר הספק
+ * שונה בכל חברה); התשלומים של אשל שלא משויכים לחשבונית ספק, ולא נתפסו לשורה של אשל או להצעה של חברה אחרת. אותם כללים כמו
+ * ‎guessPaid‎ (סכום עד ₪2, ריטיינר, כמה מסמכים בתשלום אחד, לא חד-משמעי), רק שהתשלום יכול להקדים את המסמך ב-‎PAYER_EARLY_DAYS‎.
+ */
+function otherPayer(company, items) {
+  const all = D.getSetting(OTHER_KEY, {}) ?? {};
+  const no = D.getSetting(OTHER_NO_KEY, {}) ?? {};
+  const prefix = `${company}:`;
+  const mine = Object.fromEntries(Object.entries(all).filter(([k]) => !k.startsWith(prefix)));
+  const taken = new Set(Object.values(mine).map((x) => x.ref));
+  for (const x of D.all("SELECT payment_ref FROM payment_items WHERE org_id = ? AND company = ? AND payment_ref <> ''", ORG, PAYER)) {
+    for (const ref of x.payment_ref.split(', ')) taken.add(ref);
+  }
+  const vatOf = new Map();
+  const its = [];
+  for (const it of items) {
+    if (!vatOf.has(it.supplier)) vatOf.set(it.supplier, SupplierIndex.vatOf(company, it.supplier));
+    const vat = vatOf.get(it.supplier);
+    if (vat) its.push({ ...it, supplier: vat });
+  }
+  const pays = [];
+  for (const vat of new Set(its.map((x) => x.supplier))) {
+    for (const s of SupplierIndex.byVat(vat, PAYER)) {
+      for (const p of D.all('SELECT ref, kind, check_no, gross, net, pay_date, cleared, cleared_on FROM supplier_payments WHERE company = ? AND supname = ? AND invoiced = 0', PAYER, s.supname)) {
+        if (!taken.has(p.ref)) pays.push({ ref: p.ref, supplier: vat, date: p.pay_date, gross: p.gross, net: p.net, kind: p.kind, check_no: p.check_no, cleared: p.cleared, cleared_on: p.cleared_on });
+      }
+    }
+  }
+  const out = {};
+  if (its.length && pays.length) {
+    // תשלום ש"לא זה" לשורה — לא מוצע לה שוב
+    const { paid } = guessPaid({ items: its, payments: pays, early: PAYER_EARLY_DAYS });
+    for (const [ref, p] of paid) {
+      if ((no[ref] ?? []).includes(p.ref)) continue;
+      out[ref] = { payer: PAYER, ref: p.ref, date: p.date, kind: p.kind, check_no: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, ambiguous: p.ambiguous, options: p.options, ...(p.exVat ? { exVat: true } : {}), ...(p.group ? { group: p.group } : {}) };
+    }
+  }
+  D.setSetting(OTHER_KEY, { ...mine, ...out });
+  return out;
+}
+
+/** ההצעה "שולם ע"י אשל" של שורה, או ‎null‎ */
+const otherPayOf = (ref) => (D.getSetting(OTHER_KEY, {}) ?? {})[ref] ?? null;
+const otherPays = () => D.getSetting(OTHER_KEY, {}) ?? {};
+
+/** "לא זה" — ההצעה יורדת, ואותו תשלום לא מוצע שוב לשורה */
+function rejectOther(ref) {
+  const all = otherPays();
+  const op = all[ref];
+  if (!op) return false;
+  const no = D.getSetting(OTHER_NO_KEY, {}) ?? {};
+  D.setSetting(OTHER_NO_KEY, { ...no, [ref]: [...new Set([...(no[ref] ?? []), op.ref])] });
+  delete all[ref];
+  D.setSetting(OTHER_KEY, all);
+  return true;
+}
+
+/** אחרי "שולם ✅" — ההצעה כבר לא נחוצה */
+function dropOther(ref) {
+  const all = otherPays();
+  if (!all[ref]) return;
+  delete all[ref];
+  D.setSetting(OTHER_KEY, all);
+}
+
+module.exports = { PAYER, PAYER_EARLY_DAYS, OTHER_KEY, OTHER_NO_KEY, otherPayer, otherPayOf, otherPays, rejectOther, dropOther, refreshInvoiced, INVOICES_KEY, invoicesPlan, LEDGER_KEY, LEDGER_RECHECK_DAYS, ledgerPlan, matchLedger, matchReports, guessPaid, subsetFor, resolvePaid, scopeOf, LOOKBACK_DAYS, EARLY_DAYS, GUESS_TOL };
