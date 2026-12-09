@@ -654,6 +654,7 @@ function applyMaker(s) {
 }
 
 function setGeneral(it, why) {
+  it.legacy = false;
   it.part = { code: '000', des: 'מוצר כללי', ...it.general, why };
   it.status = 'general';
   it.options = null;
@@ -681,9 +682,9 @@ const CHANGE_HINT = '_לשנות — כתבו "תאריך 12.11", "פרויקט 
 function itemLine(it, edit = false) {
   const head = `*${it.n}.* ${it.description} — ${qtyText(it.qty)} ${it.unit || "יח'"}${it.note ? ` _(${it.note})_` : ''}`;
   if (it.status === 'ok') return `${head}\n   ✅ ${codeText({ ...it.part, ...(it.bcoding ?? {}) })}`;
-  if (it.status === 'general' && !edit && it.makerPending) return `${head}\n   🔎 לא בקטלוג — מחפש ברשת את המוצרים של ${it.maker}…`;
-  if (it.status === 'general' && !edit) return `${head}\n   🆕 לא בקטלוג — יישלח לרכש לבניית מק"ט${it.web ? ` · 🌐 ${it.web.maker}` : ''}${it.spec ? ' · 📎 מפרט מצורף' : ''}`;
-  if (it.status === 'general') return `${head}\n   🆕 לא בקטלוג — מק"ט כללי 000 · ${it.part.chapterDes || it.part.chapter} / ${it.part.topicDes || it.part.topic} _(צריך לפתוח לו מק"ט)_`;
+  if (it.status === 'general' && edit && it.legacy) return `${head}\n   ⚪ מק"ט כללי 000 — כבר בדרישה (לא נוגעים בשורה)`;
+  if (it.status === 'general' && it.makerPending) return `${head}\n   🔎 לא בקטלוג — מחפש ברשת את המוצרים של ${it.maker}…`;
+  if (it.status === 'general') return `${head}\n   🆕 לא בקטלוג — יישלח לרכש לבניית מק"ט${it.web ? ` · 🌐 ${it.web.maker}` : ''}${it.spec ? ' · 📎 מפרט מצורף' : ''}`;
   return `${head}\n   ❓ ממתין לבחירה`;
 }
 
@@ -700,7 +701,7 @@ function nextQuestion(s, pre = []) {
   s.step = 'pick';
   s.pickLine = it.n;
   const opts = it.options.slice(0, 2);
-  const none = s.editOf ? BTN_NONE_EDIT : BTN_NONE;
+  const none = BTN_NONE;
   const btns = labels(opts.map((p) => p.des));
   opts.forEach((p, i) => { p.btn = btns[i]; });
   const left = s.items.filter((x) => x.status === 'ask').length;
@@ -709,8 +710,7 @@ function nextQuestion(s, pre = []) {
     'לא מצאתי בדיוק את זה בקטלוג. התכוונת ל:',
     ...it.options.map((p) => `• *${p.des}* (${p.code})${p.chapterDes ? ` · ${p.chapterDes}` : ''}`),
     '',
-    s.editOf ? `אף אחד — נקלט כמק"ט כללי עם התיאור שלכם, על ${it.general.chapterDes || it.general.chapter} / ${it.general.topicDes || it.general.topic}. או כתבו תיאור אחר.`
-      : `*${BTN_NONE}* — אף אחד מאלה: הפריט יישלח לרכש לבניית מק"ט (בתיאור מדויק). או כתבו תיאור אחר.`].join('\n'),
+    `*${BTN_NONE}* — אף אחד מאלה: הפריט יישלח לרכש לבניית מק"ט (בתיאור מדויק). או כתבו תיאור אחר.`].join('\n'),
   [...opts.map((p) => p.btn), none]);
 }
 
@@ -899,16 +899,17 @@ async function onDetailFile(user, s, file, t) {
 /*
  * 🆕 פריטים בלי מק"ט (הוחלט 17.11.26): דרישת רכש *לא* יוצאת עם מק"ט כללי 000. ב"סיום" — רק המזוהים עכשיו, או לחכות
  * לבניית המק"טים ואז כל הדרישה. בשני המקרים רשימת החסרים נשלחת במייל למנהלת הרכש (‎pd-parts.js‎), בלי שאלה.
- * תיקון דרישה שהוחזרה (‎editOf‎) — כמו קודם.
+ * תיקון דרישה שהוחזרה (‎editOf‎) — גם בלי 000 (09.12.26): הפריטים בלי מק"ט נשלחים לרכש ב"סיום", והתיקון נשמר בלעדיהם.
  */
-const missing = (s) => (s.editOf ? [] : (s.items ?? []).filter((x) => x.status === 'general'));
+// 🚫 גם בתיקון דרישה שהוחזרה (09.12.26) — פריט בלי מק"ט לא נקלט על 000; רק שורת 000 שכבר בדרישה (‎legacy‎) נשארת כמו שהיא
+const missing = (s) => (s.items ?? []).filter((x) => x.status === 'general' && !(s.editOf && x.legacy));
 
 function showList(s, pre = []) {
   s.step = 'review';
   const items = s.items ?? [];
   if (!items.length) return askItems(s, pre);
-  const miss = missing(s).length;
-  const fresh = s.editOf ? items.filter((x) => x.status === 'general').length : 0;
+  const miss = s.editOf ? 0 : missing(s).length;
+  const fresh = s.editOf ? missing(s).length : 0;
   // 🆕 אף פריט לא בקטלוג (06.12.26) — אין מה לפתוח בפריוריטי: בלי "סיום", רק "לחכות לרכש" (הרשימה כבר אצל הרכש)
   const allMissing = Boolean(miss) && miss === items.length && Boolean(Parts.contact());
   return reply(s, [...pre,
@@ -916,7 +917,7 @@ function showList(s, pre = []) {
     ...items.map((it) => itemLine(it, Boolean(s.editOf))), '',
     allMissing ? `🆕 ${miss === 1 ? 'הפריט לא נמצא' : 'אף פריט לא נמצא'} בקטלוג — אין מה לפתוח עכשיו בפריוריטי. הרשימה נשלחת לרכש לבניית מק"ט, וכשהמק"טים ייבנו — אשאל אם להמשיך בדרישה.`
       : miss ? `🆕 ${miss === 1 ? 'פריט אחד לא נמצא' : `${miss} פריטים לא נמצאו`} בקטלוג — דרישה לא יוצאת עם מק"ט כללי. ב*סיום* הרשימה נשלחת לרכש לבניית מק"ט, ותבחרו: לשלוח עכשיו רק את המזוהים, או לחכות ולשלוח את כל הדרישה.` : null,
-    fresh ? `🆕 ${fresh === 1 ? 'פריט אחד לא נמצא' : `${fresh} פריטים לא נמצאו`} בקטלוג — נקלטים כמק"ט כללי, ובעתיד צריך לפתוח להם מק"ט.` : null,
+    fresh ? `🆕 ${fresh === 1 ? 'פריט אחד לא נמצא' : `${fresh} פריטים לא נמצאו`} בקטלוג — לא נקלטים על מק"ט כללי. ב*סיום* ${fresh === 1 ? 'הוא נשלח' : 'הם נשלחים'} לרכש לבניית מק"ט, והתיקון נשמר ${fresh === 1 ? 'בלעדיו' : 'בלעדיהם'}.` : null,
     items.some((x) => x.makerPending) ? `🔎 מחפש ברשת את המוצרים של *${[...new Set(items.filter((x) => x.makerPending).map((x) => x.maker))].join(', ')}* — אשלח את האפשרויות בעוד דקה-שתיים. בינתיים אפשר להמשיך.` : null,
     'אפשר להוסיף עוד (צילום, הקלטה או הקלדה), או לתקן ("שורה 2 — 20", "בלי שורה 3").',
     s.editOf ? '*סיום* 🏁 — התיקון נשמר בפריוריטי, והדרישה חוזרת *לאישור*.'
@@ -952,6 +953,21 @@ const unsent = (s) => missing(s).filter((it) => !it.reqSent && !it.vague);
  * 📨 אונליין (הוחלט 20.11.26): העובד מחכה עם הדרישה, ולכן פריט חסר יוצא למנהלת הרכש **מיד** — ברגע שהרשימה מוצגת והפריט
  * כבר מתואר במדויק, ולא רק ב"סיום". בקשה אחת לכל דרישה (‎s.partsReq‎), ופריט חסר נוסף מתווסף אליה. בלי מנהלת רכש — ב"סיום", כמו קודם.
  */
+/*
+ * ⏩ נענתה השאלה האחרונה (09.12.26) — כשיש פריטים לבנייה ברכש, ממשיכים ישר ל"רק המזוהים / לחכות לרכש", בלי לעצור
+ * בסיכום ובלי "סיום". מה שנאמר לפני הסיכום (הבחירה, "נשלח לרכש") — נשאר בראש ההודעה. לא בתיקון דרישה, לא כשאף פריט לא
+ * בקטלוג, ולא כשחיפוש ברשת עוד רץ.
+ */
+const QUESTION_STEPS = ['pick', 'maker', 'detail', 'topic'];
+function afterLastAnswer(from, out) {
+  const s = out?.s;
+  // אף פריט לא בקטלוג — הסיכום עצמו כבר שואל רק "לחכות לרכש"
+  const miss = s?.step === 'review' && !s.editOf ? missing(s).length : 0;
+  if (!QUESTION_STEPS.includes(from) || !miss || miss === s.items.length || s.items.some((x) => x.makerPending)) return out;
+  const pre = String(out.replies?.[0] ?? '').split('🛒 *')[0].trim();
+  return { ...askMode(s, pre ? [pre, ''] : []), status: out.status };
+}
+
 async function sendMissingNow(user, out) {
   const s = out?.s;
   if (!s || s.step !== 'review' || s.editOf || !unsent(s).length || !Parts.contact()) return out;
@@ -1494,7 +1510,7 @@ async function onText(user, s, t, exact = null, { stale = false } = {}) {
     const it = s.items?.find((x) => x.n === u.line);
     if (!it) continue;
     if (Number(u.qty) > 0) it.qty = Number(u.qty);
-    if (String(u.description ?? '').trim() && u.description.trim() !== it.description) { it.description = u.description.trim(); it.status = 'new'; changed.push(it); }
+    if (String(u.description ?? '').trim() && u.description.trim() !== it.description) { it.description = u.description.trim(); it.status = 'new'; it.legacy = false; changed.push(it); }
     notes.push(`✏️ שורה ${it.n}: ${it.description} — ${qtyText(it.qty)} ${it.unit}`);
   }
   if (changed.length) await resolveItems(s, changed);
@@ -1539,7 +1555,7 @@ async function onPickFile(user, s, file, t) {
   // הצילום מספיק כתיאור לבניית מק"ט — בלי "איזה …? כתבו תיאור מדויק"
   it.vague = false;
   it.vagueChecked = true;
-  const none = s.editOf ? BTN_NONE_EDIT : BTN_NONE;
+  const none = BTN_NONE;
   return nextQuestion(s, [`📎 הצילום נשמר כמפרט ל*${it.description}* — יישלח עם הפריט. אחד מאלה הוא? בחרו אותו. אם לא — *${none}*.`, '']);
 }
 
@@ -1568,12 +1584,12 @@ async function onLineChoice(user, s, cmd) {
     it.alts = [...opts, ...(it.alts ?? []).filter((a) => !opts.some((o) => o.code === a.code))];
   }
   if (cmd.build) {
-    if (it.status === 'general' && !it.vague) return nextQuestion(s, [`🆕 שורה ${it.n} (${it.description}) כבר תישלח לרכש לבניית מק"ט.`, '']);
+    if (it.status === 'general' && !it.vague && !it.legacy) return nextQuestion(s, [`🆕 שורה ${it.n} (${it.description}) כבר תישלח לרכש לבניית מק"ט.`, '']);
     setGeneral(it, 'לא בקטלוג — נבחר ע"י העובד');
     it.topicPicked = null;
     if (s.building) codeForBuilding(s, it);
     await checkDetail(s, [it]);
-    return nextQuestion(s, [s.editOf ? `🆕 שורה ${it.n}: ${it.description} ← מק"ט כללי 000` : `🆕 שורה ${it.n}: ${it.description} ← לא בקטלוג, יישלח לרכש לבניית מק"ט`, '']);
+    return nextQuestion(s, [`🆕 שורה ${it.n}: ${it.description} ← לא בקטלוג, יישלח לרכש לבניית מק"ט`, '']);
   }
   const want = cmd.code.toUpperCase();
   if (isGeneralCode(want)) return reply(s, `דרישת רכש לא יוצאת עם מק"ט כללי. לשורה ${it.n} — בחרו פריט מהקטלוג, או *לבנייה* (יישלח לרכש לבניית מק"ט).`, s.lastButtons ?? []);
@@ -1608,16 +1624,16 @@ async function onPick(user, s, t, { reaction = false } = {}) {
     setGeneral(it, 'לא בקטלוג — נבחר ע"י העובד');
     if (s.building) codeForBuilding(s, it);
     await checkDetail(s, [it]);
-    return nextQuestion(s, [s.editOf ? `🆕 ${it.description} ← מק"ט כללי 000 (${it.general.chapterDes || it.general.chapter} / ${it.general.topicDes || it.general.topic})` : `🆕 ${it.description} ← לא בקטלוג, יישלח לרכש לבניית מק"ט`, '']);
+    return nextQuestion(s, [`🆕 ${it.description} ← לא בקטלוג, יישלח לרכש לבניית מק"ט`, '']);
   }
   if (YES.test(t)) return reply(s, 'בחרו אחד מהכפתורים, *אף אחד* ❌, או כתבו תיאור אחר.', s.lastButtons ?? []);
-  if (notDescription(t)) return reply(s, `קודם — *${it.description}*: בחרו אחד מהכפתורים, או *${s.editOf ? BTN_NONE_EDIT : BTN_NONE}*.`, s.lastButtons ?? []);
+  if (notDescription(t)) return reply(s, `קודם — *${it.description}*: בחרו אחד מהכפתורים, או *${BTN_NONE}*.`, s.lastButtons ?? []);
   // מק"ט מפורש
   const code = t.match(/[A-Za-z]*\d[\w]*(?:-[\w]+)+/)?.[0];
   if (code) {
     const p = await Priority.partByCode(s.company, code.toUpperCase()).catch(() => null);
     if (!p) return reply(s, `אין מק"ט ${code} בחברה הזו. בחרו מהכפתורים, *אף אחד* ❌, או תיאור אחר.`, s.lastButtons ?? []);
-    if (isGeneralCode(p.PARTNAME)) return reply(s, `דרישת רכש לא יוצאת עם מק"ט כללי. בחרו מהכפתורים, או *${s.editOf ? BTN_NONE_EDIT : BTN_NONE}*.`, s.lastButtons ?? []);
+    if (isGeneralCode(p.PARTNAME)) return reply(s, `דרישת רכש לא יוצאת עם מק"ט כללי. בחרו מהכפתורים, או *${BTN_NONE}*.`, s.lastButtons ?? []);
     it.part = partOf(p, 'נבחר ע"י העובד'); it.status = 'ok'; it.options = null;
     if (s.building) codeForBuilding(s, it);
     return nextQuestion(s, [`✅ ${it.description} ← ${it.part.des} (${it.part.code})`, '']);
@@ -1632,13 +1648,13 @@ async function onPick(user, s, t, { reaction = false } = {}) {
     const left = (it.options ?? []).filter((p) => !words.some((w) => normalize(p.des).includes(w)));
     if (left.length) {
       it.options = left;
-      return nextQuestion(s, [`👌 לא ${terms} — אולי אחד מאלה? אם לא — *${s.editOf ? BTN_NONE_EDIT : BTN_NONE}*, או כתבו מה בדיוק.`, '']);
+      return nextQuestion(s, [`👌 לא ${terms} — אולי אחד מאלה? אם לא — *${BTN_NONE}*, או כתבו מה בדיוק.`, '']);
     }
     it.description = `${it.base ?? it.description} — לא ${it.exclude.join(', ')}`.slice(0, 120);
     setGeneral(it, 'לא בקטלוג — נבחר ע"י העובד');
     if (s.building) codeForBuilding(s, it);
     await checkDetail(s, [it]);
-    return nextQuestion(s, [s.editOf ? `🆕 ${it.description} ← מק"ט כללי 000` : `🆕 ${it.description} ← לא בקטלוג, יישלח לרכש לבניית מק"ט`, '']);
+    return nextQuestion(s, [`🆕 ${it.description} ← לא בקטלוג, יישלח לרכש לבניית מק"ט`, '']);
   }
   // תשובה ארוכה שאינה תיאור — אולי תיקון לרשימה או בקשה אחרת
   if (t.split(/\s+/).length >= 7) return onText(user, s, t);
@@ -1761,7 +1777,7 @@ async function startEdit(user, { company, prdno, reason, buyerName }) {
     const part = { code: l.PARTNAME, des: l.PDES ?? '', chapter: l.BUD_SUBCHAPTERNAME ?? null, chapterDes: l.BUD_SUBCHAPTERDES ?? '',
       topic: l.BUD_SUBTOPICNAME ?? null, topicDes: l.BUD_SUBTOPICDES ?? '', why: 'מהדרישה' };
     return { n: i + 1, kline: l.KLINE, description: l.PDES ?? '', qty: l.TQUANT, unit: l.TUNITNAME || "יח'", note: '',
-      status: l.PARTNAME === '000' ? 'general' : 'ok', part, general: { chapter: part.chapter, chapterDes: part.chapterDes, topic: part.topic, topicDes: part.topicDes } };
+      status: l.PARTNAME === '000' ? 'general' : 'ok', legacy: l.PARTNAME === '000', part, general: { chapter: part.chapter, chapterDes: part.chapterDes, topic: part.topic, topicDes: part.topicDes } };
   });
   const s = {
     step: 'review', uid: user.id, startedAt: Date.now(), company, date: String(d.CURDATE ?? '').slice(0, 10) || today(),
@@ -1781,6 +1797,25 @@ async function submitEdit(user, s) {
   const prdno = s.editOf;
   const problems = [];
   const changes = [];
+  // 🚫 פריט בלי מק"ט — לא על 000 (09.12.26): לרכש לבניית מק"ט, והתיקון נשמר בלעדיו. כשייבנה — "לפתוח מהם דרישה נוספת?"
+  const held = missing(s);
+  let heldNote = null;
+  if (held.length) {
+    if (held.length === s.items.length) return reply(s, `אף פריט בתיקון לא בקטלוג, ודרישה לא נשמרת עם מק"ט כללי. בחרו פריטים מהקטלוג ("שורה 1 מק"ט …"), או *ביטול*.`, [BTN.cancel]);
+    const list = held.map((x) => `${x.description} — ${qtyText(x.qty)} ${x.unit}`);
+    if (Parts.contact()) {
+      const r = await Parts.requestBuild(user, s, held, { mode: 'partial' }).catch((err) => ({ ok: false, error: err.message }));
+      if (!r.ok) return reply(s, '⚠️ לא הצלחתי לשלוח לרכש את הפריטים שאין להם מק"ט — מנהל המערכת קיבל פירוט. נסו *סיום* שוב בעוד כמה דקות, או הסירו אותם.', [BTN.done, BTN.cancel]);
+      s.sentTo = r.to.name;
+      Parts.setMode(s, 'partial', prdno);
+      heldNote = `📧 ${held.length === 1 ? 'פריט אחד נשלח' : `${held.length} פריטים נשלחו`} ל*${r.to.name}* לבניית מק"ט (לא בתיקון) — כשייבנו תקבל הודעה, ואשאל אם לפתוח מהם דרישה נוספת.`;
+    } else {
+      alertAdmins(user, s, `תיקון ${prdno} — פריטים בלי מק"ט`, ['התיקון נשמר בלעדיהם. כדי שיישלחו לבניית מק"ט — להגדיר מנהלת רכש במסך פריוריטי ← הגדרות.', ...list.map((x) => `• ${x}`)]);
+      heldNote = `🆕 ${held.length === 1 ? 'פריט אחד לא נכלל' : `${held.length} פריטים לא נכללו`} בתיקון (אין מק"ט) — מנהל המערכת קיבל את הרשימה.`;
+    }
+    s.items = s.items.filter((x) => !held.includes(x));
+    s.notes = [...(s.notes ?? []), ...list.map((x) => `נשלח לבניית מק"ט (לא בתיקון): ${x}`)];
+  }
   const byK = new Map(s.items.filter((x) => x.kline).map((x) => [x.kline, x]));
   for (const o of s.orig) {
     const it = byK.get(o.kline);
@@ -1814,14 +1849,14 @@ async function submitEdit(user, s) {
     await Return.afterEdit(user, c, prdno, changes, false);
     return { s: null, replies: [[`⚠️ חלק מהתיקון של *${prdno}* לא נשמר בפריוריטי, ולכן היא עוד לא חזרה לאישור.`,
       failedEdit.some((x) => x.rejected) ? failedText(failedEdit.filter((x) => x.rejected)) : null,
-      ...who].filter(Boolean).join('\n')], buttons: [], status: 'error', result: `תיקון ${prdno}: ${problems.join(' | ')}` };
+      heldNote, ...who].filter(Boolean).join('\n')], buttons: [], status: 'error', result: `תיקון ${prdno}: ${problems.join(' | ')}` };
   }
   const sent = await Return.resubmit(user, c, prdno);
   await Return.afterEdit(user, c, prdno, changes, sent.ok);
   clear(user.id, s);
   return { s: null, replies: [[sent.ok ? `✅ *${prdno}* תוקנה וחזרה *לאישור*.` : `⚠️ *${prdno}* תוקנה, אבל עוד לא חזרה לאישור — מנהל המערכת קיבל פירוט.`,
     ...(changes.length ? changes.map((x) => `• ${x}`) : ['• לא שונה דבר בשורות']),
-    sent.signerLine, s.returnBy ? `💬 ${s.returnBy} קיבל/ה את התיקון.` : null].filter(Boolean).join('\n')], buttons: [], status: sent.ok ? 'ok' : 'error', result: `תיקון ${prdno}: ${changes.length} שינויים${sent.ok ? ', חזרה לאישור' : ''}` };
+    heldNote, sent.signerLine, s.returnBy ? `💬 ${s.returnBy} קיבל/ה את התיקון.` : null].filter(Boolean).join('\n')], buttons: [], status: sent.ok ? 'ok' : 'error', result: `תיקון ${prdno}: ${changes.length} שינויים${sent.ok ? ', חזרה לאישור' : ''}` };
 }
 
 async function submit(user, s) {
@@ -2075,6 +2110,7 @@ async function handle({ user, text = '', file = null, reaction = false, voice = 
     return { replies: [`↩️ חזרתי שלב אחד אחורה.${backS.lastPrompt ? `\n\n${backS.lastPrompt}` : ''}`], buttons: backS.lastButtons ?? [], status: 'ok', result: 'שלב אחורה' };
   }
   const snap = JSON.stringify({ ...s, prev: null });
+  const from = s.step;
   let out;
   try {
     out = await step(user, s, t, file, { reaction, stale });
@@ -2091,6 +2127,7 @@ async function handle({ user, text = '', file = null, reaction = false, voice = 
   }
   if (out.s) out.s.prev = snap;
   out = await sendMissingNow(user, out);
+  out = afterLastAnswer(from, out);
   out = await withFirstItems(user, out.s, out);
   out = await withChatItems(user, out.s, out, []);
   if (answered && out.replies?.length) out.replies[0] = `🛒 ממשיכים בדרישת הרכש:\n\n${out.replies[0]}`;
@@ -2247,7 +2284,7 @@ function view(userId) {
     canAttach: ['items', 'review'].includes(s.step) && !s.paused && !s.prdno,
     // 📋 הרשימה הנפתחת בשורה: האפשרויות מהקטלוג, ובסוף "שלח לרכש לבנייה" (‎choose‎ — אפשר לבחור עכשיו)
     choose: !s.paused && !s.prdno && LINE_STEPS.includes(s.step),
-    buildLabel: s.editOf ? 'אף אחד — מק"ט כללי' : 'שלח לרכש לבנייה',
+    buildLabel: 'שלח לרכש לבנייה',
     lines: (s.items ?? []).map((x) => ({ n: x.n, description: x.description, qty: x.qty, unit: x.unit ?? '',
       part: x.status === 'ok' ? x.part?.code ?? '' : '', partDes: x.status === 'ok' ? x.part?.des ?? '' : '',
       build: x.status === 'general', open: x.status === 'ask',

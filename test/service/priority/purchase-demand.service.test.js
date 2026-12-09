@@ -244,11 +244,10 @@ test('👎 כתגובה (Reaction) על "התכוונת ל…" = לא: הפרי�
   await toItems(say);
   await say('10 שקי מלט, 5 קוב בטון לתקרה');
 
+  // נענתה השאלה האחרונה — ישר ל"רק המזוהים" (09.12.26), בלי "סיום"
   let r = await say('👎', { reaction: true });
   assert.match(r.text, /בטון ← לא בקטלוג, יישלח לרכש לבניית מק"ט/);
-  H.assertButtons(r.buttons, [BTN.done, BTN.cancel]);
   // בלי מנהלת רכש מוגדרת — רק המזוהים (החסרים למנהל המערכת), לעולם לא 000
-  r = await say(BTN.done);
   assert.match(r.text, /דרישה לא יוצאת עם מק"ט כללי, ועוד לא הוגדרה מנהלת רכש/);
   H.assertButtons(r.buttons, ['רק המזוהים ✅', BTN.cancel]);
   assert.deepEqual(pr.writes, []);
@@ -563,19 +562,18 @@ test('מק"טים לבנייה: "אף אחד" — בלי שאלה בטיוטא; 
   const sent = buyer(t);
   const { say } = H.chat(t, u);
 
+  // נענתה השאלה האחרונה — ישר ל"איך להמשיך?" (09.12.26), בלי לעצור בסיכום ובלי "סיום"
   let r = await toMissing(say);
-  assert.match(r.text, /בטון — 5 קוב _\(לתקרה\)_\n {3}🆕 לא בקטלוג — יישלח לרכש לבניית מק"ט/);
-  assert.match(r.text, /דרישה לא יוצאת עם מק"ט כללי/);
-  // אונליין (פער 1, 20.11.26): הבקשה יוצאת לרכש מיד, לא ב"סיום"
+  assert.match(r.text, /🆕 בטון ← לא בקטלוג, יישלח לרכש לבניית מק"ט/);
+  // אונליין (פער 1, 20.11.26): הבקשה יוצאת לרכש מיד
   assert.match(r.text, /📨 נשלח ל\*רותי רכש\* \(רכש\) לבניית מק"ט: בטון/);
   assert.equal(sent.length, 1, 'המייל — מיד');
-  H.assertButtons(r.buttons, [BTN.done, BTN.cancel]);
-
-  r = await say('👍');
   assert.match(r.text, /\*פריט אחד לא נמצא בקטלוג:\*\n• בטון — 5 קוב/);
   assert.match(r.text, /הרשימה כבר אצל רותי רכש \(רכש\)/);
   H.assertButtons(r.buttons, ['רק המזוהים ✅', 'לחכות לרכש ⏳', BTN.cancel]);
-  assert.equal(sent.length, 1, 'ב"סיום" — לא שוב');
+  assert.equal(sent.length, 1, 'לא שוב');
+  r = await say('👍');                          // "סיום" על השאלה — אותה שאלה
+  H.assertButtons(r.buttons, ['רק המזוהים ✅', 'לחכות לרכש ⏳', BTN.cancel]);
 
   r = await say('עם מק"ט כללי');
   assert.match(r.text, /דרישת רכש לא יוצאת עם מק"ט כללי/);
@@ -875,13 +873,12 @@ test('לרכש רק בתיאור מדויק: "פטיש" ← הבוט מבקש ת
   r = await say(BTN.done);                       // "סיום" לא עוקף
   assert.match(r.text, /קודם — תיאור מדויק ל\*פטיש\*/);
 
-  r = await say('5 ק"ג');                        // תוספת לתיאור
+  r = await say('5 ק"ג');                        // תוספת לתיאור — השאלה האחרונה: ישר ל"איך להמשיך?" (09.12.26)
   assert.match(r.text, /✏️ פטיש 5 ק"ג/);
-  assert.match(r.text, /פטיש 5 ק"ג — 2 יח'\n {3}🆕 לא בקטלוג — יישלח לרכש לבניית מק"ט/);
-  H.assertButtons(r.buttons, [BTN.done, BTN.cancel]);
+  assert.match(r.text, /• פטיש 5 ק"ג — 2 יח'/);
+  H.assertButtons(r.buttons, ['רק המזוהים ✅', 'לחכות לרכש ⏳', BTN.cancel]);
   assert.deepEqual(seen, ['פטיש', 'פטיש 5 ק"ג']);
 
-  await say(BTN.done);
   await say('לחכות לרכש ⏳');
   assert.match(sent[0].text, /1\. פטיש 5 ק"ג — 2 יח'/);
   assert.doesNotMatch(sent[0].text, /1\. פטיש — /);
@@ -1132,11 +1129,10 @@ test('📎 מפרט כקובץ: צילום בשאלה "תיאור מדויק" �
 
   r = await say('', { file: H.photo('spec.jpg') });
   assert.match(r.text, /המפרט נקלט ל\*פטיש\*/);
-  assert.match(r.text, /פטיש — 2 יח'\n {3}🆕 לא בקטלוג — יישלח לרכש לבניית מק"ט · 📎 מפרט מצורף/);
-  H.assertButtons(r.buttons, [BTN.done, BTN.cancel]);
+  assert.match(r.text, /• פטיש — 2 יח'/);
+  H.assertButtons(r.buttons, ['רק המזוהים ✅', 'לחכות לרכש ⏳', BTN.cancel]);
   assert.equal(extractCalls.length, 0, 'לא נקרא כרשימת פריטים');
 
-  await say(BTN.done);
   r = await say('רק המזוהים ✅');
   assert.match(r.text, /נפתחה ועברה \*לאישור\*/);
   assert.equal(sent.length, 1);
@@ -1872,11 +1868,10 @@ test('🌐 "דבק של משקור" ← "איזה מהמוצרים של משקו
 
   r = await say(r.buttons[1]);                    // כפתור — הכיתוב הוא התשובה
   assert.match(r.text, /✅ דבק של משקור ← \*דבק פוליאוריתן משקור PU-40\*/);
-  assert.match(r.text, /דבק פוליאוריתן משקור PU-40 — 4 יח'\n {3}🆕 לא בקטלוג — יישלח לרכש לבניית מק"ט · 🌐 משקור/);
+  assert.match(r.text, /• דבק פוליאוריתן משקור PU-40 — 4 יח'/);
   assert.doesNotMatch(r.text, /תיאור מדויק/, 'השם המקצועי מספיק לבניית מק"ט');
-  H.assertButtons(r.buttons, [BTN.done, BTN.cancel]);
+  H.assertButtons(r.buttons, ['רק המזוהים ✅', 'לחכות לרכש ⏳', BTN.cancel]);
 
-  await say(BTN.done);
   await say('לחכות לרכש ⏳');
   assert.match(sent[0].text, /1\. דבק פוליאוריתן משקור PU-40 — 4 יח'.*🌐 משקור: https:\/\/maker\.example\/pu40/);
   assert.match(sent[0].html, /<a href="https:\/\/maker\.example\/pu40">/);
@@ -1911,7 +1906,7 @@ test('🌐 שם המוצר בכתב חופשי (חלק ייחודי ממנו) �
   await say('10 שקי מלט, 4 דבק של משקור');
   const r = await say('קרמיקה');
   assert.match(r.text, /✅ דבק של משקור ← \*דבק קרמיקה משקור 25 ק"ג\*/);
-  assert.match(r.text, /דרישת רכש — 2 פריטים/);
+  assert.match(r.text, /• דבק קרמיקה משקור 25 ק"ג — 4 יח'/);
 });
 
 test('🌐 החיפוש ברשת נכשל / לא מצא — לא עוצרים: ממשיכים כרגיל, בלי שאלת "איזה מהמוצרים"', async (t) => {
