@@ -114,6 +114,34 @@ test('רכש מחזיר לבדיקה ← "פתיחה חוזרת" ← פותח ה
   assert.equal(Return.openFor(opener.id), null, 'ההחזרה נסגרה');
 });
 
+test('🚫 תיקון בלי 000 (09.12.26): פריט חדש שלא בקטלוג — לא נקלט על מק"ט כללי; התיקון נשמר בלעדיו, ושורת 000 הישנה לא נוגעים בה', async (t) => {
+  const { buyer, opener } = people();
+  const { pr } = world(t, { buyer, opener });
+  Prefs.rememberOpener('test11', PD, opener.id);
+  H.claude(t, {
+    edit: () => ({ action: 'add', adds: [{ description: 'פטיש 5 ק"ג', qty: 2, unit: "יח'", note: '' }], updates: [], removes: [], question: '' }),
+    match: (input) => ({ results: input.items.map((it) => ({ line: it.line, kind: 'none', codes: [], chapter: '05', topic: '05-12', why: '' })) })
+  });
+  const b = H.chat(t, buyer);
+  await b.say(`החזר לבדיקה ${PD} — שורה 1 לא ברורה`);
+  await b.say(Return.BTN_RETURN);
+
+  const o = H.chat(t, opener);
+  let r = await o.say(Return.BTN_FIX);
+  assert.match(r.text, /יריעות איטום PRE-B · משטח — 4 יח'\n {3}⚪ מק"ט כללי 000 — כבר בדרישה/);
+  r = await o.say('תוסיף 2 פטישים 5 ק"ג');
+  assert.match(r.text, /פטיש 5 ק"ג — 2 יח'\n {3}🆕 לא בקטלוג — יישלח לרכש לבניית מק"ט/);
+  assert.match(r.text, /לא נקלטים על מק"ט כללי/);
+  assert.equal(PurchaseDemand.view(opener.id).buildLabel, 'שלח לרכש לבנייה');
+
+  r = await o.say(BTN.done);
+  assert.deepEqual(pr.wrote('addDemandLine'), [], 'אין שורת 000 חדשה');
+  assert.deepEqual(pr.wrote('deleteDemandLine'), [], 'שורת 000 הישנה נשארת');
+  assert.match(r.text, /תוקנה וחזרה \*לאישור\*/);
+  assert.match(r.text, /פריט אחד לא נכלל בתיקון \(אין מק"ט\)/);
+  assert.match(pr.wrote('appendDemandDialog').at(-1).args[2].join('\n'), /נשלח לבניית מק"ט \(לא בתיקון\): פטיש 5 ק"ג — 2 יח'/);
+});
+
 test('פותח הדרישה: "הכל נכון" + הסבר ← לרכש, לדו-שיח, והדרישה חוזרת לאישור כמו שהיא', async (t) => {
   const { buyer, opener } = people();
   const { pr, pushed } = world(t, { buyer, opener });

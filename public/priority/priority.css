@@ -279,6 +279,8 @@ table.lines tr.unclear td { background: var(--warn-bg); }
 .cell-in:hover { border-color: var(--border-strong); }
 .cell-in:focus { border-color: var(--brand); background: var(--surface); outline: 2px solid var(--brand-light); }
 .cell-in.num { width: 84px; text-align: left; direction: ltr; font-variant-numeric: tabular-nums; }
+.pick-in { min-width: 160px; max-width: 280px; cursor: pointer; }
+table.lines tr:has(.pick-in) { cursor: pointer; }
 td.qty { white-space: nowrap; }
 td.qty .unit { color: var(--mute); font-size: 13px; }
 
