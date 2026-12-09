@@ -162,7 +162,14 @@ async function looksLikeDocument(file) {
 
 const files = new Map(); // userId → { file, at }
 
-function offerFile(userId, file) { if (file?.url) files.set(userId, { file, at: Date.now() }); }
+// ‎asked‎ — הבוט שאל עליו "📷 מה לעשות עם התמונה?": התשובה היא ההוראה לקובץ, והעובד כבר יודע שהוא יוצא איתה (סקירה 8.12.26)
+function offerFile(userId, file, { asked = false } = {}) { if (file?.url) files.set(userId, { file, at: Date.now(), asked }); }
+
+/** הקובץ שהבוט שאל עליו "מה לעשות?" ועוד מחכה לתשובה — בלי לקחת אותו */
+function askedFile(userId) {
+  const f = files.get(userId);
+  return f?.asked && Date.now() - f.at < cfg.FILE_MS ? f.file : null;
+}
 
 /** הקובץ שממתין לבקשה — בלי לקחת אותו (להבנת הבקשה: "תתקן את המסמך" מתייחס אליו) */
 function peekFile(userId) {
@@ -586,7 +593,7 @@ function reset() {
 }
 
 module.exports = {
-  DEFAULT_PHONE, TRIGGER, MENTION, phone, isInstinct, allowed, redact, checkFile, offerFile, peekFile, takeFile, request, search, receive, openQuestion, awaitingReply, isReplyTo, inConversation, looksLikeDocument,
+  DEFAULT_PHONE, TRIGGER, MENTION, phone, isInstinct, allowed, redact, checkFile, offerFile, askedFile, peekFile, takeFile, request, search, receive, openQuestion, awaitingReply, isReplyTo, inConversation, looksLikeDocument,
   NO_GUESS,
   _internal: { cfg, reset, targetOf, classify, expire }
 };
