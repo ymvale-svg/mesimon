@@ -286,6 +286,9 @@ const companyLine = (s) => {
 /** החברה של המסמך: ח.פ. הנמען, כל מספר אחר שבמסמך, או שם הנמען (‎Priority.resolveCompany‎) */
 const companyMatch = (d) => Priority.resolveCompany(d?.recipient_vat, { ids: d?.other_ids ?? [], name: d?.recipient_name ?? '' });
 
+/** הקובץ כמו שהגיע מוואטסאפ (הכתובת והשם) — כדי שיהיה אפשר להעביר אותו הלאה אם ההצעה יורדת */
+const srcOf = (file) => (file?.url ? { url: file.url, mime: file.mime || '', name: file.name || '' } : null);
+
 async function saveFile(userId, file, label) {
   const buf = file.buf ?? await WhatsApp.download(file.url);
   fs.mkdirSync(FILES_DIR(), { recursive: true });
@@ -2136,7 +2139,7 @@ async function handle({ user, text = '', file = null, reaction = false, allow = 
 
   // תמונה או מסמך בלי "קבלת סחורה" — כנראה מסמך לקליטה. שואלים, ושומרים את הקובץ עד התשובה
   if (!s && file && !isTrigger(t)) {
-    const saved = await saveFile(user.id, file, 'מסמך ראשי');
+    const saved = { ...await saveFile(user.id, file, 'מסמך ראשי'), src: srcOf(file) };
     save(user.id, { step: 'offer', startedAt: Date.now(), files: [saved] });
     return { replies: [...(released ? [released] : []), '📦 לקלוט את המסמך כ*קבלת סחורה* בפריוריטי?\n*כן* 👍 — להמשיך, *לא* 👎 — לא לקלוט.'], status: 'ok', result: 'הצעה: קבלת סחורה מתמונה', buttons: [BTN.yes, BTN.no] };
   }
@@ -2280,9 +2283,9 @@ async function handle({ user, text = '', file = null, reaction = false, allow = 
     const live = out.s !== null && load(user.id);
     if (live && switchCancels()) {
       await cancel(user, live);
-      return { pass: true, note: ['menu', 'offer'].includes(live.step) ? '' : DROPPED, replies: [], status: out.status, result: `${out.result} — בוטלה` };
+      return { pass: true, note: ['menu', 'offer'].includes(live.step) ? '' : DROPPED, replies: [], status: out.status, result: `${out.result} — בוטלה`, offerFiles: out.offerFiles ?? [] };
     }
-    return { pass: true, note: '', replies: [], status: out.status, result: out.result };
+    return { pass: true, note: '', replies: [], status: out.status, result: out.result, offerFiles: out.offerFiles ?? [] };
   }
   if (released) restarted = [released, restarted].filter(Boolean).join('\n');
   return { replies: restarted ? [restarted, ...out.replies] : out.replies, files: out.files ?? [], status: out.status ?? 'ok', result: out.result ?? `שלב ${(out.s ?? s)?.step ?? 'סיום'}`, docno: s.docno ?? null,
@@ -2340,7 +2343,7 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
     case 'offer': {
       if (file) {
         // עוד תמונה לפני התשובה (כמה תמונות ביחד, אלבום) — נשמרות כולן, בלי לשאול שוב על כל אחת
-        s.files.push(await saveFile(user.id, file, `מסמך ${s.files.length + 1}`));
+        s.files.push({ ...await saveFile(user.id, file, `מסמך ${s.files.length + 1}`), src: srcOf(file) });
         return { s, replies: [], result: `הצעה: ${s.files.length} צילומים` };
       }
       if (YES.test(t) || isTrigger(t)) {
@@ -2348,8 +2351,8 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
         return s.files.length > 1 ? sortBatch(user, s) : onMainDoc(user, s, s.files[0]);
       }
       if (/^(לא|אל|ממש לא|no)([\s,.!]|$)/i.test(t)) return { s: null, replies: ['בסדר, לא נקלט. 👍'], status: 'ok', result: 'הצעה נדחתה' };
-      // לא ענה על ההצעה — ההודעה לבוט הרגיל, וההצעה יורדת
-      return { s: null, pass: true, replies: [], status: 'ok', result: 'הצעה ירדה — הודעה אחרת' };
+      // לא ענה על ההצעה — ההודעה לבוט הרגיל, וההצעה יורדת. הקבצים — לבקשה שבהודעה ("לאחד אותם לקובץ אחד", סקירה 7.12.26)
+      return { s: null, pass: true, replies: [], status: 'ok', result: 'הצעה ירדה — הודעה אחרת', offerFiles: s.files.map((f) => f.src).filter(Boolean) };
     }
 
     case 'company': {

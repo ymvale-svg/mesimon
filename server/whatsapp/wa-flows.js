@@ -1230,10 +1230,10 @@ async function flowIntentOther({ actor, out, state, u }) {
  */
 function instinctSend({ user, actor, dry, out, text, explicit = false }) {
   const question = explicit ? null : Instinct.openQuestion(user.id);
-  const file = question ? null : Instinct.takeFile(user.id);
-  const what = question ? 'תשובה לשאלה של אינסטינקט' : `בקשה לאינסטינקט${file ? ' + קובץ' : ''}`;
+  const list = question || dry ? [] : Instinct.takeFiles(user.id);
+  const what = question ? 'תשובה לשאלה של אינסטינקט' : `בקשה לאינסטינקט${list.length > 1 ? ` + ${list.length} קבצים` : list.length ? ' + קובץ' : ''}`;
   if (dry) return out(`🤖 (בדיקה) ${what}: "${Instinct.redact(text)}"`, {}, { action: 'instinct', status: 'ok', result: `${what} (בדיקה — לא נשלח)` });
-  Instinct.request(user, text, { file, question, ref: currentMsg.get(actor.id) });
+  Instinct.requestFiles(user, text, list, { question, ref: currentMsg.get(actor.id) });
   return out('', {}, { action: 'instinct', status: 'ok', result: `${what} — ברקע`, react: question ? '📤' : '⏳' });
 }
 
@@ -1328,7 +1328,9 @@ async function flowInstinct({ user, actor, dry, out, t, u }) {
   if (u.intent !== 'instinct' && !file) return NEXT;
   // 🔒 ה-AI לא סיווג כבקשה לאינסטינקט — הקובץ לא יוצא החוצה בלי שהעובד אישר (אבטחה #238)
   if (u.intent !== 'instinct') {
-    return out(`📎 ${FILE_ASK}`, { draft: { kind: 'instinct_file', text: u.request || t, file }, awaiting: true },
+    const count = Instinct.fileCount(user.id);
+    const ask = count > 1 ? `לשלוח את ${count} הקבצים לאינסטינקט?` : FILE_ASK;
+    return out(`📎 ${ask}`, { draft: { kind: 'instinct_file', text: u.request || t, file }, awaiting: true },
       { action: 'instinct', status: 'ok', result: `בקשה על קובץ (${file.name || 'קובץ'}) — נשאל אם לשלוח לאינסטינקט`, buttons: WaUi.yesNo() });
   }
   return instinctSend({ user, actor, dry, out, text: u.request || t });
@@ -1342,9 +1344,11 @@ async function flowOnInstinctFile(ctx) {
     if (WaUi.YES.test(n) && user && Instinct.allowed(actor)) {
       const { text, file } = state.draft;
       if (dry) return out(`🤖 (בדיקה) בקשה לאינסטינקט + קובץ: "${Instinct.redact(text)}"`, { draft: null }, { action: 'instinct', status: 'ok', result: 'בקשה + קובץ (בדיקה — לא נשלח)' });
-      Instinct.takeFile(user.id);
-      Instinct.request(user, text, { file, ref: currentMsg.get(actor.id) });
-      return out('📤 נשלח לאינסטינקט', { draft: null }, { action: 'instinct', status: 'ok', result: `בקשה לאינסטינקט + קובץ (${file?.name || 'קובץ'}) — אושר, ברקע` });
+      // כמה קבצים ששלח לפני הבקשה (גם מהצעת קבלת סחורה שירדה) — כולם; אחרת הקובץ שבטיוטה
+      const taken = Instinct.takeFiles(user.id);
+      const list = taken.length ? taken : [file].filter(Boolean);
+      Instinct.requestFiles(user, text, list, { ref: currentMsg.get(actor.id) });
+      return out('📤 נשלח לאינסטינקט', { draft: null }, { action: 'instinct', status: 'ok', result: `בקשה לאינסטינקט + ${list.length > 1 ? `${list.length} קבצים` : `קובץ (${file?.name || 'קובץ'})`} — אושר, ברקע` });
     }
     if (WaUi.NO.test(n) || CANCEL.test(t)) {
       return out('בסדר, הקובץ לא נשלח 👍', { draft: null }, { action: 'instinct', status: 'ok', result: 'לא: קובץ לאינסטינקט' });
