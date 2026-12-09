@@ -224,6 +224,67 @@ function payerPaid(cross) {
 }
 
 /**
+ * 🔎 למה "טרם שולם" (09.12.26: "יש מלא טרם שולם, למרות שהם שולמו בעבר מכל מיני מקומות"). לכל שורה פתוחה שלא נמצא לה תשלום —
+ * הסיבה, מהתשלומים שבמסד (‎supplier_payments‎, כל החברות, מתחילת 2026), בלי פנייה לפריוריטי:
+ *   • ‎invoiced‎ — יש תשלום באותו סכום, אבל בפריוריטי הוא כבר משויך לחשבונית ספק (של מסמך אחר);
+ *   • ‎taken‎ — יש תשלום באותו סכום, אבל הוא כבר שויך לשורה אחרת בלוח;
+ *   • ‎early‎ — יש תשלום באותו סכום, לפני תאריך המסמך (יותר מ-3 ימים);
+ *   • ‎found‎ — יש תשלום מתאים שעוד לא שויך (יתעדכן ב"שולם" הבא);
+ *   • ‎other‎ — אין בחברה, אבל יש תשלום באותו סכום לאותו ספק (לפי ח.פ.) **בחברה אחרת**;
+ *   • ‎amount‎ — יש תשלומים לספק אחרי תאריך המסמך, בסכום אחר (תשלום על כמה מסמכים / חלקי / סכום שונה);
+ *   • ‎none‎ — אין שום תשלום לספק הזה מתחילת 2026, באף חברה.
+ * ‎rows‎ — שורות ‎payment_items‎. ‎Map(ref → { code, text, payments: [{ company, ref, date, gross }] })‎.
+ */
+function whyUnpaid(rows) {
+  const out = new Map();
+  if (!rows.length) return out;
+  const names = new Map(Settings.companies().map((c) => [c.code, c.name]));
+  const byRef = new Map();
+  for (const x of D.all("SELECT ref, company, docno, payment_ref FROM payment_items WHERE org_id = ? AND payment_ref <> ''", ORG)) {
+    for (const p of x.payment_ref.split(', ')) { const k = `${x.company}:${p}`; if (!byRef.has(k)) byRef.set(k, x); }
+  }
+  const vatOf = (company, sup) => D.get('SELECT vat FROM priority_suppliers WHERE company = ? AND supname = ?', company, sup)?.vat || '';
+  const dm = (d) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}` : '');
+  const nis = (v) => `₪${Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+  for (const r of rows) {
+    const d = parse(r.data, {});
+    const sup = d.supplier?.code ?? '';
+    const amount = Number(r.type === 'receipt' ? d.amount ?? r.amount : d.total ?? r.amount) || 0;
+    if (!sup || !(amount > 0)) continue;
+    const before = Number(d.beforeVat) || (r.type === 'partial' ? Math.round((amount / (1 + VAT)) * 100) / 100 : 0);
+    const hit = (p) => nearG(p.gross, amount) || nearG(p.net, amount) || (before > 0 && (nearG(p.gross, before) || nearG(p.net, before)));
+    const date = String(d.date || '').slice(0, 10);
+    const pays = D.all('SELECT company, ref, gross, net, pay_date, invoiced FROM supplier_payments WHERE company = ? AND supname = ? ORDER BY pay_date DESC', r.company, sup);
+    const same = pays.filter(hit);
+    const brief = (p) => ({ company: p.company, ref: p.ref, date: p.pay_date, gross: p.gross });
+    let why = null;
+    if (same.length) {
+      const free = same.filter((p) => !p.invoiced && !byRef.has(`${p.company}:${p.ref}`));
+      const okDate = (p) => !date || p.pay_date >= addDays(date, -GUESS_EARLY_DAYS);
+      const p0 = free.find(okDate) ?? free[0] ?? same[0];
+      if (free.some(okDate)) why = { code: 'found', text: `נמצא תשלום ${p0.ref} (${dm(p0.pay_date)}) באותו סכום — יתעדכן ל"שולם" בבדיקה הבאה` };
+      else if (free.length) why = { code: 'early', text: `שולם ${p0.ref} ב-${dm(p0.pay_date)} — לפני תאריך המסמך (${dm(date)}). אם זה התשלום — "שיוך לתשלום"` };
+      else if (same.some((p) => byRef.has(`${p.company}:${p.ref}`))) {
+        const p = same.find((x) => byRef.has(`${x.company}:${x.ref}`));
+        why = { code: 'taken', text: `התשלום באותו סכום (${p.ref}, ${dm(p.pay_date)}) כבר שויך ל-${byRef.get(`${p.company}:${p.ref}`).docno}` };
+      } else why = { code: 'invoiced', text: `התשלום באותו סכום (${same[0].ref}, ${dm(same[0].pay_date)}) כבר משויך בפריוריטי לחשבונית ספק אחרת` };
+      why.payments = same.slice(0, 3).map(brief);
+    } else {
+      const vat = vatOf(r.company, sup);
+      const elsewhere = vat ? D.all(`SELECT sp.company, sp.ref, sp.gross, sp.net, sp.pay_date FROM supplier_payments sp
+          JOIN priority_suppliers ps ON ps.company = sp.company AND ps.supname = sp.supname WHERE ps.vat = ? AND sp.company <> ? ORDER BY sp.pay_date DESC`, vat, r.company) : [];
+      const other = elsewhere.filter(hit);
+      const later = pays.filter((p) => !date || p.pay_date >= date);
+      if (other.length) why = { code: 'other', text: `לא שולם מ${names.get(r.company) ?? r.company} — אבל יש תשלום באותו סכום לספק הזה מ${names.get(other[0].company) ?? other[0].company}: ${other[0].ref} (${dm(other[0].pay_date)})`, payments: other.slice(0, 3).map(brief) };
+      else if (later.length) why = { code: 'amount', text: `יש ${later.length} תשלומים לספק אחרי תאריך המסמך, בסכום אחר (האחרון: ${nis(later[0].gross)} ב-${dm(later[0].pay_date)}) — אולי תשלום על כמה מסמכים, או חלקי`, payments: later.slice(0, 3).map(brief) };
+      else why = { code: 'none', text: elsewhere.length ? `אין תשלום לספק מ${names.get(r.company) ?? r.company} מתחילת 2026 (בחברות אחרות — רק בסכומים אחרים)` : `אין תשלום לספק הזה מתחילת 2026${vat ? ', באף חברה' : ''}`, payments: [] };
+    }
+    out.set(r.ref, why);
+  }
+  return out;
+}
+
+/**
  * "שולם" לפי סכום — למסמכים שעוד בלי חשבונית (טהור). ‎items‎ — ‎[{ ref, supplier, amount, date }]‎; ‎payments‎ —
  * ‎[{ ref, supplier, date, gross, net, kind, check_no }]‎ (העברות והמחאות שעוד לא נקשרו לחשבונית).
  * לכל ספק — המסמכים בסכום דומה (עד חצי שקל) הם קבוצה, והתשלומים בסכום הזה (הכולל או לתשלום) — המועמדים. אחד מול אחד, לפי
@@ -555,4 +616,4 @@ function writeGuess(r, p, newlyPaid) {
   if (!p.ambiguous && (r.paid_how !== 'guess' || r.payment_ref !== p.ref || (was.via || '') !== (p.via || '') || was.ambiguous)) newlyPaid.push(r.ref);
 }
 
-module.exports = { orderPaid, payerPaid, orderOf, PAYER, ORDER_AFTER_DAYS, ORDER_BEFORE_DAYS, refreshInvoiced, INVOICES_KEY, invoicesPlan, LEDGER_KEY, LEDGER_RECHECK_DAYS, ledgerPlan, matchLedger, matchReports, guessPaid, subsetFor, resolvePaid, scopeOf, LOOKBACK_DAYS, EARLY_DAYS, GUESS_TOL };
+module.exports = { whyUnpaid, orderPaid, payerPaid, orderOf, PAYER, ORDER_AFTER_DAYS, ORDER_BEFORE_DAYS, refreshInvoiced, INVOICES_KEY, invoicesPlan, LEDGER_KEY, LEDGER_RECHECK_DAYS, ledgerPlan, matchLedger, matchReports, guessPaid, subsetFor, resolvePaid, scopeOf, LOOKBACK_DAYS, EARLY_DAYS, GUESS_TOL };

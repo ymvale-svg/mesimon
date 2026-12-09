@@ -1129,10 +1129,12 @@
       // הועבר ל-15 אחר — רק התאריך החדש, בלי שורה מתחת (06.12.26: מיותר); המועד המקורי — רק בחלונית ("חזרה למועד המקורי")
       return r.canConfirm ? `<button type="button" class="pay-date num" data-ref="${esc(i.ref)}" data-day="${esc(i.payDay || '')}" data-orig="${esc(i.movedFrom || '')}" aria-haspopup="true" title="להזיז לחודש אחר">${day}${ui('chevD')}</button>` : day;
     };
-    // העמודה הראשונה: ממתין — המועד (ו"נראה ששולם"); בחשבונית — החשבונית; שולם — מתי ובמה
+    // 🔎 טרם שולם — למה לא נמצא תשלום (09.12.26): תשלום בחברה אחרת / לפני תאריך המסמך / כבר שויך / בסכום אחר / אין
+    const whyLine = (i) => (i.why ? `<div class="muted small pay-why" data-code="${esc(i.why.code)}">${ui('alert')} ${esc(i.why.text)}</div>` : '');
+    // העמודה הראשונה: ממתין — המועד (ו"שולם" לפי סכום / הצעה); בחשבונית — החשבונית; שולם — מתי ובמה
     const firstCol = { pending: 'מועד', invoiced: 'בחשבונית', paid: 'שולם', closing: 'שולם' }[r.view];
     const first = (i) => (r.view === 'pending'
-      ? `${dayCell(i)}${i.paidHow === 'guess' || i.paidHow === 'board' ? `<div>${payCell(i)}</div>` : ''}${r.canConfirm ? `<div class="pay-acts">${i.paidHow === 'guess' || i.paidHow === 'board' ? `<button type="button" class="btn small pay-confirm" data-ref="${esc(i.ref)}" title="שולם בוודאות — להוציא מ'ממתין לתשלום'">${ui('check')}<span>שולם</span></button>` : ''}${i.paidHow === 'board' ? '' : `<button type="button" class="btn small ghost pay-link" data-ref="${esc(i.ref)}" title="${i.paidHow === 'guess' ? 'לא התשלום הזה? לשייך לתשלום אחר שיצא' : 'לשייך לתשלום שכבר יצא (העברה / המחאה)'}">${ui('link')}<span>${i.paidHow === 'guess' ? 'שיוך אחר' : 'שיוך לתשלום'}</span></button>`}</div>` : ''}`
+      ? `${dayCell(i)}${i.paidHow === 'guess' || i.paidHow === 'board' ? `<div>${payCell(i)}</div>` : ''}${whyLine(i)}${r.canConfirm ? `<div class="pay-acts">${i.paidHow === 'guess' || i.paidHow === 'board' ? `<button type="button" class="btn small pay-confirm" data-ref="${esc(i.ref)}" title="שולם בוודאות — להוציא מ'ממתין לתשלום'">${ui('check')}<span>שולם</span></button>` : ''}${i.paidHow === 'board' ? '' : `<button type="button" class="btn small ghost pay-link" data-ref="${esc(i.ref)}" title="${i.paidHow === 'guess' ? 'לא התשלום הזה? לשייך לתשלום אחר שיצא' : 'לשייך לתשלום שכבר יצא (העברה / המחאה)'}">${ui('link')}<span>${i.paidHow === 'guess' ? 'שיוך אחר' : 'שיוך לתשלום'}</span></button>`}</div>` : ''}`
       : payCell(i));
     // 🧾 "חשבונית ספק" (כספים ומנהל מערכת): טיוטא שכבר נוצרה — קישור; אחרת כפתור (בינתיים — קבלות סחורה)
     // טיוטא שכבר נוצרה — מי יצר ומתי ("API VPLANS" בפריוריטי בלבל — 02.12.26)

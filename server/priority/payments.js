@@ -393,6 +393,9 @@ async function attachOwners(items) {
  * "שולם" — למי שיזם, למנהל המחלקה ולמי שבהגדרה; "לא שולם ב-15" — רק למי שיזם. תקלה כאן לא עוצרת את הרשימה.
  */
 const PAID_EVERY_MS = 24 * 60 * 60 * 1000;
+// 🔄 "רענון מפריוריטי" ביד (09.12.26: "ביצעתי רענון וכרגע עדיין יש מלא טרם שולם") — גם "שולם" מחדש, וגם התשלומים מהדוח (לא רק פעם
+//    ביום), לכל היותר פעם ב-‎FORCED_PAID_MS‎
+const FORCED_PAID_MS = 10 * 60 * 1000;
 let paidRanAt = 0;
 let stage2Running = null;
 function stage2(opts) {
@@ -401,10 +404,11 @@ function stage2(opts) {
 }
 async function stage2Now({ force = false } = {}) {
   try {
-    if (force || Date.now() - paidRanAt >= PAID_EVERY_MS) {
+    const forced = force && Date.now() - paidRanAt >= FORCED_PAID_MS;
+    if (forced || Date.now() - paidRanAt >= PAID_EVERY_MS) {
       paidRanAt = Date.now();
-      // 💸 קודם התשלומים מהדוח (העברות והמחאות; פעם ביום — כבר עודכן היום ← כלום), כדי ש"שולם" יראה גם המחאות
-      await SupplierPayments.sync().catch((err) => console.error('[משימון] תשלומים לספקים:', err.message));
+      // 💸 קודם התשלומים מהדוח (העברות והמחאות; פעם ביום — כבר עודכן היום ← כלום; ברענון ביד — מחדש), כדי ש"שולם" יראה גם המחאות
+      await SupplierPayments.sync({ force: forced }).catch((err) => console.error('[משימון] תשלומים לספקים:', err.message));
       // 📌 סדר העדיפויות (06.12.26): קודם הוראת התשלום (תשלום שנפתח מהלוח ונסגר בפריוריטי — ודאי, ‎to-payment.js‎), אחר כך
       //    החשבוניות (התאמה בכרטיס / בדוחות), ורק בסוף העברה לפי סכום. כך תשלום של הוראה לא "נתפס" לשורה אחרת באותו סכום
       const board = await ToPayment.track();
@@ -460,12 +464,12 @@ function fromDb() {
 }
 
 /** קריאה מפריוריטי — אחת בכל פעם; מי שמבקש באמצע מקבל את אותה קריאה */
-function reload() {
+function reload({ force = false } = {}) {
   if (!loading) {
     // הרשימה מוצגת מיד; "שולם" (כרטיסי הספקים — כבד יותר) רץ אחריה, ברקע
     loading = refreshNow().then((r) => {
       cache = r;
-      void stage2();
+      void stage2({ force });
       // 🏦 כרטיסי הספקים (בנק, ניכוי במקור) לאקסל — ברקע, רק מה שחסר או ישן
       void SupplierCards.fill(r.items.filter((i) => i.stage === undefined || i.stage === 'open').map((i) => ({ company: i.company, sup: i.supplier?.code })));
       return r;
@@ -486,7 +490,7 @@ async function load({ force = false } = {}) {
   if (!cache) cache = fromDb();
   if (!cache) return reload();
   const age = Date.now() - cache.at;
-  if (force) return age < MIN_REFRESH_MS && !loading ? cache : reload();
+  if (force) return age < MIN_REFRESH_MS && !loading ? cache : reload({ force: true });
   if (age >= TTL_MS) reload();
   return cache;
 }
@@ -701,9 +705,13 @@ async function report(actor, f = {}) {
   if (view === 'pending') byBucket.unpaid = totals(filtered.filter(unpaid)).all;
   // ‎next‎ — ה-15 הקרוב (ברירת המחדל של המסך)
   const bucket = view !== 'pending' ? '' : f.bucket === 'next' ? run : f.bucket || '';
-  const shown = bucket === 'unpaid' ? filtered.filter(unpaid) : bucket ? filtered.filter((i) => i.bucket === bucket) : filtered;
+  let shown = bucket === 'unpaid' ? filtered.filter(unpaid) : bucket ? filtered.filter((i) => i.bucket === bucket) : filtered;
   if (view === 'closing') { /* מהתשלום הישן לחדש — כבר מסודר */ } else if (view === 'paid') shown.sort((a, b) => (b.paidAt || '').localeCompare(a.paidAt || '') || a.docno.localeCompare(b.docno));
   else shown.sort((a, b) => (a.payDay || '9999').localeCompare(b.payDay || '9999') || a.supplier.name.localeCompare(b.supplier.name, 'he') || a.docno.localeCompare(b.docno));
+  // 🔎 "טרם שולם" — לכל שורה, למה לא נמצא לה תשלום (‎Paid.whyUnpaid‎, מהמסד — בלי פריוריטי; 09.12.26)
+  const lateRefs = view === 'pending' ? shown.filter(unpaid).map((i) => i.ref) : [];
+  const whyMap = lateRefs.length ? Paid.whyUnpaid(D.all('SELECT * FROM payment_items WHERE org_id = ? AND ref IN (SELECT value FROM json_each(?))', ORG, JSON.stringify(lateRefs))) : new Map();
+  if (whyMap.size) shown = shown.map((i) => (whyMap.has(i.ref) ? { ...i, why: whyMap.get(i.ref) } : i));
   return {
     scope: all ? 'all' : team.size || proj.size ? 'team' : 'mine', view, viewCounts, today: f.today ?? todayIL(), run, runs, bucket,
     at: new Date(data.at).toISOString(), refreshing: refreshing(), types: TYPES, facets, byBucket, totals: totals(shown), items: shown,

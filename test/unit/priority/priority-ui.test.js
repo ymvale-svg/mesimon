@@ -102,7 +102,9 @@ test('תשלומים בטלפון: הטבלה הופכת לכרטיסים, וה�
   for (const l of ['מועד', 'סוג', 'ספק', 'סכום', 'פרויקט', 'יוזם']) assert.match(js, new RegExp(`data-label="${l}"`));
   // 💰 שלב 2: ממתין לתשלום · בחשבונית · שולם — והעמודה הראשונה מתחלפת לפי התצוגה
   assert.match(js, /pending: 'ממתין לתשלום', invoiced: 'בחשבונית', paid: 'שולם'/);
-  assert.match(js, /נראה ששולם/);
+  // 08.12.26: לא "נראה ששולם" — שולם / הצעה; 09.12.26: טרם שולם — למה (‎whyLine‎)
+  assert.doesNotMatch(js, /נראה ששולם/);
+  assert.match(js, /\$\{whyLine\(i\)\}/);
   const mob = css.slice(css.indexOf('/* האריחים: טרם שולם'));
   assert.match(mob, /\.pay-kpis \{ grid-template-columns: 1fr 1fr; \}/);
   assert.match(mob, /\.kpi-run \{ grid-column: 1 \/ -1;/);
