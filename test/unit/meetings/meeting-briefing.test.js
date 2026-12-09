@@ -6,7 +6,7 @@
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { boot, user, D } = require('../../helpers/db');
+const { boot, user, uniqueEmail, D } = require('../../helpers/db');
 const Fakes = require('../../fakes');
 const Briefing = require('../../../server/meetings/briefing');
 
@@ -31,7 +31,7 @@ test('מילות הנושא — בלי "פגישה" / "עם", ומתאים גם 
 
 test('המיילים על הנושא נאספים לפני מיילים אחרים, גם כשהם ישנים יותר', () => {
   const me = user();
-  const email = `orit-${Date.now()}@example.test`;
+  const email = uniqueEmail('orit', 'example.test');
   mail(me.id, email, 'שאלה על ערבות בנקאית לפרויקט', 60);
   for (let i = 1; i <= 7; i += 1) mail(me.id, email, `בדיקת תקבולים ${i}`, i);
   const c = Briefing._internal.collect(me.id, ev('הכנסת ערבויות לפריוריטי', email));
@@ -41,7 +41,7 @@ test('המיילים על הנושא נאספים לפני מיילים אחרי
 
 test('נקודה שאינה על הנושא ו"לא ידוע" — לא נכנסות לתדריך; ההנחיה אומרת שהנושא קובע', async (t) => {
   const me = user();
-  const email = `orit2-${Date.now()}@example.test`;
+  const email = uniqueEmail('orit2', 'example.test');
   mail(me.id, email, 'ערבות מכר מול הבנק — ממתין להזנה', 2);
   const ai = Fakes.claude(t, () => ({
     who: ['אורית — עובדת באשל, מזינה בפריוריטי'],
@@ -64,7 +64,7 @@ test('נקודה שאינה על הנושא ו"לא ידוע" — לא נכנס�
 
 test('אין שום נקודה על הנושא — אין תדריך', async (t) => {
   const me = user();
-  const email = `orit3-${Date.now()}@example.test`;
+  const email = uniqueEmail('orit3', 'example.test');
   mail(me.id, email, 'בדיקת תקבולים', 2);
   Fakes.claude(t, () => ({ who: ['אורית'], background: [{ text: 'בדיקת תקבולים', on_topic: false }], open_items: [], last_agreed: [], talking_points: [] }));
   assert.equal(await Briefing.build(me.id, ev('הכנסת ערבויות לפריוריטי', email)), null);
@@ -72,7 +72,7 @@ test('אין שום נקודה על הנושא — אין תדריך', async (t)
 
 test('פגישה בלי נושא (רק שם) — מה שפתוח מול המשתתף נכנס', async (t) => {
   const me = user();
-  const email = `raz-${Date.now()}@example.test`;
+  const email = uniqueEmail('raz', 'example.test');
   mail(me.id, email, 'הצעת מחיר לשיפוץ', 2);
   Fakes.claude(t, () => ({ who: ['רזבר'], background: [{ text: 'הצעת מחיר לשיפוץ', on_topic: false }], open_items: [], last_agreed: [], talking_points: [] }));
   assert.match(await Briefing.build(me.id, ev('פגישה עם רזבר', email, 'רזבר שיפוצים')), /הצעת מחיר לשיפוץ/);
@@ -81,7 +81,7 @@ test('פגישה בלי נושא (רק שם) — מה שפתוח מול המשת
 // באג 17.11.26 (2): "פגישת שכר" עם יו"ר הוועד ומשאבי אנוש — התדריך הביא את מדריך מערכת השכר ודוח נוכחות, רק כי מופיעה בהם המילה "שכר"
 test('נושא של מילה אחת בלי תיאור — הידע הארגוני לא נאסף (רק חולק את המילה)', () => {
   const me = user();
-  const email = `alex-${Date.now()}@example.test`;
+  const email = uniqueEmail('alex', 'example.test');
   D.run(`INSERT INTO org_knowledge (domain, dept, project, text, topic, sens, classified, scheme, created_at, updated_at) VALUES (?,?,?,?,?,?,1,1,?,?)`,
     'שכר', 'finance', '', 'מדריך תפעול מערכת השכר 360 — תלושי שכר ונוכחות', '', 1, D.nowIso(), D.nowIso());
   mail(me.id, email, 'סיכום ישיבת ועד', 3);
@@ -91,7 +91,7 @@ test('נושא של מילה אחת בלי תיאור — הידע הארגונ�
 
 test('תיאור האירוע ביומן נכנס לתדריך, וה-AI קובע קודם על מה הפגישה; "לא ברור" — אין תדריך', async (t) => {
   const me = user();
-  const email = `alex2-${Date.now()}@example.test`;
+  const email = uniqueEmail('alex2', 'example.test');
   mail(me.id, email, 'דוח נוכחות עם מיקומי חתימה', 3);
   const ai = Fakes.claude(t, () => ({ about: 'לא ברור', who: ['אלכס'], background: [{ text: 'דוח נוכחות', on_topic: true }], open_items: [], last_agreed: [], talking_points: [] }));
   const text = await Briefing.build(me.id, { ...ev('פגישת שכר', email, 'אלכס'), description: 'דיון על תוספת יוקר המחיה לעובדי השטח' });

@@ -6,7 +6,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { user, D } = require('../../helpers/db');
+const { user, uniqueEmail, D } = require('../../helpers/db');
 const Store = require('../../../server/meetings').TimelessStore;
 const Followup = require('../../../server/meetings/meeting-followup');
 
@@ -139,7 +139,7 @@ test('כלי הסוכנים — מהשמירה המקומית, בלי פנייה
   const api = timeless(t, [MTG('mtg_g', { title: 'ישיבה עם רזבר' })]);
   await Store.sweep(NOW);
   api.calls.length = 0;
-  const boss = user({ role: 'admin', email: `boss-${Date.now()}@eshel.test` });
+  const boss = user({ role: 'admin', email: uniqueEmail('boss', 'eshel.test') });
   const list = await Store.runTool(boss.id, 'timeless_list_meetings', { search: 'רזבר' });
   assert.deepEqual(list.meetings.map((m) => m.id), ['mtg_g']);
   const tr = await Store.runTool(boss.id, 'timeless_get_transcript', { meeting_id: 'mtg_g' });

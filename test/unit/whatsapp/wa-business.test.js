@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { boot, user: rawUser, D } = require('../../helpers/db');
+const { boot, user: rawUser, uniqueEmail, D } = require('../../helpers/db');
 const B = require('../../../server/whatsapp/wa-business');
 
 boot();
@@ -53,7 +53,7 @@ test('autoPhones — עובדים, אלפון וספקים; איש קשר בגו
   const u = user();
   user({ phone: '972508000001' });
   D.run('INSERT INTO phonebook (name, phone, phone2, created_at, updated_at) VALUES (?,?,?,?,?)', 'x', '050-8000002', '0508000003', D.nowIso(), D.nowIso());
-  D.run('INSERT INTO vendors (name, email, phone, password_hash, created_at) VALUES (?,?,?,?,?)', 'ספק', `v${Date.now()}@x.test`, '0508000004', 'x', D.nowIso());
+  D.run('INSERT INTO vendors (name, email, phone, password_hash, created_at) VALUES (?,?,?,?,?)', 'ספק', uniqueEmail('v', 'x.test'), '0508000004', 'x', D.nowIso());
   const gc = (rn, phone, org) => D.run('INSERT INTO google_contacts (user_id, resource_name, source, name, phones, organization, updated_at) VALUES (?,?,?,?,?,?,?)',
     u.id, rn, 'contacts', 'n', JSON.stringify([{ value: phone }]), org, D.nowIso());
   gc('people/1', '0508000005', 'חברה בע"מ');

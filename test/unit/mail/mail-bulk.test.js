@@ -5,7 +5,7 @@
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { boot, user, D } = require('../../helpers/db');
+const { boot, user, uniqueEmail, D } = require('../../helpers/db');
 const Fakes = require('../../fakes');
 const Mime = require('../../../server/core/mime');
 const Gmail = require('../../../server/integrations').Gmail;
@@ -65,7 +65,7 @@ test('לא מסוננים בכוונה: noreply / auto-generated בלי סימן
 });
 
 test('דומיין ציבורי של עובד (gmail.com) אינו "הארגון"', () => {
-  const u = user({ email: `worker${Date.now()}@gmail.com`, status: 'active' });
+  const u = user({ email: uniqueEmail('worker', 'gmail.com'), status: 'active' });
   const m = Mime.parse(raw({ headers: [UNSUB], from: 'Promo <promo@gmail.com>' }));
   assert.equal(MailBulk.reason(m), 'newsletter');
   const own = Mime.parse(raw({ headers: [UNSUB], from: `W <${u.email}>` }));

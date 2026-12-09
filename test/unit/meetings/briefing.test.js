@@ -6,7 +6,7 @@
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { user, D } = require('../../helpers/db');
+const { user, uniqueEmail, D } = require('../../helpers/db');
 const Briefing = require('../../../server/meetings/briefing');
 
 const ago = (days) => new Date(Date.now() - days * 86400000).toISOString();
@@ -22,9 +22,9 @@ test('מילות הנושא — בלי מילים כלליות ובלי שם ה�
 });
 
 test('מייל ישן ולא קשור לנושא — לא נכנס; קשור לנושא או מהשבועות האחרונים — כן', () => {
-  const me = user({ email: `me-${Date.now()}@eshel.test` });
-  const lev = `lev-${Date.now()}@eshel.test`;
-  const benny = `benny-${Date.now()}@eshel.test`;
+  const me = user({ email: uniqueEmail('me', 'eshel.test') });
+  const lev = uniqueEmail('lev', 'eshel.test');
+  const benny = uniqueEmail('benny', 'eshel.test');
   mail(me.id, lev, 'אפיון גרסה 0.5 לאלכס', 300);                    // ישן ולא קשור
   mail(me.id, lev, 'הוזמנו חומרים לאתר חיפה', 60);                   // לא קשור, לא מהשבועות האחרונים
   mail(me.id, lev, 'טבלת בקרה תקציבית לפרויקט רזבר', 70);            // קשור לנושא
@@ -41,8 +41,8 @@ test('מייל ישן ולא קשור לנושא — לא נכנס; קשור ל�
 });
 
 test('פגישה קודמת מלפני חצי שנה — לא נכנסת לתדריך', () => {
-  const me = user({ email: `me2-${Date.now()}@eshel.test` });
-  const x = `x-${Date.now()}@eshel.test`;
+  const me = user({ email: uniqueEmail('me2', 'eshel.test') });
+  const x = uniqueEmail('x', 'eshel.test');
   const ref = `r-${Date.now()}`;
   D.run('INSERT INTO meeting_followups (source, ref, user_id, title, start_at, end_at, data, sent_at) VALUES (?,?,?,?,?,?,?,?)',
     'test', ref, me.id, 'ישיבה ישנה', ago(200), ago(200), JSON.stringify({ participants: [x] }), ago(200));
@@ -53,9 +53,9 @@ test('פגישה קודמת מלפני חצי שנה — לא נכנסת לתד�
 
 test('שם ותואר — מהמשתמש במשימון (שם ומחלקה), לא מה ש-Claude ממציא', async (t) => {
   const Fakes = require('../../fakes');
-  const me = user({ email: `me3-${Date.now()}@eshel.test` });
+  const me = user({ email: uniqueEmail('me3', 'eshel.test') });
   const depName = `כספים-${Date.now()}`;
-  const amit = user({ full_name: 'עמית לנג', email: `amit-${Date.now()}@eshel.test` });
+  const amit = user({ full_name: 'עמית לנג', email: uniqueEmail('amit', 'eshel.test') });
   const dep = D.run("INSERT INTO departments (name, manager_user_id, created_at) VALUES (?,?,?)", depName, amit.id, ago(1)).lastInsertRowid;
   D.run('UPDATE users SET department_id = ? WHERE id = ?', dep, amit.id);
   D.run('INSERT INTO mail_people (user_id, email, name, company, role, updated_at) VALUES (?,?,?,?,?,?)', me.id, amit.email.toLowerCase(), 'לנג עמית', 'אשל', 'רו"ח, חשב החברה', ago(1));
@@ -72,9 +72,9 @@ test('שם ותואר — מהמשתמש במשימון (שם ומחלקה), ל�
 
 test('תואר מהחתימה — גובר על המחלקה; מבחוץ — תואר וחברה', async (t) => {
   const Fakes = require('../../fakes');
-  const me = user({ email: `me4-${Date.now()}@eshel.test` });
-  const dana = user({ full_name: 'דנה כהן', email: `dana-${Date.now()}@eshel.test` });
-  const ext = `ext-${Date.now()}@out.test`;
+  const me = user({ email: uniqueEmail('me4', 'eshel.test') });
+  const dana = user({ full_name: 'דנה כהן', email: uniqueEmail('dana', 'eshel.test') });
+  const ext = uniqueEmail('ext', 'out.test');
   const add = (email, name, company, title) => D.run('INSERT INTO mail_people (user_id, email, name, company, role, title, updated_at) VALUES (?,?,?,?,?,?,?)',
     me.id, email, name, company, 'ניחוש', title, ago(1));
   add(dana.email.toLowerCase(), 'כהן דנה', 'אשל', 'חשבת');
