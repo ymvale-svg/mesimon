@@ -196,9 +196,12 @@ async function draw(doc, f, d) {
   T(`בנק: ${d.bank || ''}`, { x: right, y, font: f.bold });
   T(`תאריך: ${dmy(d.date)}`, { x: left + 40, y, align: 'left' });
   y -= 20;
-  const lw = T('לידי:', { x: right, y });
-  line(right - lw - 140, right - lw - 6, y);
-  y -= 22;
+  // לידי (10.12.26) — רק כשמולא בחלון
+  if (d.attn) {
+    const lw = T('לידי:', { x: right, y });
+    T(fit(f.regular, d.attn, 11.5, 220), { x: right - lw - 6, y });
+    y -= 22;
+  }
   T('א.ג.נ.,', { x: right, y });
   y -= 28;
   U(`הנדון: ${d.kind === 'ch' ? 'המחאה' : 'העברה בנקאית'}`, { x: mid, y, size: 13, font: f.bold, align: 'center' });
@@ -225,10 +228,12 @@ async function draw(doc, f, d) {
   y -= 22;
   const xn = ind - T('ע"ש', { x: ind, y }) - 6;
   box(xn, y, xn - left, d.supplier?.name ?? '', { font: f.bold });
-  y -= 22;
-  const xi = ind - T('IBAN:', { x: ind, y }) - 6;
-  if (sb?.iban) box(xi, y, 200, sb.iban);
-  else line(xi - 200, xi, y);
+  // IBAN (10.12.26) — רק כשמולא בחלון
+  if (sb?.iban) {
+    y -= 22;
+    const xi = ind - T('IBAN:', { x: ind, y }) - 6;
+    box(xi, y, 200, sb.iban);
+  }
   if (!sb?.account) { y -= 16; T('חשבון הבנק של הספק לא נמצא בכרטיס הספק בפריוריטי — להשלים לפני השליחה', { x: ind, y, size: 9.5, color: '#a33333' }); }
   y -= 30;
 
@@ -292,8 +297,10 @@ async function draw(doc, f, d) {
       }
     }
     page.drawLine({ start: { x: cx - lineW / 2, y: ys }, end: { x: cx + lineW / 2, y: ys }, thickness: 0.7, color: K.color(INK) });
-    T(s.title || s.name || '', { x: cx, y: ys - 14, size: 10.5, align: 'center' });
-    if (s.sig && s.name) T(fit(f.regular, `${s.name}${s.at ? ` · ${dmy(s.at)}` : ''}`, 9, lineW), { x: cx, y: ys - 26, size: 9, color: GRAY, align: 'center' });
+    // תפקיד כפול ("סמנכ"ל כספים ומשנה למנכ"ל", 10.12.26) — השני בשורה מתחת
+    const roles = titleLines(s.title || s.name || '');
+    roles.forEach((ln, k) => T(fit(f.regular, ln, 10.5, lineW + 10), { x: cx, y: ys - 14 - k * 13, size: 10.5, align: 'center' }));
+    if (s.sig && s.name) T(fit(f.regular, `${s.name}${s.at ? ` · ${dmy(s.at)}` : ''}`, 9, lineW), { x: cx, y: ys - 26 - (roles.length - 1) * 13, size: 9, color: GRAY, align: 'center' });
   }
 
   // תחתית: הכתובת
@@ -303,6 +310,12 @@ async function draw(doc, f, d) {
     T(fit(f.regular, foot.join('   '), 10, right - left), { x: mid, y: M + 8, size: 10, color: GRAY, align: 'center' });
   }
   return { page, y, sections: n };
+}
+
+/** התפקיד בקו החתימה: תפקיד כפול (" ו…" — "סמנכ"ל כספים ומשנה למנכ"ל") — בשתי שורות, השני מתחת */
+function titleLines(title) {
+  const m = /^(.+?)\s+(ו\S.*)$/.exec(String(title ?? '').trim());
+  return m ? [m[1], m[2]] : [String(title ?? '')];
 }
 
 /** גופן David (‎David Libre‎) */
@@ -387,8 +400,18 @@ async function options(actor, ref) {
     approved: round2(draft?.amount ?? row.it.amount ?? 0), pct,
     supplierBank: sb.bank, bankFrom: sb.card ? { at: sb.at, fresh: sb.fresh } : null, blocked: sb.bank?.account ? '' : NO_BANK,
     banks: { list: list.map(({ cashname, des }) => ({ cashname, des })), cashname: chosen || (list.length === 1 ? list[0].cashname : ''), asked: !chosen && list.length > 1 },
-    date: today(), details: ToPayment.detailsOf('bt', sup.name || sup.code), preparedBy: actor.name ?? ''
+    date: today(), details: ToPayment.detailsOf('bt', sup.name || sup.code), preparedBy: actor.name ?? '',
+    // לידי / IBAN (10.12.26) — למילוי בחלון; ריק — לא מופיע במכתב. IBAN — מהכרטיס כשיש
+    attn: '', iban: sb.bank?.iban ?? ''
   };
+}
+
+/** IBAN מהחלון: בלי רווחים, באותיות גדולות. ריק — ''; לא תקין — ‎LetterError‎ */
+function ibanOf(v) {
+  const x = String(v ?? '').replace(/[\s-]/g, '').toUpperCase();
+  if (!x) return '';
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(x)) throw new LetterError('IBAN לא תקין (למשל IL620108000000099999999)', { status: 400 });
+  return x;
 }
 
 /** הבנק שנבחר — ברירת המחדל לפעם הבאה בחברה (כמו ב"העברה", ‎paymentPrefs‎) */
@@ -420,7 +443,8 @@ async function prepare(actor, b = {}) {
   const m = calc(approved, pct);
   const d = {
     bank: ours.bank, ourAccount: ours.account, date, ...m,
-    supplier: { name: sup.name || sup.code, code: sup.code }, supplierBank: { bank: sb.bank, bankName: sb.bankName ?? '', branch: sb.branch, account: sb.account },
+    supplier: { name: sup.name || sup.code, code: sup.code }, supplierBank: { bank: sb.bank, bankName: sb.bankName ?? '', branch: sb.branch, account: sb.account, iban: ibanOf(b.iban) },
+    attn: String(b.attn ?? '').trim().slice(0, 60),
     details: String(b.details ?? '').slice(0, 120), preparedBy: String(b.preparedBy ?? actor.name ?? '').slice(0, 40), kind: 'bt'
   };
   rememberBank(actor.id, row.company, b.cashname);
@@ -481,4 +505,4 @@ function missingBanks(items) {
   return [...m.values()].sort((a, b) => b.rows - a.rows || b.total - a.total);
 }
 
-module.exports = { prepare, render, defaultSigners, financeManager, FINANCE_TITLE, dmy, money, rowOf, letterFonts, missingBanks, inWords, ourAccount, calc, companyOf, logoFor, draw, pdf, options, build, supplierBankOf, companyBanks, CARD_FRESH_MS, _clearBanks: () => banksMemo.clear(), LetterError, NO_BANK, A4 };
+module.exports = { prepare, render, defaultSigners, financeManager, FINANCE_TITLE, titleLines, dmy, money, rowOf, letterFonts, missingBanks, inWords, ourAccount, calc, companyOf, logoFor, draw, pdf, options, build, supplierBankOf, companyBanks, CARD_FRESH_MS, _clearBanks: () => banksMemo.clear(), LetterError, NO_BANK, A4 };

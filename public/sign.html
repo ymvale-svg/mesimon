@@ -79,7 +79,7 @@
       <section class="card">
         <h2>למי</h2>
         <div class="big">${esc(v.supplier)}</div>
-        <dl><dt>בנק</dt><dd class="num">${esc(sb.bank)}${sb.bankName ? ` (${esc(sb.bankName)})` : ''}</dd><dt>סניף</dt><dd class="num">${esc(sb.branch)}</dd><dt>חשבון</dt><dd class="num">${esc(sb.account)}</dd></dl>
+        <dl><dt>בנק</dt><dd class="num">${esc(sb.bank)}${sb.bankName ? ` (${esc(sb.bankName)})` : ''}</dd><dt>סניף</dt><dd class="num">${esc(sb.branch)}</dd><dt>חשבון</dt><dd class="num">${esc(sb.account)}</dd>${sb.iban ? `<dt>IBAN</dt><dd class="num">${esc(sb.iban)}</dd>` : ''}</dl>
       </section>
       <section class="card">
         <h2>כמה</h2>

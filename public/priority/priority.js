@@ -1653,6 +1653,8 @@
             <p class="muted small">המקור היחיד: כרטיס הספק בפריוריטי (ספקים - כספים ← חשבונות בנק)${o.bankFrom ? ` — ${o.bankFrom.fresh ? 'נקרא עכשיו' : `נקרא ב-${esc(dm(String(o.bankFrom.at).slice(0, 10)))}`}` : ''}. לא מהוראות תשלום ולא מהמייל. לא נכון — מתקנים בכרטיס.</p>
             ${o.blocked ? `<p class="note warn" role="alert">${esc(o.blocked)}</p>` : ''}</fieldset>
           <div class="pay-inv-row"><label>תאריך<input name="date" type="date" value="${esc(o.date)}"></label><label>הכין/ה<input name="preparedBy" value="${esc(o.preparedBy)}" maxlength="40"></label></div>
+          <div class="pay-inv-row"><label>לידי <span class="muted small">(לא חובה)</span><input name="attn" value="${esc(o.attn ?? '')}" maxlength="60"></label><label>IBAN <span class="muted small">(לא חובה)</span><input name="iban" class="ltr" dir="ltr" value="${esc(o.iban ?? '')}" maxlength="40" placeholder="IL…"></label></div>
+          <p class="muted small">לידי ו-IBAN — רק כשמולאו מופיעים במכתב.</p>
           <label>פרטים<input name="details" value="${esc(o.details)}" maxlength="120"></label>
           <fieldset class="pay-sign"><legend>שליחה לחתימה</legend><div class="pay-sign-st" aria-live="polite"></div>
             ${o.signers ? `<div class="pay-inv-row"><label>לשלוח ב<select name="channel"><option value="both">וואטסאפ ומייל</option><option value="wa">וואטסאפ</option><option value="mail">מייל</option></select></label>
@@ -1688,7 +1690,8 @@
         try { const sg = (await api('DELETE', `/api/priority/payments/letter/sign/${b.dataset.signCancel}`)).sign; o.sign = sg; drawSign(sg); paintLetter(ref, sg?.status); toast('הבקשה בוטלה'); } catch (err) { toast(err.message, true); }
       });
       const body = () => ({ ref: o.ref, approved: Number(f.approved.value), pct: Number(f.pct.value) || 0, cashname: f.cashname.value,
-        cashdes: f.cashname.selectedOptions[0]?.dataset.des ?? '', date: f.date.value, details: f.details.value.trim(), preparedBy: f.preparedBy.value.trim() });
+        cashdes: f.cashname.selectedOptions[0]?.dataset.des ?? '', date: f.date.value, details: f.details.value.trim(), preparedBy: f.preparedBy.value.trim(),
+        attn: f.attn.value.trim(), iban: f.iban.value.trim() });
       f.addEventListener('submit', async (e) => {
         if (e.submitter?.value === 'sign') {
           e.preventDefault();

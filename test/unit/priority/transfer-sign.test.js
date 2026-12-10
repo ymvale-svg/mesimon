@@ -239,6 +239,11 @@ test('✍️ החותמת — על חתימת המנכ"ל (מרגע שחתם; ל
   assert.equal(S.isCeo('סמנכ"ל כספים'), false);
   assert.equal(S.isCeo('מנכ"ל'), true);
   assert.equal(S.isCeo('מנהל כללי'), true);
+  // 10.12.26: "סמנכ"ל כספים ומשנה למנכ"ל" — לא המנכ"ל (החותמת לא עליו)
+  assert.equal(S.isCeo('סמנכ"ל כספים ומשנה למנכ"ל'), false);
+  assert.equal(S.isCeo('משנה למנכ"ל'), false);
+  assert.equal(S.isCeo('סגן מנכ"ל'), false);
+  assert.equal(S.stampAt(r('all', 'approved', [['סמנכ"ל כספים ומשנה למנכ"ל', 'signed'], ['מנכ"ל', 'signed']])), 1);
 });
 
 test('✍️ ה-PDF החתום עם החותמת של החברה (מההגדרות) — על חתימת המנכ"ל', async (t) => {

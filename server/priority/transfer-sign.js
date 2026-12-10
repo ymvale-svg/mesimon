@@ -95,7 +95,7 @@ function card(r, intro, link, linkText) {
   const lines = [
     ['מוטב', L.supplier?.name], ['סכום להעברה', nis(L.net)], ['מאושר לתשלום', nis(L.approved)],
     ...(L.wtax ? [['ניכוי במקור', `${nis(L.wtax)} (${L.pct}%)`]] : []),
-    ['בנק / סניף / חשבון', `${sb.bank ?? ''} / ${sb.branch ?? ''} / ${sb.account ?? ''}`], ['חברה', r.info.companyName],
+    ['בנק / סניף / חשבון', `${sb.bank ?? ''} / ${sb.branch ?? ''} / ${sb.account ?? ''}`], ...(sb.iban ? [['IBAN', sb.iban]] : []), ...(L.attn ? [['לידי', L.attn]] : []), ['חברה', r.info.companyName],
     ['מסמך', [r.info.typeLabel, r.docno].filter(Boolean).join(' ')], ['פרויקט', r.info.project], ['פרטים', L.details], ['הכין/ה', L.preparedBy]
   ].filter(([, v]) => v);
   const html = T.shell({
@@ -255,8 +255,12 @@ function view(token) {
   };
 }
 
-/** מנכ"ל — לא סמנכ"ל ("סמנכ"ל כספים") */
-const isCeo = (title) => /(^|[^ס])מנכ["״'׳]?ל/.test(String(title ?? '')) || /מנהל(ת)? כללי/.test(String(title ?? ''));
+/** מנכ"ל — לא סמנכ"ל ("סמנכ"ל כספים"), ולא "משנה למנכ"ל" / "סגן מנכ"ל" */
+const isCeo = (title) => {
+  const t = String(title ?? '');
+  if (/סמנכ|משנה ל|סג(ן|נית) /.test(t)) return false;
+  return /מנכ["״'׳]?ל/.test(t) || /מנהל(ת)? כללי/.test(t);
+};
 
 /**
  * ✍️ על איזו חתימה החותמת: **על חתימת המנכ"ל** (לפי התפקיד בהגדרות) — מרגע שחתם (10.12.26: "היא אמורה להיות על החתימה הידנית של
