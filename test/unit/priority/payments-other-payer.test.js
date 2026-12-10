@@ -87,13 +87,39 @@ test('🏢 לא נסגר: תשלום של אשל לפני המסמך; יותר �
   assert.deepEqual([how(`${OTHER}:receipt:GR3`).paid_how, how(`${OTHER}:receipt:GR3`).payment_ref], ['guess', 'BT1'], 'בחברה עצמה — כמו היום');
 });
 
-test('🏢 לא חד-משמעי (שתי העברות של אשל באותו סכום) — לא נסגר', async (t) => {
+test('🏢 לא חד-משמעי (שתי העברות של אשל באותו סכום) — לא נסגר: הצעה להנהלת החשבונות (10.12.26), "שולם" — "שולם" מחשבון אשל', async (t) => {
   reset(t);
   row(`${OTHER}:receipt:GR7`);
   sp(ESHEL, 'BT26000701', 'E7', 1000, '2026-11-20');
   sp(ESHEL, 'BT26000702', 'E7', 1000, '2026-12-01');
   await Paid.resolvePaid([OTHER], { today: TODAY, pool });
-  assert.equal(how(`${OTHER}:receipt:GR7`).stage, 'open');
+  const ref = `${OTHER}:receipt:GR7`;
+  assert.equal(how(ref).stage, 'open', 'לא נסגר');
+  assert.equal(how(ref).paid_how, 'guess');
+  assert.deepEqual([info(ref).suggest, info(ref).via], [true, ESHEL], 'הצעה, מאשל');
+  const admin = user({ role: 'admin' });
+  t.mock.method(Notify, 'paid', async () => {});
+  await Payments.confirmPaid(act(admin), ref);
+  assert.deepEqual([how(ref).stage, how(ref).paid_how], ['paid', 'manual']);
+  assert.equal(info(ref).via, ESHEL, 'מחשבון אשל נשאר');
+  assert.equal(info(ref).suggest, undefined, 'בלי סימני ההצעה');
+});
+
+test('❌ "לא זה" (10.12.26): ההצעה מאשל יורדת, השורה בממתין, והתשלום לא מוצע לה שוב ברענון; רק כספים', async (t) => {
+  reset(t);
+  D.run("DELETE FROM settings WHERE key = 'payments_not_this'");
+  row(`${OTHER}:receipt:GR8`);
+  sp(ESHEL, 'BT26000801', 'E7', 1000, '2026-11-20');
+  sp(ESHEL, 'BT26000802', 'E7', 1000, '2026-12-01');
+  await Paid.resolvePaid([OTHER], { today: TODAY, pool });
+  const ref = `${OTHER}:receipt:GR8`;
+  const first = how(ref).payment_ref;
+  assert.ok(first);
+  assert.throws(() => Payments.rejectGuess(act(user({ role: 'member' })), ref), (e) => e.status === 403);
+  Payments.rejectGuess(act(user({ role: 'admin' })), ref);
+  assert.deepEqual([how(ref).stage, how(ref).paid_how, how(ref).payment_ref], ['open', '', '']);
+  await Paid.resolvePaid([OTHER], { today: TODAY, pool });
+  assert.notEqual(how(ref).payment_ref, first, 'לא אותו תשלום שוב');
 });
 
 test('🔗 "שיוך לתשלום" מציע גם את התשלומים של אשל לאותו ספק; שיוך — "שולם" מחשבון אשל; אותו תשלום — לא מוצע לשורה אחרת', async (t) => {
@@ -121,6 +147,7 @@ test('💰 הסכומים בראש הלוח (09.12.26): מה שזוהה ששול
   assert.deepEqual([r.byBucket['2026-12-15'].count, r.byBucket['2026-12-15'].ils], [1, 1000]);
   assert.deepEqual([r.totals.all.count, r.totals.all.ils], [1, 1000]);
   assert.deepEqual([r.paidOut.count, r.paidOut.ils], [1, 5900]);
+  await Payments._idle();   // הרענון ברקע — לא ממשיך לתוך הבדיקה הבאה
 });
 
 test('📋 חשבון חלקי "סופית" / "שולם" (10.12.26): נכנס ללוח; ההעברה ברבץ סוגרת אותו לפי סכום; בחשבונית ספק ששולמה — "שולם", ולא חוזר לממתין ברענון', async (t) => {

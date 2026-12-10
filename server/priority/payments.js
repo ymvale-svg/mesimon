@@ -503,6 +503,8 @@ async function load({ force = false } = {}) {
 const refreshing = () => Boolean(loading);
 
 const _reset = () => { cache = null; loading = null; paidRanAt = 0; };
+/** לבדיקות: מחכה לשלב 2 שרץ ברקע (שלא ימשיך לתוך הבדיקה הבאה) */
+const _idle = async () => { await loading?.catch(() => {}); await stage2Running?.catch(() => {}); };
 
 /**
  * האם לעובד יש משהו שמחכה לתשלום — לקישור "התשלומים שלי" בתפריט. מהיר (בלי פריוריטי): מהזיכרון, ואם אין — מהמסד.
@@ -753,10 +755,28 @@ async function confirmPaid(actor, ref, { undo = false } = {}) {
     return { ref: row.ref, stage: 'open' };
   }
   if (row.stage !== 'open') { const e = new Error('השורה כבר לא ממתינה לתשלום — לרענן את הלוח'); e.status = 409; throw e; }
-  D.run("UPDATE payment_items SET stage = 'paid', paid_how = 'manual', paid_at = ?, stage_at = ? WHERE ref = ?", row.paid_at || todayIL(), D.nowIso(), row.ref);
+  // הצעה שאושרה — בלי סימני ההצעה; מאיפה שולם (‎via‎ — אשל) נשאר
+  const was = (() => { try { return JSON.parse(D.get('SELECT paid_info FROM payment_items WHERE ref = ?', row.ref)?.paid_info || '{}') ?? {}; } catch { return {}; } })();
+  const { suggest, ambiguous, options, ...keep } = was;
+  D.run("UPDATE payment_items SET stage = 'paid', paid_how = 'manual', paid_at = ?, paid_info = ?, stage_at = ? WHERE ref = ?", row.paid_at || todayIL(), JSON.stringify(keep), D.nowIso(), row.ref);
   console.log(`[משימון] תשלומים: ${row.ref} סומן "שולם" ביד${row.payment_ref ? ` (${row.payment_ref})` : ''} (משתמש ${actor.id})`);
   try { await Notify.paid([row.ref]); } catch (err) { console.error('[משימון] תשלומים — הודעת "שולם":', err.message); }
   return { ref: row.ref, stage: 'paid' };
+}
+
+/**
+ * ❌ "לא זה" (10.12.26) — הצעה ("שולם לפי סכום", מאשל או לפי הוראת ההעברה) שאינה נכונה: השורה חוזרת ל"ממתין", והתשלום לא יוצע לה
+ * שוב (‎payments_not_this‎). רק כספים ומנהל מערכת.
+ */
+function rejectGuess(actor, ref) {
+  if (!ToInvoice.allowed(actor)) { const e = new Error('רק מחלקת כספים ומנהל המערכת'); e.status = 403; throw e; }
+  const row = D.get('SELECT ref, stage, payment_ref, paid_how FROM payment_items WHERE org_id = ? AND ref = ?', ORG, String(ref ?? ''));
+  if (!row) { const e = new Error('השורה לא נמצאה — לרענן את הלוח'); e.status = 404; throw e; }
+  if (row.paid_how !== 'guess' || !row.payment_ref) { const e = new Error('אין כאן הצעה — לרענן את הלוח'); e.status = 409; throw e; }
+  Paid.notThis(row.ref, row.payment_ref.split(', '));
+  D.run("UPDATE payment_items SET paid_at = '', payment_ref = '', paid_how = '', paid_info = '{}' WHERE ref = ?", row.ref);
+  console.log(`[משימון] תשלומים: ${row.ref} — "לא זה" (${row.payment_ref}) (משתמש ${actor.id})`);
+  return { ref: row.ref };
 }
 
 /**
@@ -979,6 +999,6 @@ module.exports = {
   TYPES, STAGES, SOURCES, RESOLVERS,
   payDay, addRuns, nextRun, bucketOf, todayIL,
   dueToday, fromReceipt, fromPartial, fromDeal, fromInvoice, readOpenInvoices, dropCovered, inheritFromDocs, fromStage, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx, moneyOf, moneyRows, payText, typeLabel,
-  attachOwners, hasMine, start, reload, stage2, VIEWS, confirmPaid, movePayDay, MOVED, linkOptions, linkPayment,
-  _reset
+  attachOwners, hasMine, start, reload, stage2, VIEWS, confirmPaid, rejectGuess, movePayDay, MOVED, linkOptions, linkPayment,
+  _reset, _idle
 };

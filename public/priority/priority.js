@@ -1179,7 +1179,7 @@
     const payCell = (i) => {
       // 📅 הצעה (07.12.26): תשלום באותו סכום עד חודש לפני הוראת ההעברה — עוד לא "שולם"; 🏦 שולם מאשל — מחשבון של חברה אחרת
       const via = i.payVia ? `<div class="muted small">מ${esc(i.payViaName || i.payVia)}</div>` : '';
-      if (i.paidHow === 'guess' && i.paySuggest) return `<span class="pill p-warn" title="תשלום ${esc(i.paymentRef)} באותו סכום לאותו ספק, עד חודש לפני הוראת ההעברה — לבדוק ולאשר">${ui('alert')} הצעה: שולם ${dm(i.paidAt)}?</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${via}${checkLine(i)}`;
+      if (i.paidHow === 'guess' && i.paySuggest) return `<span class="pill p-warn" title="${i.payVia && !i.payOrder ? `תשלום ${esc(i.paymentRef)} מ${esc(i.payViaName || i.payVia)} באותו סכום לאותו ספק — לא חד-משמעי (כמה מסמכים / תשלומים), לבדוק ולאשר` : `תשלום ${esc(i.paymentRef)} באותו סכום לאותו ספק, עד חודש לפני הוראת ההעברה — לבדוק ולאשר`}">${ui('alert')} הצעה: שולם ${dm(i.paidAt)}?</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${via}${checkLine(i)}`;
       if (i.paidHow === 'guess') return `<span class="pill p-ok" title="תשלום ${esc(i.paymentRef)} באותו סכום לאותו ספק — עוד לא הותאם לחשבונית בפריוריטי">שולם ${dm(i.paidAt)}</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${via}${checkLine(i)}<div class="muted small">עוד בלי חשבונית ספק</div>`;
       if (i.paidHow === 'board') return `<span class="pill p-ok" title="התשלום נפתח מהלוח ונסגר בפריוריטי — מחכים לחשבונית המס">שולם ${dm(i.paidAt)}</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${checkLine(i)}<div class="muted small">עוד בלי חשבונית מס</div>`;
       if (r.view === 'paid' && i.paidHow === 'manual') return `<span class="pill p-ok">שולם ${dm(i.paidAt)}</span>${i.paymentRef ? `<div class="muted small ltr-inline">${esc(i.paymentRef)}</div>` : ''}${i.payOrder ? '<div class="muted small">לפי הוראת העברה</div>' : ''}${i.payer || i.payVia ? payerLine(i) : i.payOrder ? '' : '<div class="muted small">סומן ביד</div>'}${r.canConfirm ? `<button type="button" class="btn small pay-unconfirm" data-ref="${esc(i.ref)}">${ui('undo')}<span>להחזיר לממתין</span></button>` : ''}`;
@@ -1197,7 +1197,7 @@
     // העמודה הראשונה: ממתין — המועד (ו"נראה ששולם"); בחשבונית — החשבונית; שולם — מתי ובמה
     const firstCol = { pending: 'מועד', invoiced: 'בחשבונית', paid: 'שולם', closing: 'שולם' }[r.view];
     const first = (i) => (r.view === 'pending'
-      ? `${dayCell(i)}${i.paidHow === 'guess' || i.paidHow === 'board' ? `<div>${payCell(i)}</div>` : ''}${r.canConfirm ? `<div class="pay-acts">${i.paidHow === 'guess' || i.paidHow === 'board' ? `<button type="button" class="btn small pay-confirm" data-ref="${esc(i.ref)}" title="שולם בוודאות — להוציא מ'ממתין לתשלום'">${ui('check')}<span>שולם</span></button>` : ''}${i.paidHow === 'board' ? '' : `<button type="button" class="btn small ghost pay-link" data-ref="${esc(i.ref)}" title="${i.paidHow === 'guess' ? 'לא התשלום הזה? לשייך לתשלום אחר שיצא' : 'לשייך לתשלום שכבר יצא (העברה / המחאה)'}">${ui('link')}<span>${i.paidHow === 'guess' ? 'שיוך אחר' : 'שיוך לתשלום'}</span></button>`}</div>` : ''}`
+      ? `${dayCell(i)}${i.paidHow === 'guess' || i.paidHow === 'board' ? `<div>${payCell(i)}</div>` : ''}${r.canConfirm ? `<div class="pay-acts">${i.paidHow === 'guess' || i.paidHow === 'board' ? `<button type="button" class="btn small pay-confirm" data-ref="${esc(i.ref)}" title="שולם בוודאות — להוציא מ'ממתין לתשלום'">${ui('check')}<span>שולם</span></button>` : ''}${i.paidHow === 'guess' && i.paySuggest ? `<button type="button" class="btn small ghost pay-notthis" data-ref="${esc(i.ref)}" title="זה לא התשלום של השורה — לא יוצע לה שוב">${ui('x')}<span>לא זה</span></button>` : ''}${i.paidHow === 'board' ? '' : `<button type="button" class="btn small ghost pay-link" data-ref="${esc(i.ref)}" title="${i.paidHow === 'guess' ? 'לא התשלום הזה? לשייך לתשלום אחר שיצא' : 'לשייך לתשלום שכבר יצא (העברה / המחאה)'}">${ui('link')}<span>${i.paidHow === 'guess' ? 'שיוך אחר' : 'שיוך לתשלום'}</span></button>`}</div>` : ''}`
       : payCell(i));
     // 🧾 "חשבונית ספק" (כספים ומנהל מערכת): טיוטא שכבר נוצרה — קישור; אחרת כפתור (בינתיים — קבלות סחורה)
     // טיוטא שכבר נוצרה — מי יצר ומתי ("API VPLANS" בפריוריטי בלבל — 02.12.26)
@@ -1889,6 +1889,14 @@
         api('POST', '/api/priority/payments/closing/nag', { key: ng.dataset.key, action: 'send' })
           .then((res) => { toast(`נשלחה תזכורת ${res.count} לספק`); return payments(); })
           .catch((err) => { ng.disabled = false; toast(err.message, true); });
+      }
+      // ❌ "לא זה" — ההצעה לא נכונה
+      const nt = e.target.closest('.pay-notthis');
+      if (nt) {
+        nt.disabled = true;
+        api('POST', '/api/priority/payments/not-this', { ref: nt.dataset.ref })
+          .then(() => { toast('ההצעה הוסרה — התשלום הזה לא יוצע שוב לשורה'); return payments(); })
+          .catch((err) => { nt.disabled = false; toast(err.message, true); });
       }
       // ✅ "שולם" ביד / להחזיר
       const cf = e.target.closest('.pay-confirm, .pay-unconfirm');

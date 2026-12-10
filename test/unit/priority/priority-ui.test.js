@@ -190,6 +190,9 @@ test('תשלומים — המועד: בלי "באיחור" / "לא שולם" מ�
   // 🏢 גם התשלומים של אשל (09.12.26) — עם הסמל של אשל; "שולם מחשבון אשל" בלשונית "שולם"
   assert.match(pay, /o\.fromPayer/);
   assert.match(pay, /\/img\/eshel-mark\.svg/);
+  // ❌ "לא זה" (10.12.26) — להצעה; ‎POST …/not-this‎
+  assert.match(pay, /pay-notthis/);
+  assert.match(pay, /\/api\/priority\/payments\/not-this/);
   assert.match(pay, /כבר משויך ל-/);
   // נסגרת ב-Esc ובלחיצה בחוץ
   assert.match(pay, /ev\.key === 'Escape'/);

@@ -69,6 +69,15 @@ const PAYER = 'a160226';
  * לא נסגר; אפשר לשייך ביד ("שיוך לתשלום" מציע גם את התשלומים של אשל).
  */
 const PAYER_LATE_DAYS = 10;
+/** ❌ "לא זה" (10.12.26): ‎{ [ref]: [payment_ref…] }‎ — תשלום שהכספים דחו לשורה; לא יוצע לה שוב */
+const NOT_THIS = 'payments_not_this';
+/** ❌ לרשום "לא זה": התשלומים ‎refs‎ לא יוצעו לשורה ‎ref‎ */
+function notThis(ref, refs) {
+  const map = D.getSetting(NOT_THIS, {}) ?? {};
+  map[ref] = [...new Set([...(map[ref] ?? []), ...refs])];
+  D.setSetting(NOT_THIS, map);
+}
+const rejected = (ref, payRef) => ((D.getSetting(NOT_THIS, {}) ?? {})[ref] ?? []).some((x) => String(payRef).split(', ').includes(x));
 const addDays = (iso, n) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const maxDate = (xs) => xs.reduce((m, x) => (x > m ? x : m), '');
 const uniq = (xs) => [...new Set(xs.filter(Boolean))];
@@ -599,7 +608,13 @@ function otherPayer(company, items) {
   const now = D.nowIso();
   const closed = [];
   for (const [ref, p] of paid) {
-    if (p.ambiguous) continue;   // לא חד-משמעי — לא נסגר; "שיוך לתשלום" ביד
+    if (rejected(ref, p.ref)) continue;   // ❌ "לא זה"
+    if (p.ambiguous) {
+      // לא חד-משמעי (10.12.26) — לא נסגר: הצעה להנהלת החשבונות ("שולם" / "לא זה"), כמו ההצעה לפי הוראת ההעברה
+      const info = JSON.stringify({ kind: p.kind, check: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, ambiguous: true, suggest: true, options: p.options ?? [], via: PAYER, ...(p.exVat ? { exVat: true } : {}), ...(p.group ? { group: p.group } : {}) });
+      D.run("UPDATE payment_items SET paid_how = 'guess', paid_at = ?, payment_ref = ?, paid_info = ? WHERE ref = ? AND stage = 'open' AND paid_how IN ('', 'guess')", p.date, p.ref, info, ref);
+      continue;
+    }
     const info = JSON.stringify({ kind: p.kind, check: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, ...(p.kind === 'CH' && p.clearedOn ? { clearedOn: p.clearedOn } : {}), payer: PAYER, ...(p.exVat ? { exVat: true } : {}), ...(p.group ? { group: p.group } : {}) });
     D.run("UPDATE payment_items SET stage = 'paid', paid_how = 'payer', paid_at = ?, payment_ref = ?, paid_info = ?, stage_at = ? WHERE ref = ? AND stage = 'open'", p.date, p.ref, info, now, ref);
     closed.push(ref);
@@ -612,6 +627,10 @@ function otherPayer(company, items) {
  * "שולם" ליוזם — כשהשיוך ודאי וחדש
  */
 function writeGuess(r, p, newlyPaid) {
+  if (rejected(r.ref, p.ref)) {   // ❌ "לא זה" — כמו שלא נמצא
+    if (r.paid_how === 'guess') D.run("UPDATE payment_items SET paid_at = '', payment_ref = '', paid_how = '', paid_info = '{}' WHERE ref = ?", r.ref);
+    return;
+  }
   if (p.order) {
     const info = JSON.stringify({ kind: p.kind, check: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, ...(p.kind === 'CH' && p.clearedOn ? { clearedOn: p.clearedOn } : {}), order: true, ...(p.exVat ? { exVat: true } : {}), ...(p.via ? { via: p.via } : {}) });
     D.run("UPDATE payment_items SET stage = 'paid', paid_how = 'manual', paid_at = ?, payment_ref = ?, paid_info = ?, stage_at = ? WHERE ref = ?", p.date, p.ref, info, D.nowIso(), r.ref);
@@ -624,4 +643,4 @@ function writeGuess(r, p, newlyPaid) {
   if (!p.ambiguous && (r.paid_how !== 'guess' || r.payment_ref !== p.ref || (was.via || '') !== (p.via || '') || was.ambiguous)) newlyPaid.push(r.ref);
 }
 
-module.exports = { orderPaid, payerPaid, orderOf, PAYER, PAYER_LATE_DAYS, otherPayer, payerPayments, payerTaken, ORDER_AFTER_DAYS, ORDER_BEFORE_DAYS, refreshInvoiced, INVOICES_KEY, invoicesPlan, LEDGER_KEY, LEDGER_RECHECK_DAYS, ledgerPlan, matchLedger, matchReports, guessPaid, subsetFor, resolvePaid, scopeOf, LOOKBACK_DAYS, EARLY_DAYS, GUESS_TOL };
+module.exports = { NOT_THIS, notThis, orderPaid, payerPaid, orderOf, PAYER, PAYER_LATE_DAYS, otherPayer, payerPayments, payerTaken, ORDER_AFTER_DAYS, ORDER_BEFORE_DAYS, refreshInvoiced, INVOICES_KEY, invoicesPlan, LEDGER_KEY, LEDGER_RECHECK_DAYS, ledgerPlan, matchLedger, matchReports, guessPaid, subsetFor, resolvePaid, scopeOf, LOOKBACK_DAYS, EARLY_DAYS, GUESS_TOL };
