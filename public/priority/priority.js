@@ -161,7 +161,7 @@
     ['פריוריטי', [['usage', 'צריכת טרנזקציות', 'chart'], ['connection', 'חיבור לפריוריטי', 'plug'], ['companies', 'חברות', 'building'], ['defaults', 'ברירות מחדל לקליטה', 'sliders']]],
     ['רכש ותשלומים', [['purchase', 'רכש — מק"טים לבנייה', 'cart'], ['paid', 'תשלומים — מי מקבל "שולם"', 'users'], ['signers', 'מורשי חתימה — הוראות העברה', 'transfer'], ['closing', 'סגירת חשבוניות', 'mail'], ['invoice-box', 'תיבת חשבוניות', 'invoice']]],
     ['גישה ואישורים', [['/access', 'הרשאות', 'shield'], ['/approvals', 'סוגי אישורים', 'check'], ['/projects', 'פרויקטים ומנהלים', 'home']]],
-    ['מעקב', [['log', 'יומן שינויים', 'history']]],
+    ['מעקב', [['log', 'יומן שינויים', 'history'], ['finance-log', 'יומן פעולות כספיות', 'history']]],
   ];
   const pane = () => $('#set-body') ?? main;
   const setHref = (k) => (k.startsWith('/') ? `/priority${k}` : `/priority/settings/${k}`);
@@ -1934,6 +1934,17 @@
     for (const b of box.querySelectorAll('.u-months .chip')) b.addEventListener('click', () => usagePanel(box, b.dataset.m));
   }
 
+  // 🧾 יומן הפעולות הכספיות (#376) — מנהלי מערכת
+  const FIN_ACTIONS = { 'payment-draft': 'טיוטת תשלום', 'mark-paid': 'סומן "שולם"', 'unmark-paid': 'הוחזר לממתין', 'supplier-invoice': 'חשבונית ספק', 'export-xlsx': 'ייצוא לאקסל' };
+  async function financeLogPanel(box) {
+    let r;
+    try { r = await api('GET', '/api/priority/finance-log'); } catch (e) { box.innerHTML = `<p class="note warn">${ui('alert')} ${esc(e.message)}</p>`; return; }
+    const when = (at) => new Date(at).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+    box.innerHTML = r.items.length ? `<div class="scroll"><table class="t"><thead><tr><th>מתי</th><th>מי</th><th>פעולה</th><th>חברה</th><th>שורה / סינון</th><th>מסמך</th><th>סכום</th><th>ספק</th><th>חשבון</th><th>מצב</th></tr></thead><tbody>
+      ${r.items.map((x) => `<tr><td class="num">${esc(when(x.at))}</td><td>${esc(x.userName || '—')}</td><td>${esc(FIN_ACTIONS[x.action] ?? x.action)}</td><td class="ltr">${esc(x.company)}</td><td class="ltr">${esc(x.ref)}</td><td class="ltr">${esc(x.doc)}</td><td class="num">${x.amount === null ? '' : esc(Number(x.amount).toLocaleString('he-IL'))}</td><td class="ltr">${esc(x.supplier)}</td><td class="ltr">${esc(x.account)}</td><td${x.status === 'ok' ? '' : ` title="${esc(x.error)}"`}>${x.status === 'ok' ? 'בוצע' : `נכשל (${esc(x.status.replace('error:', ''))})`}</td></tr>`).join('')}
+    </tbody></table></div>` : '<p class="muted">אין פעולות עדיין.</p>';
+  }
+
   // ---------------------------------------------------------------- הגדרות
   async function settings() {
     const [s, log] = await Promise.all([api('GET', '/api/priority/settings'), api('GET', '/api/priority/log')]);
@@ -2045,7 +2056,14 @@
       <section class="panel" data-set="log">
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('history')}</span>יומן שינויים</h2></div>
         ${log.items.length ? `<ul class="log">${log.items.map((x) => `<li><time class="num">${new Date(x.at).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })}</time><b>${esc(x.by?.name ?? '—')}</b><span>${x.changes.map(esc).join(' · ')}</span></li>`).join('')}</ul>` : '<p class="muted">אין שינויים עדיין.</p>'}
+      </section>
+
+      <section class="panel" data-set="finance-log">
+        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('history')}</span>יומן פעולות כספיות</h2><p>מה נעשה בלוח התשלומים: טיוטת תשלום, "שולם" ביד והחזרה, חשבונית ספק וייצוא לאקסל — גם מה שנכשל. רק מנהלי מערכת רואים. מהחשבון — 4 הספרות האחרונות בלבד.</p></div>
+        <div id="finance-log-body">${loading(true)}</div>
       </section>`;
+
+    financeLogPanel($('#finance-log-body'));
 
     usagePanel($('#usage-body'));
     invoiceBoxPanel($('#ib-body'));
