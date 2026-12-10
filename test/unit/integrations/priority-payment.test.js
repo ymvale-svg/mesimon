@@ -115,3 +115,11 @@ test('attachFile — לנספחים של המסמך לפי הסוג (חשבון 
   assert.match(calls[0].body.EXTFILENAME, /^data:application\/pdf;base64,/);
   await assert.rejects(() => Priority.attachFile('test11', 'nope', 'X', { buf: Buffer.from('x') }), /לא מוכר/);
 });
+
+test('📋 חשבונות חלקיים ללוח (10.12.26): מ"אושרה" והלאה — אושרה, סופית ושולם', async (t) => {
+  const calls = api(t, () => json({ value: [] }));
+  await Priority.payPartials('test11');
+  assert.match(calls[0].url, /MED_DOCUMENTS_P\?\$filter=\(STATDES eq 'אושרה' or STATDES eq 'סופית' or STATDES eq 'שולם'\)&/);
+  await Priority.payPartials('test11', 'PC1');
+  assert.match(calls[1].url, /\(STATDES eq 'אושרה' or STATDES eq 'סופית' or STATDES eq 'שולם'\) and DOCNO eq 'PC1'/);
+});

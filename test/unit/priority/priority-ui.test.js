@@ -186,7 +186,13 @@ test('תשלומים — המועד: בלי "באיחור" / "לא שולם" מ�
   // שיוך לתשלום — לכספים, גם "שיוך אחר" ל"נראה ששולם"
   assert.match(pay, /class="btn small ghost pay-link"/);
   assert.match(pay, /'שיוך אחר' : 'שיוך לתשלום'/);
-  assert.match(pay, /api\('POST', '\/api\/priority\/payments\/link', \{ ref: b\.dataset\.ref, payment: x\.dataset\.p \}\)/);
+  assert.match(pay, /api\('POST', '\/api\/priority\/payments\/link', \{ ref: b\.dataset\.ref, payment: x\.dataset\.p, payer: x\.dataset\.payer \|\| '' \}\)/);
+  // 🏢 גם התשלומים של אשל (09.12.26) — עם הסמל של אשל; "שולם מחשבון אשל" בלשונית "שולם"
+  assert.match(pay, /o\.fromPayer/);
+  assert.match(pay, /\/img\/eshel-mark\.svg/);
+  // ❌ "לא זה" (10.12.26) — להצעה; ‎POST …/not-this‎
+  assert.match(pay, /pay-notthis/);
+  assert.match(pay, /\/api\/priority\/payments\/not-this/);
   assert.match(pay, /כבר משויך ל-/);
   // נסגרת ב-Esc ובלחיצה בחוץ
   assert.match(pay, /ev\.key === 'Escape'/);

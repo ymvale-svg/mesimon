@@ -186,3 +186,15 @@ test('parse — לפי חתימה ולא לפי שם, xls נדחה', () => {
   assert.deepEqual(S.parse(Buffer.from('a,b'), 'list.csv'), [['a', 'b']]);
   assert.deepEqual(S.parse(Buffer.from('a,b')), [['a', 'b']]);
 });
+
+test('build — מספר ‎{ n }‎ ונוסחה ‎{ f, v }‎: מספרים אמיתיים, ואקסל מחשב מחדש בפתיחה', () => {
+  const buf = X.build([['סכום'], [{ n: 1180 }], [{ n: 500.5 }], [{ f: 'SUM(A2:A3)', v: 1680.5 }], [{ f: 'COUNTA(A2:A3)&" שורות"', v: '2 שורות', text: true }], [{ n: null }]]);
+  const xml = sheetXml(buf);
+  assert.match(xml, /<c r="A2" s="2"><v>1180<\/v><\/c>/);
+  assert.match(xml, /<c r="A4" s="2"><f>SUM\(A2:A3\)<\/f><v>1680\.5<\/v><\/c>/);
+  assert.match(xml, /<c r="A5" t="str"><f>COUNTA\(A2:A3\)&amp;&quot; שורות&quot;<\/f><v>2 שורות<\/v><\/c>/);
+  assert.doesNotMatch(xml, /r="A6"/, 'מספר חסר — תא ריק');
+  assert.deepEqual(S.parseXlsx(buf).slice(1, 5).map((r) => r[0]), ['1180', '500.5', '1680.5', '2 שורות']);
+  const wb = S.readZip(buf, (n) => n === 'xl/workbook.xml').get('xl/workbook.xml').toString('utf8');
+  assert.match(wb, /<calcPr fullCalcOnLoad="1"\/>/);
+});

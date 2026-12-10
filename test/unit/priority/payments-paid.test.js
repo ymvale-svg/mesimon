@@ -121,7 +121,8 @@ test('התצוגות: ממתין (עם "נראה ששולם") · בחשבוני�
   assert.equal(paid.viewCounts.invoiced, 1);
   const invd = await Payments.report(actor(admin), { today: TODAY, view: 'invoiced' });
   assert.deepEqual(invd.items.map((i) => [i.docno, i.invoices]), [['GR6', ['GI2']]]);
-  assert.match(Payments.toXlsx(paid).toString('utf8'), /שולם 20\.11\.2026 \(BT1\)/);
+  assert.match(Payments.toXlsx(paid).toString('utf8'), /GR5/);
+  assert.doesNotMatch(Payments.toXlsx(paid).toString('utf8'), /שולם 20\.11\.2026/, 'בלי עמודת "תשלום" באקסל (07.12.26)');
 });
 
 // ---------------------------------------------------------------- הודעות

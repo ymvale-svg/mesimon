@@ -1386,7 +1386,10 @@ async function supplierParts(company, supname) {
  *   חשבון חלקי — ‎MED_DOCUMENTS_P‎ (PC, מתוך חוזה), ‎אושרה‎.
  *   חשבון עסקה — ‎DINVOICES‎, ‎מאושרת‎. אין בו קוד תנאי תשלום ב-API — פריוריטי מחשב ‎PAYDATE‎.
  */
+// חשבון חלקי — מ"אושרה" והלאה: אושרה, סופית, שולם (10.12.26 — "כל החשבונות החלקיים מאושרה וצפונה צריכים להיות במערכת"; הסטטוס
+// בפריוריטי אינו הוכחת תשלום — רק תשלום או חשבונית ספק סוגרים, ‎payments-paid.js‎)
 const PAY_STATUS = Object.freeze({ receipt: 'סופית', partial: 'אושרה', deal: 'מאושרת' });
+const PARTIAL_STATUSES = Object.freeze(['אושרה', 'סופית', 'שולם']);
 const PAY_TOP = 5000;
 
 // ‎docno‎ — מסמך אחד בלבד (כשהדוח מפריוריטי הראה שהוא חדש או השתנה — ‎priority/payments-reports.js‎)
@@ -1398,7 +1401,7 @@ const payReceipts = async (company, docno = null) => rows(await call(company, 'G
   + `&$expand=TRANSORDER_P_SUBFORM($select=KLINE,QPRICE,IVNUM)&$top=${PAY_TOP}`)).map(strip);
 
 const payPartials = async (company, docno = null) => rows(await call(company, 'GET',
-  `MED_DOCUMENTS_P?$filter=${enc(`STATDES eq '${PAY_STATUS.partial}'${oneDoc('DOCNO', docno)}`)}`
+  `MED_DOCUMENTS_P?$filter=${enc(`(${PARTIAL_STATUSES.map((x) => `STATDES eq '${x}'`).join(' or ')})${oneDoc('DOCNO', docno)}`)}`
   + `&$select=DOCNO,CURDATE,SUPNAME,CDES,ORDNAME,BOOKNUM,PROJDOCNO,PROJDES,DISPRICE,TOTPRICE,CODE,MED_PAYCODE,USERLOGIN,OWNERLOGIN&$top=${PAY_TOP}`)).map(strip);
 
 const payDeals = async (company) => rows(await call(company, 'GET',
@@ -1939,7 +1942,7 @@ module.exports = {
   receiptLines, finalOrders, ordersSince, ordersByName, orderForNotice, demandInitiator, demandForNotice, projectManager, priorityUser,
   readDialog, createReceipt, addOrderLine, addFreeLine, setLineQty, setLineDes, setHeader, attach, deleteAttachment, setDialog, finalizeReceipt, cancelReceipt, receiptStatus, deleteLines,
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
-  PAY_STATUS, payReceipts, payPartials, payDeals, payOpenInvoices, payDocStatus, payInvoices, payLedger,
+  PAY_STATUS, PARTIAL_STATUSES, payReceipts, payPartials, payDeals, payOpenInvoices, payDocStatus, payInvoices, payLedger,
   createSupplierInvoice, pullToInvoice, addInvoiceLine, supplierInvoice, attachToInvoice, setInvoiceAccount, lastExpenseAccount, suppliersIndex, supplierVat,
   paymentBanks, createPayment, paymentDoc, paymentDraft, setPaymentDate, paymentRefInfo, docFiles, attachFile, FILE_KEYS, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart, openPriceList, ordersOfOwner, priceListNames,
