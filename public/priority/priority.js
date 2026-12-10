@@ -1652,7 +1652,7 @@
             ${sb.account ? `<p><b>בנק <span class="ltr-inline">${esc(sb.bank)}</span>${sb.bankName ? ` (${esc(sb.bankName)})` : ''} · סניף <span class="ltr-inline">${esc(sb.branch)}</span> · חשבון <span class="ltr-inline">${esc(sb.account)}</span></b></p>` : ''}
             <p class="muted small">המקור היחיד: כרטיס הספק בפריוריטי (ספקים - כספים ← חשבונות בנק)${o.bankFrom ? ` — ${o.bankFrom.fresh ? 'נקרא עכשיו' : `נקרא ב-${esc(dm(String(o.bankFrom.at).slice(0, 10)))}`}` : ''}. לא מהוראות תשלום ולא מהמייל. לא נכון — מתקנים בכרטיס.</p>
             ${o.blocked ? `<p class="note warn" role="alert">${esc(o.blocked)}</p>` : ''}</fieldset>
-          <div class="pay-inv-row"><label>תאריך<input name="date" type="date" value="${esc(o.date)}"></label><label>הכינה<input name="preparedBy" value="${esc(o.preparedBy)}" maxlength="40"></label></div>
+          <div class="pay-inv-row"><label>תאריך<input name="date" type="date" value="${esc(o.date)}"></label><label>הכין/ה<input name="preparedBy" value="${esc(o.preparedBy)}" maxlength="40"></label></div>
           <label>פרטים<input name="details" value="${esc(o.details)}" maxlength="120"></label>
           <fieldset class="pay-sign"><legend>שליחה לחתימה</legend><div class="pay-sign-st" aria-live="polite"></div>
             ${o.signers ? `<div class="pay-inv-row"><label>לשלוח ב<select name="channel"><option value="both">וואטסאפ ומייל</option><option value="wa">וואטסאפ</option><option value="mail">מייל</option></select></label>
@@ -1678,7 +1678,7 @@
         if (!sg) { box.innerHTML = ''; return; }
         box.innerHTML = `<p><span class="pill ${sg.status === 'approved' ? 'p-ok' : sg.status === 'pending' ? '' : 'p-bad'}">${SIGN_ALL[sg.status] ?? sg.status}</span> <span class="muted small">נשלחה ${esc(dm(String(sg.createdAt).slice(0, 10)))}${sg.by ? ` על ידי ${esc(sg.by)}` : ''} · ₪${shekel(sg.net)}</span>
           ${sg.status === 'pending' ? `<button type="button" class="btn small" data-sign-cancel="${sg.id}">ביטול הבקשה</button>` : ''}</p>
-          <ul class="small">${sg.signers.map((x) => `<li>${esc(x.name)}${x.title ? ` — ${esc(x.title)}` : ''}: ${SIGN_ST[x.state] ?? ''}${x.reason ? ` ("${esc(x.reason)}")` : ''}${x.state === 'sent' && !x.via.length ? ' <span class="p-bad pill">לא נשלח — אין וואטסאפ או מייל</span>' : ''}</li>`).join('')}</ul>
+          <ul class="small">${sg.signers.map((x) => `<li>${esc(x.name)}${x.title ? ` — ${esc(x.title)}` : ''}${x.optional ? ' <span class="muted">(לא חוסם/ת)</span>' : ''}: ${SIGN_ST[x.state] ?? ''}${x.reason ? ` ("${esc(x.reason)}")` : ''}${x.state === 'sent' && !x.via.length ? ' <span class="p-bad pill">לא נשלח — אין וואטסאפ או מייל</span>' : ''}</li>`).join('')}</ul>
           ${sg.attached ? `<p class="small ${sg.attached.ok ? '' : 'warn'}">${sg.attached.ok ? 'צורפה לנספחים בפריוריטי.' : `לא צורפה לנספחים בפריוריטי: ${esc(sg.attached.error)}`}</p>` : ''}`;
       };
       drawSign(o.sign);

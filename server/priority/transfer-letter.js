@@ -143,7 +143,7 @@ const BOX = '#d9d9d9';
 /**
  * המכתב — בדיוק בפורמט הטופס של אשל הירדן (07.12.26), זהה בכל החברות: לוגו, שם החברה וח.פ.; לכבוד / בנק / תאריך / לידי; הנדון: העברה בנקאית;
  * 1. הסכום, במילים, החשבון שלנו, חשבון הספק (לחן / בנק / סניף / ע"ש / IBAN); 2. פרוט לרישום בהנה"ח; 3. סוג הפעולה
- * ("עותק למשרדנו" שבטופס — הוסר); הכינה, חתימות מנכ"ל וסמנכ"ל כספים; בתחתית — הכתובת והטלפון. פקס — לא רלוונטי.
+ * ("עותק למשרדנו" שבטופס — הוסר); הכין/ה, חתימות מנכ"ל וסמנכ"ל כספים; בתחתית — הכתובת והטלפון. פקס — לא רלוונטי.
  * ‎d‎: ‎{ company: { name, vat, logo, address, phone }, bank, ourAccount, date, approved, pct, wtax, net, supplier: { name, code },
  * supplierBank: { bank, bankName, branch, account, iban }, kind, preparedBy }‎
  */
@@ -180,12 +180,15 @@ async function draw(doc, f, d) {
     const w = Math.min(320, (img.width / img.height) * h);
     const hh = (w / img.width) * img.height;
     page.drawImage(img, { x: mid - w / 2, y: y - hh, width: w, height: hh });
-    y -= hh + 14;
-  } else y -= 6;
-  T(company.name ?? '', { x: mid, y, size: 15, font: f.bold, align: 'center' });
-  y -= 16;
-  if (company.vat) T(`ח.פ. ${company.vat}`, { x: mid, y, size: 11, font: f.bold, align: 'center' });
-  y -= 34;
+    y -= hh + 30;
+  } else {
+    // בלי לוגו — שם החברה בראש. עם לוגו — לא (10.12.26: "למה החותמת מתחת ללוגו?" — השם וח.פ. הם החותמת, והיא על חתימת המנכ"ל)
+    y -= 6;
+    T(company.name ?? '', { x: mid, y, size: 15, font: f.bold, align: 'center' });
+    y -= 16;
+    if (company.vat) T(`ח.פ. ${company.vat}`, { x: mid, y, size: 11, font: f.bold, align: 'center' });
+    y -= 34;
+  }
 
   // לכבוד
   U('לכבוד', { x: right, y });
@@ -248,8 +251,8 @@ async function draw(doc, f, d) {
   box(ind, y, 110, d.kind === 'ch' ? 'המחאה' : 'העברה', { font: f.bold });
   y -= 40;
 
-  // הכינה וחתימות
-  const pw = T('הכינה', { x: right, y });
+  // הכין/ה וחתימות
+  const pw = T('הכין/ה', { x: right, y });
   if (d.preparedBy) U(d.preparedBy, { x: right - pw - 10, y });
   else line(right - pw - 130, right - pw - 8, y);
   // חתימות: מורשי החתימה של החברה (בהגדרות), או מנכ"ל וסמנכ"ל כספים כמו בטופס. חתם — החתימה מעל הקו, השם והתאריך מתחת
@@ -271,6 +274,14 @@ async function draw(doc, f, d) {
         const h = (w / st.width) * st.height;
         page.drawImage(st, { x: cx - w / 2 + 10, y: ys + 4, width: w, height: h, opacity: 0.92 });
       }
+    } else if (s.stampText) {
+      // אין תמונת חותמת בהגדרות — חותמת מהשם וח.פ. של החברה, על החתימה
+      const ink = '#1f3f8f';
+      const w = Math.min(lineW, 150);
+      const by = ys + 6;
+      page.drawRectangle({ x: cx - w / 2, y: by, width: w, height: 34, borderColor: K.color(ink), borderWidth: 1.2, borderOpacity: 0.85 });
+      T(fit(f.bold, s.stampText.name, 11, w - 8), { x: cx, y: by + 20, size: 11, font: f.bold, align: 'center', color: ink });
+      if (s.stampText.vat) T(`ח.פ. ${s.stampText.vat}`, { x: cx, y: by + 7, size: 9.5, font: f.bold, align: 'center', color: ink });
     }
     if (s.sig) {
       const im = await K.image(doc, s.sig).catch(() => null);
@@ -430,7 +441,20 @@ async function build(actor, b = {}) {
 function defaultSigners(company) {
   const c = Settings.companies().find((x) => x.code === company);
   if (!c?.signers?.length) return null;
-  return c.signers.map((x) => ({ title: x.title || D.get('SELECT full_name FROM users WHERE id = ?', x.userId)?.full_name || '' }));
+  const fin = financeManager();
+  return [...c.signers.map((x) => ({ title: x.title || D.get('SELECT full_name FROM users WHERE id = ?', x.userId)?.full_name || '' })),
+    ...(fin && !c.signers.some((x) => !x.ext && Number(x.userId) === fin.id) ? [{ title: FINANCE_TITLE }] : [])];
+}
+
+/**
+ * 💰 מנהל/ת מחלקת הכספים (10.12.26: "לכל הוראת תשלום צריכה להיות חתימה של מנהל מחלקת כספים — לא חוסמת"): המנהל/ת של המחלקה
+ * "כספים" (המחלקה הפעילה ששמה כולל "כספים"; כמה — העליונה). ‎{ id, name }‎ או ‎null‎
+ */
+const FINANCE_TITLE = 'מנהל/ת מחלקת כספים';
+function financeManager() {
+  const r = D.get(`SELECT u.id, u.full_name FROM departments d JOIN users u ON u.id = d.manager_user_id
+    WHERE d.status = 'active' AND d.name LIKE '%כספים%' AND u.status = 'active' ORDER BY (d.parent_id IS NULL) DESC, d.id LIMIT 1`);
+  return r ? { id: r.id, name: r.full_name } : null;
 }
 
 /**
@@ -457,4 +481,4 @@ function missingBanks(items) {
   return [...m.values()].sort((a, b) => b.rows - a.rows || b.total - a.total);
 }
 
-module.exports = { prepare, render, defaultSigners, dmy, money, rowOf, letterFonts, missingBanks, inWords, ourAccount, calc, companyOf, logoFor, draw, pdf, options, build, supplierBankOf, companyBanks, CARD_FRESH_MS, _clearBanks: () => banksMemo.clear(), LetterError, NO_BANK, A4 };
+module.exports = { prepare, render, defaultSigners, financeManager, FINANCE_TITLE, dmy, money, rowOf, letterFonts, missingBanks, inWords, ourAccount, calc, companyOf, logoFor, draw, pdf, options, build, supplierBankOf, companyBanks, CARD_FRESH_MS, _clearBanks: () => banksMemo.clear(), LetterError, NO_BANK, A4 };

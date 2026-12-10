@@ -161,3 +161,27 @@ test('הלוגו במכתב: מה שהועלה בהגדרות לחברה גוב�
   Settings.setLogo('a160226', PNG);
   try { assert.ok(L.companyOf('a160226').logo.equals(PNG)); } finally { Settings.clearLogo('a160226'); }
 });
+
+// 10.12.26: "למה הוא שם את החותמת מתחת ללוגו? היא אמורה להיות על החתימה הידנית של המנכ"ל" · "הכין/ה" במקום "הכינה"
+test('✍️ עם לוגו — בלי שם החברה וח.פ. מתחתיו (החותמת על חתימת המנכ"ל); בלי לוגו — השם בראש; "הכין/ה"; חותמת בלי תמונה — השם וח.פ. על החתימה', async (t) => {
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const base = { bank: 'הבינלאומי', ourAccount: '12742', date: '2026-12-07', ...L.calc(20000, 6), supplier: { name: 'שרית' },
+    supplierBank: { bank: '11', branch: '58', account: '133584' }, kind: 'bt', preparedBy: 'ישראל' };
+  const drawn = async (d) => {
+    const out = [];
+    const orig = K.text;
+    const m = t.mock.method(K, 'text', (page, str, o) => { out.push(String(str)); return orig(page, str, o); });
+    const doc = await K.L().PDFDocument.create();
+    await L.draw(doc, await L.letterFonts(doc), d);
+    m.mock.restore();
+    return out;
+  };
+  const withLogo = await drawn({ ...base, company: { name: 'אשל הירדן', vat: '511234567', logo: PNG } });
+  assert.ok(!withLogo.includes('אשל הירדן') && !withLogo.includes('ח.פ. 511234567'), 'לא מתחת ללוגו');
+  assert.ok(withLogo.includes('הכין/ה') && !withLogo.includes('הכינה'));
+  const noLogo = await drawn({ ...base, company: { name: 'אשל הירדן', vat: '511234567' } });
+  assert.ok(noLogo.includes('אשל הירדן'), 'בלי לוגו — השם בראש');
+  const stamped = await drawn({ ...base, company: { name: 'אשל הירדן', vat: '511234567', logo: PNG },
+    signers: [{ title: 'מנכ"ל', name: 'גלעד', sig: PNG, stampText: { name: 'אשל הירדן', vat: '511234567' } }, { title: 'סמנכ"ל כספים' }] });
+  assert.ok(stamped.includes('אשל הירדן') && stamped.includes('ח.פ. 511234567'), 'החותמת — על החתימה');
+});

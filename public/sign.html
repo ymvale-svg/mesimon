@@ -69,7 +69,9 @@
   function draw(v) {
     const sb = v.supplierBank || {};
     const doc = [v.doc.type, v.doc.docno].filter(Boolean).join(' ');
-    const banner = v.can === 'done' ? '<p class="ok">חתמת על ההוראה. תודה.</p>'
+    // 💰 מנהל/ת הכספים — חתימה שלא חוסמת: ההוראה אולי כבר אושרה, ועדיין אפשר לחתום
+    const banner = v.can === 'sign' && v.status === 'approved' ? '<p class="ok">ההוראה אושרה על ידי מורשי החתימה. החתימה שלך תיכנס להוראה החתומה.</p>'
+      : v.can === 'done' ? '<p class="ok">חתמת על ההוראה. תודה.</p>'
       : v.can === 'closed' ? `<p class="${v.status === 'approved' ? 'ok' : 'err'}">${v.status === 'approved' ? 'ההוראה אושרה.' : v.status === 'rejected' ? 'ההוראה לא אושרה.' : 'ההוראה בוטלה.'}</p>` : '';
     $('#app').innerHTML = `
       <p class="muted">${esc(v.company)} · ${esc(dmy(v.date))}${v.by ? ` · נשלח על ידי ${esc(v.by)}` : ''}</p>
@@ -88,11 +90,11 @@
       <section class="card">
         <h2>איך ולמה</h2>
         <dl><dt>מחשבון</dt><dd>${esc(v.bank)} ${esc(v.ourAccount)}</dd>${doc ? `<dt>מסמך</dt><dd>${esc(doc)}</dd>` : ''}${v.doc.project ? `<dt>פרויקט</dt><dd>${esc(v.doc.project)}</dd>` : ''}${v.doc.details ? `<dt>פרטים</dt><dd>${esc(v.doc.details)}</dd>` : ''}${v.preparedBy ? `<dt>הכין/ה</dt><dd>${esc(v.preparedBy)}</dd>` : ''}</dl>
-        <p><a href="${api}/pdf" target="_blank" rel="noopener">לצפייה בהוראה (PDF)</a></p>
+        <p><a href="${api}/pdf" target="_blank" rel="noopener">לצפייה בהוראה (PDF, עם הנספחים של המסמך)</a></p>
       </section>
       <section class="card">
         <h2>מורשי החתימה${v.mode === 'any' ? ' <span class="muted">(מספיקה חתימה אחת)</span>' : ''}</h2>
-        <ol class="signers">${v.signers.map((s) => `<li>${esc(s.name)}${s.title ? ` — ${esc(s.title)}` : ''}: <span class="${s.state === 'signed' ? 'ok' : s.state === 'rejected' ? 'err' : 'muted'}">${STATE[s.state] || ''}${s.at && s.state === 'signed' ? ` ${esc(dmy(s.at))}` : ''}</span></li>`).join('')}</ol>
+        <ol class="signers">${v.signers.map((s) => `<li>${esc(s.name)}${s.title ? ` — ${esc(s.title)}` : ''}${s.optional ? ' <span class="muted">(לא חוסם/ת)</span>' : ''}: <span class="${s.state === 'signed' ? 'ok' : s.state === 'rejected' ? 'err' : 'muted'}">${STATE[s.state] || ''}${s.at && s.state === 'signed' ? ` ${esc(dmy(s.at))}` : ''}</span></li>`).join('')}</ol>
       </section>
       ${v.can === 'sign' ? `
       <section class="card">

@@ -10,7 +10,12 @@
  *   • מורשה חתימה נוסף מחוץ למשימון (שם, טלפון / מייל בהגדרות) — מקבל קישור כמו כולם.
  *   • בסוף — מי ששלח, ומקבל/ת ההוראה (‎signNotify‎ בהגדרות), מקבלים מייל "<החברה> - הוראת העברה ל<המוטב> מאושרת" עם ה-PDF החתום.
  *   • נפתח מקבלת סחורה, חשבון חלקי או חשבונית ספק — ה-PDF החתום נכנס גם לנספחים של המסמך בפריוריטי (חברה פתוחה לכתיבה בלבד).
- *   • **חותמת החברה** (הגדרות ← מורשי חתימה) — מתווספת בסוף הסבב: "אחד מהם" — על החותם; "כולם" — על חתימת המנכ"ל (‎stampAt‎).
+ *   • **חותמת החברה** (הגדרות ← מורשי חתימה; אין תמונה — השם וח.פ.) — **על חתימת המנכ"ל, מרגע שחתם** (10.12.26). אין מנכ"ל —
+ *     בסוף הסבב, על החותם ("אחד מהם") או על הראשון שחתם (‎stampAt‎).
+ *   • 💰 **מנהל/ת מחלקת הכספים** (10.12.26) — מקבל/ת קישור לחתימה בכל הוראה, **לא חוסם/ת**: ההוראה מאושרת לפי מורשי החתימה, והחתימה
+ *     של הכספים נכנסת למסמך גם אחרי (‎optional‎). כבר מורשה חתימה — לא פעמיים.
+ *   • 📎 **הנספחים של המסמך** (10.12.26) — ה-PDF שהחותם רואה (ומקבל במייל): המכתב, ואחריו כל הנספחים של המסמך ושל החשבוניות שלו
+ *     בפריוריטי (קריאה בלבד, ‎transfer-package.js‎). ה-PDF החתום הסופי (לנספחים בפריוריטי ובמייל בסוף) — המכתב לבד.
  *   • "לא לאשר" — הבקשה נסגרת, ומי ששלח מקבל הודעה עם הסיבה.
  * קישור פג אחרי ‎TTL_DAYS‎. בקשה חדשה לאותה שורה — מבטלת את הקודמת שעוד לא הסתיימה.
  */
@@ -24,6 +29,8 @@ const T = require('../core').MailTemplates;
 const Settings = require('./priority-settings');
 const Letter = require('./transfer-letter');
 const Payments = require('./payments');
+const Package = require('./transfer-package');
+const K = require('../core').PdfKit;
 
 const ORG = 1;
 const TTL_DAYS = 30;
@@ -102,8 +109,8 @@ function card(r, intro, link, linkText) {
   return { html, text };
 }
 
-/** הקישור למורשה החתימה ‎i‎ — בערוץ שנבחר. מחזיר באילו ערוצים יצא */
-async function ask(r, i) {
+/** הקישור למורשה החתימה ‎i‎ — בערוץ שנבחר; במייל — גם ה-PDF עם הנספחים (‎pdf‎). מחזיר באילו ערוצים יצא */
+async function ask(r, i, pdf = null) {
   const s = r.signers[i];
   const u = contactOf(s);
   const subject = `הוראת העברה לשם ${r.supplier} — לחתימתך`;
@@ -112,7 +119,7 @@ async function ask(r, i) {
   if (r.channel !== 'mail' && await wa(u, `✍️ *${subject}*\n${nis(r.letter.net)} · ${r.info.companyName}\n\nלצפייה ולחתימה:\n${link}`)) via.push('wa');
   if (r.channel !== 'wa' || !via.length) {
     const m = card(r, subject, link, 'לצפייה ולחתימה');
-    if (await mail(u, { subject, html: m.html, text: m.text })) via.push('mail');
+    if (await mail(u, { subject, html: m.html, text: m.text, ...(pdf ? { attachments: [{ buf: pdf, fileName: `הוראת העברה — ${r.supplier}.pdf`, mime: 'application/pdf' }] } : {}) })) via.push('mail');
   }
   s.state = 'sent';
   s.sentAt = D.nowIso();
@@ -123,7 +130,11 @@ async function ask(r, i) {
 
 /** שליחה לכל מי שעוד לא קיבל — במקביל, בשני המצבים */
 async function dispatch(r) {
-  for (const [, i] of r.signers.map((s, j) => [s, j]).filter(([s]) => s.state === 'waiting')) await ask(r, i);
+  let pdf = null;
+  if (r.channel !== 'wa') {
+    try { pdf = await withAppendices(r, await Letter.render(r.company, r.letter, signedOf(r))); } catch (err) { console.error(`[משימון] הוראת העברה ${r.id} — ה-PDF למייל:`, err.message); }
+  }
+  for (const [, i] of r.signers.map((s, j) => [s, j]).filter(([s]) => s.state === 'waiting')) await ask(r, i, pdf);
   // חותם שחתם בינתיים (הקישור שלו כבר אצלו) — המצב שלו נשמר: מעדכנים רק את מה שהשליחה שינתה
   const cur = load(r.id);
   if (cur) {
@@ -148,6 +159,11 @@ async function start(actor, b = {}) {
     ...(x.ext ? { ext: true, name: x.name, phone: x.phone || '', email: x.email || '' } : { userId: x.userId, name: userOf(x.userId)?.full_name ?? '' }),
     title: x.title || '', token: newToken(), state: 'waiting'
   }));
+  // 💰 מנהל/ת מחלקת הכספים — חתימה שלא חוסמת
+  const fin = Letter.financeManager();
+  if (fin && !signers.some((x) => !x.ext && Number(x.userId) === fin.id)) {
+    signers.push({ userId: fin.id, name: fin.name, title: Letter.FINANCE_TITLE, token: newToken(), state: 'waiting', optional: true });
+  }
   const info = {
     companyName: Letter.companyOf(row.company).name, typeLabel: Payments.typeLabel(row.type), project: row.it.project?.name ?? '',
     by: { id: actor.id, name: actor.name ?? '' }, notify: co.signNotify ?? null
@@ -169,7 +185,7 @@ function statusOf(ref) {
   if (!r) return null;
   return {
     id: r.id, status: r.status, mode: r.mode, createdAt: r.created_at, doneAt: r.done_at, by: r.info.by?.name ?? '', net: r.net,
-    signers: r.signers.map((s) => ({ name: s.name, title: s.title, state: s.state, at: s.at ?? s.sentAt ?? null, via: s.via ?? [], reason: s.reason ?? '' })),
+    signers: r.signers.map((s) => ({ name: s.name, title: s.title, state: s.state, at: s.at ?? s.sentAt ?? null, via: s.via ?? [], reason: s.reason ?? '', optional: Boolean(s.optional) })),
     attached: r.result.attached ?? null
   };
 }
@@ -227,14 +243,15 @@ function view(token) {
   if (!x) return null;
   const { r, s } = x;
   const L = r.letter;
-  const can = r.status !== 'pending' ? 'closed' : s.state === 'signed' ? 'done' : ['sent', 'waiting'].includes(s.state) ? 'sign' : 'closed';
+  const open = r.status === 'pending' || (s.optional && r.status === 'approved');
+  const can = !open ? 'closed' : s.state === 'signed' ? (r.status === 'pending' ? 'done' : 'closed') : ['sent', 'waiting'].includes(s.state) ? 'sign' : 'closed';
   return {
     can, status: r.status, mode: r.mode,
-    you: { name: s.name, title: s.title },
+    you: { name: s.name, title: s.title, optional: Boolean(s.optional) },
     company: r.info.companyName, supplier: L.supplier?.name ?? '', supplierBank: L.supplierBank ?? {},
     approved: L.approved, pct: L.pct, wtax: L.wtax, net: L.net, inWords: Letter.inWords(L.net), bank: L.bank, ourAccount: L.ourAccount,
     doc: { type: r.info.typeLabel, docno: r.docno, project: r.info.project, details: L.details }, preparedBy: L.preparedBy, date: L.date, by: r.info.by?.name ?? '',
-    signers: r.signers.map((y) => ({ name: y.name, title: y.title, state: y.state, at: y.at ?? null }))
+    signers: r.signers.map((y) => ({ name: y.name, title: y.title, state: y.state, at: y.at ?? null, optional: Boolean(y.optional) }))
   };
 }
 
@@ -242,29 +259,71 @@ function view(token) {
 const isCeo = (title) => /(^|[^ס])מנכ["״'׳]?ל/.test(String(title ?? '')) || /מנהל(ת)? כללי/.test(String(title ?? ''));
 
 /**
- * ✍️ על איזו חתימה החותמת (07.12.26): רק כשהסבב הסתיים. "אחד מהם" — על החותם היחיד; "כולם" — על חתימת המנכ"ל (לפי התפקיד
- * בהגדרות); אין מנכ"ל בין החותמים — על הראשון שחתם. ‎-1‎ — בלי חותמת
+ * ✍️ על איזו חתימה החותמת: **על חתימת המנכ"ל** (לפי התפקיד בהגדרות) — מרגע שחתם (10.12.26: "היא אמורה להיות על החתימה הידנית של
+ * המנכ"ל"). אין מנכ"ל שחתם — רק כשהסבב הסתיים: "אחד מהם" — על החותם; "כולם" — על הראשון שחתם. מנהל/ת הכספים (‎optional‎) — לא.
+ * ‎-1‎ — בלי חותמת
  */
 function stampAt(r) {
-  if (r.status !== 'approved') return -1;
-  const signed = r.signers.map((y, i) => [y, i]).filter(([y]) => y.state === 'signed');
-  if (!signed.length) return -1;
-  if (r.mode === 'any') return signed[0][1];
-  return (signed.find(([y]) => isCeo(y.title)) ?? signed[0])[1];
+  if (r.status === 'rejected' || r.status === 'cancelled') return -1;
+  const signed = r.signers.map((y, i) => [y, i]).filter(([y]) => y.state === 'signed' && !y.optional);
+  const ceo = signed.find(([y]) => isCeo(y.title));
+  if (ceo) return ceo[1];
+  if (r.status !== 'approved' || !signed.length) return -1;
+  return signed[0][1];
 }
 
 function signedOf(r) {
   const at = stampAt(r);
   const stamp = at >= 0 ? Settings.stampOf(r.company)?.buf ?? null : null;
+  const co = at >= 0 && !stamp ? Letter.companyOf(r.company) : null;
   return r.signers.map((y, i) => ({ title: y.title || y.name, name: y.name, at: y.at ?? null, sig: y.state === 'signed' && y.sig ? Buffer.from(y.sig, 'base64') : null,
-    stamp: i === at ? stamp : null }));
+    stamp: i === at ? stamp : null, stampText: i === at && co ? { name: co.name, vat: co.vat } : null }));
 }
 
-/** המכתב עם החתימות עד עכשיו */
+/** המכתב עם החתימות עד עכשיו, ואחריו הנספחים של המסמך */
 async function pdfOf(token) {
   const x = byToken(token);
   if (!x) return null;
-  return { buf: await Letter.render(x.r.company, x.r.letter, signedOf(x.r)), fileName: `הוראת העברה — ${x.r.supplier}.pdf` };
+  return { buf: await withAppendices(x.r, await Letter.render(x.r.company, x.r.letter, signedOf(x.r))), fileName: `הוראת העברה — ${x.r.supplier}.pdf` };
+}
+
+/*
+ * 📎 הנספחים של המסמך (10.12.26: "בשליחת הטופס לחותם יתווספו גם כנספחים כל הנספחים שיש בתעודה"): המסמך עצמו והחשבוניות שלו —
+ * מפריוריטי (קריאה בלבד), בזיכרון ‎APPENDIX_MS‎ לכל הוראה (כמה חותמים / פתיחות). לא נקרא — המכתב לבד (לא עוצרים את החתימה).
+ */
+const APPENDIX_MS = 10 * 60 * 1000;
+const APPENDIX_MAX = 20 * 1024 * 1024;
+const appendixMemo = new Map();
+async function appendixOf(r) {
+  const hit = appendixMemo.get(r.id);
+  if (hit && Date.now() - hit.at < APPENDIX_MS) return hit.files;
+  const row = D.get('SELECT invoices FROM payment_items WHERE ref = ?', r.ref);
+  const sources = Package.sourcesOf({ type: r.doc_type, docno: r.docno, invoices: parse(row?.invoices, []) }, {});
+  const files = r.docno ? await Package.filesOf(r.company, sources) : [];
+  appendixMemo.set(r.id, { at: Date.now(), files });
+  return files;
+}
+
+async function withAppendices(r, letter) {
+  let files;
+  try { files = await appendixOf(r); } catch (err) {
+    console.error(`[משימון] הוראת העברה ${r.id} — הנספחים לא נקראו:`, err.message);
+    return letter;
+  }
+  const usable = files.filter((z) => z.data && Package.sniff(z.data));
+  if (!usable.length) return letter;
+  const doc = await K.L().PDFDocument.load(letter);
+  let bytes = 0;
+  for (const z of usable) {
+    if (bytes + z.data.length > APPENDIX_MAX) break;
+    try {
+      const o = await Package.open(doc, { ...z, kind: Package.sniff(z.data) });
+      if (!o) continue;
+      await o.add();
+      bytes += z.data.length;
+    } catch (err) { console.error(`[משימון] הוראת העברה ${r.id} — נספח ${z.source} (${z.des}):`, err.message); }
+  }
+  return Buffer.from(await doc.save());
 }
 
 /**
@@ -282,17 +341,20 @@ async function sign(token, b = {}) {
   const x = byToken(token);
   if (!x) throw new SignError('הקישור אינו תקין או שפג תוקפו', 404);
   const { r, s } = x;
-  if (r.status !== 'pending') throw new SignError('ההוראה כבר נסגרה', 409);
+  // 💰 מנהל/ת הכספים — חותם/ת גם אחרי שההוראה אושרה
+  if (r.status !== 'pending' && !(s.optional && r.status === 'approved')) throw new SignError('ההוראה כבר נסגרה', 409);
   if (s.state === 'signed') throw new SignError('כבר חתמת על ההוראה הזו', 409);
   if (s.state !== 'sent' && s.state !== 'waiting') throw new SignError('אי אפשר לחתום על ההוראה הזו עכשיו', 409);
+  const wasPending = r.status === 'pending';
   const buf = Buffer.from(String(b.image ?? '').split(',').pop(), 'base64');
   if (!buf.length || buf[0] !== 0x89 || buf.toString('latin1', 1, 4) !== 'PNG') throw new SignError('החתימה חסרה');
   if (buf.length > SIG_MAX) throw new SignError('החתימה גדולה מדי');
   s.state = 'signed';
   s.at = D.nowIso();
   s.sig = buf.toString('base64');
-  const done = r.mode === 'any' || r.signers.every((y) => y.state === 'signed');
-  if (r.mode === 'any') for (const y of r.signers) if (y.state !== 'signed') y.state = 'skipped';
+  // מאושרת לפי מורשי החתימה בלבד — מנהל/ת הכספים לא חוסם/ת
+  const done = wasPending && !s.optional && (r.mode === 'any' || r.signers.every((y) => y.optional || y.state === 'signed'));
+  if (done && r.mode === 'any') for (const y of r.signers) if (y.state !== 'signed' && !y.optional) y.state = 'skipped';
   // נשמר מיד (בלי ‎await‎ באמצע): שני חותמים במקביל — כל אחד קורא את המצב העדכני, והאחרון הוא שסוגר
   if (done) {
     r.status = 'approved';
@@ -301,7 +363,7 @@ async function sign(token, b = {}) {
   store(r);
   if (done) {
     // מי שחתם — הקישור שלו נשאר (רואה "אושרה"); מי שלא נדרש — הקישור נסגר
-    for (const [i, y] of r.signers.entries()) if (y.state !== 'signed') D.run('DELETE FROM transfer_sign_tokens WHERE sign_id = ? AND idx = ?', r.id, i);
+    for (const [i, y] of r.signers.entries()) if (y.state !== 'signed' && !y.optional) D.run('DELETE FROM transfer_sign_tokens WHERE sign_id = ? AND idx = ?', r.id, i);
     await complete(r);
   }
   return view(token);
@@ -312,10 +374,22 @@ async function reject(token, b = {}) {
   const x = byToken(token);
   if (!x) throw new SignError('הקישור אינו תקין או שפג תוקפו', 404);
   const { r, s } = x;
-  if (r.status !== 'pending' || !['sent', 'waiting'].includes(s.state)) throw new SignError('אי אפשר לדחות את ההוראה הזו עכשיו', 409);
+  const late = s.optional && r.status === 'approved';
+  if ((r.status !== 'pending' && !late) || !['sent', 'waiting'].includes(s.state)) throw new SignError('אי אפשר לדחות את ההוראה הזו עכשיו', 409);
   s.state = 'rejected';
   s.at = D.nowIso();
   s.reason = String(b.reason ?? '').trim().slice(0, 300);
+  if (s.optional) {
+    // 💰 מנהל/ת הכספים לא חוסם/ת: ההוראה ממשיכה, ומי ששלח מקבל הודעה עם הסיבה
+    store(r);
+    const by0 = userOf(r.info.by?.id);
+    const subj = `הוראת העברה לשם ${r.supplier} — ${s.name} (כספים) לא אישר/ה`;
+    const m0 = card(r, `${s.name} (כספים) לא אישר/ה את ההוראה${s.reason ? `: ${s.reason}` : ''} — ההוראה ממשיכה אצל מורשי החתימה`, '', '');
+    await mail(by0, { subject: subj, html: m0.html, text: m0.text });
+    await wa(by0, `⚠️ *${subj}*${s.reason ? `\n${s.reason}` : ''}`);
+    D.notify({ targetType: 'user', targetId: r.info.by?.id, kind: 'ai', title: subj, body: s.reason || s.name });
+    return view(token);
+  }
   r.status = 'rejected';
   r.done_at = D.nowIso();
   store(r);

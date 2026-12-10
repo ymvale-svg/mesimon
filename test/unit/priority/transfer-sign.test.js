@@ -29,7 +29,7 @@ function row(ref) {
     VALUES (?,1,?,?,?,'open',?,?,?,?,?)`, ref, company, type, docno, data.amount, JSON.stringify(data), D.nowIso(), D.nowIso(), D.nowIso());
 }
 
-function setup(t, { mode = 'all', notify = books.id, signers = [[ceo.id, 'מנכ"ל'], [cfo.id, 'סמנכ"ל כספים']] } = {}) {
+function setup(t, { mode = 'all', notify = books.id, signers = [[ceo.id, 'מנכ"ל'], [cfo.id, 'סמנכ"ל כספים']], reads = {} } = {}) {
   D.run('DELETE FROM payment_items');
   D.run('DELETE FROM transfer_signs');
   D.run('DELETE FROM settings WHERE key LIKE ?', 'priority_settings%');
@@ -42,7 +42,7 @@ function setup(t, { mode = 'all', notify = books.id, signers = [[ceo.id, 'מנכ
   t.after(Ports.provide('waBot', { sendText: async (chatId, text) => { wa.push({ chatId, text }); return 'id1'; }, log: () => {} }));
   t.mock.method(Mailer, 'isEnabled', () => true);
   t.mock.method(Mailer, 'send', async (m) => { mails.push(m); });
-  const pr = Fakes.priority(t, { syncCompanies: () => {}, configure: () => {} }, { writes: { attachFile: async () => 7 } });
+  const pr = Fakes.priority(t, { syncCompanies: () => {}, configure: () => {}, ...reads }, { writes: { attachFile: async () => 7 } });
   return { wa, mails, pr };
 }
 const body = { ref: 'raba:receipt:GR1', approved: 20000, pct: 6, cashname: '91012742', cashdes: 'הבינלאומי 12742', date: '2026-12-15', details: 'תשלום שלב 2' };
@@ -225,9 +225,13 @@ test('הגדרות: מורשה חתימה לא פעיל או כפול — נדח
   assert.ok(Settings.history()[0].changes.some((x) => /raba: מורשי חתימה עודכנו/.test(x)));
 });
 
-test('✍️ החותמת — רק בסוף: "כולם" — על חתימת המנכ"ל (לא הסמנכ"ל); "אחד מהם" — על החותם; אין מנכ"ל — על הראשון שחתם', () => {
-  const r = (mode, status, signers) => ({ mode, status, signers: signers.map(([title, state]) => ({ title, state })) });
-  assert.equal(S.stampAt(r('all', 'pending', [['מנכ"ל', 'signed'], ['סמנכ"ל כספים', 'sent']])), -1, 'הסבב עוד לא הסתיים');
+test('✍️ החותמת — על חתימת המנכ"ל (מרגע שחתם; לא הסמנכ"ל); אין מנכ"ל — בסוף: "אחד מהם" — על החותם, "כולם" — על הראשון שחתם', () => {
+  const r = (mode, status, signers) => ({ mode, status, signers: signers.map(([title, state, optional]) => ({ title, state, optional })) });
+  // 10.12.26: "היא אמורה להיות על החתימה הידנית של המנכ"ל" — גם לפני שהסבב הסתיים
+  assert.equal(S.stampAt(r('all', 'pending', [['מנכ"ל', 'signed'], ['סמנכ"ל כספים', 'sent']])), 0, 'המנכ"ל חתם — החותמת עליו');
+  assert.equal(S.stampAt(r('all', 'pending', [['סמנכ"ל כספים', 'signed'], ['מנכ"ל', 'sent']])), -1, 'המנכ"ל עוד לא חתם');
+  assert.equal(S.stampAt(r('all', 'approved', [['מנהל/ת מחלקת כספים', 'signed', true], ['דירקטור', 'signed']])), 1, 'לא על הכספים (לא חוסם/ת)');
+  assert.equal(S.stampAt(r('all', 'rejected', [['מנכ"ל', 'signed'], ['סמנכ"ל כספים', 'rejected']])), -1);
   assert.equal(S.stampAt(r('all', 'approved', [['סמנכ"ל כספים', 'signed'], ['מנכ"ל', 'signed']])), 1);
   assert.equal(S.stampAt(r('all', 'approved', [['סמנכ״ל כספים', 'signed'], ['מנכ״ל', 'signed']])), 1, 'גם בגרשיים עבריים');
   assert.equal(S.stampAt(r('any', 'approved', [['מנכ"ל', 'skipped'], ['סמנכ"ל כספים', 'signed']])), 1, 'אחד מהם — על מי שחתם');
@@ -252,5 +256,86 @@ test('✍️ ה-PDF החתום עם החותמת של החברה (מההגדרו
   const last = seen[seen.length - 1];
   assert.ok(last[0].stamp?.equals(stamp), 'על המנכ"ל');
   assert.equal(last[1].stamp, null);
-  assert.equal(mails.filter((m) => m.attachments?.length).length, 2);
+  assert.equal(mails.filter((m) => m.attachments?.length && /מאושרת/.test(m.subject)).length, 2);
+});
+
+// 💰 10.12.26: "לכל הוראת תשלום כזו צריכה להיות חתימה של מנהל מחלקת כספים (לא חוסמת העברה)"
+let finN = 0;
+function financeDept(t) {
+  finN += 1;
+  const fin = user({ full_name: 'רחל', email: `rachel${finN}@example.com`, phone: '' });
+  const id = Number(D.run("INSERT INTO departments (name, manager_user_id, status, created_at) VALUES ('כספים', ?, 'active', ?)", fin.id, D.nowIso()).lastInsertRowid);
+  t.after(() => D.run('DELETE FROM departments WHERE id = ?', id));
+  return fin;
+}
+
+test('💰 מנהל/ת מחלקת הכספים — מקבל/ת קישור בכל הוראה, לא חוסם/ת: מאושרת כשמורשי החתימה חתמו, והכספים חותמים גם אחרי', async (t) => {
+  const { mails } = setup(t);
+  const fin = financeDept(t);
+  const st = await S.start(actor(admin), body);
+  assert.deepEqual(st.signers.map((s) => [s.name, s.title, s.state, s.optional]),
+    [['גלעד', 'מנכ"ל', 'sent', false], ['דנה', 'סמנכ"ל כספים', 'sent', false], ['רחל', 'מנהל/ת מחלקת כספים', 'sent', true]]);
+  assert.ok(mails.some((m) => m.to === fin.email), 'הקישור נשלח לכספים');
+  await S.sign(tokenOf(2), { image: PNG });
+  assert.equal(S.statusOf(body.ref).status, 'pending', 'הכספים לבד — לא מאשרים');
+  await S.sign(tokenOf(0), { image: PNG });
+  await S.sign(tokenOf(1), { image: PNG });
+  assert.equal(S.statusOf(body.ref).status, 'approved');
+});
+
+test('💰 הכספים חותמים אחרי שההוראה אושרה — החתימה נכנסת ל-PDF החתום; "לא לאשר" של הכספים לא סוגר', async (t) => {
+  setup(t);
+  financeDept(t);
+  await S.start(actor(admin), body);
+  await S.sign(tokenOf(0), { image: PNG });
+  await S.sign(tokenOf(1), { image: PNG });
+  assert.equal(S.statusOf(body.ref).status, 'approved', 'בלי הכספים');
+  assert.equal(S.view(tokenOf(2)).can, 'sign', 'הקישור של הכספים פתוח');
+  const Letter = require('../../../server/priority/transfer-letter');
+  const seen = [];
+  const orig = Letter.render;
+  t.mock.method(Letter, 'render', async (company, d, signers) => { seen.push(signers); return orig(company, d, signers); });
+  await S.sign(tokenOf(2), { image: PNG });
+  await S.signedPdf(body.ref);
+  assert.ok(seen.at(-1)[2].sig, 'החתימה של הכספים ב-PDF');
+  assert.equal(S.statusOf(body.ref).status, 'approved');
+  // הוראה נוספת: הכספים דוחים — ההוראה ממשיכה
+  await S.start(actor(admin), body);
+  await S.reject(tokenOf(2), { reason: 'חסרה חשבונית' });
+  assert.equal(S.statusOf(body.ref).status, 'pending', 'לא חוסם');
+  await S.sign(tokenOf(0), { image: PNG });
+  await S.sign(tokenOf(1), { image: PNG });
+  assert.equal(S.statusOf(body.ref).status, 'approved');
+});
+
+test('💰 מנהל/ת הכספים שכבר מורשה חתימה — לא פעמיים', async (t) => {
+  setup(t, { signers: [[ceo.id, 'מנכ"ל']] });
+  const fin = financeDept(t);
+  Settings.save({ companies: Settings.companies().map((c) => (c.code === 'raba' ? { ...c, signers: [{ userId: ceo.id, title: 'מנכ"ל' }, { userId: fin.id, title: 'מנהלת כספים' }] } : c)) });
+  const st = await S.start(actor(admin), body);
+  assert.deepEqual(st.signers.map((s) => s.name), ['גלעד', 'רחל']);
+  assert.ok(st.signers.every((s) => !s.optional));
+});
+
+// 📎 10.12.26: "בשליחת הטופס לחותם יתווספו גם כנספחים כל הנספחים שיש בתעודה"
+test('📎 החותם רואה (ומקבל במייל) את המכתב ואחריו את הנספחים של המסמך מפריוריטי; ה-PDF החתום הסופי — המכתב לבד', async (t) => {
+  const img = Buffer.from(PNG.split(',')[1], 'base64');
+  const asked = [];
+  const { mails } = setup(t, { reads: { docFiles: async (company, kind, docno) => { asked.push([company, kind, docno]); return [{ num: 1, des: 'תעודת משלוח', suffix: 'png', mime: 'image/png', data: img }]; } } });
+  await S.start(actor(admin), { ...body, channel: 'mail' });
+  assert.deepEqual(asked, [['raba', 'receipt', 'GR1']], 'נקרא פעם אחת לכל החותמים');
+  const pages = async (buf) => (await K.L().PDFDocument.load(buf)).getPageCount();
+  const toSigner = mails.find((m) => m.to === 'gilad@example.com');
+  assert.equal(await pages(toSigner.attachments[0].buf), 2, 'המכתב + הנספח');
+  assert.equal(await pages((await S.pdfOf(tokenOf(0))).buf), 2);
+  await S.sign(tokenOf(0), { image: PNG });
+  await S.sign(tokenOf(1), { image: PNG });
+  assert.equal(await pages((await S.signedPdf(body.ref)).buf), 1, 'החתום — בלי הנספחים (הוא עצמו נכנס לנספחים בפריוריטי)');
+});
+
+test('📎 הנספחים לא נקראו מפריוריטי — המכתב לבד, והשליחה לא נעצרת', async (t) => {
+  const { mails } = setup(t, { reads: { docFiles: async () => { throw new Error('timeout'); } } });
+  const st = await S.start(actor(admin), { ...body, channel: 'mail' });
+  assert.deepEqual(st.signers.map((s) => s.state), ['sent', 'sent']);
+  assert.equal((await K.L().PDFDocument.load(mails[0].attachments[0].buf)).getPageCount(), 1);
 });
