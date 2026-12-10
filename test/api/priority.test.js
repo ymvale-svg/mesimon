@@ -298,3 +298,36 @@ test('🏗️ פרויקטים ומנהלים — רק למנהלי מערכת; 
   assert.equal((await as(admin)('PUT', '/api/priority/projects', { company: '', code: '' })).status, 400);
   assert.equal((await srv.api('GET', '/api/priority/projects')).status, 401);
 });
+
+test('📑 רשימות פרויקט מאקסל — רק מנהלי מערכת; העלאה, תבנית להורדה, הסרה; קובץ לא תקין — 400', async () => {
+  const url = '/api/priority/projects/lists/test11/PR1';
+  const xlsx = require('../../server/core/xlsx-write').buildBook([
+    { name: 'תתי פרקים', rows: [['קוד', 'תיאור'], ['S0', 'מבנה A']] },
+    { name: 'משאבים', rows: [['קוד', 'תיאור'], ['20-10', 'בטון'], ['20-30', 'תבניות']] }
+  ]);
+  const data = xlsx.toString('base64');
+  assert.equal((await as(emp)('PUT', url, { data })).status, 403);
+  assert.equal((await as(emp)('GET', url)).status, 403);
+  const up = await as(admin)('PUT', url, { data, file: 'pr1.xlsx' });
+  assert.equal(up.status, 200, up.text);
+  assert.equal(up.json.chapters, 1);
+  assert.equal(up.json.resources, 2);
+  const v = await as(admin)('GET', '/api/priority/projects');
+  assert.equal(v.status, 200, v.text);
+  const t = await as(admin)('GET', url);
+  assert.equal(t.status, 200);
+  assert.match(t.headers.get('content-type'), /spreadsheetml/);
+  assert.equal((await as(admin)('PUT', url, { data: Buffer.from('xx').toString('base64') })).status, 400);
+  assert.equal((await as(admin)('DELETE', url)).status, 200);
+  assert.equal(require('../../server/priority/project-lists').get('test11', 'PR1'), null);
+});
+
+test('🧾 סגירת חשבוניות — האינבויס בצד המסך ו"רק לשייך": רק כספים ומנהל המערכת; תשלום שלא קיים — 404', async () => {
+  const a = await as(admin)('GET', '/api/priority/payments/closing/inbox');
+  assert.equal(a.status, 200, a.text);
+  assert.ok(Array.isArray(a.json.items));
+  assert.equal((await as(emp)('GET', '/api/priority/payments/closing/inbox')).status, 403);
+  assert.equal((await as(emp)('POST', '/api/priority/payments/to-invoice/link-existing', { ref: 'pay:a160226:ST:1:600001', ivnum: 'GI1' })).status, 403);
+  assert.equal((await as(admin)('POST', '/api/priority/payments/to-invoice/link-existing', { ref: 'pay:a160226:ST:1:600001', ivnum: 'GI1' })).status, 404);
+  assert.equal((await as(admin)('GET', '/api/priority/payments/closing/inbox/999999/file')).status, 404);
+});

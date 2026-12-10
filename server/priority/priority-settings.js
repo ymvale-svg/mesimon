@@ -21,6 +21,7 @@ const path = require('node:path');
 const D = require('../core').Db;
 const Secrets = require('../core').Secrets;
 const Priority = require('../integrations').Priority;
+const Whatsapp = require('../integrations').Whatsapp;
 
 const DEFAULT_ORG = 1;
 const key = (org) => `priority_settings:${org}`;
@@ -170,8 +171,8 @@ const str = (v, max = 200) => String(v ?? '').trim().slice(0, max);
 const CODE = /^[A-Za-z0-9_-]{1,32}$/;
 
 /**
- * ✍️ מורשי החתימה של החברה על הוראות העברה (07.12.26): ‎signers: [{ userId, title }]‎ — משתמשי משימון פעילים, לפי הסדר;
- * ‎signMode‎: all (כולם, אחד אחרי השני) / any (הראשון שחותם); ‎signNotify‎ — מי מקבל את ההוראה החתומה (מנהלת הנהלת החשבונות).
+ * ✍️ מורשי החתימה של החברה על הוראות העברה (07.12.26): ‎signers: [{ userId, title }]‎ — משתמשי משימון פעילים, או מורשה חתימה נוסף
+ * מחוץ למשימון ‎{ ext: true, name, phone, email, title }‎; ‎signMode‎: all (כולם, במקביל — נשלח לכולם יחד) / any (הראשון שחותם); ‎signNotify‎ — מי מקבל את ההוראה החתומה (מנהלת הנהלת החשבונות).
  */
 const SIGNERS_MAX = 6;
 function signersOf(c, code) {
@@ -180,10 +181,25 @@ function signersOf(c, code) {
     if (!u) throw new Error(`${code}: ${what} — המשתמש אינו פעיל במשימון`);
     return u;
   };
-  const list = (Array.isArray(c.signers) ? c.signers : []).filter((x) => Number(x?.userId));
+  // מורשה חתימה נוסף — מחוץ למשימון (07.12.26): שם, וטלפון (וואטסאפ) או מייל
+  const isExt = (x) => Boolean(x?.ext);
+  const list = (Array.isArray(c.signers) ? c.signers : []).filter((x) => (isExt(x) ? str(x.name) || str(x.phone) || str(x.email) : Number(x?.userId)));
   if (list.length > SIGNERS_MAX) throw new Error(`${code}: עד ${SIGNERS_MAX} מורשי חתימה`);
   const seen = new Set();
   const signers = list.map((x) => {
+    if (isExt(x)) {
+      const name = str(x.name, 60);
+      if (!name) throw new Error(`${code}: מורשה חתימה נוסף — חסר שם`);
+      const phone = str(x.phone, 20);
+      const email = str(x.email, 120).toLowerCase();
+      if (phone && !Whatsapp.normalizePhone(phone)) throw new Error(`${code}: ${name} — מספר הטלפון אינו תקין`);
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error(`${code}: ${name} — כתובת המייל אינה תקינה`);
+      if (!phone && !email) throw new Error(`${code}: ${name} — חסר טלפון (וואטסאפ) או מייל לשליחת הקישור`);
+      const key = `x:${email || Whatsapp.normalizePhone(phone)}`;
+      if (seen.has(key)) throw new Error(`${code}: מורשה חתימה מופיע פעמיים`);
+      seen.add(key);
+      return { ext: true, name, phone, email, title: str(x.title, 30) };
+    }
     const id = Number(x.userId);
     if (seen.has(id)) throw new Error(`${code}: מורשה חתימה מופיע פעמיים`);
     seen.add(id);

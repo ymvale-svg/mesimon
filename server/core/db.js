@@ -874,6 +874,35 @@ CREATE TABLE IF NOT EXISTS priority_suppliers (
 CREATE INDEX IF NOT EXISTS idx_priority_suppliers_vat ON priority_suppliers(vat);
 
 /*
+ * 🆕 בקשות לרכש לפתוח ספק (‎server/priority/supplier-request.js‎): קבלת סחורה מספק שאינו בפריוריטי. ‎state‎ — מצב הקליטה
+ * (JSON), להמשך כשהספק נפתח; ‎docs‎ — האישורים שנשלחו (‎account‎ / ‎books‎); ‎skip‎ — ספקים שהוצעו ונדחו; ‎found‎ — הצעות.
+ * ‎status‎: pending / opened / maybe / asked / resumed / cancelled / expired. ‎mailed‎ = 0 — הצטרף לבקשה קיימת לאותו ספק.
+ */
+CREATE TABLE IF NOT EXISTS supplier_requests (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  company       TEXT    NOT NULL,
+  user_id       INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  supplier_name TEXT    NOT NULL DEFAULT '',
+  vat           TEXT    NOT NULL DEFAULT '',
+  doc_label     TEXT    NOT NULL DEFAULT '',
+  docs          TEXT    NOT NULL DEFAULT '[]',
+  skip          TEXT    NOT NULL DEFAULT '[]',
+  found         TEXT    NOT NULL DEFAULT '[]',
+  state         TEXT    NOT NULL DEFAULT '{}',
+  status        TEXT    NOT NULL DEFAULT 'pending',
+  mailed        INTEGER NOT NULL DEFAULT 1,
+  supname       TEXT,
+  supdes        TEXT,
+  created_at    TEXT    NOT NULL,
+  checked_at    TEXT,
+  reminded_at   TEXT,
+  opened_at     TEXT,
+  notified_at   TEXT,
+  done_at       TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_supplier_requests_status ON supplier_requests(status);
+
+/*
  * 💸 תשלומים לספקים (‎server/priority/supplier-payments.js‎) — מהדוח "תשלומים לספקים — פירוט" (‎SUPPAYMENT2‎, Web SDK — לא נספר
  * במכסה), פעם ביום: העברות (BT) **וגם המחאות (CH)**. להצעת התשלום שמתאים לחשבונית בחלון "חשבונית ספק".
  */
@@ -891,6 +920,23 @@ CREATE TABLE IF NOT EXISTS supplier_payments (
   PRIMARY KEY (company, ref)
 );
 CREATE INDEX IF NOT EXISTS idx_supplier_payments_sup ON supplier_payments(company, supname);
+-- 🧾 תשלומים בלי חשבונית ספק (‎server/priority/unbilled.js‎, 10.12.26) — מהדוח "חשבוניות פתוחות" (‎SUPNOTRECON‎): שורות תשלום שלא הותאמו
+--    בכרטיס הספק — הוראות קבע שנרשמו בהתאמת הבנק ("הת" ← ‎ST‎), העברות (‎BT‎) והמחאות (‎CH‎). ‎ref‎ — מספר ההעברה / ההמחאה, ולהוראת קבע
+--    תנועת היומן. ‎kind = 'GI'‎ — חשבונית ספק פתוחה (‎ref‎ = ‎IVNUM‎, ‎check_no‎ = מספר החשבונית של הספק): "יש כבר חשבונית — רק לשייך"
+CREATE TABLE IF NOT EXISTS unbilled_payments (
+  company    TEXT    NOT NULL,
+  kind       TEXT    NOT NULL,
+  ref        TEXT    NOT NULL,
+  supname    TEXT    NOT NULL,
+  supdes     TEXT    NOT NULL DEFAULT '',
+  amount     REAL    NOT NULL DEFAULT 0,
+  pay_date   TEXT    NOT NULL DEFAULT '',
+  details    TEXT    NOT NULL DEFAULT '',
+  check_no   TEXT    NOT NULL DEFAULT '',
+  updated_at TEXT    NOT NULL,
+  PRIMARY KEY (company, kind, ref, supname)
+);
+CREATE INDEX IF NOT EXISTS idx_unbilled_payments_sup ON unbilled_payments(company, supname);
 -- 🏦 המחאות שנפרעו — "משיכת שק" בדפי הבנק (בזק זהב), מכל חשבונות הבנק של החברה (‎priority/supplier-payments.js‎, 07.12.26).
 --    ‎check_no‎ — בלי אפסים מובילים
 CREATE TABLE IF NOT EXISTS bank_checks (

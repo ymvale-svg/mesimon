@@ -39,6 +39,7 @@ const Access = require('./priority-access');
 const Chain = require('./priority-chain');
 const Parts = require('./pd-parts');
 const BuyerNotices = require('./buyer-notices');
+const SupReq = require('./supplier-request');
 const LineCmd = require('./line-commands');
 const GrLines = require('./gr-lines');
 const Ports = require('../core').Ports;
@@ -120,6 +121,7 @@ function buttonsFor(s) {
   if (s.confirmFinal) return [BTN.confirmFinal, BTN.backToDraft];
   if (s.pendingNew) return ['צרף כנספח', LATER_BTN, 'להתעלם ❌'];
   if (s.pendingList) return [BTN.yes, BTN.no];
+  if (s.step === 'supplier') return supplierButtons(s);
   if (s.choices?.step === s.step && s.choices.list?.length) return s.choices.list;
   switch (s.step) {
     case 'menu': return menuOf(s.allow).buttons;
@@ -134,6 +136,7 @@ function buttonsFor(s) {
     case 'parts_build': return [BTN.yes, BTN.no];
     case 'shortage': return [BTN.yes, BTN.no];
     case 'files': return [BTN.done];
+    case 'supplier_docs': return [SEND_SUP_BTN, BTN.cancel];
     case 'review': return [BTN.approve, BTN.cancel];
     default: return [];
   }
@@ -149,6 +152,19 @@ function supplierAnswer(text) {
   const smc = t.match(SUPPLIER_CMD);
   if (smc && smc[1].trim()) t = smc[1].replace(/\s+/g, ' ').trim();
   return t.match(SUPPLIER_NO)?.[1] ?? t;
+}
+/*
+ * 🆕 ספק שאינו בפריוריטי — בקשה לרכש לפתוח אותו (‎supplier-request.js‎, הוחלט 09.12.26). בשאלת הספק: שני הספקים הקרובים
+ * ככפתורים, והשלישי *ספק חדש — לרכש*; אין אף התאמה — הוא הראשון. גם בשפה חופשית: "ספק חדש", "לפתוח ספק", "אין ספק כזה".
+ */
+const NEW_SUP_BTN = 'ספק חדש — לרכש 🆕';
+const SEND_SUP_BTN = 'שלח לרכש 📨';
+const NEW_SUPPLIER = /^(?:🆕\s*)?(?:(?:ה)?ספק\s*חדש|(?:ל|ת)?פתו?ח\s*(?:את\s*)?(?:ה)?ספק|פתיחת\s*(?:ה)?ספק|אין\s*(?:לנו\s*|לו\s*)?(?:ספק\s*(?:כזה|כזה\s*בפריוריטי|חתום)|חתום)|(?:ה)?ספק\s*(?:לא|אינו)\s*(?:קיים|פתוח|חתום))/;
+const isNewSupplier = (t) => NEW_SUPPLIER.test(String(t ?? '').trim()) || sameLabel(t, NEW_SUP_BTN);
+/** הכפתורים בשאלת הספק: עד שני ספקים, ו"ספק חדש — לרכש"; בלי ספקים — "ספק חדש" וביטול */
+function supplierButtons(s) {
+  const names = s.choices?.step === 'supplier' ? (s.choices.list ?? []).slice(0, 2) : [];
+  return names.length ? [...names, NEW_SUP_BTN] : [NEW_SUP_BTN, BTN.cancel];
 }
 const DONE_FILES = /^(סיום|סיימתי|זהו|אין|אין נספחים|בלי נספחים|המשך)([\s,.!]|$)/;
 const NO_ORDER = /^(בלי הזמנה|אין הזמנה|ללא הזמנה|לפי המסמך|אין|בלי|לא)([\s,.!]|$)/;
@@ -188,9 +204,11 @@ function load(userId) {
 }
 function save(userId, s) { D.setSetting(key(userId), { ...s, at: Date.now() }); }
 function clear(userId, s) {
-  for (const f of s?.files ?? []) { try { fs.unlinkSync(f.path); } catch { /* כבר נמחק */ } }
+  for (const f of [...(s?.files ?? []), ...(s?.supDocs ?? [])]) { try { fs.unlinkSync(f.path); } catch { /* כבר נמחק */ } }
   D.run('DELETE FROM settings WHERE key = ?', key(userId));
 }
+/** הקליטה יורדת מהשיחה, והקבצים נשארים — הם שמורים בבקשה לרכש לפתוח ספק, להמשך */
+function forget(userId) { D.run('DELETE FROM settings WHERE key = ?', key(userId)); }
 const fresh = (s) => s && Date.now() - (s.at ?? 0) < ttl();
 
 /**
@@ -285,6 +303,9 @@ const companyLine = (s) => {
 
 /** החברה של המסמך: ח.פ. הנמען, כל מספר אחר שבמסמך, או שם הנמען (‎Priority.resolveCompany‎) */
 const companyMatch = (d) => Priority.resolveCompany(d?.recipient_vat, { ids: d?.other_ids ?? [], name: d?.recipient_name ?? '' });
+
+/** הקובץ כמו שהגיע מוואטסאפ (הכתובת והשם) — כדי שיהיה אפשר להעביר אותו הלאה אם ההצעה יורדת */
+const srcOf = (file) => (file?.url ? { url: file.url, mime: file.mime || '', name: file.name || '' } : null);
 
 async function saveFile(userId, file, label) {
   const buf = file.buf ?? await WhatsApp.download(file.url);
@@ -831,13 +852,145 @@ async function resolveSupplier(s) {
   }
   s.step = 'supplier';
   s.supplierOptions = found.list.map((x) => ({ code: x.SUPNAME, name: x.SUPDES }));
+  const asked = requestedNote(s);
   if (!found.list.length) {
-    return reply(s, [companyLine(s), '', `לא מצאתי בפריוריטי את הספק *${s.doc.supplier_name}*${s.doc.supplier_vat ? ` (ח.פ. ${s.doc.supplier_vat})` : ''}.`,
-      'כתבו את מספר הספק בפריוריטי, או *ביטול*.'].join('\n'));
+    return reply(s, [companyLine(s), '', `לא מצאתי בפריוריטי את הספק *${s.doc.supplier_name}*${s.doc.supplier_vat ? ` (ח.פ. ${s.doc.supplier_vat})` : ''} — כנראה אין ספק חתום.`, asked,
+      '', `*ספק חדש — לרכש* 🆕 — אשלח לרכש בקשה לפתוח אותו, ואמשיך כשייפתח. או כתבו מספר ספק בפריוריטי. *ביטול* — לבטל.`].filter((x) => x !== null).join('\n'));
   }
   offer(s, s.supplierOptions.map((x) => x.name));
   return reply(s, [companyLine(s), '', found.weak ? `לא מצאתי בפריוריטי ספק בשם *${s.doc.supplier_name}*. אולי אחד מאלה?` : `איזה ספק זה? (במסמך: ${s.doc.supplier_name})`,
-    ...s.supplierOptions.map((x) => bullet(`${x.name} (${x.code})`)), '', 'בחרו בכפתור, או כתבו שם אחר / מספר ספק בפריוריטי. *ביטול* — לבטל.'].join('\n'));
+    ...s.supplierOptions.map((x) => bullet(`${x.name} (${x.code})`)), asked, '', 'בחרו בכפתור, או כתבו שם אחר / מספר ספק בפריוריטי. אין ביניהם — *ספק חדש — לרכש* 🆕. *ביטול* — לבטל.'].filter((x) => x !== null).join('\n'));
+}
+
+// ---------------------------------------------------------------------------
+// 🆕 ספק חדש — בקשה לרכש לפתוח אותו (‎supplier-request.js‎)
+// ---------------------------------------------------------------------------
+
+/** כבר נשלחה לרכש בקשה לפתוח את הספק של המסמך — שורה לשאלת הספק, או ‎null‎ */
+function requestedNote(s) {
+  const prior = SupReq.openFor(s.company, { vat: s.doc?.supplier_vat, name: s.doc?.supplier_name });
+  return prior ? `⏳ כבר נשלחה לרכש בקשה לפתוח את הספק הזה (${ymdHe(prior.created_at)}).` : null;
+}
+const supDocName = (kind) => (SupReq.DOCS.some((d) => d.kind === kind) ? SupReq.docName(kind) : 'מסמך נוסף לפתיחת ספק');
+/** מה כבר נשלח ומה חסר */
+function supDocsText(s, head = '') {
+  const have = new Set((s.supDocs ?? []).map((d) => d.kind));
+  const missing = SupReq.DOCS.filter((d) => !have.has(d.kind));
+  return [head || null, ...SupReq.DOCS.map((d) => `${have.has(d.kind) ? '✅' : '📄'} *${d.name}*${d.hint ? ` (${d.hint})` : ''}`), '',
+    missing.length === SupReq.DOCS.length ? 'שלחו צילום או קובץ של כל אחד. אין לכם? *שלח לרכש* 📨 — הבקשה תצא בלעדיהם, והרכש יבקש מהספק.'
+      : missing.length ? `עוד חסר: *${missing.map((d) => d.name).join('*, *')}*. שלחו אותו, או *שלח לרכש* 📨 — בלעדיו.`
+        : 'יש את שניהם — *שלח לרכש* 📨.'].filter((x) => x !== null).join('\n');
+}
+
+/** "ספק חדש — לרכש": מבקשים את האישורים לפתיחת הספק. בקשה שכבר נשלחה לאותו ספק — מצטרפים אליה בלי לשאול */
+async function askSupplierDocs(user, s) {
+  if (s.supReq || SupReq.openFor(s.company, { vat: s.doc?.supplier_vat, name: s.doc?.supplier_name })) return sendSupplierRequest(user, s);
+  s.step = 'supplier_docs';
+  s.supDocs = s.supDocs ?? [];
+  const vat = String(s.doc?.supplier_vat ?? '').replace(/\D/g, '');
+  return reply(s, [companyLine(s), '', `🆕 *פתיחת ספק חדש: ${s.doc?.supplier_name || 'הספק שבמסמך'}*${vat ? ` (ח.פ. ${vat})` : ''}`,
+    `אשלח לרכש בקשה לפתוח את הספק, עם ה${docName(s.doc)} והנספחים. לפתיחת ספק הרכש צריך:`, supDocsText(s)].join('\n'));
+}
+
+/** האישור לפתיחת ספק שהעובד שלח (קובץ), או תיקון הסוג ("זה ניהול ספרים") */
+async function onSupplierDoc(user, s, t, file) {
+  s.supDocs = s.supDocs ?? [];
+  const said = SupReq.kindOf(t);
+  if (file) {
+    const have = new Set(s.supDocs.map((d) => d.kind));
+    const kind = said ?? SupReq.DOCS.map((d) => d.kind).find((k) => !have.has(k)) ?? 'other';
+    const saved = await saveFile(user.id, file, supDocName(kind));
+    s.supDocs.push({ ...saved, kind });
+    const other = SupReq.DOCS.find((d) => d.kind !== kind && SupReq.DOCS.some((x) => x.kind === kind));
+    return reply(s, supDocsText(s, `📎 קיבלתי: *${supDocName(kind)}*.${!said && other ? ` (זה ${other.name}? כתבו "זה ${other.name.replace('אישור ', '')}")` : ''}`));
+  }
+  const last = s.supDocs.at(-1);
+  if (said && last && String(t).split(/\s+/).length <= 6) {
+    last.kind = said;
+    last.label = supDocName(said);
+    return reply(s, supDocsText(s, `👍 תיקנתי: הקובץ האחרון הוא *${supDocName(said)}*.`));
+  }
+  return null;
+}
+
+/**
+ * הבקשה יוצאת לרכש (גם כשחסר אישור — מסומן במייל), והקליטה יורדת מהשיחה עד שהספק ייפתח. הקבצים נשארים, במצב
+ * שנשמר בבקשה. בקשה שחזרה לעובד ("זה הספק?") ולא — חוזרת לחכות, בלי מייל נוסף.
+ */
+async function sendSupplierRequest(user, s) {
+  const name = s.doc?.supplier_name || 'הספק';
+  const skip = (s.supplierOptions ?? []).map((x) => x.code);
+  const state = { ...s, step: 'supplier', supDocs: [], supReq: null, supplier: null, prev: null, undo: null, choices: null, paused: false, pauseNoted: false, lastPrompt: '' };
+  if (s.supReq && SupReq.repark(s.supReq, state, skip)) {
+    return { s: null, keepFiles: true, replies: [`👍 הבקשה לרכש לפתוח את *${name}* עדיין פתוחה. כשהספק ייפתח — אודיע לך ונמשיך.`], status: 'ok', result: `ספק חדש: חוזר לחכות (#${s.supReq})` };
+  }
+  const docs = (s.supDocs ?? []).filter((d) => fs.existsSync(d.path));
+  const r = await SupReq.create(user, { company: s.company, supplierName: s.doc?.supplier_name ?? '', vat: s.doc?.supplier_vat ?? '',
+    docLabel: `${docName(s.doc)} ${s.doc?.doc_number ?? ''}`.trim(), total: s.doc?.totals?.total || null,
+    files: (s.files ?? []).filter((f) => fs.existsSync(f.path)), docs, state, skip });
+  for (const d of s.supDocs ?? []) { try { fs.unlinkSync(d.path); } catch { /* כבר נמחק */ } }
+  s.supDocs = [];
+  const have = new Set(docs.map((d) => d.kind));
+  const missing = SupReq.DOCS.filter((d) => !have.has(d.kind)).map((d) => d.name);
+  const head = r.joined ? `⏳ כבר נשלחה לרכש בקשה לפתוח את הספק *${name}* (${ymdHe(r.since)}). צירפתי אליה את הקבלה הזו.`
+    : !r.buyer ? `📨 הבקשה לפתוח את הספק *${name}* נשמרה. מנהל המערכת קיבל הודעה ויעביר אותה לרכש.`
+      : r.sent ? `📨 נשלחה ל${r.buyer} (רכש) בקשה לפתוח את הספק *${name}* ב${Priority.companyOf(s.company).name}${missing.length ? ` — בלי ${missing.join(' ו')} (הרכש יבקש מהספק)` : ', עם האישורים'}.`
+        : `📨 הבקשה לפתוח את הספק *${name}* נשמרה, אבל המייל לרכש לא יצא. מנהל המערכת קיבל הודעה.`;
+  return { s: null, keepFiles: true, replies: [`${head}\n🔔 כשהספק ייפתח בפריוריטי אודיע לך כאן ובמייל, ונמשיך את קבלת הסחורה מאותה נקודה.`],
+    status: 'ok', result: `בקשה לפתיחת ספק #${r.id}${r.joined ? ' (הצטרף לבקשה קיימת)' : r.sent ? '' : ' — המייל לא יצא'}` };
+}
+
+/** הטיוטא / השאלה שהכפתור עונה עליה — כמו בבוט (‎docDraft‎ ב-wa-bot) */
+const draftOf = (s) => { const doc = String(s.docno || s.startedAt || ''); return s.company ? { doc, company: s.company } : { doc }; };
+
+/**
+ * 🔔 ספקים שנפתחו (‎SupReq.check‎) ← הקליטה ממשיכה לבד: מצב הקליטה חוזר עם הספק החדש, והבוט שולח לעובד את השאלה הבאה
+ * (אישור הכותרת). ספק שרק דומה — "זה הספק?". העובד באמצע קליטה אחרת — הודעה, וממשיכים אחריה.
+ * ‎ask(userId, text, buttons, q)‎ — ‎'later'‎ מחוץ לשעות (מנסים בסבב הבא). בלעדיו — ‎send‎, טקסט.
+ */
+async function supplierSweep(send, ask = null) {
+  await SupReq.check().catch((err) => console.error('[משימון] בדיקת ספקים שנפתחו:', err.message));
+  for (const row of SupReq.ready()) {
+    try {
+      const firstNews = row.status === 'opened' && !row.notified_at;
+      if (firstNews) await SupReq.mailOpened(row);
+      const cur = load(row.user_id);
+      if (fresh(cur) && cur.step !== 'menu') {
+        if (firstNews) send(row.user_id, `✅ הרכש פתח את הספק *${row.supdes}* (${row.supname}). כשתסיימו את קבלת הסחורה הנוכחית — אמשיך את זו של ${row.doc_label}.`);
+        if (!row.notified_at) SupReq.markNotified(row.id);
+        continue;
+      }
+      if (!row.state?.step || !row.state.doc) { SupReq.close(row.id, 'cancelled'); continue; }
+      const s = { ...row.state, uid: row.user_id, at: Date.now() };
+      let out;
+      let head = '';
+      if (row.status === 'opened') {
+        s.supplier = { code: row.supname, name: row.supdes };
+        s.supplierBy = 'request';
+        rememberSupplierAlias(s.company, s.doc?.supplier_name, s.supplier);
+        out = await askHeader(s);
+        head = `✅ *הרכש פתח את הספק ${row.supdes}* (${row.supname}) — ממשיכים בקבלת הסחורה של ${row.doc_label}:`;
+      } else {
+        s.step = 'supplier';
+        s.supReq = row.id;
+        s.supplierOptions = row.found;
+        offer(s, row.found.map((x) => x.name));
+        out = reply(s, [companyLine(s), '', `🔔 בפריוריטי נפתח ספק שדומה ל-*${s.doc.supplier_name}* (ביקשת מהרכש לפתוח אותו, ל${row.doc_label}). זה הוא?`,
+          ...row.found.map((x) => bullet(`${x.name} (${x.code})`)), '', 'בחרו בכפתור. לא הוא — *ספק חדש — לרכש* 🆕, ואמשיך לחכות לרכש.'].join('\n'));
+      }
+      const ns = out.s === undefined ? s : out.s;
+      const text = [head, ...(out.replies ?? [])].filter(Boolean).join('\n\n');
+      const buttons = ns ? buttonsFor(ns) : [];
+      const sent = ask && buttons.length ? await ask(row.user_id, text, buttons, { owner: 'goods_receipt', draft: draftOf(ns), awaiting: true }) : send(row.user_id, text);
+      if (sent === 'later') continue;   // מחוץ לשעות — בסבב הבא
+      if (ns) save(row.user_id, ns);
+      else for (const f of s.files ?? []) { try { fs.unlinkSync(f.path); } catch { /* כבר נמחק */ } }
+      SupReq.close(row.id, row.status === 'opened' ? 'resumed' : 'asked');
+    } catch (err) {
+      console.error('[משימון] המשך קבלת סחורה אחרי פתיחת ספק:', err.message);
+    }
+  }
+  await SupReq.housekeeping(send).catch((err) => console.error('[משימון] בקשות לפתיחת ספק:', err.message));
 }
 
 /*
@@ -942,7 +1095,7 @@ async function askHeader(s) {
     `📦 *קבלת סחורה* — ${docName(d)} ${d.doc_number}`,
     companyLine(s),
     s.via === 'sandbox' ? `   (המסמך מופנה ל${companyMatch(d).matched?.name ?? 'חברה אחרת'} — נקלט לעותק הבדיקה)` : null,
-    `🚚 ספק: *${s.supplier.name}* (${s.supplier.code})${s.supplierBy === 'vat' ? ` — לפי ח.פ. ${String(d.supplier_vat).replace(/\D/g, '')}` : s.supplierBy === 'name' ? (d.supplier_vat ? ` — לפי שם: ח.פ. ${String(d.supplier_vat).replace(/\D/g, '')} שבמסמך לא נמצא בכרטיסי הספקים` : ' — לפי שם, אין ח.פ. במסמך') : s.supplierBy === 'user' ? ' — נבחר ע"י המקבל' : s.supplierBy === 'alias' ? ' — כמו בפעם הקודמת (נבחר ע"י המקבל לשם שבמסמך)' : ['vat_near', 'vat_fuzzy'].includes(s.supplierBy) ? ` — לפי שם וח.פ. דומה (במסמך נקרא ${String(d.supplier_vat).replace(/\D/g, '')})` : ''}`,
+    `🚚 ספק: *${s.supplier.name}* (${s.supplier.code})${s.supplierBy === 'vat' ? ` — לפי ח.פ. ${String(d.supplier_vat).replace(/\D/g, '')}` : s.supplierBy === 'name' ? (d.supplier_vat ? ` — לפי שם: ח.פ. ${String(d.supplier_vat).replace(/\D/g, '')} שבמסמך לא נמצא בכרטיסי הספקים` : ' — לפי שם, אין ח.פ. במסמך') : s.supplierBy === 'user' ? ' — נבחר ע"י המקבל' : s.supplierBy === 'alias' ? ' — כמו בפעם הקודמת (נבחר ע"י המקבל לשם שבמסמך)' : s.supplierBy === 'request' ? ' — נפתח ע"י הרכש לבקשתך' : ['vat_near', 'vat_fuzzy'].includes(s.supplierBy) ? ` — לפי שם וח.פ. דומה (במסמך נקרא ${String(d.supplier_vat).replace(/\D/g, '')})` : ''}`,
     d.date ? `📅 ${ymdHe(d.date)}${d.delivery_place ? ` · ${d.delivery_place}` : ''}` : null,
     `💳 תנאי תשלום: *${Priority.payLabel(s.payCode ?? defPay())}*${(s.payCode ?? defPay()) === defPay() ? ' (ברירת מחדל)' : ''}${dueText(s, s.payCode ?? defPay())}`,
     s.noVat ? `🧾 מע"מ: *ללא מע"מ* — קוד ${noVat()} ${(Priority.TAX_CODES[noVat()] ?? '')}${s.noVatBy === 'user' ? ' (נבחר)' : ' — במסמך אין מע"מ'}` : null,
@@ -1978,9 +2131,11 @@ let lastSweep = 0;
  * נקרא מסבב הבוט. ‎send(userId, text)‎ — הודעה יזומה לעובד (בשעות הפעילות, או בתור).
  * הזמן נמדד מההודעה האחרונה של העובד בקליטה (‎at‎), ולכן שמירת "נשלחה תזכורת" לא מאפסת אותו.
  */
-async function sweep(send, { force = false } = {}) {
+async function sweep(send, { force = false, ask = null } = {}) {
   if (!force && Date.now() - lastSweep < 10 * 60 * 1000) return;
   lastSweep = Date.now();
+  // 🆕 ספקים שהרכש פתח — הקליטה ממשיכה
+  await supplierSweep(send, ask).catch((err) => console.error('[משימון] ספקים חדשים:', err.message));
   // אינדקס השורות לקידוד — חברה אחת בכל סבב, ברקע
   await warmIndex().catch((err) => console.error('[משימון] אינדקס שורות:', err.message));
   for (const row of D.all("SELECT key, value FROM settings WHERE key LIKE 'goods_receipt:%'")) {
@@ -2136,7 +2291,7 @@ async function handle({ user, text = '', file = null, reaction = false, allow = 
 
   // תמונה או מסמך בלי "קבלת סחורה" — כנראה מסמך לקליטה. שואלים, ושומרים את הקובץ עד התשובה
   if (!s && file && !isTrigger(t)) {
-    const saved = await saveFile(user.id, file, 'מסמך ראשי');
+    const saved = { ...await saveFile(user.id, file, 'מסמך ראשי'), src: srcOf(file) };
     save(user.id, { step: 'offer', startedAt: Date.now(), files: [saved] });
     return { replies: [...(released ? [released] : []), '📦 לקלוט את המסמך כ*קבלת סחורה* בפריוריטי?\n*כן* 👍 — להמשיך, *לא* 👎 — לא לקלוט.'], status: 'ok', result: 'הצעה: קבלת סחורה מתמונה', buttons: [BTN.yes, BTN.no] };
   }
@@ -2146,7 +2301,7 @@ async function handle({ user, text = '', file = null, reaction = false, allow = 
   // בנספחים ובבדיקת הטיוטא — הבוט בודק אם זה נספח או מסמך חדש (‎routeFile‎), ולא מבטל טיוטא בשקט.
   let restarted = '';
   // מתחילים מחדש רק כשנכתב "קבלת סחורה" עם הקובץ; קובץ בלי זה באמצע קליטה — נספח או מסמך חדש? (‎routeFile‎)
-  const OWN_FILE_STEPS = ['files', 'review', 'offer', 'doc'];
+  const OWN_FILE_STEPS = ['files', 'review', 'offer', 'doc', 'supplier_docs'];
   if (!s || (file && isTrigger(t) && !OWN_FILE_STEPS.includes(s.step))) {
     if (s) {
       const was = s.doc?.doc_number ? `${docName(s.doc, true)} ${s.doc.doc_number}` : '';
@@ -2273,16 +2428,16 @@ async function handle({ user, text = '', file = null, reaction = false, allow = 
     const ns = out.s ?? s;
     ns.prev = snap && !ns.docno ? { snap, at: Date.now() } : null;
   }
-  if (out.s === null) clear(user.id, s);
+  if (out.s === null) { if (out.keepFiles) forget(user.id); else clear(user.id, s); }
   else save(user.id, out.s ?? s);
   if (out.pass) {
     // מעבר נושא — ברירת המחדל: הקליטה מבוטלת לגמרי (גם הטיוטא בפריוריטי), והבוט הרגיל מטפל בבקשה
     const live = out.s !== null && load(user.id);
     if (live && switchCancels()) {
       await cancel(user, live);
-      return { pass: true, note: ['menu', 'offer'].includes(live.step) ? '' : DROPPED, replies: [], status: out.status, result: `${out.result} — בוטלה` };
+      return { pass: true, note: ['menu', 'offer'].includes(live.step) ? '' : DROPPED, replies: [], status: out.status, result: `${out.result} — בוטלה`, offerFiles: out.offerFiles ?? [] };
     }
-    return { pass: true, note: '', replies: [], status: out.status, result: out.result };
+    return { pass: true, note: '', replies: [], status: out.status, result: out.result, offerFiles: out.offerFiles ?? [] };
   }
   if (released) restarted = [released, restarted].filter(Boolean).join('\n');
   return { replies: restarted ? [restarted, ...out.replies] : out.replies, files: out.files ?? [], status: out.status ?? 'ok', result: out.result ?? `שלב ${(out.s ?? s)?.step ?? 'סיום'}`, docno: s.docno ?? null,
@@ -2340,7 +2495,7 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
     case 'offer': {
       if (file) {
         // עוד תמונה לפני התשובה (כמה תמונות ביחד, אלבום) — נשמרות כולן, בלי לשאול שוב על כל אחת
-        s.files.push(await saveFile(user.id, file, `מסמך ${s.files.length + 1}`));
+        s.files.push({ ...await saveFile(user.id, file, `מסמך ${s.files.length + 1}`), src: srcOf(file) });
         return { s, replies: [], result: `הצעה: ${s.files.length} צילומים` };
       }
       if (YES.test(t) || isTrigger(t)) {
@@ -2348,8 +2503,8 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
         return s.files.length > 1 ? sortBatch(user, s) : onMainDoc(user, s, s.files[0]);
       }
       if (/^(לא|אל|ממש לא|no)([\s,.!]|$)/i.test(t)) return { s: null, replies: ['בסדר, לא נקלט. 👍'], status: 'ok', result: 'הצעה נדחתה' };
-      // לא ענה על ההצעה — ההודעה לבוט הרגיל, וההצעה יורדת
-      return { s: null, pass: true, replies: [], status: 'ok', result: 'הצעה ירדה — הודעה אחרת' };
+      // לא ענה על ההצעה — ההודעה לבוט הרגיל, וההצעה יורדת. הקבצים — לבקשה שבהודעה ("לאחד אותם לקובץ אחד", סקירה 7.12.26)
+      return { s: null, pass: true, replies: [], status: 'ok', result: 'הצעה ירדה — הודעה אחרת', offerFiles: s.files.map((f) => f.src).filter(Boolean) };
     }
 
     case 'company': {
@@ -2370,6 +2525,8 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
     }
 
     case 'supplier': {
+      // 🆕 "ספק חדש — לרכש" — בקשה לרכש לפתוח את הספק
+      if (!file && isNewSupplier(t)) return askSupplierDocs(user, s);
       // "ספק …" / "שם ספק: …" גם כאן — רק השם
       t = supplierAnswer(t);
       const n = numberIn(t);
@@ -2389,21 +2546,33 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
           s.supplierOptions = list.map((x) => ({ code: x.SUPNAME, name: x.SUPDES }));
           offer(s, s.supplierOptions.map((x) => x.name));
           return reply(s, [found.weak ? `לא מצאתי ספק בשם "${t}". אולי אחד מאלה?` : 'איזה מהם?', ...s.supplierOptions.map((x) => bullet(`${x.name} (${x.code})`)),
-            '', 'בחרו בכפתור, כתבו שם אחר או מספר ספק בפריוריטי. אין ספק כזה — צריך לפתוח אותו בפריוריטי (רכש), או *ביטול*.'].join('\n'));
+            '', 'בחרו בכפתור, כתבו שם אחר או מספר ספק בפריוריטי. אין ספק כזה — *ספק חדש — לרכש* 🆕, או *ביטול*.'].join('\n'));
         }
       }
       if (!sup && looksUnrelated(t)) return pass(s, 'לא תשובה לבחירת ספק');
-      if (!sup) return reply(s, `לא מצאתי ספק${t && !/^\d+$/.test(t) ? ` בשם "${t}"` : ''} בחברה הזו. כתבו שם אחר או מספר ספק בפריוריטי. אין ספק כזה — צריך לפתוח אותו בפריוריטי (רכש), או *ביטול*.`);
+      if (!sup) return reply(s, `לא מצאתי ספק${t && !/^\d+$/.test(t) ? ` בשם "${t}"` : ''} בחברה הזו. כתבו שם אחר או מספר ספק בפריוריטי. אין ספק כזה — *ספק חדש — לרכש* 🆕, או *ביטול*.`);
       s.supplier = sup;
       s.supplierBy = 'user';
+      // נבחר ספק לבקשה שחזרה מהרכש ("זה הספק?") — הבקשה נסגרה
+      if (s.supReq) { SupReq.close(s.supReq, 'resumed'); s.supReq = null; }
       rememberSupplierAlias(s.company, s.doc?.supplier_name, sup);
       return askHeader(s);
+    }
+
+    case 'supplier_docs': {
+      const got = await onSupplierDoc(user, s, t, file);
+      if (got) return got;
+      if (sameLabel(t, SEND_SUP_BTN) || YES.test(t) || /^(שלח|שלחי|תשלח|תשלחי|לשלוח|סיום|סיימתי|זהו|אין|אין לי|בלי|המשך)([\s,.!]|$)/.test(t)) return sendSupplierRequest(user, s);
+      if (looksUnrelated(t)) return pass(s, 'לא תשובה לאישורים לפתיחת ספק');
+      return reply(s, supDocsText(s, 'מחכה לאישורים לפתיחת הספק:'));
     }
 
     case 'header': {
       const pay = Priority.payFromText(t);
       if (pay?.unknown !== undefined) return reply(s, `אין בפריוריטי תנאי תשלום שוטף + ${pay.unknown}. האפשרויות: ${Priority.PAY_TERMS.map((p) => Priority.payLabel(p.code)).join(', ')}.`);
       if (pay) { s.payCode = pay.code; return askHeader(s); }
+      // 🆕 "ספק חדש" — הספק שנמצא אינו הנכון, ואין אחר: בקשה לרכש
+      if (!file && isNewSupplier(t)) return askSupplierDocs(user, s);
       // ספק אחר בשפה חופשית: "ספק מועצה מקומית רכסים", "שם ספק: …", "ספק 600038", "ספק אחר"
       const sm = t.match(SUPPLIER_CMD);
       if (sm) {

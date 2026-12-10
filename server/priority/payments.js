@@ -31,6 +31,7 @@ const SupplierIndex = require('./supplier-index');
 const SupplierPayments = require('./supplier-payments');
 const SupplierCards = require('./supplier-cards');
 const Closing = require('./invoice-closing');
+const Unbilled = require('./unbilled');
 const Ports = require('../core').Ports;
 
 const ORG = 1;
@@ -193,16 +194,48 @@ const SOURCES = {
 };
 
 /**
- * חשבונית פתוחה שהמסמך שלה כבר בלוח (קבלה / חשבון חלקי, בכל שלב) — לא שורה נוספת: היא כבר החוליה של אותו מסמך. גם חשבונית
- * שמסמך בלוח כבר מכיר (‎invoices‎). ‎items‎ — כל מה שנקרא עכשיו; ‎known‎ — מה שכבר במסד (טהור, חוץ מהקריאה מהמסד).
+ * 🧾 חשבונית ספק פתוחה — **תמיד שורה בממתין לתשלום** (07.12.26: "מה שלא בוצע העברה צריך להיות בלוח"). היה: חשבונית שהמסמך שלה
+ * כבר בלוח (גם "בחשבונית") — לא שורה; כך קבלה שהפכה ל-GI, וגם השורות שכבר בחשבונית בקבלה חלקית, נעלמו מהממתין.
+ * קבלה בלוח — רק השורות שעוד לא בחשבונית, כך שאין כפילות. החריג: חשבון חלקי / עסקה **שעדיין ברשימה** ובחשבונית — הסכום כבר בשורה שלו.
+ * ‎items‎ — כל מה שנקרא עכשיו (טהור).
  */
-function dropCovered(items, known = D.all("SELECT company, docno, invoices FROM payment_items WHERE org_id = ? AND type <> 'invoice'", ORG)) {
+function dropCovered(items) {
   const docs = new Set();
   const ivs = new Set();
-  const add = (c, docno, list) => { docs.add(`${c}:${docno}`); for (const iv of list ?? []) ivs.add(`${c}:${iv}`); };
-  for (const r of known) add(r.company, r.docno, (() => { try { return JSON.parse(r.invoices || '[]'); } catch { return []; } })());
-  for (const i of items) if (i.type !== 'invoice') add(i.company, i.docno, i.invoices);
+  for (const i of items) {
+    if (i.type !== 'partial' && i.type !== 'deal') continue;
+    docs.add(`${i.company}:${i.docno}`);
+    for (const iv of i.invoices ?? []) ivs.add(`${i.company}:${iv}`);
+  }
   return items.filter((i) => i.type !== 'invoice' || !(ivs.has(`${i.company}:${i.docno}`) || (i.docs ?? []).some((d) => docs.has(`${i.company}:${d}`))));
+}
+
+/**
+ * המסמכים בלוח שהחשבונית סוגרת (‎docs‎, או שהם מכירים אותה ב-‎invoices‎) — מהמסד. החשבונית יורשת מהם את מי שיזם (‎owners‎,
+ * ‎initiator‎) ואת הפרויקט: כך העובד ממשיך לראות את "שלו" גם כשהקבלה הפכה ל-GI (את ה-GI קולטת הנהלת החשבונות).
+ * ‎rows‎ — ‎[{ company, docno, invoices, data }]‎ (טהור).
+ */
+function inheritFromDocs(items, rows = D.all("SELECT company, docno, invoices, data FROM payment_items WHERE org_id = ? AND type <> 'invoice'", ORG)) {
+  const byDoc = new Map();
+  const byIv = new Map();
+  for (const r of rows) {
+    const d = json(r.data, null);
+    if (!d) continue;
+    byDoc.set(`${r.company}:${r.docno}`, d);
+    for (const iv of json(r.invoices, [])) byIv.set(`${r.company}:${iv}`, [...(byIv.get(`${r.company}:${iv}`) ?? []), d]);
+  }
+  for (const i of items) {
+    if (i.type !== 'invoice') continue;
+    const src = [...(i.docs ?? []).map((x) => byDoc.get(`${i.company}:${x}`)), ...(byIv.get(`${i.company}:${i.docno}`) ?? [])].filter(Boolean);
+    if (!src.length) continue;
+    i.owners = [...new Set([...(i.owners ?? []), ...src.flatMap((d) => d.owners ?? [])])];
+    i.people = [...new Set([...(i.people ?? []), ...src.flatMap((d) => d.people ?? [])])];
+    const first = src.find((d) => d.initiator) ?? src[0];
+    if (first.initiator) { i.initiator = first.initiator; i.initiatorName = first.initiatorName || i.initiatorName; }
+    if (!i.project?.code && !i.project?.name) i.project = src.find((d) => d.project?.code || d.project?.name)?.project ?? i.project;
+    i.fromDocs = [...new Set(src.map((d) => d.docno))];
+  }
+  return items;
 }
 
 /** מהדוח — כשהוא זמין ומופעל (הגדרות פריוריטי ← ‎paymentsFromReports‎) */
@@ -388,6 +421,8 @@ async function stage2Now({ force = false } = {}) {
       if (r.newlyPaid.length) await Notify.paid(r.newlyPaid);
       // 🔎 כמה תשלומים באותו סכום — בלי מייל (ישיבה 03.12.26: "ההתראה הזאת מיותרת"); מוצג ב"סגירת חשבוניות" ובסיכום הבוקר
       // 🔗 סגירת חשבוניות: תזכורות לספקים ששולמו ולא שלחו חשבונית מס (רק כשהופעל), ו"בוקר טוב" לכספים
+      // 🧾 תשלומים בלי חשבונית ספק (הוראות קבע, העברות, המחאות) — מהדוח "חשבוניות פתוחות", פעם ביום (‎unbilled.js‎)
+      await Unbilled.sync().catch((err) => console.error('[משימון] תשלומים בלי חשבונית:', err.message));
       await Closing.nagRound({ today: todayIL() }).catch((err) => console.error('[משימון] סגירת חשבוניות — תזכורות:', err.message));
     }
     await Notify.unpaid({ today: todayIL() });
@@ -409,6 +444,9 @@ async function refreshNow() {
     // שם היוזם — כבר ברענון, כדי שפתיחת המסך לא תפנה לפריוריטי
     const name = await initiatorNames(items);
     for (const i of items) i.initiatorName = name(i);
+    // מה שנקרא עכשיו גובר על המסד (קבלה חלקית שעוד לא נשמרה)
+    inheritFromDocs(items, [...D.all("SELECT company, docno, invoices, data FROM payment_items WHERE org_id = ? AND type <> 'invoice'", ORG),
+      ...items.filter((i) => i.type !== 'invoice').map((i) => ({ company: i.company, docno: i.docno, invoices: JSON.stringify(i.invoices ?? []), data: JSON.stringify(i) }))]);
   } catch (err) { console.error('[משימון] תשלומים — זיהוי העובדים נכשל:', err.message); }
   const now = D.nowIso();
   try { persist(items, read, now); await resolve(now); } catch (err) { console.error('[משימון] תשלומים — שמירה נכשלה:', err.message); }
@@ -576,7 +614,9 @@ const json = (s, fb) => { try { return JSON.parse(s); } catch { return fb; } };
 const stageInfo = (r) => {
   const info = json(r.paid_info, {});
   return { invoices: json(r.invoices, []), paidAt: r.paid_at || '', paymentRef: r.payment_ref || '', paidHow: r.paid_how || '',
-    payKind: info.kind || '', checkNo: info.check || '', checkCleared: info.cleared ?? null, checkClearedOn: info.clearedOn || '', ambiguous: Boolean(info.ambiguous), payOptions: info.options ?? [], exVat: Boolean(info.exVat), payGroup: info.group ?? [], linked: Boolean(info.linked), payer: info.payer || '' };
+    payKind: info.kind || '', checkNo: info.check || '', checkCleared: info.cleared ?? null, checkClearedOn: info.clearedOn || '', ambiguous: Boolean(info.ambiguous), payOptions: info.options ?? [], exVat: Boolean(info.exVat), payGroup: info.group ?? [], linked: Boolean(info.linked), payer: info.payer || '',
+    // 📅 הצעה (תשלום עד חודש לפני הוראת ההעברה — עוד לא "שולם") · 🏦 שולם מחברה אחרת (אשל)
+    paySuggest: Boolean(info.suggest), payOrder: Boolean(info.order), payVia: info.via || '', payViaName: info.via ? Settings.companies().find((c) => c.code === info.via)?.name ?? info.via : '' };
 };
 
 /**
@@ -590,13 +630,25 @@ function withGuess(items) {
 }
 const companyName = (c) => Settings.companies().find((x) => x.code === c)?.name ?? c;
 
-/** בחשבונית / שולם — מהמסד (מה שכבר יצא מהרשימה של פריוריטי) */
-function fromStage(view, today) {
+/**
+ * בחשבונית / שולם — מהמסד (מה שכבר יצא מהרשימה של פריוריטי).
+ * 🧾 בלי כפילות (07.12.26): "בחשבונית" — רק מסמך שהחשבונית שלו **לא** בממתין לתשלום (‎openIvs‎ — החשבוניות הפתוחות שבלוח;
+ * כשהיא שם — הוא החוב, והמסמך הוא רק החוליה). "שולם" — חשבונית שמסמך בלוח כבר מייצג (‎invoices‎) לא מוצגת פעמיים.
+ */
+function fromStage(view, today, openIvs = new Set(), openDocs = new Set()) {
   const since = new Date(Date.parse(`${today}T00:00:00Z`) - PAID_DAYS * 86400000).toISOString().slice(0, 10);
   const rows = view === 'paid'
     ? D.all("SELECT * FROM payment_items WHERE org_id = ? AND stage = 'paid' AND (paid_at = '' OR paid_at >= ?)", ORG, since)
     : D.all("SELECT * FROM payment_items WHERE org_id = ? AND stage = 'invoiced'", ORG);
-  return rows.map((r) => { const d = json(r.data, null); return d && d.ref ? { ...d, ...stageInfo(r) } : null; }).filter(Boolean);
+  const list = rows.map((r) => { const d = json(r.data, null); return d && d.ref ? { ...d, ...stageInfo(r) } : null; }).filter(Boolean);
+  if (view === 'paid') {
+    const docs = list.filter((i) => i.type !== 'invoice');
+    const known = new Set(docs.flatMap((i) => (i.invoices ?? []).map((iv) => `${i.company}:${iv}`)));
+    const paidDocs = new Set(docs.map((i) => `${i.company}:${i.docno}`));
+    return list.filter((i) => i.type !== 'invoice' || !(known.has(`${i.company}:${i.docno}`) || (i.docs ?? []).some((d) => paidDocs.has(`${i.company}:${d}`))));
+  }
+  const ivs = (i) => i.invoices ?? [];
+  return list.filter((i) => !(openDocs.has(`${i.company}:${i.docno}`) || (ivs(i).length && ivs(i).every((iv) => openIvs.has(`${i.company}:${iv}`)))));
 }
 
 /**
@@ -619,7 +671,10 @@ async function report(actor, f = {}) {
   const moved = movedMap();
   // 🔗 בלי כפילות (03.12.26): לכספים — תשלום שנפתח מהלוח ונסגר (ואין חשבונית) עובר לסגירת חשבוניות, ויוצא מ"ממתין לתשלום"
   const pending = () => withGuess(data.items).filter((it) => !closer || it.paidHow !== 'board' || (it.invoices ?? []).length);
-  const base = (v) => (v === 'pending' ? pending() : v === 'closing' ? (closer ? Closing.rows(allowedCos, f.today ?? todayIL()) : []) : fromStage(v, f.today ?? todayIL()));
+  const openGi = data.items.filter((i) => i.type === 'invoice');
+  const openIvs = new Set(openGi.map((i) => `${i.company}:${i.docno}`));
+  const openDocs = new Set(openGi.flatMap((i) => (i.docs ?? []).map((d) => `${i.company}:${d}`)));
+  const base = (v) => (v === 'pending' ? pending() : v === 'closing' ? (closer ? Closing.rows(allowedCos, f.today ?? todayIL()) : []) : fromStage(v, f.today ?? todayIL(), openIvs, openDocs));
   const names = new Map();
   const nameOf = (id) => { if (!names.has(id)) names.set(id, D.get('SELECT full_name FROM users WHERE id = ?', id)?.full_name ?? ''); return names.get(id); };
   const visible = (list) => {
@@ -654,7 +709,7 @@ async function report(actor, f = {}) {
   const byBucket = Object.fromEntries(keys.map((b) => [b, totals(filtered.filter((i) => i.bucket === b && toPay(i))).all]));
   // ‎unpaid‎ — "טרם שולם": המועד עבר (לפני ה-15 הקרוב) ולא נמצא לו תשלום. עודכן 06.12.26 — היה "בלי קשר למועד", וכך ₪3.5 מיליון
   //   מתוך ₪5.6 מיליון היו מסמכים שמועדם עוד לא הגיע; עתידי — ב"לתשלום ב-15", חסר תנאי — בפס האזהרה
-  const unpaid = (i) => !i.paidAt && i.bucket === 'late';
+  const unpaid = (i) => (!i.paidAt || i.paySuggest) && i.bucket === 'late';
   if (view === 'pending') byBucket.unpaid = totals(filtered.filter(unpaid)).all;
   // ‎next‎ — ה-15 הקרוב (ברירת המחדל של המסך)
   const bucket = view !== 'pending' ? '' : f.bucket === 'next' ? run : f.bucket || '';
@@ -667,7 +722,7 @@ async function report(actor, f = {}) {
     errors: all ? data.errors : [],
     // 🧾 "לחשבונית ספק" — רק לכספים ולמנהל המערכת; ליד כל שורה שאפשר, והטיוטא שכבר נוצרה (‎to-invoice.js‎)
     toInvoice: ToInvoice.allowed(actor) && (view === 'pending' || view === 'closing')
-      ? { types: TYPES.map((t) => t.key).filter(ToInvoice.supports), drafts: ToInvoice.draftsFor(shown.map((i) => i.ref)),
+      ? { types: [...TYPES.map((t) => t.key).filter(ToInvoice.supports), ...(view === 'closing' ? ['payment'] : [])], drafts: ToInvoice.draftsFor(shown.map((i) => i.ref)),
         // חשבון עסקה — קישור למסך שלו. "הצעות סגירה" — בוטל (03.12.26): ההצעה בשורה של סגירת חשבוניות
         deals: Object.fromEntries(shown.filter((i) => i.type === 'deal').map((i) => [i.ref, ToInvoice.dealLink(i.company, i.docno)])),
         invoices: Object.fromEntries(shown.filter((i) => i.type === 'invoice').map((i) => [i.ref, Priority.docLink(i.company, 'PINVOICES', i.docno)])) } : null,
@@ -841,10 +896,11 @@ function moneyRows() {
   return (i) => { const d = made[i.ref]; return moneyOf(i, { made: d, alone: Boolean(d) && count[`${d.company}:${d.kind}:${d.iv}`] === 1 }); };
 }
 
-/** עמודת "תשלום": שולם / נראה ששולם / בחשבונית / ממתין */
+/** עמודת "תשלום": שולם / הצעה / בחשבונית / ממתין */
 function payText(i) {
-  if (i.paidHow === 'guess') return `שולם ${dmy(i.paidAt)} (${i.paymentRef}) — לפי סכום, עוד בלי חשבונית ספק${i.ambiguous ? ' — שיוך לבדיקה' : ''}`;
-  if (i.paidAt || i.paymentRef) return `שולם ${dmy(i.paidAt)}${i.paymentRef ? ` (${i.paymentRef})` : ''}${i.payer ? ` — מחשבון ${companyName(i.payer)}` : ''}${i.paidHow === 'amount' ? ' — לפי סכום' : i.paidHow === 'board' ? ' — עוד בלי חשבונית מס' : i.paidHow === 'manual' ? ' — סומן ביד' : ''}`;
+  if (i.paidHow === 'guess' && i.paySuggest) return `הצעה: שולם ${dmy(i.paidAt)} (${i.paymentRef}${i.payVia ? ` — מ${i.payViaName}` : ''}) — לפני הוראת ההעברה, לבדיקה`;
+  if (i.paidHow === 'guess') return `שולם ${dmy(i.paidAt)} (${i.paymentRef}${i.payVia ? ` — מ${i.payViaName}` : ''}) — לפי סכום, עוד בלי חשבונית ספק${i.ambiguous ? ' — שיוך לבדיקה' : ''}`;
+  if (i.paidAt || i.paymentRef) return `שולם ${dmy(i.paidAt)}${i.paymentRef ? ` (${i.paymentRef})` : ''}${i.payer && !i.payVia ? ` — מחשבון ${companyName(i.payer)}` : ''}${i.paidHow === 'amount' ? ' — לפי סכום' : i.paidHow === 'board' ? ' — עוד בלי חשבונית מס' : i.paidHow === 'manual' ? (i.payOrder ? ` — לפי הוראת העברה${i.payVia ? `, מ${i.payViaName}` : ''}` : ' — סומן ביד') : ''}`;
   if (i.invoices?.length && !i.partialInvoiced) return `בחשבונית ${i.invoices.join(', ')}`;
   return 'ממתין';
 }
@@ -854,7 +910,9 @@ function payText(i) {
  * "שיתנהג כמו אקסל" (07.12.26): הסכומים מספרים, והסה"כ נוסחאות (‎SUM‎ / ‎SUMIF‎) — מוחקים שורה והסה"כ מתעדכן.
  * מסמך במטבע זר — הסכום כטקסט עם המטבע (לא נכנס לסה"כ בשקלים). ב"ממתין" — מה שזוהה ששולם בגיליון נפרד (09.12.26).
  */
-function toXlsx(r) {
+function toXlsx(r, { banks = false } = {}) {
+  // 🔒 בנק / סניף / חשבון של הספק — רק כשהקורא מורשה (‎ToPayment.allowed‎: כספים, הנהלה, מנהל מערכת). עובד או מנהל מחלקה / פרויקט רואה
+  //   בלוח רק את השורות שלו, אבל בלי פרטי הבנק (כמו בחבילה עם הנספחים ובהוראת ההעברה). ברירת המחדל — בלי
   const company = (c) => Settings.companies().find((x) => x.code === c)?.name ?? c;
   const moneyRow = moneyRows();
   const note = (i, m) => [
@@ -865,12 +923,13 @@ function toXlsx(r) {
     !m.card ? 'כרטיס הספק עוד לא נקרא' : !m.bank ? 'אין חשבון בנק בכרטיס הספק' : ''
   ].filter(Boolean).join(' · ');
   const row = (i) => {
-    const m = moneyRow(i);
+    const m0 = moneyRow(i);
+    const m = banks ? m0 : { ...m0, bank: null };
     const money = (v) => (v === null || v === undefined ? '' : i.currency === ILS ? { n: round2(v) } : `${fix(v)} ${i.currency}`);
     return [dmy(i.payDay) || 'חסר תנאי תשלום', typeLabel(i.type), company(i.company), i.supplier.name || i.supplier.code, i.docno, i.booknum,
       dmy(i.date), money(m.beforeVat), money(m.total), money(m.wtax), money(m.net),
       m.bank ? `${m.bank.bank}${m.bank.bankName ? ` ${m.bank.bankName}` : ''}` : '', m.bank?.branch ?? '', m.bank?.account ?? '',
-      ToPayment.detailsOf('bt', i.supplier.name || i.supplier.code), i.project.name, i.initiatorName, note(i, m)];
+      ToPayment.detailsOf('bt', i.supplier.name || i.supplier.code), i.project.name, i.initiatorName, note(i, m0)];
   };
   const quote = (s) => `"${String(s).replace(/"/g, '""')}"`;
   // ‎data‎ — השורות של הגיליון (לערך המחושב), ‎last‎ — שורת הנתונים האחרונה; ‎only‎ — שם חברה: ‎SUMIF‎ על עמודת החברה
@@ -919,7 +978,7 @@ function toXlsx(r) {
 module.exports = {
   TYPES, STAGES, SOURCES, RESOLVERS,
   payDay, addRuns, nextRun, bucketOf, todayIL,
-  dueToday, fromReceipt, fromPartial, fromDeal, fromInvoice, readOpenInvoices, dropCovered, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx, moneyOf, moneyRows, payText, typeLabel,
+  dueToday, fromReceipt, fromPartial, fromDeal, fromInvoice, readOpenInvoices, dropCovered, inheritFromDocs, fromStage, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx, moneyOf, moneyRows, payText, typeLabel,
   attachOwners, hasMine, start, reload, stage2, VIEWS, confirmPaid, movePayDay, MOVED, linkOptions, linkPayment,
   _reset
 };

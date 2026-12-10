@@ -210,17 +210,19 @@ function messageUser(userId, text, action) {
 /**
  * הודעה יזומה עם כפתורים שחוזרים לדרישת הרכש (החזרה לבדיקה: "✏️ לתקן" / "✅ הכל נכון"). מחוץ לשעות — לתור כטקסט,
  * עם האפשרויות כשורות (הכיתוב עצמו הוא התשובה, גם כשמקלידים אותו).
+ * ‎q‎ — מי שואל ועל מה (‎WaQuestions‎); ‎now‎ — מחוץ לשעות לא לתור: ‎'later'‎, והשולח ינסה שוב (קבלת סחורה שממשיכה אחרי
+ * שהרכש פתח ספק — השיחה נפתחת רק כשהעובד זמין).
  */
-async function askUser(userId, text, buttons, action) {
+async function askUser(userId, text, buttons, action, { q = { owner: 'purchase_demand' }, now = false } = {}) {
   if (!D.getSetting('wa_bot_enabled', true) || !isConfigured()) return false;
   const u = D.get("SELECT id, full_name, phone FROM users WHERE id = ? AND status = 'active'", userId);
   if (!u?.phone) return false;
-  if (!workHours(u.id)) return messageUser(userId, `${text}\n\n${buttons.map((b) => `▫️ ${b}`).join('\n')}`, action);
+  if (!workHours(u.id)) return now ? 'later' : messageUser(userId, `${text}\n\n${buttons.map((b) => `▫️ ${b}`).join('\n')}`, action);
   const chatId = `${u.phone}@c.us`;
   try {
     const parts = splitMessage(text);
     for (let i = 0; i < parts.length; i++) {
-      if (i === parts.length - 1) await sendButtons(chatId, parts[i], buttons, { owner: 'purchase_demand' });
+      if (i === parts.length - 1) await sendButtons(chatId, parts[i], buttons, q);
       else await sendText(chatId, parts[i]);
     }
     log({ channel: 'summary', chatId, userId: u.id, who: u.full_name, action, status: 'ok', result: text.split('\n')[0].slice(0, 300) });
@@ -271,5 +273,5 @@ async function flushOutbox() {
 }
 
 module.exports = {
-  deliver, flushOutbox, messageUser, messageUserNow, notifyAssignment, rememberBot, sendFilesToUser
+  askUser, deliver, flushOutbox, messageUser, messageUserNow, notifyAssignment, rememberBot, sendFilesToUser
 };

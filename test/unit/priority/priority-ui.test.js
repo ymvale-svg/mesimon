@@ -113,7 +113,8 @@ test('תשלומים בטלפון: הטבלה הופכת לכרטיסים, וה�
 test('תשלומים: כל שורה — שולם (ירוק, עם התאריך) או לא שולם (פס אדום בצד, בלי רקע — 02.12.26)', () => {
   const pay = js.slice(js.indexOf('async function payments('), js.indexOf('// ---------------------------------------------------------------- 📊'));
   // תשלום באותו סכום לאותו ספק (עד חצי שקל) — שולם, בירוק, גם לפני שיש חשבונית (הוחלט 02.12.26)
-  assert.match(pay, /const isPaid = \(i\) => r\.view === 'paid' \|\| Boolean\(i\.paidAt\)/);
+  // הצעה (תשלום עד חודש לפני הוראת ההעברה, 07.12.26) — עוד לא "שולם"
+  assert.match(pay, /const isPaid = \(i\) => r\.view === 'paid' \|\| \(Boolean\(i\.paidAt\) && !i\.paySuggest\)/);
   assert.match(pay, /if \(i\.paidHow === 'guess'\) return `<span class="pill p-ok"/);
   assert.match(pay, /עוד בלי חשבונית ספק/);
   assert.match(pay, /<tr class="\$\{isPaid\(i\) \? 'pay-paid' : 'pay-unpaid'\}">/);
@@ -160,11 +161,11 @@ test('תשלומים — שלושה אריחים: טרם שולם · לתשלו�
   assert.doesNotMatch(pay, /kpi-step/);
   assert.match(pay, /class="kpi-dots"/);
   assert.doesNotMatch(pay, /data-b="late"/, '"באיחור" הוחלף ב"טרם שולם"');
-  // חסר תנאי תשלום — רק למי שמאשר (כספים)
-  assert.match(pay, /\$\{r\.canConfirm && r\.byBucket\?\.none\?\.count \? `<div class="pay-warn/);
+  // הפס "בלי תנאי תשלום" הוסר — מיותר (10.12.26)
+  assert.doesNotMatch(pay, /pay-warn|בלי תנאי תשלום/);
   assert.match(css, /\.pay-kpis \{[^}]*grid-template-columns/);
   assert.match(css, /\.kpi\[aria-pressed="true"\] \{/);
-  assert.match(css, /\.pay-warn \{/);
+  assert.doesNotMatch(css, /\.pay-warn/);
   assert.match(css, /prefers-reduced-motion: reduce\) \{ \.seg-o, \.kpi/);
 });
 
@@ -373,4 +374,14 @@ test('🖼 הלוגו ממלא את הריבוע ואת ראש המכתב (07.12
   const st = js.slice(js.indexOf('  async function settings() {'), js.indexOf('// ---------------------------------------------------------------- הרשאות'));
   assert.match(st, /: \(await window\.Logo\.fromFile\(file\)\)\.data/, 'העלאה — דרך החיתוך');
   assert.match(st, /window\.Logo\.fromBlob\(blob\)[\s\S]{0,80}if \(!r\.trimmed\) continue;[\s\S]{0,120}api\('PUT', `\/api\/priority\/settings\/logo\//, 'לוגו ישן — נחתך ונשמר רק כשיש מה לחתוך');
+});
+
+test('✍️ מורשי חתימה (07.12.26): "מורשה חתימה נוסף (מחוץ למשימון)" — שם, טלפון, מייל ותפקיד; "כולם — במקביל"', () => {
+  const st = js.slice(js.indexOf('  async function settings() {'), js.indexOf('// ---------------------------------------------------------------- הרשאות'));
+  assert.match(st, /data-sg-add-ext="\$\{i\}"[^>]*>\$\{ui\('plus'\)\}<span>מורשה חתימה נוסף \(מחוץ למשימון\)<\/span>/);
+  assert.match(st, /<span class="sg-tag">מורשה חתימה נוסף<\/span><input type="text" data-sg="\$\{i\}:\$\{j\}:name"/);
+  assert.match(st, /data-sg="\$\{i\}:\$\{j\}:phone"[\s\S]{0,200}data-sg="\$\{i\}:\$\{j\}:email"/);
+  assert.match(st, /\{ ext: true, name: '', phone: '', email: '', title: '' \}/);
+  assert.match(st, />כולם — במקביל<\/option>/);
+  assert.doesNotMatch(st, /לפי הסדר/);
 });
