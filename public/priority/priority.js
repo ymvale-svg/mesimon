@@ -53,6 +53,8 @@
     };
   }
   const letterPre = new Map();
+  let letterWatchT = null;
+  const LETTER_WATCH_MS = 20000;   // 🚦 מעקב אחרי הוראות שנשלחו לחתימה — טיימר אחד לכל המסך
   const loading = (small = false) => `<div class="loader${small ? ' sm' : ''}" role="status" aria-live="polite"><span class="loader-ring" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span class="loader-t">טוען…</span></div>`;
 
   async function api(method, url, body) {
@@ -1824,6 +1826,31 @@
       clearTimeout(preT);
       if (ref) preT = setTimeout(() => letterFetch(ref).catch(() => {}), e.type === 'focusin' ? 0 : 250);
     };
+    // 🚦 (10.12.26) הוראה שנשלחה לחתימה (אדום) — כל 20 שניות בודקים אם אושרה, והכפתור הופך לירוק בלי רענון. רק כשיש אדומות
+    // במסך והלשונית גלויה; עוזבים את הלוח — נעצר
+    clearTimeout(letterWatchT);
+    const payBody = main.querySelector('.pay-body');
+    const watchLetters = async () => {
+      if (!payBody?.isConnected) return;
+      const sent = Object.entries(r.toPayment?.letters ?? {}).filter(([, st]) => st === 'pending').map(([k]) => k);
+      if (sent.length && !document.hidden) {
+        try {
+          const now = (await api('POST', '/api/priority/payments/letters', { refs: sent })).letters ?? {};
+          if (!payBody.isConnected) return;
+          for (const ref of sent) {
+            const st = now[ref];
+            if (st === 'pending') continue;
+            paintLetter(ref, st === 'approved' ? 'approved' : null);
+            const sup = r.items?.find((x) => x.ref === ref)?.supplier;
+            const who = sup ? ` ל${sup.name || sup.code}` : '';
+            if (st === 'approved') toast(`הוראת העברה${who} אושרה ✓`);
+            else if (st === 'rejected') toast(`הוראת העברה${who} לא אושרה`, true);
+          }
+        } catch { /* ננסה שוב בסבב הבא */ }
+      }
+      letterWatchT = setTimeout(watchLetters, LETTER_WATCH_MS);
+    };
+    letterWatchT = setTimeout(watchLetters, LETTER_WATCH_MS);
     main.querySelector('.pay-body')?.addEventListener('pointerover', preLetter);
     main.querySelector('.pay-body')?.addEventListener('focusin', preLetter);
     main.querySelector('.pay-body')?.addEventListener('click', (e) => {

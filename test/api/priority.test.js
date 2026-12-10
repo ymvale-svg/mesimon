@@ -251,6 +251,14 @@ test('✍️ הוראת העברה לחתימה: הדף מוגש בלי התחב
   assert.equal((await as(emp)('DELETE', '/api/priority/payments/letter/sign/1')).status, 403);
   assert.equal((await as(admin)('POST', '/api/priority/payments/letter/sign', { ref: 'raba:receipt:X', approved: 100 })).status, 404);
   assert.equal((await as(admin)('DELETE', '/api/priority/payments/letter/sign/99999')).status, 404);
+  // 🚦 (10.12.26) מצב ההוראות — לעדכון הכפתור בלוח בלי רענון; ✅ ה-PDF החתום — רק לכספים, ובלי הוראה מאושרת — 404
+  assert.equal((await as(emp)('POST', '/api/priority/payments/letters', { refs: ['raba:receipt:X'] })).status, 403);
+  const st = await as(admin)('POST', '/api/priority/payments/letters', { refs: ['raba:receipt:X'] });
+  assert.equal(st.status, 200);
+  assert.deepEqual(st.json.letters, {});
+  assert.deepEqual((await as(admin)('POST', '/api/priority/payments/letters', {})).json.letters, {});
+  assert.equal((await as(emp)('GET', '/api/priority/payments/letter/signed?ref=raba:receipt:X')).status, 403);
+  assert.equal((await as(admin)('GET', '/api/priority/payments/letter/signed?ref=raba:receipt:X')).status, 404);
 });
 
 test('🏷️ פריטים למחירון: עובד — 403 ו-me.pricelist ריק; מנהל מערכת — רואה; מנהלת הרכש — רואה', async () => {
