@@ -276,6 +276,8 @@ function register(router) {
       }
     }
     const r = await Payments.report(actor, f);
+    // 🚦 הוראת העברה בכל שורה: נשלחה לחתימה (אדום) / אושרה (ירוק)
+    if (r.toPayment) r.toPayment.letters = TransferSign.statusesOf((r.items ?? []).map((i) => i.ref));
     if (sp.get('format') !== 'xlsx') return sendJson(res, 200, r);
     const buf = Payments.toXlsx(r, { banks: ToPayment.allowed(actor) });
     res.writeHead(200, {
