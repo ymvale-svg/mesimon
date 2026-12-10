@@ -25,6 +25,10 @@
  *     נבדק ב-test11). תשלום שעוד טיוטא — אי אפשר; נאמר לעובד.
  *   • משיכה שנכשלה אחרי שהחשבונית נוצרה — הטיוטא נשארת (אי אפשר למחוק דרך ה-API), וחוזרים עם הקישור אליה ועם הסיבה.
  *     הנספח נכשל — החשבונית בכל זאת נפתחת, עם הודעה.
+ *   • **מתשלום בלי חשבונית** (‎type: 'payment'‎, ‎unbilled.js‎; סעיף 15, 10.12.26) — הוראת קבע / העברה / המחאה שאין עליה חשבונית ספק:
+ *     אותו חלון, בלי מסמך שנלחץ. הקבלות של הספק — לבחירה (מה שהחשבונית מהמייל מכסה — מסומן); לא נבחרה אף אחת — **שורה אחת**
+ *     (הפריט וחשבון ההוצאה מהחשבונית הקודמת של הספק, הסכום לפני מע"מ — מהמייל / מהסריקה, או התשלום חלקי 1.18). התשלום עצמו
+ *     מסומן ב"תשלומים לחשבונית" (הוראת קבע — לפי תנועת היומן, ‎FNCNUM‎). **לא נוצר שום תשלום** (856).
  */
 const D = require('../core').Db;
 const Priority = require('../integrations').Priority;
@@ -33,6 +37,7 @@ const Access = require('./priority-access');
 const MailInvoices = require('./mail-invoices');
 const Scan = require('./invoice-scan');
 const SupplierPayments = require('./supplier-payments');
+const Unbilled = require('./unbilled');
 const SupplierIndex = require('./supplier-index');
 const Approvals = require('./priority-approvals');
 const FinanceAudit = require('./finance-audit');
@@ -71,8 +76,14 @@ function draftsFor(refs) {
 
 const parse = (t) => { try { return JSON.parse(t) ?? {}; } catch { return {}; } };
 
-/** שורה מהלוח עם הנתונים שלה. ‎null‎ — לא קיימת */
+/** שורה מהלוח עם הנתונים שלה. ‎null‎ — לא קיימת. תשלום בלי חשבונית (‎pay:…‎) — מ-‎unbilled_payments‎, באותו מבנה */
 function rowOf(ref) {
+  if (Unbilled.isRef(ref)) {
+    const p = Unbilled.byRef(ref);
+    return p ? { ref: String(ref), company: p.company, type: 'payment', docno: p.ref, stage: 'open', paid_how: '',
+      it: { supplier: { code: p.supname, name: p.supdes || p.supname }, amount: p.amount, booknum: '', date: p.pay_date,
+        payment: { kind: p.kind, ref: p.ref, amount: p.amount, date: p.pay_date, checkNo: p.check_no, details: p.details } } } : null;
+  }
   const row = D.get('SELECT ref, company, type, docno, stage, paid_how, data FROM payment_items WHERE org_id = ? AND ref = ?', ORG, String(ref ?? ''));
   return row ? { ...row, it: parse(row.data) } : null;
 }
@@ -81,8 +92,8 @@ function rowOf(ref) {
 function check(actor, row) {
   if (!allowed(actor)) throw new ToInvoiceError('רק מחלקת כספים ומנהל המערכת יכולים ליצור חשבונית ספק מהלוח', { status: 403 });
   if (!row) throw new ToInvoiceError('השורה לא נמצאה בלוח התשלומים — לרענן את הלוח', { status: 404 });
-  if (!supports(row.type)) throw new ToInvoiceError('חשבון עסקה — המשיכה לחשבונית ספק עוד לא זמינה מהלוח; לפתוח אותו בפריוריטי', { status: 400 });
-  if (!waiting(row)) throw new ToInvoiceError(`${row.docno} כבר לא ממתין לחשבונית (עבר לחשבונית או בוטל) — לרענן את הלוח`, { status: 409 });
+  if (!supports(row.type) && row.type !== 'payment') throw new ToInvoiceError('חשבון עסקה — המשיכה לחשבונית ספק עוד לא זמינה מהלוח; לפתוח אותו בפריוריטי', { status: 400 });
+  if (row.type !== 'payment' && !waiting(row)) throw new ToInvoiceError(`${row.docno} כבר לא ממתין לחשבונית (עבר לחשבונית או בוטל) — לרענן את הלוח`, { status: 409 });
   if (!row.it?.supplier?.code) throw new ToInvoiceError('חסר הספק של המסמך — לרענן את הלוח', { status: 409 });
 }
 
@@ -106,6 +117,8 @@ async function existingOf(row) {
   const prev = drafts()[row.ref];
   if (!prev) return null;
   const iv = await Priority.supplierInvoice(row.company, prev.ivnum).catch(() => null);
+  // תשלום בלי חשבונית — הטיוטא עצמה (אין מסמך שהיא מושכת)
+  if (row.type === 'payment') return iv ? { ivnum: iv.IVNUM, link: Priority.docLink(row.company, 'PINVOICES', iv.IVNUM) } : null;
   return iv && iv.docs.includes(row.docno) ? { ivnum: iv.IVNUM, link: Priority.docLink(row.company, 'PINVOICES', iv.IVNUM) } : null;
 }
 
@@ -154,14 +167,16 @@ async function options(actor, ref) {
   const existing = await existingOf(row);
   if (existing) return { existing };
   const rows = siblings(row);
-  const first = rows.find((r) => r.ref === row.ref);
+  const pay = row.type === 'payment' ? row.it.payment : null;
+  // תשלום בלי חשבונית: ה"ראשונה" — התשלום עצמו (חשבונית מהמייל בסכום שלו), והקבלות של הספק — לבחירה
+  const first = pay ? { ref: row.ref, booknum: '', amount: pay.amount } : rows.find((r) => r.ref === row.ref);
   const sup = row.it.supplier;
   // הספק באינדקס (מהדוח היומי); חדש שעוד לא שולם השנה — שורה אחת מה-API
   await SupplierIndex.ensure(row.company, sup.code);
-  const mails = MailInvoices.candidates(row.company, sup.code, rows, first);
+  const mails = MailInvoices.candidates(row.company, sup.code, pay ? [first, ...rows] : rows, first);
   const best = mails[0]?.strength === 'strong' ? mails[0] : null;
   const pre = new Set(best ? best.refs : []);
-  pre.add(row.ref);
+  if (!pay) pre.add(row.ref);
   // חשבון ההוצאה מהפעם הקודמת של הספק — כמה שורות מפריוריטי, רק בלחיצה; לא זמין — בלי הצעה
   const expense = await Priority.lastExpenseAccount(row.company, sup.code).catch(() => null);
   // התשלומים של הספק (העברות והמחאות, מהדוח היומי) — לפי הסכום שבוחרים בחלון
@@ -178,10 +193,19 @@ async function options(actor, ref) {
     details: detailsOf(sup.name || sup.code),
     expense, payments, tol: SupplierPayments.TOL, allocationFrom: ALLOCATION_FROM,
     twins: twinsOf(row),
-    // 💸 לסימון ב"תשלומים לחשבונית" בפתיחה: מהלוח / "נראה ששולם", ומהדוח — בסכום של הקבלות שסומנו
-    linkable: linkableOf(rows, pre, payments)
+    // 💸 לסימון ב"תשלומים לחשבונית" בפתיחה: מהלוח / "נראה ששולם", ומהדוח — בסכום של הקבלות שסומנו. תשלום בלי חשבונית — הוא עצמו
+    linkable: pay ? [payLinkable(pay)] : linkableOf(rows, pre, payments),
+    payment: pay ? { ...pay, existing: Unbilled.openInvoicesFor(row.company, sup.code, pay.amount).map((x) => ({ ...x, link: Priority.docLink(row.company, 'PINVOICES', x.ivnum) })) } : null
   };
 }
+
+/** התשלום של השורה, לסימון ב"תשלומים לחשבונית": העברה / המחאה — לפי המספר; הוראת קבע — לפי תנועת היומן (‎FNCNUM‎) */
+const payLinkable = (pay) => ({ ivnum: pay.ref, refs: [], amount: pay.amount, source: 'unbilled', kind: pay.kind.toLowerCase(), final: true, date: pay.date, checked: true,
+  label: pay.kind === 'ST' ? `הוראת קבע · תנועה ${pay.ref}` : pay.ref });
+
+/** מחיר לפני מע"מ לשורה (תשלום בלי קבלות): מהמייל / מהסריקה, אחרת הסכום חלקי ‎1 + VAT‎ */
+const VAT = 0.18;
+const netOf = (gross) => Math.round((Number(gross) / (1 + VAT)) * 100) / 100;
 
 /** "פרטים" — אצלכם תמיד "ח-ן" ושם הספק (הוחלט 02.12.26); אפשר להוסיף מילה במסך */
 const detailsOf = (name) => `ח-ן ${String(name ?? '').trim()}`.slice(0, 48);
@@ -227,7 +251,7 @@ async function create(actor, ref, opts = {}) {
     throw err;
   }
 }
-async function createInvoice(actor, ref, { refs, booknum, mailId, date, details, account, scanToken, allocation, payments, force } = {}) {
+async function createInvoice(actor, ref, { refs, booknum, mailId, date, details, account, scanToken, allocation, payments, force, net, part, project } = {}) {
   const row = rowOf(ref);
   check(actor, row);
   const existing = await existingOf(row);
@@ -235,13 +259,14 @@ async function createInvoice(actor, ref, { refs, booknum, mailId, date, details,
 
   // הקבלות: זו שנלחצה, ועוד קבלות פתוחות של אותו ספק באותה חברה בלבד
   const allowedRefs = new Map(siblings(row).map((r) => [r.ref, r]));
-  const want = [...new Set([row.ref, ...(Array.isArray(refs) ? refs.map(String) : [])])];
+  const pay = row.type === 'payment' ? row.it.payment : null;
+  const want = [...new Set([...(pay ? [] : [row.ref]), ...(Array.isArray(refs) ? refs.map(String) : [])])];
   const bad = want.filter((r) => !allowedRefs.has(r));
   if (bad.length) throw new ToInvoiceError(`אפשר לשייך רק קבלות פתוחות של אותו ספק באותה חברה (${bad.map((r) => r.split(':').pop()).join(', ')})`, { status: 400 });
   const docs = want.map((r) => allowedRefs.get(r));
 
   if (mailId) await SupplierIndex.ensure(row.company, row.it.supplier.code);
-  const mail = mailId ? MailInvoices.forRow(mailId, row.company, row.it.supplier.code, want) : null;
+  const mail = mailId ? MailInvoices.forRow(mailId, row.company, row.it.supplier.code, [row.ref, ...want]) : null;
   const bn = String(booknum ?? '').trim() || String(mail?.doc_number ?? '').trim();
   if (!bn) throw new ToInvoiceError('מה מספר החשבונית של הספק?', { status: 428, need: 'booknum', suggest: String(row.it.booknum ?? '').trim() });
   const scanned = scanToken ? Scan.fileOf(scanToken, row.company, row.it.supplier.code) : null;
@@ -273,6 +298,7 @@ async function createInvoice(actor, ref, { refs, booknum, mailId, date, details,
   const link = Priority.docLink(row.company, 'PINVOICES', ivnum);
   const map = drafts();
   for (const d of docs) map[d.ref] = { company: row.company, ivnum, docno: d.docno, at: D.nowIso(), by: actor.id, byName: actor.name ?? '' };
+  if (pay) map[row.ref] = { company: row.company, ivnum, docno: row.docno, at: D.nowIso(), by: actor.id, byName: actor.name ?? '' };
   D.setSetting(MAP, map);
   for (const d of docs) {
     try {
@@ -284,6 +310,12 @@ async function createInvoice(actor, ref, { refs, booknum, mailId, date, details,
   // חשבון ההוצאה (מהפעם הקודמת, או מה שנבחר בחלון) — לכל השורות
   const warnings = [];
   const acc = String(account ?? '').trim();
+  // 🧾 תשלום בלי קבלות — שורה אחת (חשבונית שירות): הפריט מהחשבונית הקודמת של הספק, המחיר לפני מע"מ
+  if (pay && !docs.length) {
+    const price = Number(net) > 0 ? Number(net) : Number(mail?.net) > 0 ? Number(mail.net) : netOf(Number(mail?.total) > 0 ? mail.total : pay.amount);
+    try { await Priority.addInvoiceLine(row.company, ivnum, { part: String(part ?? '').trim() || '000', price, acc, project: String(project ?? '').trim() }); }
+    catch (err) { warnings.push(`השורה בחשבונית לא נוספה (${err.message}) — להוסיף במסך.`); }
+  }
   if (acc) {
     try { await Priority.setInvoiceAccount(row.company, ivnum, acc); }
     catch (err) { warnings.push(`חשבון ההוצאה ${acc} לא נרשם (${err.message}) — לבחור במסך.`); }
@@ -314,7 +346,8 @@ async function createInvoice(actor, ref, { refs, booknum, mailId, date, details,
     try {
       const open = await Priority.invoicePayments(row.company, ivnum);
       for (const p of want2) {
-        const line = open.find((x) => x.IVNUM === p);
+        // העברה / המחאה — לפי המספר (‎IVNUM‎); הוראת קבע — לפי תנועת היומן (‎FNCNUM‎)
+        const line = open.find((x) => x.PAYFLAG !== 'Y' && (x.IVNUM === p || (pay?.kind === 'ST' && x.FNCNUM === p)));
         if (!line) { warnings.push(`${p} לא נמצא בתשלומים הפתוחים של הספק (אולי עוד טיוטא, או כבר משויך) — לשייך במסך.`); continue; }
         await Priority.linkInvoicePayment(row.company, ivnum, line.FNCTRANS, line.KLINE);
         linked.push(p);
@@ -323,9 +356,33 @@ async function createInvoice(actor, ref, { refs, booknum, mailId, date, details,
       warnings.push(`שיוך התשלום נכשל (${err.message}) — לשייך במסך.`);
     }
   }
+  // התשלום שויך — יוצא מ"סגירת חשבוניות" (בסנכרון הבא הוא כבר לא בדוח)
+  if (pay && linked.includes(pay.ref)) Unbilled.done(row.ref);
   const warning = warnings.join(' ');
   console.log(`[משימון] חשבונית ספק: ${docs.map((d) => d.docno).join(', ')} ← ${ivnum}${mail ? ` (מהמייל ${bn})` : scanned ? ` (סריקה ${bn})` : ''}${attached ? ', בנספחים' : ''}${allocated ? ', הקצאה' : ''}${linked.length ? `, תשלומים ${linked.join(', ')}` : ''} (משתמש ${actor.id})`);
   return { ivnum, link, existing: false, attached, allocated, verify, linked, warning, docs: docs.map((d) => d.docno) };
+}
+
+/**
+ * 🔗 "יש כבר חשבונית" — תשלום בלי חשבונית, וחשבונית ספק פתוחה של אותו ספק באותו סכום (‎Unbilled.openInvoicesFor‎): בלי לפתוח חדשה, רק
+ * מסמנים את התשלום ב"תשלומים לחשבונית" שלה. ‎{ ivnum, link, linked }‎
+ */
+async function linkExisting(actor, ref, ivnum) {
+  const row = rowOf(ref);
+  check(actor, row);
+  if (row.type !== 'payment') throw new ToInvoiceError('רק לתשלום בלי חשבונית', { status: 400 });
+  const pay = row.it.payment;
+  const iv = Unbilled.openInvoicesFor(row.company, row.it.supplier.code, pay.amount).find((x) => x.ivnum === String(ivnum ?? ''));
+  if (!iv) throw new ToInvoiceError(`${ivnum} כבר לא פתוחה לספק הזה באותו סכום — לרענן`, { status: 409 });
+  const link = Priority.docLink(row.company, 'PINVOICES', iv.ivnum);
+  let open;
+  try { open = await Priority.invoicePayments(row.company, iv.ivnum); } catch (err) { throw new ToInvoiceError(`פריוריטי לא ענתה (${err.message}) — לשייך במסך`, { status: 502, link }); }
+  const line = open.find((x) => x.PAYFLAG !== 'Y' && (x.IVNUM === pay.ref || (pay.kind === 'ST' && x.FNCNUM === pay.ref)));
+  if (!line) throw new ToInvoiceError(`${pay.ref} לא נמצא בתשלומים של ${iv.ivnum} — לשייך במסך`, { status: 409, link });
+  try { await Priority.linkInvoicePayment(row.company, iv.ivnum, line.FNCTRANS, line.KLINE); } catch (err) { throw new ToInvoiceError(`השיוך נכשל (${err.message}) — לשייך במסך`, { status: 502, link }); }
+  Unbilled.done(row.ref);
+  console.log(`[משימון] סגירת חשבוניות: ${pay.ref} ← ${iv.ivnum} (שיוך לחשבונית קיימת, משתמש ${actor.id})`);
+  return { ivnum: iv.ivnum, link, linked: [pay.ref] };
 }
 
 /**
@@ -431,4 +488,4 @@ async function mailFile(actor, ref, id) {
   return m ? MailInvoices.file(m.id) : null;
 }
 
-module.exports = { allowed, supports, options, create, mailFile, scan, verifyAllocation, suggestions, dealLink, waiting, draftsFor, siblings, paymentsOf, linkableOf, returnToInitiator, detailsOf, twinsOf, ToInvoiceError, MAP, ALLOCATION_FROM };
+module.exports = { allowed, supports, options, create, linkExisting, mailFile, scan, verifyAllocation, suggestions, dealLink, waiting, draftsFor, siblings, paymentsOf, linkableOf, returnToInitiator, detailsOf, twinsOf, ToInvoiceError, MAP, ALLOCATION_FROM };

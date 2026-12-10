@@ -920,6 +920,23 @@ CREATE TABLE IF NOT EXISTS supplier_payments (
   PRIMARY KEY (company, ref)
 );
 CREATE INDEX IF NOT EXISTS idx_supplier_payments_sup ON supplier_payments(company, supname);
+-- 🧾 תשלומים בלי חשבונית ספק (‎server/priority/unbilled.js‎, 10.12.26) — מהדוח "חשבוניות פתוחות" (‎SUPNOTRECON‎): שורות תשלום שלא הותאמו
+--    בכרטיס הספק — הוראות קבע שנרשמו בהתאמת הבנק ("הת" ← ‎ST‎), העברות (‎BT‎) והמחאות (‎CH‎). ‎ref‎ — מספר ההעברה / ההמחאה, ולהוראת קבע
+--    תנועת היומן. ‎kind = 'GI'‎ — חשבונית ספק פתוחה (‎ref‎ = ‎IVNUM‎, ‎check_no‎ = מספר החשבונית של הספק): "יש כבר חשבונית — רק לשייך"
+CREATE TABLE IF NOT EXISTS unbilled_payments (
+  company    TEXT    NOT NULL,
+  kind       TEXT    NOT NULL,
+  ref        TEXT    NOT NULL,
+  supname    TEXT    NOT NULL,
+  supdes     TEXT    NOT NULL DEFAULT '',
+  amount     REAL    NOT NULL DEFAULT 0,
+  pay_date   TEXT    NOT NULL DEFAULT '',
+  details    TEXT    NOT NULL DEFAULT '',
+  check_no   TEXT    NOT NULL DEFAULT '',
+  updated_at TEXT    NOT NULL,
+  PRIMARY KEY (company, kind, ref, supname)
+);
+CREATE INDEX IF NOT EXISTS idx_unbilled_payments_sup ON unbilled_payments(company, supname);
 -- 🏦 המחאות שנפרעו — "משיכת שק" בדפי הבנק (בזק זהב), מכל חשבונות הבנק של החברה (‎priority/supplier-payments.js‎, 07.12.26).
 --    ‎check_no‎ — בלי אפסים מובילים
 CREATE TABLE IF NOT EXISTS bank_checks (
