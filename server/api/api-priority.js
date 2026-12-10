@@ -16,7 +16,7 @@
  *   • ‎GET /api/priority/payments?format=pdf‎ — 📦 ייצוא עם נספחים (כספים): לפי הסינון — הטבלה, דף חוצץ לכל שורה והסריקות מפריוריטי.
  *   • ‎GET /api/priority/payments/transfers‎ — 🏦 מוכנות להעברה (כספים): הטיוטות, אקסל; ‎POST …/transfers/close‎ — הפיכה לפקודה.
  *     ‎GET …/payments/letter?ref=‎ — ✉️ הוראת העברה: החלון; ‎POST …/payments/letter‎ — ה-PDF (מכתב לבנק, ממולא ומחושב).
- *     ✍️ ‎POST …/payments/letter/sign‎ — שליחה למורשי החתימה; ‎DELETE …/letter/sign/:id‎ — ביטול. ‎/api/priority/sign/:token‎ (+‎/pdf‎, ‎/reject‎) —
+ *     ✍️ ‎POST …/payments/letter/sign‎ — שליחה למורשי החתימה; ‎GET …/letter/signed?ref=‎ — ה-PDF החתום (הכפתור הירוק); ‎DELETE …/letter/sign/:id‎ — ביטול. ‎/api/priority/sign/:token‎ (+‎/pdf‎, ‎/reject‎) —
  *     הדף לחתימה, בלי התחברות.
  *     ‎GET …/payments/missing-banks‎ — ספקים בלוח בלי חשבון בנק בכרטיס (להשלמה בפריוריטי).
  *   • ‎POST /api/priority/payments/move‎ — 📅 להעביר שורה ל-15 אחר (כספים). ‎POST …/payments/closing/nag‎ — תזכורת לספק: לשלוח / להפסיק / מייל.
@@ -446,6 +446,16 @@ function register(router) {
     const actor = userOnly(ctx);
     const b = await readJson(req);
     try { sendJson(res, 200, { sign: await TransferSign.start(actor, b ?? {}) }); } catch (err) { signErr(res, err); }
+  });
+  // ✅ הכפתור הירוק: ה-PDF החתום (‎?ref=‎) — ישר להורדה
+  router.get('/api/priority/payments/letter/signed', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    if (!ToPayment.allowed(actor)) throw forbidden('רק מחלקת כספים, ההנהלה ומנהל המערכת');
+    const f = await TransferSign.signedPdf(parseUrl(req).searchParams.get('ref'));
+    if (!f) throw notFound('אין הוראת העברה מאושרת לשורה הזו');
+    res.writeHead(200, { 'content-type': 'application/pdf', 'content-length': f.buf.length, 'cache-control': 'no-store',
+      'content-disposition': `attachment; filename="transfer-order-signed.pdf"; filename*=UTF-8''${encodeURIComponent(f.fileName)}` });
+    res.end(f.buf);
   });
   router.delete('/api/priority/payments/letter/sign/:id', async (req, res, ctx) => {
     const actor = userOnly(ctx);

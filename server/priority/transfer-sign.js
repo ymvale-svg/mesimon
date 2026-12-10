@@ -267,6 +267,16 @@ async function pdfOf(token) {
   return { buf: await Letter.render(x.r.company, x.r.letter, signedOf(x.r)), fileName: `הוראת העברה — ${x.r.supplier}.pdf` };
 }
 
+/**
+ * ✅ (10.12.26) הכפתור הירוק בשורה — ה-PDF החתום של ההוראה שאושרה (האחרונה של השורה), להורדה ישר. ‎null‎ — אין הוראה מאושרת.
+ */
+async function signedPdf(ref) {
+  const x = D.get("SELECT id FROM transfer_signs WHERE ref = ? ORDER BY id DESC LIMIT 1", String(ref ?? ''));
+  const r = x ? load(x.id) : null;
+  if (!r || r.status !== 'approved') return null;
+  return { buf: await Letter.render(r.company, r.letter, signedOf(r)), fileName: `הוראת העברה חתומה — ${r.supplier} — ${Letter.dmy(r.letter.date)}.pdf` };
+}
+
 /** חתימה: ‎image‎ — ‎data:image/png;base64,…‎ מהקנבס */
 async function sign(token, b = {}) {
   const x = byToken(token);
@@ -349,4 +359,4 @@ async function complete(r) {
   return result;
 }
 
-module.exports = { stampAt, isCeo, start, statusOf, statusesOf, cancel, view, pdfOf, sign, reject, complete, SignError, TTL_DAYS, ATTACH_KINDS, _byToken: byToken };
+module.exports = { stampAt, isCeo, start, statusOf, statusesOf, signedPdf, cancel, view, pdfOf, sign, reject, complete, SignError, TTL_DAYS, ATTACH_KINDS, _byToken: byToken };

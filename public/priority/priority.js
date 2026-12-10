@@ -1217,7 +1217,7 @@
     const payLink = (d) => `<a class="btn small prio" href="${esc(d.link)}" target="_blank" rel="noopener" title="${esc(d.label)}">${d.kind === 'ch' ? 'המחאה' : 'העברה'} ${d.final ? 'שולמה' : 'בפריוריטי'} · <span class="ltr-inline">${esc(d.ivnum)}</span></a>`;
     // ✉️ "הוראת העברה" (07.12.26) — מכתב לבנק, לפי הצורך (לא לכל העברה): הסכום, הניכוי, הנטו ובמילים — מחושבים וממולאים
     // 🚦 (10.12.26) הצבע לפי סבב החתימות: נשלחה וממתינה — אדום; אושרה — ירוק
-    const LETTER_ST = { pending: ['lt-sent', 'נשלחה לחתימה — ממתינה'], approved: ['lt-ok', 'אושרה — נחתמה'] };
+    const LETTER_ST = { pending: ['lt-sent', 'נשלחה לחתימה — ממתינה'], approved: ['lt-ok', 'אושרה — לחיצה מורידה את ה-PDF החתום'] };
     const letterBtn = (ref) => {
       const [cls, st] = LETTER_ST[r.toPayment?.letters?.[ref]] ?? ['', ''];
       return `<button type="button" class="btn small pay-letter-go ${cls}" title="${st ? `${st} · ` : ''}הוראת העברה — מכתב לבנק (PDF): הסכום, הניכוי במקור, הנטו ובמילים">${cls === 'lt-ok' ? ui('check') : ''}<span>הוראת העברה</span></button>`;
@@ -1703,6 +1703,22 @@
       });
       if (o.sign?.status) paintLetter(ref, o.sign.status);
     };
+    const downloadSigned = async (btn) => {
+      const ref = btn.closest('.pay-pay')?.dataset.ref;
+      if (!ref || btn.disabled) return;
+      btn.disabled = true;
+      try {
+        const res = await fetch(`/api/priority/payments/letter/signed?ref=${encodeURIComponent(ref)}`, { credentials: 'same-origin' });
+        if (!res.ok) { const j = await res.json().catch(() => null); throw new Error(j?.error ?? `שגיאה ${res.status}`); }
+        const name = decodeURIComponent((res.headers.get('content-disposition') ?? '').match(/filename\*=UTF-8''([^;]+)/)?.[1] ?? 'הוראת העברה חתומה.pdf');
+        const url = URL.createObjectURL(await res.blob());
+        const a = document.createElement('a');
+        a.href = url; a.download = name;
+        document.body.append(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+      } catch (err) { toast(err.message, true); }
+      btn.disabled = false;
+    };
     const createPayment = async (cell, body) => {
       const win = window.open('', '_blank');
       try {
@@ -1787,7 +1803,8 @@
     // (רק אחרי רבע שנייה על אותו כפתור — מעבר עכבר על הטבלה לא מעמיס על פריוריטי)
     let preT = null;
     const preLetter = (e) => {
-      const ref = e.target.closest?.('.pay-letter-go')?.closest('.pay-pay')?.dataset.ref;
+      const b = e.target.closest?.('.pay-letter-go:not(.lt-ok)');
+      const ref = b?.closest('.pay-pay')?.dataset.ref;
       clearTimeout(preT);
       if (ref) preT = setTimeout(() => letterFetch(ref).catch(() => {}), e.type === 'focusin' ? 0 : 250);
     };
@@ -1827,7 +1844,9 @@
         }).catch((err) => toast(err.message, true));
       }
       const lt = e.target.closest('.pay-letter-go');
-      if (lt) openLetterDialog(lt.closest('.pay-pay'));
+      // ✅ ירוק (אושרה) — ה-PDF החתום ישר, בלי החלון
+      if (lt?.classList.contains('lt-ok')) downloadSigned(lt);
+      else if (lt) openLetterDialog(lt.closest('.pay-pay'));
       // 🔗 תזכורת לספק — לשלוח עכשיו
       const ng = e.target.closest('.pay-nag');
       if (ng) {

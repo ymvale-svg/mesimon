@@ -175,6 +175,18 @@ test('🚦 statusesOf (10.12.26) — לצבע הכפתור בשורה: נשלח�
   assert.deepEqual(S.statusesOf([]), {});
 });
 
+test('✅ signedPdf (10.12.26) — הכפתור הירוק: ה-PDF החתום של ההוראה שאושרה; ממתינה / אין — null', async (t) => {
+  setup(t, { mode: 'any', notify: null });
+  assert.equal(await S.signedPdf('raba:receipt:GR1'), null);
+  await S.start(actor(admin), { ...body, channel: 'mail' });
+  assert.equal(await S.signedPdf('raba:receipt:GR1'), null, 'ממתינה — עוד אין חתום');
+  await S.sign(tokenOf(0), { image: PNG });
+  const f = await S.signedPdf('raba:receipt:GR1');
+  assert.equal(f.buf.subarray(0, 4).toString(), '%PDF');
+  assert.match(f.fileName, /^הוראת העברה חתומה — שוורץ אדריכלים — 15\.12\.2026\.pdf$/);
+  assert.equal((await K.L().PDFDocument.load(f.buf)).getPageCount(), 1);
+});
+
 test('בלי מורשי חתימה לחברה / בלי כתובת האתר — לא שולחים; ביטול מהלוח', async (t) => {
   setup(t, { signers: [] });
   await assert.rejects(() => S.start(actor(admin), body), (e) => e.status === 409 && /מורשי חתימה/.test(e.message));
