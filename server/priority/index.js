@@ -43,6 +43,7 @@ module.exports = {
   get SupplierPayments() { return require('./supplier-payments'); },
   get PriorityWaiting() { return require('./priority-waiting'); },
   get ProjectDepts() { return require('./project-depts'); },
+  get ProjectLists() { return require('./project-lists'); },
   get PriorityUsage() { return require('./priority-usage'); },
   get MyDocs() { return require('./my-docs'); },
   get OpensGuard() { return require('./opens-guard'); },

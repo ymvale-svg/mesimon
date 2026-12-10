@@ -525,6 +525,11 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
     const r = dry ? null : BotTips.command(actor.id, t);
     if (r) return out(r.text, {}, { action: 'tips', status: 'ok', result: r.result, react: '✅' });
   }
+  // 🔕 "לא רוצה עדכון יומי כשאין לי כלום" / "תחזיר את העדכון היומי" (סקירה 9.12.26)
+  {
+    const r = dry ? null : DayDigest.command(actor.id, t);
+    if (r) return out(r.text, {}, { action: 'day_digest', status: 'ok', result: r.result, react: '✅' });
+  }
   {
     const r = dry ? null : MailActions.paceCommand(actor.id, t);
     if (r) return out(r.text, {}, { action: 'mail_deadline', status: 'ok', result: r.result, react: '✅' });

@@ -24,6 +24,8 @@ const TTL_MS = 2 * 24 * 60 * 60 * 1000;   // יומיים
 const RESTORABLE = new Set(['mail_remind', 'sent_followup', 'plain_mail']);
 /** פעולה שאין ממנה חזרה (מייל שנשלח) — חוזרת רק כשעוד לא נענתה; "שינוי דעה" עליה היה שולח פעמיים */
 const ONCE = new Set(['plain_mail']);
+/** הצעת תשובה למייל בתוקף שעתיים (#171, כמו ‎MAIL_REPLY_TTL_MS‎ ב-‎wa-mail.js‎) */
+const MAIL_REPLY_MS = 2 * 60 * 60 * 1000;
 
 const keyOf = (userId) => `wa_questions:${userId}`;
 const list = (userId) => { const v = D.getSetting(keyOf(userId), []); return Array.isArray(v) ? v : []; };
@@ -72,7 +74,7 @@ function markAnsweredKey(userId, key, answer = '') {
  *         גם אם התראה אחרת הגיעה אחריה. אחרי שטופל, היא כבר לא "פתוחה" במסד — ולא נשלח פעמיים.
  *   'closed' — כבר נענתה (אותו כפתור), או שעברה ואי אפשר להחזיר
  */
-function decide(q, currentDraft, { text = '', alertOpen = () => false, today = Workdays.todayIL() } = {}) {
+function decide(q, currentDraft, { text = '', alertOpen = () => false, today = Workdays.todayIL(), now = Date.now() } = {}) {
   if (!q || q.owner !== 'chat' || !q.awaiting || !q.draft) return 'free';
   if (draftKey(currentDraft) === q.key) return 'current';
   // 🌙 סיכום הערב ("להעביר למחר?") שנדחק בשאלה אחרת (מייל לאישור) — חוזר כל עוד לא נענה (סקירה 1.12.26), עד סוף היום שאליו
@@ -80,6 +82,9 @@ function decide(q, currentDraft, { text = '', alertOpen = () => false, today = W
   if (q.draft.kind === 'day_evening') return !q.answered && String(q.draft.to ?? '') >= String(today) ? 'restore' : 'closed';
   if (RESTORABLE.has(q.draft.kind) && (!q.answered || (!ONCE.has(q.draft.kind) && q.answer && q.answer !== String(text ?? '').trim()))) return 'restore';
   if (q.draft.alert && q.draft.suggestionIds?.length && alertOpen(q.draft)) return 'restore';
+  // 📬 טיוטת תשובה למייל מהמעבר על המיילים / "זכרת?" שנדחקה ("☀️ מה יש לי היום", תפריט) — חוזרת בתוך שעתיים, כל עוד
+  // ההצעה במסד עוד ממתינה (אחרי שליחה / "לא" היא כבר לא — ולא נשלח פעמיים). סקירה 9.12.26: נענתה "כבר לא פתוחה"
+  if (q.draft.kind === 'mail_reply' && q.draft.suggestionIds?.length && now - (Date.parse(q.draft.offeredAt) || q.at || 0) < MAIL_REPLY_MS && alertOpen(q.draft)) return 'restore';
   return 'closed';
 }
 

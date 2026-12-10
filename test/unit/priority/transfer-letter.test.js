@@ -81,6 +81,35 @@ test('options — הסכום, אחוז הניכוי והלחן מכרטיס הס
   assert.match(o.blocked, /אין חשבון בנק בכרטיס הספק/);
 });
 
+test('⚡ options (10.12.26) — כרטיס שנקרא בדקות האחרונות לא נקרא שוב; ישן — נקרא; חשבונות הבנק של החברה — פעם אחת בחצי שעה; שתי הקריאות במקביל', async (t) => {
+  D.run('DELETE FROM payment_items');
+  row('raba:receipt:GR1');
+  L._clearBanks();
+  const Reports = require('../../../server/integrations').PriorityReports;
+  let reads = 0;
+  let banks = 0;
+  let inFlight = 0;
+  let both = false;
+  t.mock.method(Reports, 'available', () => true);
+  t.mock.method(Reports, 'supplierCard', async () => {
+    reads += 1; inFlight += 1; await new Promise((r) => setTimeout(r, 20)); both ||= inFlight > 1; inFlight -= 1;
+    return { wtax: 5, banks: [{ bank: '12', branch: '1', account: '777', main: true }] };
+  });
+  Fakes.priority(t, { paymentBanks: async () => { banks += 1; inFlight += 1; await new Promise((r) => setTimeout(r, 20)); both ||= inFlight > 1; inFlight -= 1; return [{ cashname: '91012742', des: 'הבינלאומי 12742', n: 1 }]; } });
+  const old = new Date(Date.now() - L.CARD_FRESH_MS - 60000).toISOString();
+  D.setSetting(SupplierCards.KEY, { 'raba:601308': { wtax: 6, banks: [{ bank: '11', branch: '58', account: '133584', main: true }], at: old } });
+  let o = await L.options(actor(admin), 'raba:receipt:GR1');
+  assert.equal(reads, 1, 'ישן — נקרא מפריוריטי');
+  assert.ok(both, 'כרטיס הספק וחשבונות הבנק — במקביל');
+  assert.equal(o.supplierBank.account, '777');
+  assert.equal(o.bankFrom.fresh, true);
+  o = await L.options(actor(admin), 'raba:receipt:GR1');
+  assert.equal(reads, 1, 'נקרא זה עתה — לא שוב');
+  assert.equal(o.supplierBank.account, '777');
+  assert.equal(banks, 1, 'חשבונות הבנק — מהזיכרון');
+  L._clearBanks();
+});
+
 test('build — הלחן מהכרטיס (לא מהחלון); אין בכרטיס — 409; בלי בנק שלנו / סכום / אחוז לא תקין — 400; הבנק נזכר לפעם הבאה', async () => {
   D.run('DELETE FROM payment_items');
   row('raba:receipt:GR1');
