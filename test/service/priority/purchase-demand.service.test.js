@@ -1016,6 +1016,25 @@ function openRequest(u, missing) {
     u.id, JSON.stringify({ project: { code: 'PR1', des: 'אלעד 49 צפון' } }), JSON.stringify(missing.map((m) => ({ ...m, status: 'general' }))), JSON.stringify(missing), D.nowIso()).lastInsertRowid);
 }
 
+// 🔒 #312 (10.12.26): מק"ט שהסבב מצא בקטלוג — כינוי ‎tick‎, וחל אוטומטית בקבלה הבאה (כמו קודם; רק תשובה מהקישור דורשת אישור)
+test('🔒 #312: מק"ט שנמצא בקטלוג בסבב — נשמר כ-tick וחל בלי אישור', async (t) => {
+  H.at(t);
+  const u = buyerWorker();
+  D.run('DELETE FROM part_aliases');
+  priority(t, {
+    findPartExact: async () => null,
+    searchParts: async (c, des) => (des.includes('N2XY') ? [{ p: newPart('90-10-0051', 'כבל נחושת ירוק N2XY 5X10 Synergy'), score: 3, full: true }] : []),
+    newParts: H.Fakes.newParts(() => [newPart('90-10-0051', 'כבל נחושת ירוק N2XY 5X10 Synergy')])
+  });
+  H.chat(t, u);
+  const id = openRequest(u, [CABLE]);
+  D.run('UPDATE pd_part_requests SET header = ? WHERE id = ?', JSON.stringify({ supcode: 'S7', project: { code: 'PR1', des: 'אלעד 49 צפון' } }), id);
+  await Parts.tick();
+  assert.equal(D.get('SELECT source FROM part_aliases').source, 'tick');
+  assert.equal(Parts.aliasOf('test11', 'S7', CABLE.description), '90-10-0051');
+  assert.equal(Parts.aliasToConfirm('test11', 'S7', CABLE.description), null);
+});
+
 test('נפתח מק"ט אחד מתוך שניים — העובד מקבל מיד "נפתחו המק"טים שלא מצאת" והרשימה; כשנפתח גם השני — "להמשיך בדרישה?"', async (t) => {
   H.at(t);                                       // בשעות העבודה — אחרת ההודעה נשמרת לבוקר
   const u = buyerWorker();
