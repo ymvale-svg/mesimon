@@ -1228,9 +1228,11 @@ async function flowIntentOther({ actor, out, state, u }) {
  * הבוט לא מחכה, והעובד ממשיך בשיחה. ‎explicit‎ — "אינסטינקט, …" (לפני ה-AI). שאלה של אינסטינקט שהועברה לעובד
  * ועוד פתוחה — הבקשה הכללית הבאה (‎instinct‎) היא התשובה עליה, ויוצאת בציטוט שלה.
  */
-function instinctSend({ user, actor, dry, out, text, explicit = false }) {
+function instinctSend({ user, actor, dry, out, text, explicit = false, only = null }) {
   const question = explicit ? null : Instinct.openQuestion(user.id);
-  const list = question || dry ? [] : Instinct.takeFiles(user.id);
+  // 🔒 ‎only‎ — רק הקבצים האלה יוצאים (אבטחה 10.12.26); השאר שממתינים יורדים, לא נשלחים בלי שאלה
+  const taken = question || dry ? [] : Instinct.takeFiles(user.id);
+  const list = only ? taken.filter((f) => only.some((o) => o.url === f.url)) : taken;
   const what = question ? 'תשובה לשאלה של אינסטינקט' : `בקשה לאינסטינקט${list.length > 1 ? ` + ${list.length} קבצים` : list.length ? ' + קובץ' : ''}`;
   if (dry) return out(`🤖 (בדיקה) ${what}: "${Instinct.redact(text)}"`, {}, { action: 'instinct', status: 'ok', result: `${what} (בדיקה — לא נשלח)` });
   Instinct.requestFiles(user, text, list, { question, ref: currentMsg.get(actor.id) });
@@ -1315,6 +1317,8 @@ async function flowInstinctReply({ user, actor, dry, out, state, t }) {
  */
 const FILE_REF = /מסמך|קובץ|תמונ|pdf|צילום|סריקה/i;
 const FILE_ASK = 'לשלוח את הקובץ לאינסטינקט?';
+// 🔒 תשובה ל"מה לעשות עם התמונה?" שאומרת שהתמונה לא בשבילנו — לא הוראה לשלוח אותה
+const NOT_FOR_FILE = /^(?:טעות|סתם|בטעות|לא משנה|עזוב|תתעלם|שלחתי בטעות)(?:[\s,.!]|$)/;
 
 async function flowInstinct({ user, actor, dry, out, t, u }) {
   if (!Instinct.allowed(actor)) return NEXT;
@@ -1324,13 +1328,22 @@ async function flowInstinct({ user, actor, dry, out, t, u }) {
   // 📷 הבוט שאל "מה לעשות עם התמונה?" — התשובה (גם שאלה, גם בקול) היא ההוראה לתמונה, גם כשה-AI סיווג "אחר"
   // (סקירה 8.12.26: "איך אני רושם שם שלי במקום יוזר?" נענה בלי התמונה). העובד שלח את התמונה ונשאל עליה — זה האישור.
   // בקשה אחרת ברורה (משימה, מייל…) — לא כאן: היא לא "אחר"
-  if (u.intent === 'other' && Instinct.askedFile(user.id)) return instinctSend({ user, actor, dry, out, text: u.request || t });
+  // 🔒 (סריקת אבטחה 10.12.26) רק התמונה שהבוט שאל עליה יוצאת — לא קבצים אחרים שממתינים (למשל מסמך מהצעת קבלת סחורה
+  // שירדה), שעליהם צריך לשאול כן/לא (#238). ו"לא" / "טעות" / ביטול — התמונה לא יוצאת
+  const asked = u.intent === 'other' ? Instinct.askedFile(user.id) : null;
+  if (asked) {
+    if (WaUi.NO.test(WaUi.normalize(t)) || CANCEL.test(t) || NOT_FOR_FILE.test(t.trim())) {
+      if (!dry) Instinct.takeFiles(user.id);
+      return out('בסדר, התמונה לא נשלחה 👍', {}, { action: 'instinct', status: 'ok', result: 'לא: תמונה לאינסטינקט' });
+    }
+    return instinctSend({ user, actor, dry, out, text: u.request || t, only: [asked] });
+  }
   if (u.intent !== 'instinct' && !file) return NEXT;
   // 🔒 ה-AI לא סיווג כבקשה לאינסטינקט — הקובץ לא יוצא החוצה בלי שהעובד אישר (אבטחה #238)
   if (u.intent !== 'instinct') {
     const count = Instinct.fileCount(user.id);
     const ask = count > 1 ? `לשלוח את ${count} הקבצים לאינסטינקט?` : FILE_ASK;
-    return out(`📎 ${ask}`, { draft: { kind: 'instinct_file', text: u.request || t, file }, awaiting: true },
+    return out(`📎 ${ask}`, { draft: { kind: 'instinct_file', text: u.request || t, file, urls: Instinct.pendingFiles(user.id).map((f) => f.url) }, awaiting: true },
       { action: 'instinct', status: 'ok', result: `בקשה על קובץ (${file.name || 'קובץ'}) — נשאל אם לשלוח לאינסטינקט`, buttons: WaUi.yesNo() });
   }
   return instinctSend({ user, actor, dry, out, text: u.request || t });
@@ -1345,7 +1358,9 @@ async function flowOnInstinctFile(ctx) {
       const { text, file } = state.draft;
       if (dry) return out(`🤖 (בדיקה) בקשה לאינסטינקט + קובץ: "${Instinct.redact(text)}"`, { draft: null }, { action: 'instinct', status: 'ok', result: 'בקשה + קובץ (בדיקה — לא נשלח)' });
       // כמה קבצים ששלח לפני הבקשה (גם מהצעת קבלת סחורה שירדה) — כולם; אחרת הקובץ שבטיוטה
-      const taken = Instinct.takeFiles(user.id);
+      // 🔒 (סריקת אבטחה 10.12.26) רק הקבצים שנספרו בשאלה — קובץ שהגיע אחריה לא יוצא בלי שאלה משלו
+      const urls = state.draft.urls;
+      const taken = Instinct.takeFiles(user.id).filter((f) => !Array.isArray(urls) || urls.includes(f.url));
       const list = taken.length ? taken : [file].filter(Boolean);
       Instinct.requestFiles(user, text, list, { ref: currentMsg.get(actor.id) });
       return out('📤 נשלח לאינסטינקט', { draft: null }, { action: 'instinct', status: 'ok', result: `בקשה לאינסטינקט + ${list.length > 1 ? `${list.length} קבצים` : `קובץ (${file?.name || 'קובץ'})`} — אושר, ברקע` });
