@@ -618,7 +618,7 @@ const stageInfo = (r) => {
   return { invoices: json(r.invoices, []), paidAt: r.paid_at || '', paymentRef: r.payment_ref || '', paidHow: r.paid_how || '',
     payKind: info.kind || '', checkNo: info.check || '', checkCleared: info.cleared ?? null, checkClearedOn: info.clearedOn || '', ambiguous: Boolean(info.ambiguous), payOptions: info.options ?? [], exVat: Boolean(info.exVat), payGroup: info.group ?? [], linked: Boolean(info.linked), payer: info.payer || '',
     // 📅 הצעה (תשלום עד חודש לפני הוראת ההעברה — עוד לא "שולם") · 🏦 שולם מחברה אחרת (אשל)
-    paySuggest: Boolean(info.suggest), payOrder: Boolean(info.order), payVia: info.via || '', payViaName: info.via ? Settings.companies().find((c) => c.code === info.via)?.name ?? info.via : '' };
+    paySuggest: Boolean(info.suggest), payOrder: Boolean(info.order), payNear: Boolean(info.near), payVia: info.via || '', payViaName: info.via ? Settings.companies().find((c) => c.code === info.via)?.name ?? info.via : '' };
 };
 
 /**
@@ -750,7 +750,10 @@ async function confirmPaid(actor, ref, { undo = false } = {}) {
   if (!row) { const e = new Error('השורה לא נמצאה — לרענן את הלוח'); e.status = 404; throw e; }
   if (undo) {
     if (row.paid_how !== 'manual') { const e = new Error('רק מה שסומן "שולם" ביד אפשר להחזיר'); e.status = 409; throw e; }
-    D.run("UPDATE payment_items SET stage = 'open', paid_how = '', paid_at = '', payment_ref = '', paid_info = '{}', stage_at = ? WHERE ref = ?", D.nowIso(), row.ref);
+    // ✅ "שולם" לפי סכום ותאריך שהוחזר — התשלום הזה לא ישויך שוב אוטומטית (‎undone‎; נשאר "נראה ששולם" עד אישור)
+    const was = json(D.get('SELECT paid_info FROM payment_items WHERE ref = ?', row.ref)?.paid_info, {}) ?? {};
+    const undone = was.near && row.payment_ref ? [...new Set([...(was.undone ?? []), row.payment_ref])] : was.undone ?? [];
+    D.run("UPDATE payment_items SET stage = 'open', paid_how = '', paid_at = '', payment_ref = '', paid_info = ?, stage_at = ? WHERE ref = ?", JSON.stringify(undone.length ? { undone } : {}), D.nowIso(), row.ref);
     console.log(`[משימון] תשלומים: ${row.ref} הוחזר לממתין (משתמש ${actor.id})`);
     return { ref: row.ref, stage: 'open' };
   }
@@ -920,7 +923,7 @@ function moneyRows() {
 function payText(i) {
   if (i.paidHow === 'guess' && i.paySuggest) return `הצעה: שולם ${dmy(i.paidAt)} (${i.paymentRef}${i.payVia ? ` — מ${i.payViaName}` : ''}) — לפני הוראת ההעברה, לבדיקה`;
   if (i.paidHow === 'guess') return `שולם ${dmy(i.paidAt)} (${i.paymentRef}${i.payVia ? ` — מ${i.payViaName}` : ''}) — לפי סכום, עוד בלי חשבונית ספק${i.ambiguous ? ' — שיוך לבדיקה' : ''}`;
-  if (i.paidAt || i.paymentRef) return `שולם ${dmy(i.paidAt)}${i.paymentRef ? ` (${i.paymentRef})` : ''}${i.payer && !i.payVia ? ` — מחשבון ${companyName(i.payer)}` : ''}${i.paidHow === 'amount' ? ' — לפי סכום' : i.paidHow === 'board' ? ' — עוד בלי חשבונית מס' : i.paidHow === 'manual' ? (i.payOrder ? ` — לפי הוראת העברה${i.payVia ? `, מ${i.payViaName}` : ''}` : ' — סומן ביד') : ''}`;
+  if (i.paidAt || i.paymentRef) return `שולם ${dmy(i.paidAt)}${i.paymentRef ? ` (${i.paymentRef})` : ''}${i.payer && !i.payVia ? ` — מחשבון ${companyName(i.payer)}` : ''}${i.paidHow === 'amount' ? ' — לפי סכום' : i.paidHow === 'board' ? ' — עוד בלי חשבונית מס' : i.paidHow === 'manual' ? (i.payOrder ? ` — לפי הוראת העברה${i.payVia ? `, מ${i.payViaName}` : ''}` : i.payNear ? ' — לפי סכום ותאריך, עוד בלי חשבונית ספק' : ' — סומן ביד') : ''}`;
   if (i.invoices?.length && !i.partialInvoiced) return `בחשבונית ${i.invoices.join(', ')}`;
   return 'ממתין';
 }

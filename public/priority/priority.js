@@ -53,6 +53,8 @@
     };
   }
   const letterPre = new Map();
+  let letterWatchT = null;
+  const LETTER_WATCH_MS = 20000;   // 🚦 מעקב אחרי הוראות שנשלחו לחתימה — טיימר אחד לכל המסך
   const loading = (small = false) => `<div class="loader${small ? ' sm' : ''}" role="status" aria-live="polite"><span class="loader-ring" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span class="loader-t">טוען…</span></div>`;
 
   async function api(method, url, body) {
@@ -1182,7 +1184,7 @@
       if (i.paidHow === 'guess' && i.paySuggest) return `<span class="pill p-warn" title="${i.payVia && !i.payOrder ? `תשלום ${esc(i.paymentRef)} מ${esc(i.payViaName || i.payVia)} באותו סכום לאותו ספק — לא חד-משמעי (כמה מסמכים / תשלומים), לבדוק ולאשר` : `תשלום ${esc(i.paymentRef)} באותו סכום לאותו ספק, עד חודש לפני הוראת ההעברה — לבדוק ולאשר`}">${ui('alert')} הצעה: שולם ${dm(i.paidAt)}?</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${via}${checkLine(i)}`;
       if (i.paidHow === 'guess') return `<span class="pill p-ok" title="תשלום ${esc(i.paymentRef)} באותו סכום לאותו ספק — עוד לא הותאם לחשבונית בפריוריטי">שולם ${dm(i.paidAt)}</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${via}${checkLine(i)}<div class="muted small">עוד בלי חשבונית ספק</div>`;
       if (i.paidHow === 'board') return `<span class="pill p-ok" title="התשלום נפתח מהלוח ונסגר בפריוריטי — מחכים לחשבונית המס">שולם ${dm(i.paidAt)}</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${checkLine(i)}<div class="muted small">עוד בלי חשבונית מס</div>`;
-      if (r.view === 'paid' && i.paidHow === 'manual') return `<span class="pill p-ok">שולם ${dm(i.paidAt)}</span>${i.paymentRef ? `<div class="muted small ltr-inline">${esc(i.paymentRef)}</div>` : ''}${i.payOrder ? '<div class="muted small">לפי הוראת העברה</div>' : ''}${i.payer || i.payVia ? payerLine(i) : i.payOrder ? '' : '<div class="muted small">סומן ביד</div>'}${r.canConfirm ? `<button type="button" class="btn small pay-unconfirm" data-ref="${esc(i.ref)}">${ui('undo')}<span>להחזיר לממתין</span></button>` : ''}`;
+      if (r.view === 'paid' && i.paidHow === 'manual') return `<span class="pill p-ok">שולם ${dm(i.paidAt)}</span>${i.paymentRef ? `<div class="muted small ltr-inline">${esc(i.paymentRef)}</div>` : ''}<div class="muted small">${i.payOrder ? 'לפי הוראת העברה' : i.payNear ? 'לפי סכום ותאריך · עוד בלי חשבונית ספק' : i.payer || i.payVia ? '' : 'סומן ביד'}</div>${payerLine(i)}${r.canConfirm ? `<button type="button" class="btn small pay-unconfirm" data-ref="${esc(i.ref)}">${ui('undo')}<span>להחזיר לממתין</span></button>` : ''}`;
       if (r.view === 'paid') return `<span class="pill p-ok">שולם ${dm(i.paidAt)}</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${payerLine(i)}${checkLine(i)}${i.paidHow === 'amount' ? '<div class="muted small">זוהה לפי סכום</div>' : ''}`;
       if (r.view === 'invoiced') return `<span class="pill p-bad">לא שולם</span><div class="muted small ltr-inline">${esc((i.invoices ?? []).join(', '))}</div>`;
       return '';
@@ -1226,9 +1228,13 @@
       if (r.toPayment) { r.toPayment.letters ??= {}; if (status) r.toPayment.letters[ref] = status; else delete r.toPayment.letters[ref]; }
       for (const b of main.querySelectorAll(`.pay-pay[data-ref="${CSS.escape(ref)}"] .pay-letter-go`)) b.outerHTML = letterBtn(ref);
     };
+    // ✅ (10.12.26) שורה שמוצגת "שולם" — בלי העברה, המחאה והוראת העברה (רק מה שכבר נפתח: הקישור, והמכתב אם כבר נשלח לחתימה)
     const payGoCell = (i) => {
       const d = r.toPayment?.made?.[i.ref];
-      if (d) return `${payLink(d)}${d.kind === 'ch' ? '' : letterBtn(i.ref)}`;
+      const paid = isPaid(i);
+      const sentLetter = Boolean(r.toPayment?.letters?.[i.ref]);
+      if (d) return `${payLink(d)}${d.kind === 'ch' || (paid && !sentLetter) ? '' : letterBtn(i.ref)}`;
+      if (paid) return sentLetter ? letterBtn(i.ref) : '';
       if (i.paidHow === 'board') return '';
       return `<span class="pay-pay-btns"><button type="button" class="btn small prio pay-pay-go" data-kind="bt" title="העברה בנקאית (BT) — לפני שיש חשבונית">${ui('transfer')}<span>העברה</span></button><button type="button" class="btn small prio pay-pay-go" data-kind="ch" title="המחאה (CH) — לפני שיש חשבונית">${ui('cheque')}<span>המחאה</span></button>${letterBtn(i.ref)}</span>`;
     };
@@ -1835,6 +1841,31 @@
       clearTimeout(preT);
       if (ref) preT = setTimeout(() => letterFetch(ref).catch(() => {}), e.type === 'focusin' ? 0 : 250);
     };
+    // 🚦 (10.12.26) הוראה שנשלחה לחתימה (אדום) — כל 20 שניות בודקים אם אושרה, והכפתור הופך לירוק בלי רענון. רק כשיש אדומות
+    // במסך והלשונית גלויה; עוזבים את הלוח — נעצר
+    clearTimeout(letterWatchT);
+    const payBody = main.querySelector('.pay-body');
+    const watchLetters = async () => {
+      if (!payBody?.isConnected) return;
+      const sent = Object.entries(r.toPayment?.letters ?? {}).filter(([, st]) => st === 'pending').map(([k]) => k);
+      if (sent.length && !document.hidden) {
+        try {
+          const now = (await api('POST', '/api/priority/payments/letters', { refs: sent })).letters ?? {};
+          if (!payBody.isConnected) return;
+          for (const ref of sent) {
+            const st = now[ref];
+            if (st === 'pending') continue;
+            paintLetter(ref, st === 'approved' ? 'approved' : null);
+            const sup = r.items?.find((x) => x.ref === ref)?.supplier;
+            const who = sup ? ` ל${sup.name || sup.code}` : '';
+            if (st === 'approved') toast(`הוראת העברה${who} אושרה ✓`);
+            else if (st === 'rejected') toast(`הוראת העברה${who} לא אושרה`, true);
+          }
+        } catch { /* ננסה שוב בסבב הבא */ }
+      }
+      letterWatchT = setTimeout(watchLetters, LETTER_WATCH_MS);
+    };
+    letterWatchT = setTimeout(watchLetters, LETTER_WATCH_MS);
     main.querySelector('.pay-body')?.addEventListener('pointerover', preLetter);
     main.querySelector('.pay-body')?.addEventListener('focusin', preLetter);
     main.querySelector('.pay-body')?.addEventListener('click', (e) => {

@@ -84,7 +84,7 @@ test('🏢 לא נסגר: תשלום של אשל לפני המסמך; יותר �
   sp(ESHEL, 'BT26000606', 'E7', 6170, '2026-11-20');
   await Paid.resolvePaid([OTHER], { today: TODAY, pool });
   for (const d of ['GR1', 'GR2', 'GR4', 'GR5', 'GR6']) assert.equal(how(`${OTHER}:receipt:${d}`).stage, 'open', d);
-  assert.deepEqual([how(`${OTHER}:receipt:GR3`).paid_how, how(`${OTHER}:receipt:GR3`).payment_ref], ['guess', 'BT1'], 'בחברה עצמה — כמו היום');
+  assert.deepEqual([how(`${OTHER}:receipt:GR3`).paid_how, how(`${OTHER}:receipt:GR3`).payment_ref], ['manual', 'BT1'], 'בחברה עצמה — כמו היום (מ-10.12.26: עד 10 ימים אחרי המסמך — "שולם" לפי סכום ותאריך, ‎nearPaid‎)');
 });
 
 test('🏢 לא חד-משמעי (שתי העברות של אשל באותו סכום) — לא נסגר: הצעה להנהלת החשבונות (10.12.26), "שולם" — "שולם" מחשבון אשל', async (t) => {
@@ -166,12 +166,14 @@ test('📋 חשבון חלקי "סופית" / "שולם" (10.12.26): נכנס ל
   assert.deepEqual(r.items.map((i) => i.docno).sort(), ['PC30', 'PC31', 'PC32'], 'כולם ברשימה — גם "סופית" ו"שולם"');
   sp(OTHER, 'BT26000777', 'R1', 15576, '2026-12-01');
   await Paid.resolvePaid([OTHER], { today: TODAY, pool });
-  assert.deepEqual([how(`${OTHER}:partial:PC30`).paid_how, how(`${OTHER}:partial:PC30`).payment_ref], ['guess', 'BT26000777'], 'ההעברה ברבץ — שולם לפי סכום');
+  assert.deepEqual([how(`${OTHER}:partial:PC30`).paid_how, how(`${OTHER}:partial:PC30`).payment_ref], ['manual', 'BT26000777'], 'ההעברה ברבץ — שולם לפי סכום ותאריך (‎nearPaid‎)');
   assert.equal(how(`${OTHER}:partial:PC31`).paid_how, '', '"שולם" בפריוריטי בלי תשלום — עוד ממתין');
   assert.equal(how(`${OTHER}:partial:PC32`).stage, 'invoiced', 'בחשבונית ספק שעוד לא שולמה');
   Payments._reset();
   r = await Payments.report(admin, { today: TODAY, bucket: '' });
   assert.equal(how(`${OTHER}:partial:PC32`).stage, 'invoiced', 'רענון — לא חוזר לממתין');
   assert.deepEqual(D.get(`SELECT invoices FROM payment_items WHERE ref = '${OTHER}:partial:PC32'`).invoices, '["GI9"]', 'החשבונית לא נמחקת ברענון');
-  assert.deepEqual(r.items.map((i) => i.docno).sort(), ['PC30', 'PC31'], 'PC32 — בלשונית "בחשבונית", לא בממתין');
+  assert.deepEqual(r.items.map((i) => i.docno).sort(), ['PC31'], 'PC32 — בלשונית "בחשבונית", PC30 — "שולם"; בממתין רק PC31');
+  assert.equal(how(`${OTHER}:partial:PC30`).stage, 'paid', 'PC30 — לא חוזר לממתין ברענון');
+  await Payments._idle();
 });
