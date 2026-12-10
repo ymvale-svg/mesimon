@@ -1182,7 +1182,7 @@
       if (i.paidHow === 'guess' && i.paySuggest) return `<span class="pill p-warn" title="תשלום ${esc(i.paymentRef)} באותו סכום לאותו ספק, עד חודש לפני הוראת ההעברה — לבדוק ולאשר">${ui('alert')} הצעה: שולם ${dm(i.paidAt)}?</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${via}${checkLine(i)}`;
       if (i.paidHow === 'guess') return `<span class="pill p-ok" title="תשלום ${esc(i.paymentRef)} באותו סכום לאותו ספק — עוד לא הותאם לחשבונית בפריוריטי">שולם ${dm(i.paidAt)}</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${via}${checkLine(i)}<div class="muted small">עוד בלי חשבונית ספק</div>`;
       if (i.paidHow === 'board') return `<span class="pill p-ok" title="התשלום נפתח מהלוח ונסגר בפריוריטי — מחכים לחשבונית המס">שולם ${dm(i.paidAt)}</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${checkLine(i)}<div class="muted small">עוד בלי חשבונית מס</div>`;
-      if (r.view === 'paid' && i.paidHow === 'manual') return `<span class="pill p-ok">שולם ${dm(i.paidAt)}</span>${i.paymentRef ? `<div class="muted small ltr-inline">${esc(i.paymentRef)}</div>` : ''}<div class="muted small">${i.payOrder ? `לפי הוראת העברה${i.payVia ? ` · מ${esc(i.payViaName || i.payVia)}` : ''}` : 'סומן ביד'}</div>${r.canConfirm ? `<button type="button" class="btn small pay-unconfirm" data-ref="${esc(i.ref)}">${ui('undo')}<span>להחזיר לממתין</span></button>` : ''}`;
+      if (r.view === 'paid' && i.paidHow === 'manual') return `<span class="pill p-ok">שולם ${dm(i.paidAt)}</span>${i.paymentRef ? `<div class="muted small ltr-inline">${esc(i.paymentRef)}</div>` : ''}<div class="muted small">${i.payOrder ? `לפי הוראת העברה${i.payVia ? ` · מ${esc(i.payViaName || i.payVia)}` : ''}` : i.payNear ? 'לפי סכום ותאריך · עוד בלי חשבונית ספק' : 'סומן ביד'}</div>${r.canConfirm ? `<button type="button" class="btn small pay-unconfirm" data-ref="${esc(i.ref)}">${ui('undo')}<span>להחזיר לממתין</span></button>` : ''}`;
       if (r.view === 'paid') return `<span class="pill p-ok">שולם ${dm(i.paidAt)}</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${checkLine(i)}${i.paidHow === 'amount' ? '<div class="muted small">זוהה לפי סכום</div>' : ''}`;
       if (r.view === 'invoiced') return `<span class="pill p-bad">לא שולם</span><div class="muted small ltr-inline">${esc((i.invoices ?? []).join(', '))}</div>`;
       return '';
@@ -1226,9 +1226,13 @@
       if (r.toPayment) { r.toPayment.letters ??= {}; if (status) r.toPayment.letters[ref] = status; else delete r.toPayment.letters[ref]; }
       for (const b of main.querySelectorAll(`.pay-pay[data-ref="${CSS.escape(ref)}"] .pay-letter-go`)) b.outerHTML = letterBtn(ref);
     };
+    // ✅ (10.12.26) שורה שמוצגת "שולם" — בלי העברה, המחאה והוראת העברה (רק מה שכבר נפתח: הקישור, והמכתב אם כבר נשלח לחתימה)
     const payGoCell = (i) => {
       const d = r.toPayment?.made?.[i.ref];
-      if (d) return `${payLink(d)}${d.kind === 'ch' ? '' : letterBtn(i.ref)}`;
+      const paid = isPaid(i);
+      const sentLetter = Boolean(r.toPayment?.letters?.[i.ref]);
+      if (d) return `${payLink(d)}${d.kind === 'ch' || (paid && !sentLetter) ? '' : letterBtn(i.ref)}`;
+      if (paid) return sentLetter ? letterBtn(i.ref) : '';
       if (i.paidHow === 'board') return '';
       return `<span class="pay-pay-btns"><button type="button" class="btn small prio pay-pay-go" data-kind="bt" title="העברה בנקאית (BT) — לפני שיש חשבונית">${ui('transfer')}<span>העברה</span></button><button type="button" class="btn small prio pay-pay-go" data-kind="ch" title="המחאה (CH) — לפני שיש חשבונית">${ui('cheque')}<span>המחאה</span></button>${letterBtn(i.ref)}</span>`;
     };
