@@ -187,6 +187,9 @@ function peekFile(userId) {
   return live(userId).at(-1) ?? null;
 }
 
+/** הקבצים שממתינים לבקשה — בלי לקחת אותם (עותק) */
+function pendingFiles(userId) { return [...live(userId)]; }
+
 /** כמה קבצים ממתינים לבקשה */
 function fileCount(userId) { return live(userId).length; }
 
@@ -623,7 +626,7 @@ function reset() {
 }
 
 module.exports = {
-  DEFAULT_PHONE, TRIGGER, MENTION, phone, isInstinct, allowed, redact, checkFile, offerFile, askedFile, peekFile, takeFile, takeFiles, fileCount, requestFiles, request, search, receive, openQuestion, awaitingReply, isReplyTo, inConversation, looksLikeDocument,
+  DEFAULT_PHONE, TRIGGER, MENTION, phone, isInstinct, allowed, redact, checkFile, offerFile, askedFile, peekFile, pendingFiles, takeFile, takeFiles, fileCount, requestFiles, request, search, receive, openQuestion, awaitingReply, isReplyTo, inConversation, looksLikeDocument,
   NO_GUESS,
   _internal: { cfg, reset, targetOf, classify, expire }
 };
