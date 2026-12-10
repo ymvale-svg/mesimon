@@ -18,6 +18,10 @@ const { emailText } = require('../../../server/whatsapp/wa-base');
 
 boot();
 
+// מייל ייחודי לכל משתמש: ‎Date.now()‎ לבד חוזר על עצמו כששתי בדיקות רצות באותה מילישנייה (UNIQUE על users.email)
+let mailSeq = 0;
+const uniqueMail = (name) => { mailSeq += 1; return `${name}-${mailSeq}-${Date.now()}@corp.test`; };
+
 const FORWARDED = 'היי, כדי שנוכל להתקדם אשמח לקבל: תחילת עבודה, מיקום, מנופים.';
 
 function world(t) {
@@ -33,7 +37,7 @@ function world(t) {
   t.mock.method(MailThread, 'recentThreads', async () => []);
   t.mock.method(Gmail, 'canSend', () => true);
   t.mock.method(Gmail, 'signatureInfo', async () => ({ state: 'ok' }));
-  const u = user({ role: 'employee', full_name: 'טנגיז בדיקה', email: `self-${Date.now()}@corp.test` });
+  const u = user({ role: 'employee', full_name: 'טנגיז בדיקה', email: uniqueMail('self') });
   const actor = Auth.loadActor('user', u.id);
   const me = { type: 'user', id: u.id, name: u.full_name, email: u.email };
   return { u, actor, me, calls };
@@ -67,7 +71,7 @@ test('כמה הודעות מועברות לעצמי — כולן, אחת אחר�
 
 test('מייל לאדם אחר — ההצעות וההערות נשארות, והנוסח של ה-AI', async (t) => {
   const { actor } = world(t);
-  const other = user({ role: 'employee', full_name: 'אחר בדיקה', email: `other-${Date.now()}@corp.test` });
+  const other = user({ role: 'employee', full_name: 'אחר בדיקה', email: uniqueMail('other') });
   const instruction = withForwards([{ kind: 'forward', text: FORWARDED }], 'תשלח את זה לאחר');
   const p = await WaMail.draftEmail(actor, { type: 'user', id: other.id, name: other.full_name, email: other.email }, instruction);
   assert.equal(p.suggestions.length, 2);
