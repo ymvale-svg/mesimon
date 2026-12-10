@@ -29,6 +29,7 @@ const Auth = require('../core').Auth;
 const P = require('../core').Permissions;
 const Prefs = require('./priority-prefs');
 const Lists = require('./priority-lists');
+const ProjectLists = require('./project-lists');
 const Access = require('./priority-access');
 const Chain = require('./priority-chain');
 const LineCmd = require('./line-commands');
@@ -442,15 +443,32 @@ const buildingPairs = (b) => (b.topics ?? []).map((t) => ({ chapter: b.chapter, 
  */
 // שורה ששויכה לחלק אחר ("שורה 3 — חניון") — החלק שלה; אחרת — החלק של הדרישה
 const zoneOf = (s, it) => (it.zone && (s.buildings ?? []).find((x) => x.chapter === it.zone)) || s.building || null;
+/** 📑 המשאבים מהאקסל של הפרויקט — ‎[]‎: אין רשימה (הכל מפריוריטי) */
+const ownResources = (s) => (s?.project?.code ? ProjectLists.resourcesOf(s.company, s.project.code) : []);
+/** 📑 לפריט אין משאב ברשימה של הפרויקט — השורה על המשאב של הפריט, והתראה למנהלי המערכת (פעם אחת לפריט בדרישה) */
+function noOwnResourceAlert(s, it) {
+  const k = `own|${it.part?.code ?? it.description}`;
+  if ((s.noTopicAlerts ??= []).includes(k)) return;
+  s.noTopicAlerts.push(k);
+  alertAdmins({ full_name: '' }, s, 'אין לפריט משאב ברשימת המשאבים של הפרויקט', [`פרויקט: ${s.project?.code ?? ''} ${s.project?.des ?? ''}`,
+    `פריט: ${it.description}${it.part?.code ? ` (${it.part.code}, משאב בקטלוג: ${it.part.topic ?? '—'} ${it.part.topicDes ?? ''})` : ''}`,
+    'השורה נשארה על המשאב של הפריט — להוסיף את המשאב לאקסל של הפרויקט (משימון פריוריטי › פרויקטים ומנהלים).']);
+}
 function codeForBuilding(s, it) {
   const b = zoneOf(s, it);
   it.askTopic = false;
   if (!b) { it.bcoding = null; return; }
   const base = it.part ?? it.general ?? {};
-  // 🧾 אזור בפרויקט (בלי משאבים משלו — מרשימת מרכזי הרווח): המשאב — מכרטיס הפריט, בלי שאלה; רק תת הפרק משתנה (06.12.26)
-  if (!(b.topics ?? []).length) { it.bcoding = { chapter: b.chapter, chapterDes: b.chapterDes, topic: base.topic ?? null, topicDes: base.topicDes ?? '' }; return; }
+  // 🧾 אזור בפרויקט (בלי משאבים משלו — מרשימת מרכזי הרווח): המשאב — מכרטיס הפריט, בלי שאלה; רק תת הפרק משתנה (06.12.26).
+  // 📑 לפרויקט יש רשימת משאבים מאקסל (10.12.26) — המשאב רק מתוכה: כמה מתאימים — שאלה, אחד — בלי שאלה
+  const own = ownResources(s);
+  if (!(b.topics ?? []).length && !own.length) { it.bcoding = { chapter: b.chapter, chapterDes: b.chapterDes, topic: base.topic ?? null, topicDes: base.topicDes ?? '' }; return; }
   const tops = topicsFor(s, b, it);
-  if (!tops.length) { it.bcoding = { chapter: b.chapter, chapterDes: b.chapterDes, topic: base.topic ?? null, topicDes: base.topicDes ?? '' }; return; }
+  if (!tops.length) {
+    it.bcoding = { chapter: b.chapter, chapterDes: b.chapterDes, topic: base.topic ?? null, topicDes: base.topicDes ?? '' };
+    if (own.length && it.status === 'ok') noOwnResourceAlert(s, it);
+    return;
+  }
   const byTopic = (x) => (x ? tops.find((t) => t.topic === x) : null);
   const byDes = (d) => (d ? tops.find((x) => normalize(x.topicDes) === normalize(d)) : null);
   const coding = (t) => ({ chapter: b.chapter, chapterDes: b.chapterDes, topic: t.topic, topicDes: t.topicDes });
@@ -464,7 +482,8 @@ function codeForBuilding(s, it) {
     ?? same
     ?? (it.generalFrom === 'ai' ? byDes(it.general?.topicDes) : null)
     ?? byTopic(base.topic)
-    ?? byDes(base.topicDes);
+    ?? byDes(base.topicDes)
+    ?? (own.length && tops.length === 1 ? tops[0] : null);
   // 🧾 כמה משאבים מתחת לתת הפרק (הוחלט 26.11.26) — אותו מק"ט יכול להיות בכמה משאבים, והמשאב בכרטיס הפריט הוא רק
   // ברירת מחדל (ולרוב לא נכון): העובד בוחר, וההצעה של הבוט — הכפתור הראשון. שורה שהעובד כבר בחר לה משאב ועברה
   // לחלק אחר — אותו סוג משאב, בלי שאלה
@@ -1121,14 +1140,25 @@ const tradeOf = (it) => {
 };
 /** המשאבים שהשורה יכולה להיות עליהם: מתחת לחלק בכרטיס הפרויקט; באזור — המשאבים של המקצוע של הפריט */
 function topicsFor(s, b, it) {
-  if ((b?.topics ?? []).length) return b.topics;
-  if (!['coding', 'fixed'].includes(s.chaptersFrom)) return [];
+  // 📑 רשימת משאבים מהאקסל של הפרויקט (10.12.26) — רק מתוכה: בחלק עם משאבים משלו — החיתוך, אחרת — של המקצוע של הפריט
+  const own = ownResources(s);
+  if ((b?.topics ?? []).length) return own.length ? b.topics.filter((t) => own.some((r) => r.topic === t.topic)) : b.topics;
+  if (own.length) { const trade = tradeOf(it); return trade ? own.filter((r) => String(r.topic).split('-')[0] === trade) : []; }
+  if (!['coding', 'fixed', 'excel'].includes(s.chaptersFrom)) return [];
   const trade = tradeOf(it);
   return (trade && Lists.cachedCoding(s.company)?.find((c) => c.chapter === trade)?.topics) || [];
 }
 async function chooseBuilding(s, pre = []) {
   if (s.editOf || s.building !== undefined || !s.project?.code) return null;
   s.buildingPending = false;
+  // 📑 לפרויקט יש רשימת תתי פרקים מאקסל (10.12.26) — היא מקור האמת היחיד: שואלים רק מתוכה, בלי פריוריטי
+  const own = ProjectLists.chaptersOf(s.company, s.project.code);
+  if (own.length) {
+    s.chaptersFrom = 'excel';
+    s.usedChapters = [];
+    s.buildings = own.map((c) => ({ chapter: c.chapter, chapterDes: c.chapterDes ?? '', topics: [] }));
+    return pickOrAskBuilding(s);
+  }
   // 📋 האזורים: מכרטיס הפרויקט כשיש בו טבלה, ואחרת מהדוח "רשימת מרכזי רווח" (בכרטיס אין — test11, a160226).
   // 📍 לפי הפרויקט (03.12.26): עובד לפי אזורים — שואלים; לא ("200 בדק", "150 מטה") — תת הפרק שלו, בלי שאלה; חדש — כמו קודם
   const { mode, list, used, fixed, from, none } = await Lists.projectAreas(s.company, s.project.code);
@@ -1142,6 +1172,10 @@ async function chooseBuilding(s, pre = []) {
     alertAdmins({ full_name: '' }, s, 'לא נמצאו תתי הפרקים של הפרויקט', [`בכרטיס הפרויקט ${s.project.code} לא נמצאו תתי הפרקים, והדוח "רשימת מרכזי רווח" לא זמין — הבוט לא שואל על תת פרק בחברה הזו.`]);
   }
   s.buildings = list ?? [];
+  return pickOrAskBuilding(s);
+}
+/** יש רשימת חלקים: אחד — הוא; רמז בבקשה — הוא; אחרת — השאלה אחרי המק"טים */
+function pickOrAskBuilding(s) {
   if (s.buildings.length === 0) { s.building = null; return null; }
   if (s.buildings.length === 1) { s.building = s.buildings[0]; s.buildingFrom = 'only'; return null; }
   // הבקשה גוברת ("בלוקים לחניון") — על הבחירה האחרונה
@@ -1172,13 +1206,13 @@ function detectPart(s, text) {
 }
 const buildingName = (b) => b.chapterDes || b.chapter;
 /** "תת פרק" — כשהרשימה היא תתי הפרקים של החברה (מרכזי רווח); "חלק בפרויקט" — מכרטיס הפרויקט */
-const partLabel = (s) => (s?.chaptersFrom === 'coding' ? 'אזור בפרויקט' : s?.chaptersFrom === 'fixed' ? 'תת פרק' : 'חלק בפרויקט');
+const partLabel = (s) => (['coding', 'excel'].includes(s?.chaptersFrom) ? 'אזור בפרויקט' : s?.chaptersFrom === 'fixed' ? 'תת פרק' : 'חלק בפרויקט');
 const MANY_CHAPTERS = 8;
 function askBuilding(s, pre = [], head = null, only = null) {
   s.step = 'building';
   const all = s.buildings ?? [];
   const coding = s.chaptersFrom === 'coding';
-  head ??= coding ? '📍 *לאיזה אזור בפרויקט?* (תת פרק)' : '📍 *לאיזה חלק בפרויקט?*';
+  head ??= coding || s.chaptersFrom === 'excel' ? '📍 *לאיזה אזור בפרויקט?* (תת פרק)' : '📍 *לאיזה חלק בפרויקט?*';
   // הבחירה האחרונה בפרויקט — ראשונה בכפתורים; אחריה — תתי הפרקים שהעובד בחר לאחרונה
   const last = Prefs.of(s.uid, s.company)?.buildings?.[s.project?.code];
   const recent = Prefs.of(s.uid, s.company)?.recentChapters ?? [];
@@ -2182,7 +2216,7 @@ async function step(user, s, t, file, { reaction, stale = false }) {
       if (otherBtn(t)) return askBuilding(s, OTHER_BTN_NOTE);
       let b = pickBuilding(s, t);
       // 📋 לא נמצא ברשימה השמורה — אולי תת פרק חדש: הרשימה מפריוריטי עכשיו, ומחפשים שוב
-      if (!b && t.split(/\s+/).length < 6) {
+      if (!b && t.split(/\s+/).length < 6 && s.chaptersFrom !== 'excel') {
         const newer = await Lists.freshChapters(s.company, s.project.code).catch(() => null);
         if (newer?.length) { s.buildings = newer; b = pickBuilding(s, t); }
       }
@@ -2192,7 +2226,7 @@ async function step(user, s, t, file, { reaction, stale = false }) {
           return askBuilding(s, [], hits.length > 3 ? `📍 יש כמה כאלה${hits.length > MANY_CHAPTERS ? ' — כתבו שם מדויק יותר' : ''}:` : '📍 לאיזה מהם?', hits.slice(0, MANY_CHAPTERS));
         }
       }
-      if (!b) return t.split(/\s+/).length >= 6 ? null : askBuilding(s, [], s.chaptersFrom === 'coding' ? '📍 לא מצאתי אזור כזה. לאיזה אזור בפרויקט?' : '📍 לא מצאתי חלק כזה בפרויקט. לאיזה חלק?');
+      if (!b) return t.split(/\s+/).length >= 6 ? null : askBuilding(s, [], ['coding', 'excel'].includes(s.chaptersFrom) ? '📍 לא מצאתי אזור כזה. לאיזה אזור בפרויקט?' : '📍 לא מצאתי חלק כזה בפרויקט. לאיזה חלק?');
       const had = (s.items ?? []).length;
       setBuilding(s, b);
       if (had) for (const it of s.items) codeForBuilding(s, it);
