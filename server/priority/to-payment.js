@@ -35,6 +35,7 @@ const ToInvoice = require('./to-invoice');
 const MailInvoices = require('./mail-invoices');
 const Approvals = require('./priority-approvals');
 const SupplierCards = require('./supplier-cards');
+const FinanceAudit = require('./finance-audit');
 
 const ORG = 1;
 const MAP = 'payments_to_payment';   // { ref: { company, kind, iv, ivnum, amount, cashname, at, by, final, paidAt } } — מצב פנימי (בקטלוג)
@@ -180,7 +181,21 @@ const detailsOf = (kind, supplier) => `${kind === 'ch' ? "צ'ק ל" : 'העבר�
  * יצירה: ‎{ kind, refs, amount, cashname, payDate, checknum }‎ ← טיוטת תשלום בפריוריטי. ‎{ ivnum, link, kind, existing, docs, amount }‎.
  * זורק ‎ToPaymentError‎ (‎status‎; ‎need: 'cashname'‎ כשחסר חשבון).
  */
-async function create(actor, ref, { kind = 'bt', refs, amount, cashname, payDate, checknum } = {}) {
+async function create(actor, ref, opts = {}) {
+  // 🧾 יומן הפעולות הכספיות (#376): כל טיוטא שנפתחה, וגם ניסיון שנכשל (חוץ מ-428 — החלון מבקש עוד פרט)
+  const row = rowOf(ref);
+  const refs = [...new Set([String(ref ?? ''), ...(Array.isArray(opts.refs) ? opts.refs.map(String) : [])])];
+  const base = { actor, action: 'payment-draft', company: row?.company ?? '', ref: refs.join(','), supplier: row?.it?.supplier?.code ?? '', account: opts.cashname };
+  try {
+    const r = await createDraft(actor, ref, opts);
+    if (!r.existing) FinanceAudit.record({ ...base, doc: r.ivnum, amount: r.amount });
+    return r;
+  } catch (err) {
+    if (err.status !== 428) FinanceAudit.record({ ...base, amount: opts.amount ?? row?.it?.amount, error: err });
+    throw err;
+  }
+}
+async function createDraft(actor, ref, { kind = 'bt', refs, amount, cashname, payDate, checknum } = {}) {
   const row = rowOf(ref);
   check(actor, row);
   if (!KINDS[kind]) throw new ToPaymentError('העברה בנקאית או המחאה?', { status: 400 });

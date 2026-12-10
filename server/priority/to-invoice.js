@@ -40,6 +40,7 @@ const SupplierPayments = require('./supplier-payments');
 const Unbilled = require('./unbilled');
 const SupplierIndex = require('./supplier-index');
 const Approvals = require('./priority-approvals');
+const FinanceAudit = require('./finance-audit');
 const D2 = require('../core');
 const Mailer = require('../integrations').Mailer;
 
@@ -235,7 +236,22 @@ function twinsOf(row) {
  * (לנספחים). ‎{ ivnum, link, existing, attached, warning, docs }‎. זורק ‎ToInvoiceError‎ (‎status‎; ‎need: 'booknum'‎ כשחסר מספר;
  * ‎link‎ כשנוצרה טיוטא והמשיכה נכשלה).
  */
-async function create(actor, ref, { refs, booknum, mailId, date, details, account, scanToken, allocation, payments, force, net, part, project } = {}) {
+async function create(actor, ref, opts = {}) {
+  // 🧾 יומן הפעולות הכספיות (#376): כל חשבונית שנוצרה, וגם ניסיון שנכשל (חוץ מ-428 — החלון מבקש עוד פרט)
+  const row = rowOf(ref);
+  const refs = [...new Set([String(ref ?? ''), ...(Array.isArray(opts.refs) ? opts.refs.map(String) : [])])];
+  const base = { actor, action: 'supplier-invoice', company: row?.company ?? '', ref: refs.join(','), supplier: row?.it?.supplier?.code ?? '' };
+  const amountOf = () => refs.reduce((a, r) => a + (Number(rowOf(r)?.it?.amount) || 0), 0);
+  try {
+    const r = await createInvoice(actor, ref, opts);
+    if (!r.existing) FinanceAudit.record({ ...base, doc: r.ivnum, amount: amountOf() });
+    return r;
+  } catch (err) {
+    if (err.status !== 428) FinanceAudit.record({ ...base, doc: err.ivnum ?? '', amount: amountOf(), error: err });
+    throw err;
+  }
+}
+async function createInvoice(actor, ref, { refs, booknum, mailId, date, details, account, scanToken, allocation, payments, force, net, part, project } = {}) {
   const row = rowOf(ref);
   check(actor, row);
   const existing = await existingOf(row);

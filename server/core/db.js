@@ -989,6 +989,40 @@ CREATE TABLE IF NOT EXISTS payment_items (
 CREATE INDEX IF NOT EXISTS idx_payment_items_stage ON payment_items(org_id, stage, pay_day);
 
 /*
+ * 🧾 יומן הפעולות הכספיות בלוח התשלומים (‎priority/finance-audit.js‎, #376): מי, מתי, איזו חברה, מה (‎action‎:
+ * payment-draft · mark-paid · unmark-paid · supplier-invoice · export-xlsx), השורה / המסמך, הסכום, הספק (קוד) וחשבון הבנק — ממוסך
+ * (4 הספרות האחרונות בלבד). ‎status‎: ok, או ‎error:<קוד>‎ כשהפעולה נכשלה. רק מוסיפים — לא עורכים ולא מוחקים (נאכף ב-DB).
+ * ‎user_id‎ בלי מפתח זר — מחיקת משתמש לא נוגעת ביומן (השם נשמר ב-‎user_name‎).
+ */
+CREATE TABLE IF NOT EXISTS finance_audit (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  org_id      INTEGER NOT NULL DEFAULT 1,
+  at          TEXT    NOT NULL,
+  user_id     INTEGER,
+  user_name   TEXT    NOT NULL DEFAULT '',
+  company     TEXT    NOT NULL DEFAULT '',
+  action      TEXT    NOT NULL,
+  ref         TEXT    NOT NULL DEFAULT '',
+  doc         TEXT    NOT NULL DEFAULT '',
+  amount      REAL,
+  supplier    TEXT    NOT NULL DEFAULT '',
+  account     TEXT    NOT NULL DEFAULT '',
+  status      TEXT    NOT NULL DEFAULT 'ok',
+  error       TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_finance_audit_at ON finance_audit(org_id, at);
+CREATE TRIGGER IF NOT EXISTS finance_audit_no_update
+BEFORE UPDATE ON finance_audit
+BEGIN
+  SELECT RAISE(ABORT, 'יומן הפעולות הכספיות אינו ניתן לעריכה');
+END;
+CREATE TRIGGER IF NOT EXISTS finance_audit_no_delete
+BEFORE DELETE ON finance_audit
+BEGIN
+  SELECT RAISE(ABORT, 'יומן הפעולות הכספיות אינו ניתן למחיקה');
+END;
+
+/*
  * 🛒 פנייה לספקים להצעת מחיר (‎ai/rfq.js‎). ‎item‎ — מה מבוקש (JSON), ‎draft‎ — נושא וגוף המייל,
  * ‎file‎ — תמונה / קובץ שנשלחו עם הבקשה (הדמיה), מצורפים למייל: ‎{ name, mime, b64 }‎.
  * ‎status‎: draft / review / sent / summarized / closed / cancelled.

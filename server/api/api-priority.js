@@ -9,6 +9,7 @@
  *   • ‎GET|PUT|DELETE /api/priority/settings/logo/:code‎ — 🖼 לוגו לכל חברה (למכתבים); ‎…/settings/stamp/:code‎ — ✍️ החותמת.
  *   • ‎GET|PUT /api/priority/access‎  — מנהלי מערכת: מטריצת ההרשאות. מי שנפתחה לו הרשאה — מקבל הודעה בבוט (‎access-notice.js‎).
  *   • ‎GET  /api/priority/log‎       — יומן השינויים בהגדרות ובהרשאות.
+ *   • ‎GET  /api/priority/finance-log‎ — 🧾 מנהלי מערכת: יומן הפעולות הכספיות בלוח התשלומים (‎finance-audit.js‎).
  *   • ‎GET|POST /api/priority/parts/:token‎ — 💬 בלי התחברות (האסימון מהמייל): מנהלת הרכש עונה לעובד על מק"טים לבנייה.
  *   • ‎GET /api/priority/pricelist‎, ‎POST /api/priority/pricelist/:id‎ — 🏷️ פריטים למחירון: רק מי שברשימה "רכש — מחירונים" ומנהלי מערכת.
  *   • ‎GET /api/priority/payments‎ — 💰 תשלומים ל-15: הנהלה ומחלקת כספים — הכל; מנהל מחלקה — המחלקה שלו; עובד — מה שיזם.
@@ -44,6 +45,7 @@ const PoPricelist = require('../priority').PoPricelist;
 const Payments = require('../priority').Payments;
 const ToInvoice = require('../priority').ToInvoice;
 const ToPayment = require('../priority').ToPayment;
+const FinanceAudit = require('../priority').FinanceAudit;
 const TransferBatch = require('../priority').TransferBatch;
 const TransferPackage = require('../priority').TransferPackage;
 const TransferLetter = require('../priority').TransferLetter;
@@ -275,11 +277,21 @@ function register(router) {
         return sendJson(res, err.status ?? 400, { error: err.message });
       }
     }
-    const r = await Payments.report(actor, f);
     // 🚦 הוראת העברה בכל שורה: נשלחה לחתימה (אדום) / אושרה (ירוק)
-    if (r.toPayment) r.toPayment.letters = TransferSign.statusesOf((r.items ?? []).map((i) => i.ref));
-    if (sp.get('format') !== 'xlsx') return sendJson(res, 200, r);
-    const buf = Payments.toXlsx(r, { banks: ToPayment.allowed(actor) });
+    const withLetters = (r) => { if (r.toPayment) r.toPayment.letters = TransferSign.statusesOf((r.items ?? []).map((i) => i.ref)); return r; };
+    if (sp.get('format') !== 'xlsx') return sendJson(res, 200, withLetters(await Payments.report(actor, f)));
+    // 🧾 ייצוא לאקסל — ביומן הפעולות הכספיות (#376), גם כשנכשל. ‎ref‎ — הסינון; ‎amount‎ — סך השורות בש"ח
+    const audit = { actor, action: 'export-xlsx', company: f.company, supplier: f.supplier,
+      ref: Object.entries({ view: f.view, bucket: f.bucket, type: f.type, project: f.project, mine: f.mine ? '1' : '' }).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join(' ') };
+    let r, buf;
+    try {
+      r = withLetters(await Payments.report(actor, f));
+      buf = Payments.toXlsx(r, { banks: ToPayment.allowed(actor) });
+    } catch (err) {
+      FinanceAudit.record({ ...audit, error: err });
+      throw err;
+    }
+    FinanceAudit.record({ ...audit, doc: `${r.items.length} שורות`, amount: r.totals?.all?.ils ?? null });
     res.writeHead(200, {
       'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       'content-length': buf.length,
@@ -725,6 +737,11 @@ function register(router) {
     sendJson(res, 200, await docs(() => Waiting.mapUser(b?.login, b?.userId)));
   });
 
+  // 🧾 יומן הפעולות הכספיות בלוח התשלומים (#376) — מנהלי מערכת בלבד
+  router.get('/api/priority/finance-log', async (req, res, ctx) => {
+    adminOnly(ctx);
+    sendJson(res, 200, { items: FinanceAudit.list({ limit: parseUrl(req).searchParams.get('limit') || 200 }) });
+  });
   router.get('/api/priority/log', async (req, res, ctx) => {
     adminOnly(ctx);
     sendJson(res, 200, { items: Settings.history().slice(0, 100) });

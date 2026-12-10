@@ -31,6 +31,7 @@ const SupplierIndex = require('./supplier-index');
 const SupplierPayments = require('./supplier-payments');
 const SupplierCards = require('./supplier-cards');
 const Closing = require('./invoice-closing');
+const FinanceAudit = require('./finance-audit');
 const Unbilled = require('./unbilled');
 const Ports = require('../core').Ports;
 
@@ -734,6 +735,21 @@ async function report(actor, f = {}) {
  * מי: מי שרואה את הלוח המלא (כמו "חשבונית ספק").
  */
 async function confirmPaid(actor, ref, { undo = false } = {}) {
+  // 🧾 יומן הפעולות הכספיות (#376): "שולם" ביד והחזרה לממתין — גם כשנדחו
+  const row = D.get('SELECT ref, company, amount, payment_ref, data FROM payment_items WHERE org_id = ? AND ref = ?', ORG, String(ref ?? ''));
+  let supplier = '';
+  try { supplier = JSON.parse(row?.data ?? '{}')?.supplier?.code ?? ''; } catch { /* בלי ספק */ }
+  const base = { actor, action: undo ? 'unmark-paid' : 'mark-paid', company: row?.company ?? '', ref: String(ref ?? ''), doc: row?.payment_ref ?? '', amount: row?.amount ?? null, supplier };
+  try {
+    const r = await markPaid(actor, ref, { undo });
+    FinanceAudit.record(base);
+    return r;
+  } catch (err) {
+    FinanceAudit.record({ ...base, error: err });
+    throw err;
+  }
+}
+async function markPaid(actor, ref, { undo = false } = {}) {
   if (!ToInvoice.allowed(actor)) { const e = new Error('רק מחלקת כספים ומנהל המערכת'); e.status = 403; throw e; }
   const row = D.get('SELECT ref, stage, paid_at, payment_ref, paid_how FROM payment_items WHERE org_id = ? AND ref = ?', ORG, String(ref ?? ''));
   if (!row) { const e = new Error('השורה לא נמצאה — לרענן את הלוח'); e.status = 404; throw e; }

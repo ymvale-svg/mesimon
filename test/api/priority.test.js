@@ -170,6 +170,19 @@ test('💰 תשלומים ל-15: עובד — רק שלו ובלי פרטים ט
   assert.equal((await srv.api('GET', '/api/priority/payments')).status, 401);
 });
 
+test('🧾 יומן הפעולות הכספיות: ייצוא הלוח לאקסל נרשם; רק מנהלי מערכת רואים (#376)', async () => {
+  const x = await srv.api('GET', '/api/priority/payments?format=xlsx&company=a160226', { cookie: admin });
+  assert.equal(x.status, 200);
+  assert.equal((await as(emp)('GET', '/api/priority/finance-log')).status, 403);
+  assert.equal((await srv.api('GET', '/api/priority/finance-log')).status, 401);
+  const r = await as(admin)('GET', '/api/priority/finance-log');
+  assert.equal(r.status, 200, r.text);
+  const e = r.json.items.find((i) => i.action === 'export-xlsx');
+  assert.ok(e, 'הייצוא ביומן');
+  assert.deepEqual([e.company, e.status, e.userName.length > 0], ['a160226', 'ok', true]);
+  assert.match(e.ref, /view=pending/);
+});
+
 test('🏦 מוכנות להעברה: עובד — 403; מנהל — רשימה ואקסל; הפיכה לפקודה בלי סימון — 400', async () => {
   assert.equal((await as(emp)('GET', '/api/priority/payments/transfers')).status, 403);
   const a = await as(admin)('GET', '/api/priority/payments/transfers');
