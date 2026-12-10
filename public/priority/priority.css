@@ -981,3 +981,9 @@ td[data-pl-row] .row-actions { margin-top: 4px; }
 .pring-n { grid-area: 1 / 1; align-self: center; font-size: 18px; font-weight: 800; color: var(--text); }
 .pring-t { color: var(--mute); font-size: 14px; }
 @media (prefers-reduced-motion: reduce) { .pring-fg { transition: none; } }
+/* 🅿️ (10.12.26) חשבונית ספק בלוח התשלומים — P של פריוריטי בעיגול: ירוק — יש חשבונית ועוד לא קושר תשלום; אדום — כל השאר */
+.prio-p { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; font: 700 13px/1 system-ui, sans-serif; color: #fff; }
+.prio-p.pp-ok { background: var(--ok); }
+.prio-p.pp-bad { background: var(--bad); }
+.btn.prio-go { background: var(--surface); }
+.btn.prio-go:hover:not(:disabled) { filter: brightness(1.05); }

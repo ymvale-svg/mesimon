@@ -264,7 +264,8 @@ test('🎨 סבב עיצוב 02.12.26: אייקונים בכפתורים, פרי
   assert.match(js, /class="btn small icon-only" id="appr-refresh" aria-label="רענון" title="רענון">\$\{ui\('refresh'\)\}/);
   assert.match(js, /title="פתיחה בפריוריטי"' : ''\}>/);
   assert.match(js, /<span class="sr-only">\$\{compact \? 'פתיחה בפריוריטי' : ''\}/);
-  for (const k of ['invoice', 'transfer', 'cheque', 'undo']) assert.match(js, new RegExp(`\\$\\{ui\\('${k}'\\)\\}<span>`), k);
+  for (const k of ['invoice', 'undo']) assert.match(js, new RegExp(`\\$\\{ui\\('${k}'\\)\\}<span>`), k);
+  // העברה / המחאה בשורה — אייקון בלבד (10.12.26), ראו הבדיקה בסוף הקובץ
   assert.doesNotMatch(js, /שולם ✓/, 'סימן ✓ כתו — SVG');
   // החלפת הכיתוב בזמן טעינה — רק ב-span, האייקון נשאר
   assert.match(js, /goLabel\.textContent = 'רגע…'/);
@@ -381,4 +382,17 @@ test('✍️ מורשי חתימה (07.12.26): "מורשה חתימה נוסף (
   assert.match(st, /\{ ext: true, name: '', phone: '', email: '', title: '' \}/);
   assert.match(st, />כולם — במקביל<\/option>/);
   assert.doesNotMatch(st, /לפי הסדר/);
+});
+
+test('לוח התשלומים (10.12.26): העברה / המחאה / הוראת העברה — אייקונים בלבד; חשבונית ספק — P בעיגול, ירוק בלי תשלום מקושר, אדום אחרת', () => {
+  const go = js.slice(js.indexOf('const payGoCell'), js.indexOf('const payGoCell') + 900);
+  assert.match(go, /class="btn small icon-only prio pay-pay-go" data-kind="bt"[^>]*aria-label="העברה בנקאית \(BT\)">\$\{ui\('transfer'\)\}<\/button>/);
+  assert.match(go, /class="btn small icon-only prio pay-pay-go" data-kind="ch"[^>]*aria-label="המחאה \(CH\)">\$\{ui\('cheque'\)\}<\/button>/);
+  assert.match(js, /class="btn small icon-only pay-letter-go \$\{cls\}"[^`]*aria-label="\$\{t\}">\$\{ui\('page'\)\}<\/button>/);
+  assert.match(js, /const prioP = \(ok\) => `<span class="prio-p \$\{ok \? 'pp-ok' : 'pp-bad'\}"/);
+  assert.match(js, /const prioPaid = \(i\) => Boolean\(r\.toPayment\?\.made\?\.\[i\.ref\] \|\| i\.paymentRef\)/);
+  assert.match(js, /prioP\(!prioPaid\(i\)\)/, 'יש חשבונית: ירוק רק כשלא קושר תשלום');
+  assert.match(js, /pay-inv-go" title="[^"]*">\$\{prioP\(false\)\}<span class="sr-only">חשבונית ספק<\/span>/, 'אין חשבונית — אדום');
+  assert.match(css, /\.prio-p\.pp-ok \{ background: var\(--ok\); \}/);
+  assert.match(css, /\.prio-p\.pp-bad \{ background: var\(--bad\); \}/);
 });

@@ -111,6 +111,7 @@
     invoice: '<path d="M6 2h9l5 5v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M14 2v6h6M9 13h6M9 17h6"/>',
     transfer: '<path d="M4 8h14M14 4l4 4-4 4"/><path d="M20 16H6M10 12l-4 4 4 4"/>',
     cheque: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 14c1.5-2 2.5-2 3.5 0s2 2 3.5 0M15 10h3"/>',
+    page: '<path d="M6 2h9l5 5v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M14 2v6h6M9 12h6M9 16h6M9 20h3"/>',
     undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
     // 🎨 הגדרות (02.12.26): אייקון לכל אזור
     chart: '<path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/>',
@@ -1202,16 +1203,21 @@
     // 🧾 "חשבונית ספק" (כספים ומנהל מערכת): טיוטא שכבר נוצרה — קישור; אחרת כפתור (בינתיים — קבלות סחורה)
     // טיוטא שכבר נוצרה — מי יצר ומתי ("API VPLANS" בפריוריטי בלבל — 02.12.26)
     const invLink = (d) => `<a class="btn small prio" href="${esc(d.link)}" target="_blank" rel="noopener">פתיחה בפריוריטי · <span class="ltr-inline">${esc(d.ivnum)}</span></a>${d.by ? `<div class="muted small">נוצרה ע"י ${esc(d.by)}${d.at ? ` · ${esc(dm(String(d.at).slice(0, 10)))}` : ''}</div>` : ''}`;
+    // 🅿️ (10.12.26) בטבלת "ממתין לתשלום" — אייקון פריוריטי, P בעיגול: ירוק — יש חשבונית ספק ועוד לא קושר אליה תשלום
+    // (העברה / המחאה); אדום — כל השאר (אין חשבונית, או שכבר יצא תשלום). הקישור / הכפתור — כמו קודם, בלי הכיתוב
+    const prioP = (ok) => `<span class="prio-p ${ok ? 'pp-ok' : 'pp-bad'}" aria-hidden="true">P</span>`;
+    const prioPaid = (i) => Boolean(r.toPayment?.made?.[i.ref] || i.paymentRef);
+    const prioLink = (i, href, title) => `<a class="btn small icon-only prio-go" href="${esc(href)}" target="_blank" rel="noopener" title="${esc(title)}" aria-label="${esc(title)}">${prioP(!prioPaid(i))}</a>`;
     const invCell = (i) => {
       const d = r.toInvoice?.drafts?.[i.ref];
-      if (d) return invLink(d);
+      if (d) return `${prioLink(i, d.link, `חשבונית ספק ${d.ivnum} — פתיחה בפריוריטי${d.by ? ` · נוצרה ע"י ${d.by}` : ''}`)}`;
       // חשבון עסקה — המשיכה לחשבונית ספק במסך שלו בפריוריטי (מהלוח — עוד לא)
       const deal = r.toInvoice?.deals?.[i.ref];
       if (deal) return `<a class="btn small prio" href="${esc(deal)}" target="_blank" rel="noopener" title="המשיכה לחשבונית ספק — במסך בפריוריטי">חשבון עסקה בפריוריטי ${ui('ext')}</a>`;
       // השורה היא חשבונית ספק פתוחה (שהמסמך שלה לא היה בלוח) — היא עצמה
       const gi = r.toInvoice?.invoices?.[i.ref];
-      if (gi) return `<a class="btn small prio" href="${esc(gi)}" target="_blank" rel="noopener" title="חשבונית ספק שעוד לא שולמה — המסמך שלה לא הופיע בלוח">${esc(i.docno)} ${ui('ext')}</a>`;
-      return r.toInvoice?.types.includes(i.type) ? `<button type="button" class="btn small prio pay-inv-go">${ui('invoice')}<span>חשבונית ספק</span></button>` : '';
+      if (gi) return prioLink(i, gi, `חשבונית ספק ${i.docno} — פתיחה בפריוריטי (עוד לא שולמה)`);
+      return r.toInvoice?.types.includes(i.type) ? `<button type="button" class="btn small icon-only prio-go pay-inv-go" title="אין עדיין חשבונית ספק — לפתוח בפריוריטי">${prioP(false)}<span class="sr-only">חשבונית ספק</span></button>` : '';
     };
     // 💸 "תשלום" (כספים ומנהל מערכת): העברה בנקאית / המחאה לפני החשבונית — שני כפתורים; תשלום שכבר נפתח — קישור
     const payLink = (d) => `<a class="btn small prio" href="${esc(d.link)}" target="_blank" rel="noopener" title="${esc(d.label)}">${d.kind === 'ch' ? 'המחאה' : 'העברה'} ${d.final ? 'שולמה' : 'בפריוריטי'} · <span class="ltr-inline">${esc(d.ivnum)}</span></a>`;
@@ -1220,7 +1226,8 @@
     const LETTER_ST = { pending: ['lt-sent', 'נשלחה לחתימה — ממתינה'], approved: ['lt-ok', 'אושרה — לחיצה מורידה את ה-PDF החתום'] };
     const letterBtn = (ref) => {
       const [cls, st] = LETTER_ST[r.toPayment?.letters?.[ref]] ?? ['', ''];
-      return `<button type="button" class="btn small pay-letter-go ${cls}" title="${st ? `${st} · ` : ''}הוראת העברה — מכתב לבנק (PDF): הסכום, הניכוי במקור, הנטו ובמילים">${cls === 'lt-ok' ? ui('check') : ''}<span>הוראת העברה</span></button>`;
+      const t = `${st ? `${st} · ` : ''}הוראת העברה — מכתב לבנק (PDF): הסכום, הניכוי במקור, הנטו ובמילים`;
+      return `<button type="button" class="btn small icon-only pay-letter-go ${cls}" title="${t}" aria-label="${t}">${ui('page')}</button>`;
     };
     const paintLetter = (ref, status) => {
       if (r.toPayment) { r.toPayment.letters ??= {}; if (status) r.toPayment.letters[ref] = status; else delete r.toPayment.letters[ref]; }
@@ -1230,7 +1237,7 @@
       const d = r.toPayment?.made?.[i.ref];
       if (d) return `${payLink(d)}${d.kind === 'ch' ? '' : letterBtn(i.ref)}`;
       if (i.paidHow === 'board') return '';
-      return `<span class="pay-pay-btns"><button type="button" class="btn small prio pay-pay-go" data-kind="bt" title="העברה בנקאית (BT) — לפני שיש חשבונית">${ui('transfer')}<span>העברה</span></button><button type="button" class="btn small prio pay-pay-go" data-kind="ch" title="המחאה (CH) — לפני שיש חשבונית">${ui('cheque')}<span>המחאה</span></button>${letterBtn(i.ref)}</span>`;
+      return `<span class="pay-pay-btns"><button type="button" class="btn small icon-only prio pay-pay-go" data-kind="bt" title="העברה בנקאית (BT)" aria-label="העברה בנקאית (BT)">${ui('transfer')}</button><button type="button" class="btn small icon-only prio pay-pay-go" data-kind="ch" title="המחאה (CH)" aria-label="המחאה (CH)">${ui('cheque')}</button>${letterBtn(i.ref)}</span>`;
     };
     // 🔗 סגירת חשבוניות (03.12.26): תשלום · סוג · ספק · מסמך · סכום · פרויקט · חברה · חשבונית במייל · תזכורת לספק · חשבונית ספק.
     // חשבונית שהגיעה במייל — כפתור שפותח את חלון "חשבונית ספק" מלא; גרירת קובץ לשורה — נקרא, והחלון נפתח מלא עם הקובץ בנספחים
