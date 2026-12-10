@@ -202,7 +202,7 @@ test('חוב שיצא מהרשימה: נשמר, והשלב מתעדכן לפי �
   await Payments.reload();
   await Payments.report(actor(admin), { today: TODAY });
   assert.equal(stage('a160226:receipt:GR40'), 'invoiced');
-  assert.equal(stage('a160226:partial:PC40'), 'paid', 'חשבון חלקי בסטטוס "שולם"');
+  assert.equal(stage('a160226:partial:PC40'), 'gone', 'חשבון חלקי "שולם" בפריוריטי — לא הוכחה (10.12.26); רק תשלום או חשבונית סוגרים');
   assert.equal(stage('a160226:partial:PC41'), 'cancelled');
   assert.equal(stage('a160226:deal:T40'), 'gone', 'לא ידוע עדיין לאן — נשאר לבדיקה');
 

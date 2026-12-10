@@ -3,7 +3,7 @@
  * 💰 רשימת התשלומים ל-15 — כל מה שמחכה לתשלום, משלושת המסמכים, ברשימה אחת (‎/priority/payments‎).
  *
  * האפיון: "אפיון — רשימת תשלומים ל-15.md" (הוחלט 24.11.26). כל החברות משלמות ב-15 בחודש. שלושה מסמכים מובילים לתשלום:
- *   קבלת סחורה (סופית, ורק השורות שעוד לא בחשבונית) · חשבון חלקי (אושרה) · חשבון עסקה (מאושרת).
+ *   קבלת סחורה (סופית, ורק השורות שעוד לא בחשבונית) · חשבון חלקי (אושרה, סופית, שולם — 10.12.26) · חשבון עסקה (מאושרת).
  * מועד התשלום = ה-15 הראשון שבו או אחרי המועד לפי התנאים (סוף החודש של תאריך המסמך + ימי התנאי).
  *
  * **מבנה אחד לשני השלבים** (שלב 2 — סטטוס תשלום: מי שהעביר לתשלום רואה אם שולם ומתי):
@@ -34,6 +34,8 @@ const Closing = require('./invoice-closing');
 const Ports = require('../core').Ports;
 
 const ORG = 1;
+// שורה שחזרה ברשימה מפריוריטי ונשארת בשלב שלה: "שולם" ביד / מחשבון אשל, וחשבון חלקי שכבר בחשבונית ספק (בחשבונית / שולם)
+const KEEP = "(paid_how IN ('manual', 'payer') OR (type = 'partial' AND stage IN ('invoiced', 'paid') AND invoices <> '[]'))";
 const TTL_MS = 30 * 60 * 1000;
 const MIN_REFRESH_MS = 30 * 1000;
 const PARALLEL = 4;
@@ -272,9 +274,12 @@ function persist(items, read, now = D.nowIso()) {
       D.run(`INSERT INTO payment_items (ref, org_id, company, type, docno, stage, amount, pay_day, first_pay_day, invoices, data, first_seen, last_seen, stage_at)
              VALUES (?,?,?,?,?, 'open', ?,?,?,?,?,?,?,?)`, it.ref, ORG, it.company, it.type, it.docno, it.amount, it.payDay, it.payDay, invoices, data, now, now, now);
     } else {
-      // סומן "שולם" ביד (‎manual‎ — ‎confirmPaid‎) או "שולם מחשבון אשל" (‎payer‎) — נשאר "שולם" גם כשפריוריטי עוד מחזירה אותו (אין עדיין חשבונית)
-      D.run(`UPDATE payment_items SET stage = CASE WHEN paid_how IN ('manual', 'payer') THEN stage ELSE 'open' END, amount = ?, pay_day = ?, invoices = ?, data = ?, last_seen = ?,
-             stage_at = CASE WHEN stage = 'open' OR paid_how IN ('manual', 'payer') THEN stage_at ELSE ? END WHERE ref = ?`, it.amount, it.payDay, invoices, data, now, now, it.ref);
+      // סומן "שולם" ביד (‎manual‎ — ‎confirmPaid‎) או "שולם מחשבון אשל" (‎payer‎) — נשאר "שולם" גם כשפריוריטי עוד מחזירה אותו (אין עדיין חשבונית).
+      // חשבון חלקי (10.12.26 — ברשימה גם "סופית" ו"שולם"): בחשבונית ספק (‎invoices‎) — נשאר בשלב שלו ("בחשבונית" / "שולם")
+      // החשבוניות של חשבון חלקי — מ"שולם" (‎payments-paid.js‎); פריוריטי לא מחזירה אותן ברשימה, ולכן לא נמחקות ברענון
+      D.run(`UPDATE payment_items SET stage = CASE WHEN ${KEEP} THEN stage ELSE 'open' END, amount = ?, pay_day = ?,
+             invoices = CASE WHEN type = 'partial' AND ? = '[]' THEN invoices ELSE ? END, data = ?, last_seen = ?,
+             stage_at = CASE WHEN stage = 'open' OR ${KEEP} THEN stage_at ELSE ? END WHERE ref = ?`, it.amount, it.payDay, invoices, invoices, data, now, now, it.ref);
     }
   }
   const open = D.all("SELECT ref, company, type FROM payment_items WHERE org_id = ? AND stage = 'open'", ORG);
@@ -296,7 +301,8 @@ function stageFromStatus(type, st) {
   if (!st) return null;
   if (/מבוטל|דחיה/.test(st.status)) return 'cancelled';
   if (type === 'receipt') return st.invoiced ? 'invoiced' : null;
-  if (type === 'partial') return st.status === 'שולם' ? 'paid' : st.status === 'סופית' ? 'invoiced' : null;
+  // חשבון חלקי (10.12.26): "סופית" / "שולם" בפריוריטי — עוד ברשימה, לא הוכחה; רק תשלום או חשבונית ספק סוגרים (‎payments-paid.js‎)
+  if (type === 'partial') return null;
   if (type === 'deal') return st.status === 'סופית' ? 'invoiced' : null;
   // חשבונית ספק שיצאה מ"חשבוניות פתוחות" — הותאמה בכרטיס, כלומר שולמה (התאריך וההעברה — מ"שולם", ‎payments-paid.js‎)
   if (type === 'invoice') return 'paid';
@@ -579,7 +585,7 @@ const stageInfo = (r) => {
 function withGuess(items) {
   const g = new Map(D.all("SELECT ref, paid_at, payment_ref, paid_how, paid_info, invoices FROM payment_items WHERE org_id = ? AND stage = 'open' AND paid_how IN ('guess', 'board')", ORG).map((r) => [r.ref, r]));
   // "שולם" ביד / שויך לתשלום (‎manual‎) — כבר ב"שולם", גם כשהרשימה בזיכרון עוד מהרענון הקודם (באג עד 06.12.26: נשאר בממתין עד הרענון)
-  const done = new Set(D.all("SELECT ref FROM payment_items WHERE org_id = ? AND stage = 'paid' AND paid_how IN ('manual', 'payer')", ORG).map((r) => r.ref));
+  const done = new Set(D.all(`SELECT ref FROM payment_items WHERE org_id = ? AND stage IN ('invoiced', 'paid') AND ${KEEP}`, ORG).map((r) => r.ref));
   return items.filter((it) => !done.has(it.ref)).map((it) => (g.has(it.ref) ? { ...it, ...stageInfo(g.get(it.ref)), invoices: it.invoices } : it));
 }
 const companyName = (c) => Settings.companies().find((x) => x.code === c)?.name ?? c;

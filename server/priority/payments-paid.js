@@ -401,7 +401,8 @@ async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) 
       const gis = uniq([...(gisOf.get(r.docno) ?? []), ...parse(r.invoices, [])]).sort();
       const pays = gis.map((g) => paid.get(g));
       const allPaid = gis.length && pays.every(Boolean);
-      if (r.stage !== 'open' && allPaid) {
+      // חשבון חלקי (10.12.26) — עוד ברשימה של פריוריטי גם כשהוא בחשבונית ("סופית" / "שולם"): החשבונית שולמה — "שולם"; עוד לא — "בחשבונית"
+      if ((r.stage !== 'open' || r.type === 'partial') && allPaid) {
         const how = pays.some((p) => p.how === 'amount') ? 'amount' : 'recon';
         D.run(`UPDATE payment_items SET stage = 'paid', invoices = ?, paid_at = ?, payment_ref = ?, paid_how = ?, stage_at = ? WHERE ref = ?`,
           JSON.stringify(gis), maxDate(pays.map((p) => p.date)), uniq(pays.flatMap((p) => p.ref.split(', '))).join(', '), how, now, r.ref);
@@ -411,7 +412,7 @@ async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) 
       if (gis.length && JSON.stringify(gis) !== JSON.stringify(parse(r.invoices, []).sort())) {
         D.run('UPDATE payment_items SET invoices = ? WHERE ref = ?', JSON.stringify(gis), r.ref);
       }
-      if (r.stage === 'gone' && gis.length) D.run("UPDATE payment_items SET stage = 'invoiced', stage_at = ? WHERE ref = ?", now, r.ref);
+      if ((r.stage === 'gone' || (r.stage === 'open' && r.type === 'partial')) && gis.length) D.run("UPDATE payment_items SET stage = 'invoiced', stage_at = ? WHERE ref = ?", now, r.ref);
       // 3. עוד ברשימה, בלי חשבונית — תשלום באותו סכום: "נראה ששולם" (לא יוצא מהרשימה)
       //    גם קבלת סחורה (ישיבה 02.12.26: "ישווה בין סכומי ההעברות לסכומי הקבלות, גם אם לא נפתחה חשבונית") — לפי היתרה שלא בחשבונית.
       //    תשלום שנפתח מהלוח (‎board‎) — ודאי, לא נוגעים

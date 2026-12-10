@@ -122,3 +122,29 @@ test('💰 הסכומים בראש הלוח (09.12.26): מה שזוהה ששול
   assert.deepEqual([r.totals.all.count, r.totals.all.ils], [1, 1000]);
   assert.deepEqual([r.paidOut.count, r.paidOut.ils], [1, 5900]);
 });
+
+test('📋 חשבון חלקי "סופית" / "שולם" (10.12.26): נכנס ללוח; ההעברה ברבץ סוגרת אותו לפי סכום; בחשבונית ספק ששולמה — "שולם", ולא חוזר לממתין ברענון', async (t) => {
+  reset(t);
+  const pc = (docno, total, status) => ({ DOCNO: docno, CURDATE: '2026-11-29T00:00:00Z', SUPNAME: 'R1', CDES: 'אילה אברן', ORDNAME: 'CO260000017', STATDES: status,
+    PROJDOCNO: 'PR26000008', PROJDES: 'הפסגה הירוקה', DISPRICE: Math.round(total / 1.18 * 100) / 100, TOTPRICE: total, CODE: 'ש"ח', MED_PAYCODE: '05', USERLOGIN: 'X', OWNERLOGIN: 'X' });
+  const list = [pc('PC30', 15576, 'סופית'), pc('PC31', 5192, 'שולם'), pc('PC32', 7080, 'סופית')];
+  Fakes.priority(t, {
+    payReceipts: async () => [], payDeals: async () => [], priorityUsers: async () => [], payLedger: async () => [],
+    payPartials: async (c) => (c === OTHER ? list : []),
+    // PC32 — בחשבונית ספק GI9, ששולמה בכרטיס (התאמה)
+    payInvoices: async (c) => (c === OTHER ? [{ IVNUM: 'GI9', SUPNAME: 'R1', PIVDOC_SUBFORM: [{ DOCNO: 'PC32' }] }] : [])
+  });
+  const admin = act(user({ role: 'admin' }));
+  let r = await Payments.report(admin, { today: TODAY, bucket: '' });
+  assert.deepEqual(r.items.map((i) => i.docno).sort(), ['PC30', 'PC31', 'PC32'], 'כולם ברשימה — גם "סופית" ו"שולם"');
+  sp(OTHER, 'BT26000777', 'R1', 15576, '2026-12-01');
+  await Paid.resolvePaid([OTHER], { today: TODAY, pool });
+  assert.deepEqual([how(`${OTHER}:partial:PC30`).paid_how, how(`${OTHER}:partial:PC30`).payment_ref], ['guess', 'BT26000777'], 'ההעברה ברבץ — שולם לפי סכום');
+  assert.equal(how(`${OTHER}:partial:PC31`).paid_how, '', '"שולם" בפריוריטי בלי תשלום — עוד ממתין');
+  assert.equal(how(`${OTHER}:partial:PC32`).stage, 'invoiced', 'בחשבונית ספק שעוד לא שולמה');
+  Payments._reset();
+  r = await Payments.report(admin, { today: TODAY, bucket: '' });
+  assert.equal(how(`${OTHER}:partial:PC32`).stage, 'invoiced', 'רענון — לא חוזר לממתין');
+  assert.deepEqual(D.get(`SELECT invoices FROM payment_items WHERE ref = '${OTHER}:partial:PC32'`).invoices, '["GI9"]', 'החשבונית לא נמחקת ברענון');
+  assert.deepEqual(r.items.map((i) => i.docno).sort(), ['PC30', 'PC31'], 'PC32 — בלשונית "בחשבונית", לא בממתין');
+});
