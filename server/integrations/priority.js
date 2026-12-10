@@ -1530,16 +1530,27 @@ async function setInvoiceAccount(company, ivnum, acc) {
  */
 async function lastExpenseAccount(company, supname) {
   const ivs = rows(await call(company, 'GET', `PINVOICES?$filter=${enc(`SUPNAME eq '${q(supname)}' and STATDES eq 'סופית'`)}&$orderby=IVDATE desc&$top=3`
-    + '&$select=IVNUM,FNCNUM&$expand=PINVOICEITEMS_SUBFORM($select=ACCNAME,ACCDES)'));
+    + '&$select=IVNUM,FNCNUM&$expand=PINVOICEITEMS_SUBFORM($select=ACCNAME,ACCDES,PARTNAME,DOCNO)'));
   for (const iv of ivs) {
     const l = (iv.PINVOICEITEMS_SUBFORM ?? []).find((x) => x.ACCNAME);
-    if (l) return { acc: l.ACCNAME, des: l.ACCDES ?? '', from: iv.IVNUM };
+    // ‎part‎ — הפריט של שורה בלי תעודה (חשבונית שירות — הוראת קבע; ‎unbilled.js‎)
+    if (l) return { acc: l.ACCNAME, des: l.ACCDES ?? '', from: iv.IVNUM, part: (iv.PINVOICEITEMS_SUBFORM ?? []).find((x) => x.PARTNAME && !x.DOCNO)?.PARTNAME ?? '' };
   }
   const iv = ivs.find((x) => x.FNCNUM);
   if (!iv) return null;
   const t = rows(await call(company, 'GET', `FNCTRANS?$filter=${enc(`FNCNUM eq '${q(iv.FNCNUM)}'`)}&$select=FNCNUM&$expand=FNCITEMS_SUBFORM($select=ACCNAME,ACCDES,DEBIT1)&$top=1`))[0];
   const l = (t?.FNCITEMS_SUBFORM ?? []).find((x) => x.ACCNAME && x.ACCNAME !== supname && Number(x.DEBIT1) > 0 && !/מע["'״׳]?מ/.test(x.ACCDES ?? ''));
   return l ? { acc: l.ACCNAME, des: l.ACCDES ?? '', from: iv.IVNUM } : null;
+}
+
+/**
+ * שורה בחשבונית בלי תעודה — חשבונית שירות (הוראת קבע, חיוב ישיר; סעיף 15, 10.12.26): פריט (‎PARTNAME‎; ‎000‎ — "מוצר כללי", כמו
+ * שהנהלת החשבונות פותחת ביד), כמות 1, מחיר לפני מע"מ, וחשבון ההוצאה.
+ */
+async function addInvoiceLine(company, ivnum, { part = '000', price, acc = '' }) {
+  const body = { PARTNAME: String(part || '000'), TQUANT: 1, PRICE: Math.round(Number(price) * 100) / 100 };
+  if (acc) body.ACCNAME = String(acc);
+  return call(company, 'POST', `${pivKey(ivnum)}/PINVOICEITEMS_SUBFORM`, body);
 }
 
 /** משיכת תעודה (קבלת סחורה / חשבון חלקי) לחשבונית — כמו "משיכת תעודות" במסך */
@@ -1563,7 +1574,7 @@ const setInvoiceAllocation = (company, ivnum, allocation) => call(company, 'PATC
 
 /** "תשלומים לחשבונית" (‎PFNCITEMS2_SUBFORM‎): התנועות הפתוחות בכרטיס הספק — ‎[{ IVNUM, SUM, PAYFLAG, FNCPATNAME, FNCTRANS, KLINE }]‎ */
 async function invoicePayments(company, ivnum) {
-  return rows(await call(company, 'GET', `${pivKey(ivnum)}/PFNCITEMS2_SUBFORM?$select=IVNUM,SUM,PAYFLAG,FNCPATNAME,FNCTRANS,KLINE`)).map(strip);
+  return rows(await call(company, 'GET', `${pivKey(ivnum)}/PFNCITEMS2_SUBFORM?$select=IVNUM,FNCNUM,SUM,PAYFLAG,FNCPATNAME,FNCTRANS,KLINE`)).map(strip);
 }
 
 /** סימון תשלום (BT / CH) כמשולם לחשבונית — כמו סימון בשורה במסך (נבדק ב-test11, 02.12.26: ‎PAYFLAG = Y‎, והוסר) */
@@ -1925,7 +1936,7 @@ module.exports = {
   readDialog, createReceipt, addOrderLine, addFreeLine, setLineQty, setLineDes, setHeader, attach, deleteAttachment, setDialog, finalizeReceipt, cancelReceipt, receiptStatus, deleteLines,
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
   PAY_STATUS, payReceipts, payPartials, payDeals, payOpenInvoices, payDocStatus, payInvoices, payLedger,
-  createSupplierInvoice, pullToInvoice, supplierInvoice, attachToInvoice, setInvoiceAccount, lastExpenseAccount, suppliersIndex, supplierVat,
+  createSupplierInvoice, pullToInvoice, addInvoiceLine, supplierInvoice, attachToInvoice, setInvoiceAccount, lastExpenseAccount, suppliersIndex, supplierVat,
   paymentBanks, createPayment, paymentDoc, paymentDraft, setPaymentDate, paymentRefInfo, docFiles, attachFile, FILE_KEYS, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart, openPriceList, ordersOfOwner, priceListNames,
   parseApprovalScreens, approvalScreens, isBlockedScreen, waitingDocs, waitingHeads, waitingDoc, docHistory, docLink, tenantOf,

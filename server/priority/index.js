@@ -40,6 +40,7 @@ module.exports = {
   get MailInvoices() { return require('./mail-invoices'); },
   get InvoiceInbox() { return require('./invoice-inbox'); },
   get SupplierPayments() { return require('./supplier-payments'); },
+  get Unbilled() { return require('./unbilled'); },
   get PriorityWaiting() { return require('./priority-waiting'); },
   get ProjectDepts() { return require('./project-depts'); },
   get ProjectLists() { return require('./project-lists'); },

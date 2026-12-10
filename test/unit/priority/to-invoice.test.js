@@ -365,3 +365,73 @@ test('suggestions — מסמך ששולם + חשבונית מהמייל של א�
 test('dealLink — חשבון עסקה נפתח במסך שלו בפריוריטי', () => {
   assert.match(T.dealLink('test11', 'VP26000003'), /priform@DINVOICES:VP26000003:test11:/);
 });
+
+// ---------------------------------------------------------------------------
+// 🧾 תשלום בלי חשבונית (‎unbilled.js‎; סעיף 15, 10.12.26) — הוראת קבע / העברה / המחאה
+// ---------------------------------------------------------------------------
+const U = require('../../../server/priority/unbilled');
+function unbilled(o) {
+  D.run(`INSERT OR REPLACE INTO unbilled_payments (company, kind, ref, supname, supdes, amount, pay_date, details, check_no, updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`, o.company ?? 'test11', o.kind, o.ref, o.supname ?? '601997', o.supdes ?? 'דאר אלביאן', o.amount, o.date ?? '2026-11-01', '', o.check_no ?? '', D.nowIso());
+  return U.refOf({ company: o.company ?? 'test11', kind: o.kind, ref: o.ref, supname: o.supname ?? '601997' });
+}
+
+test('תשלום בלי חשבונית — options: בלי מסמך שנלחץ, הקבלות של הספק לבחירה (לא מסומנות), התשלום עצמו מסומן לשיוך; חשבונית פתוחה באותו סכום — "רק לשייך"', async (t) => {
+  reset(); D.run('DELETE FROM unbilled_payments');
+  item('test11:receipt:GR77');
+  const ref = unbilled({ kind: 'ST', ref: '26008000', amount: 5812 });
+  unbilled({ kind: 'GI', ref: 'GI26000539', amount: 5812, check_no: '9911' });
+  Fakes.priority(t, { lastExpenseAccount: async () => ({ acc: '405017', des: 'תקשורת', from: 'GI1', part: '000' }) });
+  const o = await T.options(actor(fin), ref);
+  assert.deepEqual(o.receipts.map((r) => [r.docno, r.checked]), [['GR77', false]]);
+  assert.deepEqual(o.linkable.map((x) => [x.ivnum, x.checked, x.kind]), [['26008000', true, 'st']]);
+  assert.match(o.linkable[0].label, /הוראת קבע/);
+  assert.deepEqual(o.payment.existing.map((x) => [x.ivnum, x.booknum]), [['GI26000539', '9911']]);
+  assert.equal(o.expense.part, '000');
+});
+
+test('תשלום בלי חשבונית — create בלי קבלות: חשבונית עם שורה אחת (הפריט, לפני מע"מ, חשבון ההוצאה), הוראת הקבע מסומנת לפי תנועת היומן, ויוצא מהרשימה', async (t) => {
+  reset(); D.run('DELETE FROM unbilled_payments');
+  const ref = unbilled({ kind: 'ST', ref: '26008000', amount: 118 });
+  const p = Fakes.priority(t, {
+    supplierInvoicesByBooknum: async () => [],
+    invoicePayments: async () => [{ IVNUM: '0', FNCNUM: '26008000', FNCTRANS: 8597, KLINE: 2, PAYFLAG: null }, { IVNUM: 'BT1', FNCNUM: '26000001', FNCTRANS: 1, KLINE: 1 }]
+  }, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T90' }) } });
+  const r = await T.create(actor(fin), ref, { booknum: 'B-1', date: '2026-11-02', account: '405017', part: 'B932000', payments: ['26008000'] });
+  assert.equal(r.ivnum, 'T90');
+  assert.deepEqual(r.docs, []);
+  assert.equal(p.wrote('pullToInvoice').length, 0);
+  assert.deepEqual(p.wrote('addInvoiceLine')[0].args, ['test11', 'T90', { part: 'B932000', price: 100, acc: '405017' }]);
+  assert.deepEqual(p.wrote('linkInvoicePayment')[0].args, ['test11', 'T90', 8597, 2]);
+  assert.deepEqual(r.linked, ['26008000']);
+  assert.equal(U.byRef(ref), null, 'שויך — יוצא מסגירת חשבוניות');
+  assert.equal(D.getSetting(T.MAP, {})[ref].ivnum, 'T90');
+});
+
+test('תשלום בלי חשבונית — create עם קבלה שנבחרה: נמשכת, בלי שורה נוספת; העברה מסומנת לפי המספר', async (t) => {
+  reset(); D.run('DELETE FROM unbilled_payments');
+  item('test11:receipt:GR78');
+  const ref = unbilled({ kind: 'BT', ref: 'BT26000377', amount: 1.18 });
+  const p = Fakes.priority(t, {
+    supplierInvoicesByBooknum: async () => [],
+    invoicePayments: async () => [{ IVNUM: 'BT26000377', FNCNUM: '26008033', FNCTRANS: 50, KLINE: 1 }]
+  }, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T91' }) } });
+  const r = await T.create(actor(fin), ref, { refs: ['test11:receipt:GR78'], booknum: 'B-2', date: '2026-11-02', payments: ['BT26000377'] });
+  assert.deepEqual(r.docs, ['GR78']);
+  assert.equal(p.wrote('addInvoiceLine').length, 0);
+  assert.deepEqual(p.wrote('linkInvoicePayment')[0].args, ['test11', 'T91', 50, 1]);
+});
+
+test('תשלום בלי חשבונית — "רק לשייך" לחשבונית ספק פתוחה באותו סכום; חשבונית אחרת — לא', async (t) => {
+  reset(); D.run('DELETE FROM unbilled_payments');
+  const ref = unbilled({ kind: 'ST', ref: '26008000', amount: 5812 });
+  unbilled({ kind: 'GI', ref: 'GI26000539', amount: 5812 });
+  unbilled({ kind: 'GI', ref: 'GI26000600', amount: 99 });
+  const p = Fakes.priority(t, { invoicePayments: async () => [{ IVNUM: '0', FNCNUM: '26008000', FNCTRANS: 8597, KLINE: 2 }] });
+  await assert.rejects(T.linkExisting(actor(fin), ref, 'GI26000600'), (e) => e.status === 409);
+  await assert.rejects(T.linkExisting(actor(plain), ref, 'GI26000539'), (e) => e.status === 403);
+  const r = await T.linkExisting(actor(fin), ref, 'GI26000539');
+  assert.equal(r.ivnum, 'GI26000539');
+  assert.deepEqual(p.wrote('linkInvoicePayment')[0].args, ['test11', 'GI26000539', 8597, 2]);
+  assert.equal(U.byRef(ref), null);
+});
