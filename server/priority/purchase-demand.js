@@ -48,7 +48,10 @@ const idleMs = () => Math.max(1, Number(D.getSetting('wa_question_ttl_min', 15))
 const FILES_DIR = () => path.join(D.UPLOADS_DIR, 'purchase-demand');
 
 // "רכס" — כך התמלול שומע לפעמים "רכש" (סקירה 19.11: "אני רוצה לעשות דרישת רכס" לא זוהה). לא "רכסים" — המקום
-const TRIGGER = /דרישת\s*רכ[שס](?!ים)|דרישות\s*רכ[שס](?!ים)/;
+// שגיאות הקלדה ליד "רכש" (סקירה 9.12.26: "דרשת רכש" נענה "כתוב 'דרישת רכש'"): "דרשת", "דריש", "דרישה", "ר כש", "רכשת".
+// "דרשת" / "דריש" — רק עם "רכש" אחריהן ("דרשת ממנו?" היא מילה רגילה)
+const RAKASH = 'ר\\s?כ[שס](?:ת(?=[\\s,.!:\\-–]|$))?(?!ים)';
+const TRIGGER = new RegExp(`(?:דרישת|דרישות|דרישה|דרשת|דריש)\\s*${RAKASH}`, 'u');
 const GR_TRIGGER = /קבלת\s*סחורה/;
 // רק כשזו כל ההודעה — "שלח גם 3 שקי מלט" הוא פריט, לא סיום
 const DONE = /^(סיום|סיימתי|ת?סיים(?:\s+(?:את\s+)?(?:הכל|הכול))?|זהו|זה הכל|זה הכול|תשלח|שלח|לשלוח|שלח לאישור|תשלח לאישור|לאישור)\s*[!.🏁]*$/u;
@@ -123,7 +126,7 @@ const docId = (userId) => { const s = load(userId); return fresh(s) ? String(s.p
  * "דרישה" בתחילת הבקשה — תמיד דרישת רכש (הוחלט 20.11.26, ישראל: "כל עוד מופיעה המילה דרישה לפני — הכוונה לרכש"):
  * "דרישה", "דרישת מלט 10 שקים", "בוקר טוב, אני רוצה לעשות דרישה", "תפתח לי דרישה". באמצע משפט ("יש דרישה של העירייה…") — לא
  */
-const ASK = /^\P{L}*(?:(?:בוקר טוב|ערב טוב|צהריים טובים|היי|שלום|אהלן)\P{L}*)?(?:(?:אני\s+)?(?:רוצה|צריך|צריכה|מבקש|מבקשת)\s+(?:ל(?:עשות|פתוח|הוציא|בצע|הגיש)\s+)?|(?:ת?פתח|תפתחי|ת?עשה|תעשי|תוציא|תוציאי|לפתוח|לעשות|להוציא|לבצע)\s+(?:לי\s+)?)?(?:בבקשה\s+)?(?:עוד\s+)?דריש(?:ה|ת|ות)(?:\s*רכ[שס](?!ים))?(?=[\s,.!:\-–]|$)/u;
+const ASK = new RegExp(String.raw`^\P{L}*(?:(?:בוקר טוב|ערב טוב|צהריים טובים|היי|שלום|אהלן)\P{L}*)?(?:(?:אני\s+)?(?:רוצה|צריך|צריכה|מבקש|מבקשת)\s+(?:ל(?:עשות|פתוח|הוציא|בצע|הגיש)\s+)?|(?:ת?פתח|תפתחי|ת?עשה|תעשי|תוציא|תוציאי|לפתוח|לעשות|להוציא|לבצע)\s+(?:לי\s+)?)?(?:בבקשה\s+)?(?:עוד\s+)?(?:דריש(?:ה|ת|ות)(?:\s*${RAKASH})?|(?:דרשת|דריש)\s*${RAKASH})(?=[\s,.!:\-–]|$)`, 'u');
 const isTrigger = (text) => { const t = String(text ?? ''); return TRIGGER.test(t) || ASK.test(t); };
 /** הבקשה בלי מילות הפתיחה: "דרישת מלט 10 שקים" ← "מלט 10 שקים" */
 const afterTrigger = (t) => (ASK.test(t) ? t.replace(ASK, '') : t.replace(TRIGGER, ''));
@@ -2328,4 +2331,4 @@ function view(userId) {
   };
 }
 
-module.exports = { _hooks: hooks, _makerIdle: () => Promise.all([...makerRuns]), _parseInstinct: parseInstinct, _pause: (userId) => { const s = load(userId); if (s) save(userId, { ...s, paused: true }); }, view, isTrigger, opens, startEdit, active, pending, docId, abandon, handle, setHooks, _parseDate: parseDate, _resolveItems: resolveItems, _ai: ai, _load: load, _clear: (userId) => clear(userId, load(userId)), _label: label, _labels: labels, _sameLabel: sameLabel, _signerNote: signerNote, _budgetPairsOf: budgetPairsOf };
+module.exports = { _hooks: hooks, _makerIdle: () => Promise.all([...makerRuns]), _parseInstinct: parseInstinct, _pause: (userId) => { const s = load(userId); if (s) save(userId, { ...s, paused: true }); }, view, isTrigger, opens, startEdit, active, pending, docId, abandon, handle, setHooks, _parseDate: parseDate, _resolveItems: resolveItems, _ai: ai, _load: load, _clear: (userId) => clear(userId, load(userId)), _label: label, _labels: labels, _sameLabel: sameLabel, _signerNote: signerNote, _budgetPairsOf: budgetPairsOf, _afterTrigger: afterTrigger };
