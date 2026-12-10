@@ -135,7 +135,7 @@ function rows(companies = null, { skip = new Set(), drafts = {}, link = () => ''
     const d = drafts[ref];
     return {
       ref, company: p.company, type: 'payment', docno: p.ref, unbilled: true,
-      supplier: { code: p.supname, name: p.supdes || p.supname }, amount: p.amount, booknum: '', date: p.pay_date,
+      supplier: { code: p.supname, name: p.supdes || p.supname }, amount: p.amount, currency: 'ש"ח', project: { code: '', name: '' }, booknum: '', date: p.pay_date,
       paidAt: p.pay_date, paymentRef: p.kind === 'ST' ? '' : p.ref, payKind: p.kind, checkNo: p.check_no, details: p.details, cashname: '',
       existing: openInvoicesFor(p.company, p.supname, p.amount).map((x) => ({ ...x, link: link(p.company, x.ivnum) })),
       twins: twinsOf({ ...p }, all.filter((x) => x.company === p.company)),

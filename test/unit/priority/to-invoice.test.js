@@ -397,11 +397,11 @@ test('תשלום בלי חשבונית — create בלי קבלות: חשבונ�
     supplierInvoicesByBooknum: async () => [],
     invoicePayments: async () => [{ IVNUM: '0', FNCNUM: '26008000', FNCTRANS: 8597, KLINE: 2, PAYFLAG: null }, { IVNUM: 'BT1', FNCNUM: '26000001', FNCTRANS: 1, KLINE: 1 }]
   }, { writes: { createSupplierInvoice: async () => ({ IVNUM: 'T90' }) } });
-  const r = await T.create(actor(fin), ref, { booknum: 'B-1', date: '2026-11-02', account: '405017', part: 'B932000', payments: ['26008000'] });
+  const r = await T.create(actor(fin), ref, { booknum: 'B-1', date: '2026-11-02', account: '405017', part: 'B932000', project: 'PR26000019', payments: ['26008000'] });
   assert.equal(r.ivnum, 'T90');
   assert.deepEqual(r.docs, []);
   assert.equal(p.wrote('pullToInvoice').length, 0);
-  assert.deepEqual(p.wrote('addInvoiceLine')[0].args, ['test11', 'T90', { part: 'B932000', price: 100, acc: '405017' }]);
+  assert.deepEqual(p.wrote('addInvoiceLine')[0].args, ['test11', 'T90', { part: 'B932000', price: 100, acc: '405017', project: 'PR26000019' }]);
   assert.deepEqual(p.wrote('linkInvoicePayment')[0].args, ['test11', 'T90', 8597, 2]);
   assert.deepEqual(r.linked, ['26008000']);
   assert.equal(U.byRef(ref), null, 'שויך — יוצא מסגירת חשבוניות');

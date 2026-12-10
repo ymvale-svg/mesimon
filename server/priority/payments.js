@@ -713,7 +713,7 @@ async function report(actor, f = {}) {
     errors: all ? data.errors : [],
     // 🧾 "לחשבונית ספק" — רק לכספים ולמנהל המערכת; ליד כל שורה שאפשר, והטיוטא שכבר נוצרה (‎to-invoice.js‎)
     toInvoice: ToInvoice.allowed(actor) && (view === 'pending' || view === 'closing')
-      ? { types: TYPES.map((t) => t.key).filter(ToInvoice.supports), drafts: ToInvoice.draftsFor(shown.map((i) => i.ref)),
+      ? { types: [...TYPES.map((t) => t.key).filter(ToInvoice.supports), ...(view === 'closing' ? ['payment'] : [])], drafts: ToInvoice.draftsFor(shown.map((i) => i.ref)),
         // חשבון עסקה — קישור למסך שלו. "הצעות סגירה" — בוטל (03.12.26): ההצעה בשורה של סגירת חשבוניות
         deals: Object.fromEntries(shown.filter((i) => i.type === 'deal').map((i) => [i.ref, ToInvoice.dealLink(i.company, i.docno)])),
         invoices: Object.fromEntries(shown.filter((i) => i.type === 'invoice').map((i) => [i.ref, Priority.docLink(i.company, 'PINVOICES', i.docno)])) } : null,

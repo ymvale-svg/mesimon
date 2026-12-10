@@ -235,7 +235,7 @@ function twinsOf(row) {
  * (לנספחים). ‎{ ivnum, link, existing, attached, warning, docs }‎. זורק ‎ToInvoiceError‎ (‎status‎; ‎need: 'booknum'‎ כשחסר מספר;
  * ‎link‎ כשנוצרה טיוטא והמשיכה נכשלה).
  */
-async function create(actor, ref, { refs, booknum, mailId, date, details, account, scanToken, allocation, payments, force, net, part } = {}) {
+async function create(actor, ref, { refs, booknum, mailId, date, details, account, scanToken, allocation, payments, force, net, part, project } = {}) {
   const row = rowOf(ref);
   check(actor, row);
   const existing = await existingOf(row);
@@ -297,7 +297,7 @@ async function create(actor, ref, { refs, booknum, mailId, date, details, accoun
   // 🧾 תשלום בלי קבלות — שורה אחת (חשבונית שירות): הפריט מהחשבונית הקודמת של הספק, המחיר לפני מע"מ
   if (pay && !docs.length) {
     const price = Number(net) > 0 ? Number(net) : Number(mail?.net) > 0 ? Number(mail.net) : netOf(Number(mail?.total) > 0 ? mail.total : pay.amount);
-    try { await Priority.addInvoiceLine(row.company, ivnum, { part: String(part ?? '').trim() || '000', price, acc }); }
+    try { await Priority.addInvoiceLine(row.company, ivnum, { part: String(part ?? '').trim() || '000', price, acc, project: String(project ?? '').trim() }); }
     catch (err) { warnings.push(`השורה בחשבונית לא נוספה (${err.message}) — להוסיף במסך.`); }
   }
   if (acc) {

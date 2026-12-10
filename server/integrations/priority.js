@@ -1530,11 +1530,13 @@ async function setInvoiceAccount(company, ivnum, acc) {
  */
 async function lastExpenseAccount(company, supname) {
   const ivs = rows(await call(company, 'GET', `PINVOICES?$filter=${enc(`SUPNAME eq '${q(supname)}' and STATDES eq 'סופית'`)}&$orderby=IVDATE desc&$top=3`
-    + '&$select=IVNUM,FNCNUM&$expand=PINVOICEITEMS_SUBFORM($select=ACCNAME,ACCDES,PARTNAME,DOCNO)'));
+    + '&$select=IVNUM,FNCNUM&$expand=PINVOICEITEMS_SUBFORM($select=ACCNAME,ACCDES,PARTNAME,DOCNO,BUD_DOCNO,BUD_PROJDES)'));
   for (const iv of ivs) {
     const l = (iv.PINVOICEITEMS_SUBFORM ?? []).find((x) => x.ACCNAME);
-    // ‎part‎ — הפריט של שורה בלי תעודה (חשבונית שירות — הוראת קבע; ‎unbilled.js‎)
-    if (l) return { acc: l.ACCNAME, des: l.ACCDES ?? '', from: iv.IVNUM, part: (iv.PINVOICEITEMS_SUBFORM ?? []).find((x) => x.PARTNAME && !x.DOCNO)?.PARTNAME ?? '' };
+    // ‎part‎ / ‎project‎ — הפריט והפרויקט של שורה בלי תעודה (חשבונית שירות — הוראת קבע; ‎unbilled.js‎). בשורה כזו פריוריטי מחייבת
+    // פרויקט (‎BUD_DOCNO‎ — בכל 86 שורות השירות ב-a160226, 10–12.26, רק הוא; בלי תת פרק)
+    const free = (iv.PINVOICEITEMS_SUBFORM ?? []).find((x) => x.PARTNAME && !x.DOCNO);
+    if (l) return { acc: l.ACCNAME, des: l.ACCDES ?? '', from: iv.IVNUM, part: free?.PARTNAME ?? '', project: free?.BUD_DOCNO ?? '', projectDes: free?.BUD_PROJDES ?? '' };
   }
   const iv = ivs.find((x) => x.FNCNUM);
   if (!iv) return null;
@@ -1547,8 +1549,10 @@ async function lastExpenseAccount(company, supname) {
  * שורה בחשבונית בלי תעודה — חשבונית שירות (הוראת קבע, חיוב ישיר; סעיף 15, 10.12.26): פריט (‎PARTNAME‎; ‎000‎ — "מוצר כללי", כמו
  * שהנהלת החשבונות פותחת ביד), כמות 1, מחיר לפני מע"מ, וחשבון ההוצאה.
  */
-async function addInvoiceLine(company, ivnum, { part = '000', price, acc = '' }) {
+async function addInvoiceLine(company, ivnum, { part = '000', price, acc = '', project = '' }) {
   const body = { PARTNAME: String(part || '000'), TQUANT: 1, PRICE: Math.round(Number(price) * 100) / 100 };
+  // פריוריטי מחייבת פרויקט בשורה ("יש לקשר פרויקט" — נבדק ב-test11, 10.12.26)
+  if (project) body.BUD_DOCNO = String(project);
   if (acc) body.ACCNAME = String(acc);
   return call(company, 'POST', `${pivKey(ivnum)}/PINVOICEITEMS_SUBFORM`, body);
 }

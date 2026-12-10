@@ -756,6 +756,22 @@ th[aria-sort="ascending"] .pay-sort span, th[aria-sort="descending"] .pay-sort s
 .pay-prop .pay-acts { margin-top: 6px; }
 .pay-close-t tr.drop-over td { background: color-mix(in srgb, var(--prio) 16%, transparent) !important; }
 .pay-close-t tr.drop-over { outline: 2px dashed var(--prio); outline-offset: -2px; }
+.pay-close-t tr.pay-hit td { background: color-mix(in srgb, var(--ok, #2e7d32) 8%, transparent); }
+.pay-close-t tr.pay-match td { background: color-mix(in srgb, var(--prio) 12%, transparent) !important; }
+.pay-hit-pill { display: inline-block; margin-block-end: 4px; }
+.pay-close-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 12px; align-items: start; }
+.pay-inbox { position: sticky; top: 8px; border: 1px solid var(--line, #ddd); border-radius: 10px; padding: 10px; max-height: 80vh; overflow: auto; }
+.pay-inbox h3 { margin: 0 0 4px; font-size: 1rem; }
+.pay-inbox-l { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.pay-inbox-i { display: grid; gap: 2px; padding: 8px; border: 1px solid var(--line, #ddd); border-radius: 8px; cursor: grab; background: var(--card, #fff); }
+.pay-inbox-i.has { border-color: var(--prio); }
+.pay-inbox-i:focus-visible { outline: 2px solid var(--prio); }
+/* מסך שאינו רחב — האינבויס מעל הטבלה, כרטיסים בשורה (הטבלה צריכה את כל הרוחב) */
+@media (max-width: 1999px) {
+  .pay-close-wrap { grid-template-columns: 1fr; }
+  .pay-inbox { order: -1; position: static; max-height: 260px; }
+  .pay-inbox-l { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+}
 @media (max-width: 760px) {
   .pay-stats { grid-template-columns: 1fr 1fr; }
   .pay-stats > div:last-child { grid-column: 1 / -1; }
@@ -952,3 +968,4 @@ th[aria-sort="ascending"] .pay-sort span, th[aria-sort="descending"] .pay-sort s
 /* 📑 רשימות הפרויקט מאקסל — גרירה לשורה */
 td[data-pl-row].drop-over { outline: 2px dashed var(--prio); outline-offset: -2px; background: color-mix(in srgb, var(--prio) 16%, transparent); }
 td[data-pl-row] .row-actions { margin-top: 4px; }
+.pay-close-t tr.pay-close-r { cursor: pointer; }

@@ -321,3 +321,13 @@ test('📑 רשימות פרויקט מאקסל — רק מנהלי מערכת; 
   assert.equal((await as(admin)('DELETE', url)).status, 200);
   assert.equal(require('../../server/priority/project-lists').get('test11', 'PR1'), null);
 });
+
+test('🧾 סגירת חשבוניות — האינבויס בצד המסך ו"רק לשייך": רק כספים ומנהל המערכת; תשלום שלא קיים — 404', async () => {
+  const a = await as(admin)('GET', '/api/priority/payments/closing/inbox');
+  assert.equal(a.status, 200, a.text);
+  assert.ok(Array.isArray(a.json.items));
+  assert.equal((await as(emp)('GET', '/api/priority/payments/closing/inbox')).status, 403);
+  assert.equal((await as(emp)('POST', '/api/priority/payments/to-invoice/link-existing', { ref: 'pay:a160226:ST:1:600001', ivnum: 'GI1' })).status, 403);
+  assert.equal((await as(admin)('POST', '/api/priority/payments/to-invoice/link-existing', { ref: 'pay:a160226:ST:1:600001', ivnum: 'GI1' })).status, 404);
+  assert.equal((await as(admin)('GET', '/api/priority/payments/closing/inbox/999999/file')).status, 404);
+});
