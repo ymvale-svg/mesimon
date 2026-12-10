@@ -14,6 +14,45 @@
   const initials = (name) => String(name ?? '').trim().split(/\s+/).slice(0, 2).map((w) => w[0] ?? '').join('');
   const userChip = (name) => `<span class="user-chip"><span class="user-av" aria-hidden="true">${esc(initials(name))}</span><span class="user-n">${esc(name)}</span></span>`;
   /** אלמנט "טוען" גרפי (טבעת מסתובבת + כיתוב). small — בתוך פאנל. */
+  // ⏳ טבעת עם אחוזים ו"עוד כ-N שניות" (10.12.26) — לפעולה שהזמן שלה ידוע בערך: ההערכה — הממוצע של הפעמים הקודמות בדפדפן
+  // (‎localStorage‎, לפי ‎kind‎). עד שמסתיים — לכל היותר 95%; בסוף — 100% ונסגר.
+  const progressRing = (label) => `<div class="pring" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="${esc(label)}">
+      <svg viewBox="0 0 64 64" aria-hidden="true"><circle class="pring-bg" cx="32" cy="32" r="28"/><circle class="pring-fg" cx="32" cy="32" r="28" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/></svg>
+      <b class="pring-n num">0%</b><span class="pring-t">${esc(label)}…</span><span class="pring-eta muted small" aria-live="polite"></span></div>`;
+  const RING_KEY = 'mesimon.ringMs';
+  const ringAvg = (kind, dflt = 8000) => { try { return JSON.parse(localStorage.getItem(RING_KEY) || '{}')[kind] || dflt; } catch { return dflt; } };
+  const ringLearn = (kind, ms) => { try { const all = JSON.parse(localStorage.getItem(RING_KEY) || '{}'); all[kind] = Math.round(all[kind] ? all[kind] * 0.6 + ms * 0.4 : ms); localStorage.setItem(RING_KEY, JSON.stringify(all)); } catch { /* מצב פרטי */ } };
+  /** מפעיל את הטבעת שב-‎box‎; מחזיר ‎stop(ok)‎ — ‎ok‎: מסתיים ב-100% (ונלמד הזמן), אחרת נעצר */
+  function runRing(box, kind) {
+    const est = ringAvg(kind);
+    const t0 = Date.now();
+    const el = box.querySelector('.pring');
+    const paint = (pct) => {
+      if (!el) return;
+      el.setAttribute('aria-valuenow', String(pct));
+      el.querySelector('.pring-fg').setAttribute('stroke-dashoffset', String(100 - pct));
+      el.querySelector('.pring-n').textContent = `${pct}%`;
+    };
+    const tick = () => {
+      const ms = Date.now() - t0;
+      // עד ההערכה — ליניארי עד 90%; אחריה מתקרב ל-95% לאט
+      const pct = ms < est ? Math.round((ms / est) * 90) : Math.min(95, 90 + Math.round(5 * (1 - Math.exp(-(ms - est) / est))));
+      paint(pct);
+      const left = Math.ceil((est - ms) / 1000);
+      const eta = el?.querySelector('.pring-eta');
+      if (eta) eta.textContent = left > 1 ? `עוד כ-${left} שניות` : 'עוד רגע…';
+    };
+    tick();
+    const timer = setInterval(tick, 200);
+    return (ok) => {
+      clearInterval(timer);
+      if (!ok) return Promise.resolve();
+      ringLearn(kind, Date.now() - t0);
+      paint(100);
+      return new Promise((res) => setTimeout(res, 180));
+    };
+  }
+  const letterPre = new Map();
   const loading = (small = false) => `<div class="loader${small ? ' sm' : ''}" role="status" aria-live="polite"><span class="loader-ring" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span class="loader-t">טוען…</span></div>`;
 
   async function api(method, url, body) {
@@ -1177,12 +1216,21 @@
     // 💸 "תשלום" (כספים ומנהל מערכת): העברה בנקאית / המחאה לפני החשבונית — שני כפתורים; תשלום שכבר נפתח — קישור
     const payLink = (d) => `<a class="btn small prio" href="${esc(d.link)}" target="_blank" rel="noopener" title="${esc(d.label)}">${d.kind === 'ch' ? 'המחאה' : 'העברה'} ${d.final ? 'שולמה' : 'בפריוריטי'} · <span class="ltr-inline">${esc(d.ivnum)}</span></a>`;
     // ✉️ "הוראת העברה" (07.12.26) — מכתב לבנק, לפי הצורך (לא לכל העברה): הסכום, הניכוי, הנטו ובמילים — מחושבים וממולאים
-    const letterBtn = '<button type="button" class="btn small pay-letter-go" title="הוראת העברה — מכתב לבנק (PDF): הסכום, הניכוי במקור, הנטו ובמילים">הוראת העברה</button>';
+    // 🚦 (10.12.26) הצבע לפי סבב החתימות: נשלחה וממתינה — אדום; אושרה — ירוק
+    const LETTER_ST = { pending: ['lt-sent', 'נשלחה לחתימה — ממתינה'], approved: ['lt-ok', 'אושרה — לחיצה מורידה את ה-PDF החתום'] };
+    const letterBtn = (ref) => {
+      const [cls, st] = LETTER_ST[r.toPayment?.letters?.[ref]] ?? ['', ''];
+      return `<button type="button" class="btn small pay-letter-go ${cls}" title="${st ? `${st} · ` : ''}הוראת העברה — מכתב לבנק (PDF): הסכום, הניכוי במקור, הנטו ובמילים">${cls === 'lt-ok' ? ui('check') : ''}<span>הוראת העברה</span></button>`;
+    };
+    const paintLetter = (ref, status) => {
+      if (r.toPayment) { r.toPayment.letters ??= {}; if (status) r.toPayment.letters[ref] = status; else delete r.toPayment.letters[ref]; }
+      for (const b of main.querySelectorAll(`.pay-pay[data-ref="${CSS.escape(ref)}"] .pay-letter-go`)) b.outerHTML = letterBtn(ref);
+    };
     const payGoCell = (i) => {
       const d = r.toPayment?.made?.[i.ref];
-      if (d) return `${payLink(d)}${d.kind === 'ch' ? '' : letterBtn}`;
+      if (d) return `${payLink(d)}${d.kind === 'ch' ? '' : letterBtn(i.ref)}`;
       if (i.paidHow === 'board') return '';
-      return `<span class="pay-pay-btns"><button type="button" class="btn small prio pay-pay-go" data-kind="bt" title="העברה בנקאית (BT) — לפני שיש חשבונית">${ui('transfer')}<span>העברה</span></button><button type="button" class="btn small prio pay-pay-go" data-kind="ch" title="המחאה (CH) — לפני שיש חשבונית">${ui('cheque')}<span>המחאה</span></button>${letterBtn}</span>`;
+      return `<span class="pay-pay-btns"><button type="button" class="btn small prio pay-pay-go" data-kind="bt" title="העברה בנקאית (BT) — לפני שיש חשבונית">${ui('transfer')}<span>העברה</span></button><button type="button" class="btn small prio pay-pay-go" data-kind="ch" title="המחאה (CH) — לפני שיש חשבונית">${ui('cheque')}<span>המחאה</span></button>${letterBtn(i.ref)}</span>`;
     };
     // 🔗 סגירת חשבוניות (03.12.26): תשלום · סוג · ספק · מסמך · סכום · פרויקט · חברה · חשבונית במייל · תזכורת לספק · חשבונית ספק.
     // חשבונית שהגיעה במייל — כפתור שפותח את חלון "חשבונית ספק" מלא; גרירת קובץ לשורה — נקרא, והחלון נפתח מלא עם הקובץ בנספחים
@@ -1547,11 +1595,31 @@
     };
     // ✉️ הוראת העברה: חלון — מאושר לתשלום, אחוז ניכוי (מכרטיס הספק) ← הניכוי וסה"כ להעברה מתעדכנים; מאיזה בנק (ברירת מחדל לכל
     // חברה; כמה — לבחור); הלחן — **רק מכרטיס הספק** (אין — לא מפיקים) ← PDF להורדה
+    // ⚡ (10.12.26) החלון נפתח מיד, עם טבעת ואחוזים עד שהנתונים מפריוריטי מגיעים (כרטיס הספק — כמה שניות). הבקשה יוצאת כבר
+    // כשהעכבר עובר על הכפתור (‎letterFetch‎ — אותה בקשה משמשת את הלחיצה), והזמן הממוצע נזכר בדפדפן להערכת "עוד כמה זמן"
+    const letterFetch = (ref) => {
+      const hit = letterPre.get(ref);
+      if (hit && Date.now() - hit.at < 60000) return hit.p;
+      const p = api('GET', `/api/priority/payments/letter?ref=${encodeURIComponent(ref)}`);
+      letterPre.set(ref, { p, at: Date.now() });
+      p.catch(() => letterPre.delete(ref));
+      return p;
+    };
     const openLetterDialog = async (cell) => {
-      let o;
-      try { o = await api('GET', `/api/priority/payments/letter?ref=${encodeURIComponent(cell.dataset.ref)}`); } catch (err) { toast(err.message, true); return; }
+      const ref = cell.dataset.ref;
       const dlg = document.createElement('dialog');
       dlg.className = 'pay-inv-dlg';
+      dlg.innerHTML = `<div class="pay-inv-f"><h2>הוראת העברה</h2>${progressRing('קורא את כרטיס הספק מפריוריטי')}<div class="row-actions"><button class="btn" type="button" data-close>ביטול</button></div></div>`;
+      document.body.append(dlg);
+      dlg.addEventListener('close', () => dlg.remove());
+      dlg.querySelector('[data-close]').addEventListener('click', () => dlg.close());
+      dlg.showModal();
+      const stop = runRing(dlg, 'letter');
+      let o;
+      try { o = await letterFetch(ref); } catch (err) { stop(false); dlg.close(); toast(err.message, true); return; }
+      letterPre.delete(ref);
+      await stop(true);
+      if (!dlg.open) return;
       const sb = o.supplierBank ?? {};
       dlg.innerHTML = `<form method="dialog" class="pay-inv-f">
           <h2>הוראת העברה — ${esc(o.supplier.name || o.supplier.code)}</h2>
@@ -1573,7 +1641,6 @@
     : '<p class="muted small">לא הוגדרו מורשי חתימה לחברה — בהגדרות פריוריטי ← מורשי חתימה.</p>'}</fieldset>
           <div class="row-actions"><button class="btn pri" type="submit" value="ok" ${o.blocked ? 'disabled' : ''}>${ui('download')}<span>הורדת המכתב (PDF)</span></button><button class="btn" type="submit" value="cancel" formnovalidate>ביטול</button></div>
         </form>`;
-      document.body.append(dlg);
       const f = dlg.querySelector('form');
       if (o.banks.cashname) f.cashname.value = o.banks.cashname;
       const calc = () => {
@@ -1584,7 +1651,6 @@
       };
       calc();
       f.addEventListener('input', calc);
-      dlg.addEventListener('close', () => dlg.remove());
       const SIGN_ST = { signed: 'חתם/ה', sent: 'נשלח — ממתין', waiting: 'בתור', skipped: 'לא נדרש', rejected: 'לא אישר/ה' };
       const SIGN_ALL = { pending: 'בסבב חתימות', approved: 'אושרה', rejected: 'לא אושרה', cancelled: 'בוטלה' };
       const drawSign = (sg) => {
@@ -1599,7 +1665,7 @@
       f.addEventListener('click', async (e) => {
         const b = e.target.closest('[data-sign-cancel]');
         if (!b) return;
-        try { drawSign((await api('DELETE', `/api/priority/payments/letter/sign/${b.dataset.signCancel}`)).sign); toast('הבקשה בוטלה'); } catch (err) { toast(err.message, true); }
+        try { const sg = (await api('DELETE', `/api/priority/payments/letter/sign/${b.dataset.signCancel}`)).sign; o.sign = sg; drawSign(sg); paintLetter(ref, sg?.status); toast('הבקשה בוטלה'); } catch (err) { toast(err.message, true); }
       });
       const body = () => ({ ref: o.ref, approved: Number(f.approved.value), pct: Number(f.pct.value) || 0, cashname: f.cashname.value,
         cashdes: f.cashname.selectedOptions[0]?.dataset.des ?? '', date: f.date.value, details: f.details.value.trim(), preparedBy: f.preparedBy.value.trim() });
@@ -1612,7 +1678,7 @@
           btn.disabled = true;
           try {
             const r = await api('POST', '/api/priority/payments/letter/sign', { ...body(), channel: f.channel.value });
-            o.sign = r.sign; drawSign(r.sign); toast('נשלח לחתימה');
+            o.sign = r.sign; drawSign(r.sign); paintLetter(ref, r.sign?.status); toast('נשלח לחתימה');
           } catch (err) { toast(err.message, true); }
           btn.disabled = false;
           return;
@@ -1635,13 +1701,29 @@
           dlg.close();
         } catch (err) { toast(err.message, true); btn.disabled = false; }
       });
-      dlg.showModal();
+      if (o.sign?.status) paintLetter(ref, o.sign.status);
+    };
+    const downloadSigned = async (btn) => {
+      const ref = btn.closest('.pay-pay')?.dataset.ref;
+      if (!ref || btn.disabled) return;
+      btn.disabled = true;
+      try {
+        const res = await fetch(`/api/priority/payments/letter/signed?ref=${encodeURIComponent(ref)}`, { credentials: 'same-origin' });
+        if (!res.ok) { const j = await res.json().catch(() => null); throw new Error(j?.error ?? `שגיאה ${res.status}`); }
+        const name = decodeURIComponent((res.headers.get('content-disposition') ?? '').match(/filename\*=UTF-8''([^;]+)/)?.[1] ?? 'הוראת העברה חתומה.pdf');
+        const url = URL.createObjectURL(await res.blob());
+        const a = document.createElement('a');
+        a.href = url; a.download = name;
+        document.body.append(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+      } catch (err) { toast(err.message, true); }
+      btn.disabled = false;
     };
     const createPayment = async (cell, body) => {
       const win = window.open('', '_blank');
       try {
         const res = await api('POST', '/api/priority/payments/to-payment', { ref: cell.dataset.ref, ...body });
-        for (const ref of body.refs ?? [cell.dataset.ref]) { const c = main.querySelector(`.pay-pay[data-ref="${CSS.escape(ref)}"]`); if (c) c.innerHTML = `${payLink(res)}${res.kind === 'ch' ? '' : letterBtn}`; }
+        for (const ref of body.refs ?? [cell.dataset.ref]) { const c = main.querySelector(`.pay-pay[data-ref="${CSS.escape(ref)}"]`); if (c) c.innerHTML = `${payLink(res)}${res.kind === 'ch' ? '' : letterBtn(ref)}`; }
         // ניכוי במקור — פריוריטי חישבה לפי כרטיס הספק: כמה ניכוי וכמה נטו לתשלום
         const wt = res.wtax > 0 ? ` · ניכוי במקור ₪${shekel(res.wtax)} · נטו לתשלום ₪${shekel(res.net)}` : res.wtax === 0 ? ' · בלי ניכוי במקור' : '';
         const mk = res.marked?.length ? ` · סומנה לתשלום ${res.marked.join(', ')}` : '';
@@ -1717,6 +1799,17 @@
           .catch((err) => { x.disabled = false; toast(err.message, true); });
       });
     };
+    // ⚡ העכבר על "הוראת העברה" (או פוקוס במקלדת) — הבקשה יוצאת כבר עכשיו, לפני הלחיצה
+    // (רק אחרי רבע שנייה על אותו כפתור — מעבר עכבר על הטבלה לא מעמיס על פריוריטי)
+    let preT = null;
+    const preLetter = (e) => {
+      const b = e.target.closest?.('.pay-letter-go:not(.lt-ok)');
+      const ref = b?.closest('.pay-pay')?.dataset.ref;
+      clearTimeout(preT);
+      if (ref) preT = setTimeout(() => letterFetch(ref).catch(() => {}), e.type === 'focusin' ? 0 : 250);
+    };
+    main.querySelector('.pay-body')?.addEventListener('pointerover', preLetter);
+    main.querySelector('.pay-body')?.addEventListener('focusin', preLetter);
     main.querySelector('.pay-body')?.addEventListener('click', (e) => {
       const mv = e.target.closest('.pay-date');
       if (mv) { openMove(mv); return; }
@@ -1751,7 +1844,9 @@
         }).catch((err) => toast(err.message, true));
       }
       const lt = e.target.closest('.pay-letter-go');
-      if (lt) openLetterDialog(lt.closest('.pay-pay'));
+      // ✅ ירוק (אושרה) — ה-PDF החתום ישר, בלי החלון
+      if (lt?.classList.contains('lt-ok')) downloadSigned(lt);
+      else if (lt) openLetterDialog(lt.closest('.pay-pay'));
       // 🔗 תזכורת לספק — לשלוח עכשיו
       const ng = e.target.closest('.pay-nag');
       if (ng) {
