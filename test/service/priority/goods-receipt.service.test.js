@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const H = require('./helpers');
 const Prefs = require('../../../server/priority/priority-prefs');
 const { BTN } = require('../../../server/whatsapp/wa-ui');
+const GR = require('../../../server/priority/goods-receipt');
 
 H.setup();
 
@@ -187,6 +188,42 @@ test('📍 קבלה בלי הזמנה — "לאיזה אזור בפרויקט?" 
   assert.deepEqual(line.args[2], { part: 'B-30', qty: 5, price: 200, discount: 0, chapter: 'P1', topic: '20-10' });
   // האזור נזכר לפרויקט — משותף עם דרישת הרכש
   assert.equal(Prefs.of(u.id, 'test11').buildings.PR2, 'P1');
+});
+
+test('📍 באג (סקירה 6.12.26): לחיצה על כפתור של אזור ("חניון משותף") בוחרת אותו; "מחסן" בשאלת האזור — רשימת המחסנים, ואז חוזרים לאזור', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const Reports = require('../../../server/integrations/priority-reports');
+  const row = (des, code) => `<tr><td></td><td></td><td>${des}</td><td>${code}</td></tr>`;
+  const html = '<table><tr><th>תאור עץ מרכזי רווח</th><th>קוד עץ מרכזי רווח</th><th>תאור מרכז רווח</th><th>מרכז רווח</th></tr>'
+    + '<tr><td>חתך: 3</td></tr>' + row('מבנה A', 'S0') + row('חניון משותף', 'P1') + row('כללי', '101') + '</table>';
+  t.mock.method(Reports, 'available', () => true);
+  t.mock.method(Reports, 'run', async (c, name) => { if (name === 'PROFITCENTERS') return { html, empty: false }; throw new Error('לא בבדיקה'); });
+  t.mock.method(console, 'error', () => {});
+  const gl = (ch) => ({ PARTNAME: 'X-1', PDES: 'פריט', BUD_SUBCHAPTERNAME: ch, BUD_SUBTOPICNAME: '20-10' });
+  const pr = priority(t, { reads: { projectChapters: async () => null,
+    receiptLines: async () => [{ DOC: 1, DOCNO: 'GR1', PROJDOCNO: 'PR2', lines: [gl('S0'), gl('P1')] }] } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  let r = await say('נהריה מגרש 12');
+  assert.match(r.text, /לאיזה אזור בפרויקט/);
+  assert.ok(r.buttons.includes('חניון משותף'), r.buttons.join(','));
+  // "מחסן" — רשימת המחסנים, לא שם של אזור
+  r = await say('מחסן');
+  assert.doesNotMatch(r.text, /לא מצאתי אזור/);
+  assert.match(r.text, /לאיזה מחסן/);
+  r = await say('ראשי');
+  assert.match(r.text, /המחסן שונה ל\*ראשי\*/);
+  assert.match(r.text, /לאיזה אזור בפרויקט/, 'אחרי המחסן — חוזרים לשאלת האזור');
+  // הכפתור עצמו — בדיוק הכיתוב
+  r = await say('חניון משותף');
+  assert.doesNotMatch(r.text, /לא מצאתי אזור/);
+  assert.match(r.text, /📍 אזור בפרויקט: \*חניון משותף\* \(P1\)/);
+  r = await say(BTN.done);
+  const [line] = pr.wrote('addFreeLine');
+  assert.equal(line.args[2].chapter, 'P1');
+  assert.equal(pr.wrote('createReceipt')[0].args[1].warehouse, 'Main');
 });
 
 test('📍 קבלה בלי הזמנה בפרויקט שלא עובד לפי אזורים ("200 בדק"): בלי שאלה — תת הפרק שלו, בטיוטא; "תת פרק …" משנה', async (t) => {
@@ -1280,4 +1317,30 @@ test('באג (סקירה 2.12): "פרויקט נהריה" בטיוטא — לא 
   assert.doesNotMatch(r.text, /רשמתי/);
   assert.match(r.text, /אלעד 49 צפון/);
   assert.match(r.text, /ביטול/);
+});
+
+
+/** ברירות המחדל לקליטה כאילו נשמרו במסך — ישר להגדרה, בלי ‎Settings.save‎ (שמחבר מחדש את פריוריטי המזויף) */
+const setDefaults = (d) => H.D.setSetting(Settings._key(Settings.DEFAULT_ORG), { ...Settings._raw(), defaults: { ...Settings.defaults(), ...d } });
+
+test('⚙️ ברירות המחדל לקליטה מהמסך (07.12.26): תנאי התשלום מההגדרות נכתבים לקבלה, והטיוטא מתבטלת אחרי השעות שנקבעו', async (t) => {
+  H.companies(t, 'test11');
+  setDefaults({ payCode: '03', draftTtlHours: 2 });
+  t.after(() => H.D.run('DELETE FROM settings WHERE key LIKE ?', 'priority_settings%'));
+  const u = H.worker();
+  const pr = priority(t);
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  await say('אלעד 49 צפון');
+  await say(BTN.done);
+  assert.equal(pr.wrote('createReceipt')[0].args[1].payCode, '03');
+
+  // שלוש שעות בלי אישור — יותר מ-2 שנקבעו: מתבטלת, וההודעה אומרת כמה שעות
+  const key = `goods_receipt:${u.id}`;
+  H.D.setSetting(key, { ...H.D.getSetting(key), at: Date.now() - 3 * 3600 * 1000 });
+  const sent = [];
+  await GR.sweep(async (id, text) => { sent.push(text); }, { force: true });
+  assert.deepEqual(pr.wrote('cancelReceipt').map((w) => w.args), [['test11', 'GR26000123']]);
+  assert.match(sent.join('\n'), /יותר מ-2 שעות, ובוטלה/);
 });

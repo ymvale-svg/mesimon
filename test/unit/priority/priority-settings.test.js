@@ -141,3 +141,72 @@ test('🛒 מנהלת הרכש — הגדרה ישנה (שם ומייל שהוק
   Settings.save({ defaults: { buyerName: 'רותי', buyerEmail: 'ruti.old@example.com' } });
   assert.equal(Settings.forDisplay().defaults.buyerUserId, u.id);
 });
+
+test('⚙️ ברירות המחדל לקליטה (נפתחו לעריכה 07.12.26): נשמרות, קוד לא מוכר נדחה, והקידוד הכללי מההגדרות', () => {
+  reset();
+  assert.deepEqual(Settings.generalCoding(), Priority.GENERAL, 'בלי שמירה — הקידוד המקורי, עם התיאור "כללי"');
+  Settings.save({ defaults: { payCode: '03', warehouse: 'W9', chapter: '102', topic: '98-20', pdType: '01', noVatCode: '007', draftTtlHours: 48, poFinalStatuses: 'אושרה, סגורה' } });
+  const d = Settings.defaults();
+  assert.deepEqual([d.payCode, d.warehouse, d.chapter, d.topic, d.pdType, d.noVatCode, d.draftTtlHours], ['03', 'W9', '102', '98-20', '01', '007', 48]);
+  assert.deepEqual(d.poFinalStatuses, ['אושרה', 'סגורה']);
+  assert.deepEqual(Settings.generalCoding(), { chapter: '102', chapterDes: '', topic: '98-20', topicDes: '' });
+
+  assert.throws(() => Settings.save({ defaults: { payCode: '99' } }), /תנאי תשלום לא מוכרים/);
+  assert.throws(() => Settings.save({ defaults: { noVatCode: '555' } }), /קוד מע"מ לא מוכר/);
+  assert.throws(() => Settings.save({ defaults: { pdType: '07' } }), /סוג דרישת רכש לא מוכר/);
+  assert.throws(() => Settings.save({ defaults: { warehouse: 'מחסן ראשי' } }), /קוד מחסן לא תקין/);
+  assert.throws(() => Settings.save({ defaults: { chapter: "1'; x" } }), /תת פרק לא תקין/);
+  assert.equal(Settings.defaults().payCode, '03', 'שמירה שנדחתה לא שינתה כלום');
+  // שדה ריק — חוזר לברירת המחדל המקורית
+  Settings.save({ defaults: { warehouse: '' } });
+  assert.equal(Settings.defaults().warehouse, 'Main');
+});
+
+test('✉️ פרטי החברה למכתבים (כתובת, טלפון): מהרשימה הקבועה עד שנשמרים, ונשמרים מהמסך; פקס — אין', () => {
+  reset();
+  const seeded = Settings.companies().find((c) => c.code === 'a160226');
+  assert.equal(seeded.address, 'התעשייה 51 נשר');
+  assert.equal('fax' in seeded, false);
+  assert.equal(Settings.forDisplay().companies.find((c) => c.code === 'a160226').phone, '04-8217171');
+  const list = Settings.companies().map((c) => (c.code === 'a160226' ? { ...c, address: 'הנשיא 1 חיפה', phone: '04-1111111', fax: '04-2' } : c));
+  Settings.save({ companies: list });
+  const saved = Settings.companies().find((c) => c.code === 'a160226');
+  assert.equal(saved.address, 'הנשיא 1 חיפה');
+  assert.equal(saved.phone, '04-1111111');
+  assert.equal('fax' in Settings._raw().companies.find((c) => c.code === 'a160226'), false);
+});
+
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+
+test('🖼 לוגו לכל חברה: PNG / JPG בלבד, מחליף את הקודם, נשמר גם אחרי שמירת המסך, ומוסר', () => {
+  reset();
+  assert.equal(Settings.logoOf('raba'), null);
+  assert.throws(() => Settings.setLogo('raba', Buffer.from('not an image')), /PNG או JPG/);
+  assert.throws(() => Settings.setLogo('nosuch', PNG), /לא נמצאה/);
+  Settings.setLogo('raba', PNG, { by: { id: 1, name: 'מנהל' } });
+  const first = Settings._raw().companies.find((c) => c.code === 'raba').logo;
+  assert.match(first, /^company-raba-\d+\.png$/);
+  assert.equal(Settings.logoOf('raba').mime, 'image/png');
+  assert.ok(Settings.logoOf('raba').buf.equals(PNG));
+  // שמירת המסך (בלי השדה, או עם ערך שהדפדפן שלח) — לא נוגעת בלוגו
+  Settings.save({ companies: Settings.companies().map((c) => ({ ...c, logo: 'x.png' })) });
+  assert.equal(Settings._raw().companies.find((c) => c.code === 'raba').logo, first);
+  assert.ok(Settings.history()[0].changes.some((x) => /raba: לוגו הועלה/.test(x)) || Settings.history().some((h) => h.changes.some((x) => /raba: לוגו הועלה/.test(x))));
+  Settings.clearLogo('raba');
+  assert.equal(Settings.logoOf('raba'), null);
+});
+
+test('✍️ חותמת לכל חברה: PNG בלבד (שקוף — מהדפדפן), נשמרת גם אחרי שמירת המסך, ומוסרת', () => {
+  reset();
+  const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]);
+  assert.throws(() => Settings.setStamp('raba', JPG), /PNG שקוף/);
+  Settings.setStamp('raba', PNG);
+  const name = Settings._raw().companies.find((c) => c.code === 'raba').stamp;
+  assert.match(name, /^stamp-raba-\d+\.png$/);
+  assert.ok(Settings.stampOf('raba').buf.equals(PNG));
+  Settings.save({ companies: Settings.companies().map((c) => ({ ...c, stamp: 'other.png' })) });
+  assert.equal(Settings._raw().companies.find((c) => c.code === 'raba').stamp, name);
+  assert.ok(Settings.history().some((h) => h.changes.includes('raba: חותמת הועלתה')));
+  Settings.clearStamp('raba');
+  assert.equal(Settings.stampOf('raba'), null);
+});

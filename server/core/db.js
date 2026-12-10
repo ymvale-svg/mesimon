@@ -874,6 +874,35 @@ CREATE TABLE IF NOT EXISTS priority_suppliers (
 CREATE INDEX IF NOT EXISTS idx_priority_suppliers_vat ON priority_suppliers(vat);
 
 /*
+ * 🆕 בקשות לרכש לפתוח ספק (‎server/priority/supplier-request.js‎): קבלת סחורה מספק שאינו בפריוריטי. ‎state‎ — מצב הקליטה
+ * (JSON), להמשך כשהספק נפתח; ‎docs‎ — האישורים שנשלחו (‎account‎ / ‎books‎); ‎skip‎ — ספקים שהוצעו ונדחו; ‎found‎ — הצעות.
+ * ‎status‎: pending / opened / maybe / asked / resumed / cancelled / expired. ‎mailed‎ = 0 — הצטרף לבקשה קיימת לאותו ספק.
+ */
+CREATE TABLE IF NOT EXISTS supplier_requests (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  company       TEXT    NOT NULL,
+  user_id       INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  supplier_name TEXT    NOT NULL DEFAULT '',
+  vat           TEXT    NOT NULL DEFAULT '',
+  doc_label     TEXT    NOT NULL DEFAULT '',
+  docs          TEXT    NOT NULL DEFAULT '[]',
+  skip          TEXT    NOT NULL DEFAULT '[]',
+  found         TEXT    NOT NULL DEFAULT '[]',
+  state         TEXT    NOT NULL DEFAULT '{}',
+  status        TEXT    NOT NULL DEFAULT 'pending',
+  mailed        INTEGER NOT NULL DEFAULT 1,
+  supname       TEXT,
+  supdes        TEXT,
+  created_at    TEXT    NOT NULL,
+  checked_at    TEXT,
+  reminded_at   TEXT,
+  opened_at     TEXT,
+  notified_at   TEXT,
+  done_at       TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_supplier_requests_status ON supplier_requests(status);
+
+/*
  * 💸 תשלומים לספקים (‎server/priority/supplier-payments.js‎) — מהדוח "תשלומים לספקים — פירוט" (‎SUPPAYMENT2‎, Web SDK — לא נספר
  * במכסה), פעם ביום: העברות (BT) **וגם המחאות (CH)**. להצעת התשלום שמתאים לחשבונית בחלון "חשבונית ספק".
  */
@@ -891,6 +920,16 @@ CREATE TABLE IF NOT EXISTS supplier_payments (
   PRIMARY KEY (company, ref)
 );
 CREATE INDEX IF NOT EXISTS idx_supplier_payments_sup ON supplier_payments(company, supname);
+-- 🏦 המחאות שנפרעו — "משיכת שק" בדפי הבנק (בזק זהב), מכל חשבונות הבנק של החברה (‎priority/supplier-payments.js‎, 07.12.26).
+--    ‎check_no‎ — בלי אפסים מובילים
+CREATE TABLE IF NOT EXISTS bank_checks (
+  company    TEXT    NOT NULL,
+  check_no   TEXT    NOT NULL,
+  cleared_on TEXT    NOT NULL DEFAULT '',
+  amount     REAL    NOT NULL DEFAULT 0,
+  account    TEXT    NOT NULL DEFAULT '',
+  PRIMARY KEY (company, check_no, account)
+);
 
 CREATE TABLE IF NOT EXISTS priority_usage (
   day     TEXT    NOT NULL,
@@ -976,6 +1015,37 @@ CREATE TABLE IF NOT EXISTS pd_part_requests (
   created_at  TEXT    NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_pd_part_requests ON pd_part_requests(status, user_id);
+/*
+ * ✍️ הוראת העברה לחתימה (‎priority/transfer-sign.js‎, 07.12.26): הבקשה, מורשי החתימה (כל אחד עם קישור משלו — ‎token‎), והחתימות.
+ * ‎mode‎: all (כולם, לפי הסדר) / any (הראשון שחותם). ‎status‎: pending / approved / rejected / cancelled.
+ * ‎letter‎ — נתוני המכתב (לציור מחדש עם החתימות). ‎result‎ — למי נשלח בסוף, ומה צורף לפריוריטי.
+ */
+CREATE TABLE IF NOT EXISTS transfer_signs (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  org_id      INTEGER NOT NULL DEFAULT 1,
+  ref         TEXT    NOT NULL,
+  company     TEXT    NOT NULL,
+  doc_type    TEXT    NOT NULL DEFAULT '',
+  docno       TEXT    NOT NULL DEFAULT '',
+  supplier    TEXT    NOT NULL DEFAULT '',
+  net         REAL    NOT NULL DEFAULT 0,
+  letter      TEXT    NOT NULL DEFAULT '{}',
+  info        TEXT    NOT NULL DEFAULT '{}',
+  mode        TEXT    NOT NULL DEFAULT 'all',
+  channel     TEXT    NOT NULL DEFAULT 'both',
+  signers     TEXT    NOT NULL DEFAULT '[]',
+  status      TEXT    NOT NULL DEFAULT 'pending',
+  result      TEXT    NOT NULL DEFAULT '{}',
+  created_by  INTEGER,
+  created_at  TEXT    NOT NULL,
+  done_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_transfer_signs ON transfer_signs(ref, status);
+CREATE TABLE IF NOT EXISTS transfer_sign_tokens (
+  token       TEXT    PRIMARY KEY,
+  sign_id     INTEGER NOT NULL REFERENCES transfer_signs(id) ON DELETE CASCADE,
+  idx         INTEGER NOT NULL
+);
 /*
  * 📋 קבלת סחורה מול הזמנה, כשמספר ההזמנה לא הופיע בתעודה — לדוח השבועי לרכש (‎priority/buyer-notices.js‎).
  * ‎reported_at‎ — נכלל בדוח. נמחק אחרי 180 יום.
@@ -1383,9 +1453,10 @@ CREATE TABLE IF NOT EXISTS ai_suggestions (
   user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   -- task | duplicate (המייל כבר הפך למשימה אצל מישהו אחר)
   -- task_close | task_update — הודעה שעונה על משימה שפתחתי / מעדכנת אותה (‎ai/task-sync.js‎)
+  -- task_thread (applied) — מייל בשרשור של משימה שנכנס אליה כהערה לבד (‎tasks/task-sync.js‎ ‎followThread‎). לא מוצג
   -- task_merge — שתי משימות במחלקה שנראות אותה עבודה (‎ai/task-dupes.js‎)
   kind          TEXT    NOT NULL DEFAULT 'task',
-  -- pending | approved | rejected | auto (נוצרה בלי אישור) | undone | joined | skipped
+  -- pending | approved | rejected | auto (נוצרה בלי אישור) | undone | joined | skipped | read | replied | applied
   status        TEXT    NOT NULL DEFAULT 'pending',
   gmail_id      TEXT    NOT NULL DEFAULT '',
   header_id     TEXT,
@@ -2448,8 +2519,9 @@ function migrate() {
   addColumn('payment_items', 'paid_how', "TEXT NOT NULL DEFAULT ''");
   addColumn('payment_items', 'notified', "TEXT NOT NULL DEFAULT '{}'");
   // "שולם" לפי סכום: ‎{ kind: BT/CH, check, ambiguous, options }‎ — המחאה, ושיוך שאינו חד-משמעי (02.12.26)
-  // המחאה: 1 — נפרעה, 0 — עוד בחשבון "צ'קים לפירעון", ‎NULL‎ — לא ידוע (לא הוגדר חשבון)
+  // המחאה: 1 — נפרעה (נמצאה בדפי הבנק, ‎cleared_on‎ — מתי), 0 — טרם נפרעה, ‎NULL‎ — לא ידוע (דפי הבנק עוד לא נקראו; 07.12.26)
   addColumn('supplier_payments', 'cleared', 'INTEGER');
+  addColumn('supplier_payments', 'cleared_on', "TEXT NOT NULL DEFAULT ''");
   // 🔒 1 — התשלום משויך לחשבונית ספק (מהדוח "העברות בנקאיות" / ההתאמה בכרטיס): סטטוס סופי, לא מוצע לשיוך ביד (06.12.26)
   addColumn('supplier_payments', 'invoiced', 'INTEGER NOT NULL DEFAULT 0');
   addColumn('payment_items', 'paid_info', "TEXT NOT NULL DEFAULT '{}'");

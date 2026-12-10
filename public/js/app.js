@@ -2900,6 +2900,11 @@ const App = (() => {
     tips.addEventListener('change', () => {
       setPref('botPrefs', { ...(getPref('botPrefs', {}) ?? {}), tips: tips.checked });
     });
+    // ☀️ סיכום בוקר ביום שאין בו כלום — דלוק כברירת מחדל; כבוי = בלי הודעה ביום ריק (‎day-digest.js‎, סקירה 9.12.26)
+    const emptyDigest = el('input', { type: 'checkbox', checked: getPref('botPrefs', {})?.digestSkipEmpty !== true });
+    emptyDigest.addEventListener('change', () => {
+      setPref('botPrefs', { ...(getPref('botPrefs', {}) ?? {}), digestSkipEmpty: !emptyDigest.checked });
+    });
     // 🌊 קצב התזכורות מהמייל — כדי לא להציף מי שמקבל עשרות מיילים ביום
     const pace = el('select', {}, [
       ['normal', 'רגיל — עד 5 ביום, חצי שעה לפחות ביניהן'],
@@ -2928,6 +2933,13 @@ const App = (() => {
                 el('div.mute-sm', { text: 'פעם ביום, ב-9 בבוקר: משהו שעוד לא ניסית שהבוט יודע לעשות, עם כפתור "נסו עכשיו". גם בבוט: "מספיק טיפים".' })
               ]),
               el('td', { style: { textAlign: 'center', width: '110px' } }, [el('label.checkbox', {}, [tips])])
+            ]),
+            el('tr', {}, [
+              el('td', {}, [
+                el('div', { text: '☀️ סיכום בוקר גם ביום שאין בו כלום' }),
+                el('div.mute-sm', { text: 'כבוי — ביום בלי פגישות, משימות ומיילים שמחכים לא תגיע הודעת בוקר. גם בבוט: "לא רוצה עדכון יומי כשאין לי כלום" / "תחזיר את העדכון היומי".' })
+              ]),
+              el('td', { style: { textAlign: 'center', width: '110px' } }, [el('label.checkbox', {}, [emptyDigest])])
             ]),
             el('tr', {}, [
               el('td', {}, [

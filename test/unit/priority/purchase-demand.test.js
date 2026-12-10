@@ -26,6 +26,21 @@ test('isTrigger — "דרישת רכס" מהתמלול (סקירה 19.11) פות
   for (const t of ['פגישה ברכס', 'רכסים']) assert.ok(!PD.isTrigger(t), t);
 });
 
+// סקירה 9.12.26: "דרשת רכש" נענה "כתוב 'דרישת רכש' עם הפריטים" — העובד הקליד שוב את כל הבקשה. שגיאת הקלדה ליד "רכש" — פותחת
+test('isTrigger — שגיאות הקלדה ליד "רכש" ("דרשת רכש", "דריש רכש", "דרישת ר כש", "דרישת רכשת") פותחות דרישה', () => {
+  for (const t of ['דרשת רכש', 'דרשת רכש 3 קוב דיקט', 'אני רוצה לעשות דרשת רכש', 'דריש רכש', 'דרישה רכש', 'דרישת ר כש', 'דרישת רכשת', 'תפתח לי דרשת רכש לאתר'])
+    assert.ok(PD.isTrigger(t) && PD.opens(t), t);
+  // "דרשת" בלי "רכש" — מילה רגילה ("דרשת ממנו?"), לא דרישה
+  for (const t of ['דרשת ממנו לשלם?', 'מה דרשת מהספק', 'הוא דרש רכב'])
+    assert.ok(!PD.opens(t), t);
+});
+
+test('afterTrigger — אחרי "דרשת רכש" נשארים רק הפריטים', () => {
+  assert.equal(PD._afterTrigger('דרשת רכש 3 קוב דיקט').trim(), '3 קוב דיקט');
+  assert.equal(PD._afterTrigger('אני רוצה לעשות דרשת רכש: 5 שקי מלט').replace(/^[\s:]+/, ''), '5 שקי מלט');
+  assert.equal(PD._afterTrigger('דרישת רכשת 2 משאבות').trim(), '2 משאבות');
+});
+
 test('isTrigger — "דרישה" בתחילת הבקשה היא דרישת רכש (הוחלט 20.11); באמצע משפט או בשאלה — לא', () => {
   for (const t of ['דרישה', 'דרישת מלט 10 שקים', 'בוקר טוב, אני רוצה לעשות דרישה', 'תפתח לי דרישה', 'אני צריך דרישה לאתר אלעד', '🎙 דרישה: 5 קוב בטון', 'עוד דרישה'])
     assert.ok(PD.isTrigger(t) && PD.opens(t), t);
@@ -155,6 +170,17 @@ test('resolveItems — קרובים: שואלים, עד 3', async (t) => {
   await PD._resolveItems({ company: 'test11' }, items);
   assert.equal(items[0].status, 'ask');
   assert.deepEqual(items[0].options.map((o) => o.code), ['B-1', 'B-2', 'B-3']);
+});
+
+test('resolveItems — המק"ט הכללי 000 לעולם אינו מוצע ואינו משויך (09.12.26)', async (t) => {
+  mockCatalog(t, { exact: { 'מוצר כללי': part('000', 'מוצר כללי') }, search: { 'מוצר כללי': [part('000', 'מוצר כללי'), part('G-1', 'מוצר ניקוי')], 'מוצר': [part('000', 'מוצר כללי')] } });
+  const items = [{ n: 1, description: 'מוצר כללי', qty: 1 }, { n: 2, description: 'מוצר', qty: 1 }];
+  await PD._resolveItems({ company: 'test11' }, items);
+  assert.equal(items[0].status, 'ask');
+  assert.deepEqual(items[0].options.map((o) => o.code), ['G-1']);
+  assert.deepEqual(items[0].alts.map((o) => o.code), ['G-1']);
+  assert.equal(items[1].status, 'general', 'רק 000 נמצא — לבנייה ברכש');
+  assert.deepEqual(items[1].alts, []);
 });
 
 test('resolveItems — פריט זהה לא פעיל אינו משויך', async (t) => {

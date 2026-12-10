@@ -113,7 +113,8 @@ test('תשלומים בטלפון: הטבלה הופכת לכרטיסים, וה�
 test('תשלומים: כל שורה — שולם (ירוק, עם התאריך) או לא שולם (פס אדום בצד, בלי רקע — 02.12.26)', () => {
   const pay = js.slice(js.indexOf('async function payments('), js.indexOf('// ---------------------------------------------------------------- 📊'));
   // תשלום באותו סכום לאותו ספק (עד חצי שקל) — שולם, בירוק, גם לפני שיש חשבונית (הוחלט 02.12.26)
-  assert.match(pay, /const isPaid = \(i\) => r\.view === 'paid' \|\| Boolean\(i\.paidAt\)/);
+  // הצעה (תשלום עד חודש לפני הוראת ההעברה, 07.12.26) — עוד לא "שולם"
+  assert.match(pay, /const isPaid = \(i\) => r\.view === 'paid' \|\| \(Boolean\(i\.paidAt\) && !i\.paySuggest\)/);
   assert.match(pay, /if \(i\.paidHow === 'guess'\) return `<span class="pill p-ok"/);
   assert.match(pay, /עוד בלי חשבונית ספק/);
   assert.match(pay, /<tr class="\$\{isPaid\(i\) \? 'pay-paid' : 'pay-unpaid'\}">/);
@@ -295,7 +296,7 @@ test('🎨 מחירונים (02.12.26): שם הפריט הוא תווית לתי
 test('🎨 הגדרות (02.12.26): כותרת למסך, אייקון לכל אזור, אייקונים בכפתורים, הסרה באייקון עם שם, ויומן מתי · מי · מה', () => {
   const st = js.slice(js.indexOf('  async function settings() {'), js.indexOf('// ---------------------------------------------------------------- הרשאות'));
   assert.match(st, /<h1>הגדרות פריוריטי<\/h1>/);
-  assert.equal((st.match(/<h2 class="sec-h"><span class="sec-ic">\$\{ui\('/g) ?? []).length, 9, 'אייקון לכל אחד מתשעת האזורים (03.12.26 — נוספו 📎 תיבת החשבוניות ו"סגירת חשבוניות — תזכורות לספקים")');
+  assert.equal((st.match(/<h2 class="sec-h"><span class="sec-ic">\$\{ui\('/g) ?? []).length, 10, 'אייקון לכל אחד מעשרת האזורים (03.12.26 — נוספו 📎 תיבת החשבוניות ו"סגירת חשבוניות — תזכורות לספקים"; 07.12.26 — ✍️ מורשי חתימה)');
   for (const k of ['chart', 'plug', 'building', 'cart', 'users', 'sliders', 'history', 'save']) assert.match(js, new RegExp(`^    ${k}: '`, 'm'), k);
   assert.match(st, /id="c-test">\$\{ui\('plug'\)\}<span>בדיקת חיבור<\/span>/);
   assert.match(st, /id="save">\$\{ui\('save'\)\}<span>שמירה<\/span>/);
@@ -326,4 +327,58 @@ test('🎨 הרשאות, סוגי אישורים ומסך העבודה (02.12.26
 test('"בדוק עכשיו" בלשונית סוגי אישורים (03.12.26) — גילוי מחדש וסבב, למנהלים', () => {
   assert.match(js, /id="wt-recheck">\$\{ui\('refresh'\)\}<span>בדוק עכשיו<\/span>/);
   assert.match(js, /api\('POST', '\/api\/priority\/waiting\/recheck'\)/);
+});
+
+test('⚙️ ברירות מחדל לקליטה (07.12.26): שדות עריכה שנשלחים בשמירה; הפריט הכללי נשאר לקריאה', () => {
+  for (const id of ['d-pay', 'd-wh', 'd-chap', 'd-topic', 'd-pd', 'd-final', 'd-vat', 'd-ttl']) {
+    assert.match(js, new RegExp(`<label for="${id}">`), `תווית ל-${id}`);
+    assert.match(js, new RegExp(`\\$\\('#${id}'\\)\\.value`), `${id} נשלח בשמירה`);
+  }
+  assert.doesNotMatch(js, /כרגע לקריאה בלבד/);
+  assert.match(js, /הפריט הכללי קבוע/);
+});
+
+test('✍️ החותמת — בטבלת החברות ליד הלוגו (07.12.26): סריקה ← PNG שקוף בדפדפן (stamp.js) לפני ההעלאה; כמה קבצים — לפי שם הקובץ', () => {
+  const st = js.slice(js.indexOf('  async function settings() {'), js.indexOf('// ---------------------------------------------------------------- הרשאות'));
+  assert.match(st, /<th[^>]*>לוגו<\/th><th[^>]*>חותמת<\/th>/);
+  assert.match(st, /imgCell\('logo', c, i\)[\s\S]{0,80}imgCell\('stamp', c, i\)/);
+  assert.match(st, /kind === 'stamp' \? await window\.Stamp\.fromFile\(file\)/);
+  assert.match(st, /id="co-stamps"[^>]*multiple/);
+  assert.doesNotMatch(st, /data-stamp=/, 'לא באזור מורשי החתימה');
+  assert.match(fs.readFileSync(path.join(DIR, 'index.html'), 'utf8'), /<script src="\/priority\/stamp\.js"><\/script>\s*<script src="\/priority\/logo\.js"><\/script>\s*<script src="\/priority\/priority\.js">/);
+});
+
+test('כל מסכי פריוריטי — לכל רוחב המסך (07.12.26), גם ההגדרות', () => {
+  assert.match(css, /^\.main \{ max-width: none;/m, 'בלי תקרת רוחב');
+  assert.match(css, /\.main\.wide-set \{ max-width: none; \}/, 'ההגדרות — לכל הרוחב');
+});
+
+test('לוגו / חותמת בטבלת החברות — אריח בגודל קבוע (07.12.26): גרירה או לחיצה מעלים / מחליפים; בפינה — בגודל מלא והסרה', () => {
+  const st = js.slice(js.indexOf('  async function settings() {'), js.indexOf('// ---------------------------------------------------------------- הרשאות'));
+  assert.match(st, /<div class="co-drop\$\{src \? ' has' : ''\}" data-drop="\$\{kind\}:\$\{i\}">/);
+  assert.match(st, /<label class="co-pick"[^>]*>\$\{src \? `<img src="\$\{src\}"/, 'לחיצה על התמונה — בחירת קובץ');
+  assert.match(st, /<input type="file" class="sr-only"/, 'נגיש במקלדת (לא hidden)');
+  assert.match(st, /<a class="co-act" href="\$\{src\}" target="_blank"/);
+  assert.match(st, /class="co-act" data-img-del=/);
+  assert.doesNotMatch(st, /'החלפה'/, 'בלי כפתור "החלפה" נפרד');
+  assert.match(st, /addEventListener\('drop'[\s\S]{0,200}uploadImage\(z\.dataset\.drop, f\)/, 'גרירה');
+  assert.match(css, /\.co-drop \{[^}]*width: 132px; height: 52px;/, 'גודל קבוע — תמונה צרה לא נעלמת');
+  assert.match(css, /\.co-pick img \{[^}]*object-fit: contain;/);
+  assert.match(css, /\.co-drop:hover \.co-acts, \.co-drop:focus-within \.co-acts \{ opacity: 1; \}/);
+});
+
+test('🖼 הלוגו ממלא את הריבוע ואת ראש המכתב (07.12.26): השוליים הריקים נחתכים בהעלאה (logo.js), ולוגו ישן — פעם אחת כשנכנסים להגדרות', () => {
+  const st = js.slice(js.indexOf('  async function settings() {'), js.indexOf('// ---------------------------------------------------------------- הרשאות'));
+  assert.match(st, /: \(await window\.Logo\.fromFile\(file\)\)\.data/, 'העלאה — דרך החיתוך');
+  assert.match(st, /window\.Logo\.fromBlob\(blob\)[\s\S]{0,80}if \(!r\.trimmed\) continue;[\s\S]{0,120}api\('PUT', `\/api\/priority\/settings\/logo\//, 'לוגו ישן — נחתך ונשמר רק כשיש מה לחתוך');
+});
+
+test('✍️ מורשי חתימה (07.12.26): "מורשה חתימה נוסף (מחוץ למשימון)" — שם, טלפון, מייל ותפקיד; "כולם — במקביל"', () => {
+  const st = js.slice(js.indexOf('  async function settings() {'), js.indexOf('// ---------------------------------------------------------------- הרשאות'));
+  assert.match(st, /data-sg-add-ext="\$\{i\}"[^>]*>\$\{ui\('plus'\)\}<span>מורשה חתימה נוסף \(מחוץ למשימון\)<\/span>/);
+  assert.match(st, /<span class="sg-tag">מורשה חתימה נוסף<\/span><input type="text" data-sg="\$\{i\}:\$\{j\}:name"/);
+  assert.match(st, /data-sg="\$\{i\}:\$\{j\}:phone"[\s\S]{0,200}data-sg="\$\{i\}:\$\{j\}:email"/);
+  assert.match(st, /\{ ext: true, name: '', phone: '', email: '', title: '' \}/);
+  assert.match(st, />כולם — במקביל<\/option>/);
+  assert.doesNotMatch(st, /לפי הסדר/);
 });

@@ -84,7 +84,7 @@ const Instinct = require('./instinct');
 const { appRoot, isLinked, refreshState, staleIncoming, buttonReplyText, candidatesOf, chains, channel, checkState: checkStateRaw, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, HISTORY_TURNS, hooks, inHours, isConfigured, localDate, log, mailAlertUsers, markDone, unmarkDone, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, userByPhone, WALK, workHours } = require('./wa-base');
 const { analyzeGroup, bindGroup, listGroups, notifyAdmins, processGroup, processGroups, prune, recipientOf, sanitizeGroup } = require('./wa-groups');
 const { batchDraft, batchText, CANCEL, FORWARD_MAX, LIST_SHOWN, PLAIN_FEATURES, PLAIN_GREETING, PLAIN_HELP, PLAIN_INSIGHTS, PLAIN_LIST, PLAIN_TODAY, RANGES, READ_ALOUD, READ_ALOUD_DOWN, YES, actionOf, addForward, chatOf, checkDraft, clearForwards, draftText, emptyChat, featuresText, findContactCards, formatList, forwardsOf, helpText, localDay, readAloudAllowed, readAloudFile, readAloudText, saveChat, shortDate, sourceOf, understand, unknownReplied, withForwards } = require('./wa-private');
-const { deliver, flushOutbox, messageUser, messageUserNow, notifyAssignment, sendFilesToUser } = require('./wa-tasks');
+const { askUser, deliver, flushOutbox, messageUser, messageUserNow, notifyAssignment, sendFilesToUser } = require('./wa-tasks');
 const { answerLike, busyFor, meetCoordRun, meetCoordTick, pushToUser, questionTtlMin, releaseQuestion, replyWatchTick, rfqPrepare, rfqSend, rfqTick, sendSummaries, staleQuestion, userLastAt } = require('./wa-proactive');
 const { businessCommand, closeAlerted, closureDecision, confirmPending, contactOf, createFromDraft, draftEmail, findRecipients, splitNames, mailActionAlerts, mailAlertFor, mailAlerts, parseThreadAdd, resolveCc, solveText, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON } = require('./wa-mail');
 const { MENU, MENU_FREE_HINT, MENU_MORE, PLAIN_AGENTS, agentsText, cut, dayItems, isMenuButton, menuButtonOf, menuButtons, menuOptions, menuPick, menuText, moreMenuGroups, pairsOf, parseClosureCommand, parseSuggestionCommand, recordingReply, todayMessage, walkAction, walkButtons, walkText } = require('./wa-menu');
@@ -170,6 +170,33 @@ function storeGroupMessage(b) {
 }
 
 
+/*
+ * 🔌 הודעות שנכתבו בזמן ניתוק לא מבוצעות (‎staleIncoming‎) — וזה נכון: לא פועלים באיחור על בקשה ישנה. אבל עד 6.12.26 העובד
+ * לא קיבל שום סימן, וחשב שהבוט קרא (סקירה 6.12.26: 4 הודעות בלי תשובה). עכשיו — הודעה אחת לכל עובד לכל חיבור מחדש,
+ * עם השעה של ההודעה הראשונה שלא טופלה. בשעות הפעילות של הבוט — מיד; מחוץ להן — לתור (‎wa_outbox‎).
+ */
+const staleNoticed = new Map(); // ‎userId‎ → ‎wa_bot_linked_at‎ שעליו כבר הודענו
+const nonTextAnswered = new Map(); // ‎userId‎ → מתי ענינו על הודעה שאינה טקסט (סרטון…)
+const NON_TEXT_QUIET_MS = 2 * 60 * 1000;
+function noteStaleMissed(u, chatId, ts) {
+  if (!u?.id) return;
+  const linked = String(D.getSetting('wa_bot_linked_at', '') ?? '');
+  if (staleNoticed.get(u.id) === linked) return;
+  staleNoticed.set(u.id, linked);
+  const at = new Date(Number(ts) * 1000 || Date.now());
+  const fmt = (o) => new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', ...o }).format(at);
+  const hhmm = fmt({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const when = localDate(at).date === localDate().date ? hhmm : `${fmt({ day: 'numeric', month: 'numeric' })} ב-${hhmm}`;
+  const text = `🔌 היה ניתוק קצר, וההודעות ששלחת מ-${when} לא טופלו — אם עדיין צריך, כתבו שוב 🙏`;
+  const entry = { channel: 'private', chatId, userId: u.id, who: u.full_name ?? '', text: '', action: 'stale', status: 'ok', result: 'הודעה לעובד על ניתוק', reply: text };
+  if (inHours()) {
+    void sendText(chatId, text).then(() => log(entry)).catch((err) => console.error('[משימון] הודעת ניתוק לעובד נכשלה:', err.message));
+  } else {
+    D.run('INSERT INTO wa_outbox (user_id, chat_id, text, task_id, action, created_at) VALUES (?,?,?,?,?,?)', u.id, chatId, text, null, 'stale', D.nowIso());
+    log({ ...entry, result: 'הודעה לעובד על ניתוק — לתור (מחוץ לשעות)' });
+  }
+}
+
 /**
  * התראה אחת מהתור של Green API, בהמתנה ארוכה (long polling): הבקשה נשארת
  * פתוחה עד ‎timeout‎ שניות וחוזרת ברגע שמגיעה הודעה — כך הודעה פרטית נענית
@@ -189,7 +216,10 @@ async function receiveOne(ch, timeout = LISTEN_TIMEOUT) {
       storeGroupMessage(b);
     } else if (b.typeWebhook === 'incomingMessageReceived' && chatId.endsWith('@c.us') && staleIncoming(b.timestamp)) {
       // 🔌 נכתבה כשהבוט היה מנותק — לא עונים באיחור (06.12.26: חיבור מחדש הוציא גל הודעות)
-      log({ channel: 'private', chatId, userId: userByPhone(chatId.replace(/@c\.us$/, ''))?.id ?? null, who: b.senderData?.senderName ?? '', text: textOf(b.messageData ?? {}).slice(0, 300), action: 'stale', status: 'skipped', result: 'הודעה ישנה (נכתבה כשהבוט היה מנותק) — לא נענתה' });
+      const staleUser = userByPhone(chatId.replace(/@c\.us$/, ''));
+      log({ channel: 'private', chatId, userId: staleUser?.id ?? null, who: b.senderData?.senderName ?? '', text: textOf(b.messageData ?? {}).slice(0, 300), action: 'stale', status: 'skipped', result: 'הודעה ישנה (נכתבה כשהבוט היה מנותק) — לא נענתה' });
+      // … אבל העובד יודע: הודעה אחת, לא אחת לכל הודעה (סקירה 6.12.26)
+      noteStaleMissed(staleUser, chatId, b.timestamp);
     } else if (b.typeWebhook === 'incomingMessageReceived' && chatId.endsWith('@c.us')) {
       const m = b.messageData ?? {};
       // מסמך (PDF) מגיע עם שם הקובץ בכיתוב — זה לא טקסט שהעובד כתב
@@ -494,6 +524,11 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
   {
     const r = dry ? null : BotTips.command(actor.id, t);
     if (r) return out(r.text, {}, { action: 'tips', status: 'ok', result: r.result, react: '✅' });
+  }
+  // 🔕 "לא רוצה עדכון יומי כשאין לי כלום" / "תחזיר את העדכון היומי" (סקירה 9.12.26)
+  {
+    const r = dry ? null : DayDigest.command(actor.id, t);
+    if (r) return out(r.text, {}, { action: 'day_digest', status: 'ok', result: r.result, react: '✅' });
   }
   {
     const r = dry ? null : MailActions.paceCommand(actor.id, t);
@@ -1300,7 +1335,7 @@ async function handleDirectAs(msg) {
     const doc = await Instinct.looksLikeDocument(msg.file);
     clearTimeout(slowPhoto);
     if (!doc) {
-      Instinct.offerFile(user.id, msg.file);
+      Instinct.offerFile(user.id, msg.file, { asked: true });
       rememberFile(user.id, msg.file); // "קבלת סחורה 📦" — אם הבדיקה טעתה
       const ask = '📷 מה לעשות עם התמונה?';
       log({ ...base, text: `[📷 ${msg.file.name || 'תמונה'}]`, action: 'instinct', status: 'unclear', result: 'תמונה רגילה בלי כיתוב — נשאל מה לעשות', reply: ask });
@@ -1367,7 +1402,7 @@ async function handleDirectAs(msg) {
     const how = WaQuestions.decide(pressed, cur.awaiting ? cur.draft : null, { text, alertOpen });
     if (how === 'closed') {
       const no = WaQuestions.isNo(text);
-      const reply = no ? WaQuestions.CLOSED_NO_TEXT : WaQuestions.CLOSED_TEXT;
+      const reply = WaQuestions.closedText(pressed, { text });
       log({ ...base, text, action: 'other', status: no ? 'ok' : 'unclear', result: `כפתור על שאלה שכבר לא פתוחה: ${pressed.draft?.kind ?? ''}${no ? ' (תשובה שלילית)' : ''}`, reply });
       await sendText(msg.chatId, reply);
       return;
@@ -1454,6 +1489,8 @@ async function handleDirectAs(msg) {
     log({ ...base, text: shown || '[קובץ]', action: 'goods_receipt', status: r.status, result: r.result, reply: flowReply(r) });
     grPassed = Boolean(r.pass);
     grNotice = r.note ?? '';
+    // 📎 הצעת קבלת סחורה על קבצים ירדה, וההודעה היא בקשה אחרת ("לאחד אותם לקובץ אחד") — הקבצים זמינים לה (סקירה 7.12.26)
+    if (grPassed && r.offerFiles?.length && Instinct.allowed(actor)) for (const f of r.offerFiles) Instinct.offerFile(user.id, f);
     if (!grPassed) {
       await notice;
       // קובץ (ה-PDF לבדיקה) — לפני הטקסט, כדי שהשאלה "מאשר?" תהיה ההודעה האחרונה
@@ -1523,8 +1560,13 @@ async function handleDirectAs(msg) {
     return;
   }
   if (!text) {
-    log({ ...base, text: `[${msg.kind || 'הודעה ללא טקסט'}]`, action: 'other', status: 'unclear', result: 'לא טקסט' });
-    await sendText(msg.chatId, 'כתבו לי בטקסט 🙏');
+    // 🎬 סרטון — הבוט לא יודע לפתוח; כמה ברצף — תשובה אחת (סקירה 6.12.26: שני סרטונים, שתי תשובות כלליות)
+    const reply = /video/i.test(msg.kind ?? '') ? 'אני לא יכול לפתוח סרטון 🎬 — כתבו או הקליטו מה צריך.' : 'כתבו לי בטקסט 🙏';
+    const again = Date.now() - (nonTextAnswered.get(user.id) ?? 0) < NON_TEXT_QUIET_MS;
+    log({ ...base, text: `[${msg.kind || 'הודעה ללא טקסט'}]`, action: 'other', status: 'unclear', result: 'לא טקסט', reply: again ? '' : reply });
+    if (again) return;
+    nonTextAnswered.set(user.id, Date.now());
+    await sendText(msg.chatId, reply);
     return;
   }
 
@@ -1982,7 +2024,8 @@ async function tick() {
   if (!busy) await personalHousekeeping();
   // קבלות סחורה שלא אושרו — תזכורת וביטול (פעם ב-10 דקות לכל היותר)
   if (!busy && WaActions.byKey('goods_receipt')?.enabled) {
-    await GoodsReceipt.sweep((userId, text) => messageUser(userId, text, 'goods_receipt')).catch((err) => console.error('[משימון] ניקוי קבלות סחורה:', err.message));
+    await GoodsReceipt.sweep((userId, text) => messageUser(userId, text, 'goods_receipt'),
+      { ask: (userId, text, buttons, q) => askUser(userId, text, buttons, 'goods_receipt', { q, now: true }) }).catch((err) => console.error('[משימון] ניקוי קבלות סחורה:', err.message));
   }
   // ✍️ כל מה שממתין לאישור (כל הסוגים) — הודעה לחותם הבא, מתוך הטבלה של "ממתין לאישורך" (בלי קריאה לפריוריטי)
   if (!busy && WaActions.byKey('purchase_demand')?.enabled) {

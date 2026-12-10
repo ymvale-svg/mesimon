@@ -84,3 +84,34 @@ test('‎pick‎ לא בחר כלום — ‎TOTPRICE‎ כרגיל; קריאת 
   assert.equal(r.net, 1000);
   assert.equal(calls.filter((c) => c.body?.TOTPRICE === 1000).length, 1);
 });
+
+test('docFiles — הנספחים עם התוכן (‎data:‎ ← Buffer) לפי הסדר; המפתח לכל סוג מסמך; קישור שאינו ‎data:‎ — בלי תוכן; סוג לא מוכר — שגיאה', async (t) => {
+  const calls = api(t, () => json({ value: [
+    { EXTFILENUM: 2, EXTFILEDES: 'תעודה', SUFFIX: 'PNG', EXTFILENAME: `data:image/png;base64,${Buffer.from('png!').toString('base64')}` },
+    { EXTFILENUM: 1, EXTFILEDES: 'חשבונית', SUFFIX: 'pdf', EXTFILENAME: `data:application/pdf;base64,${Buffer.from('%PDF-1.4').toString('base64')}` },
+    { EXTFILENUM: 3, EXTFILEDES: 'קישור', SUFFIX: 'xlsx', EXTFILENAME: '../../system/mail/x.xlsx' }
+  ] }));
+  const r = await Priority.docFiles('raba', 'receipt', 'GR26000051');
+  assert.match(calls[0].url, /\/raba\/DOCUMENTS_P\(DOCNO='GR26000051',TYPE='P'\)\/EXTFILES_SUBFORM$/);
+  assert.deepEqual(r.map((f) => [f.num, f.des, f.suffix, f.mime]), [[1, 'חשבונית', 'pdf', 'application/pdf'], [2, 'תעודה', 'png', 'image/png'], [3, 'קישור', 'xlsx', '']]);
+  assert.equal(r[0].data.toString(), '%PDF-1.4');
+  assert.equal(r[2].data, null);
+  for (const [kind, re] of [['partial', /MED_DOCUMENTS_P\(DOCNO='PC1',TYPE='P'\)/], ['deal', /DINVOICES\(IVNUM='PC1',DEBIT='D',IVTYPE='D'\)/],
+    ['invoice', /PINVOICES\(IVNUM='PC1',DEBIT='D',IVTYPE='P'\)/], ['bt', /QINVOICES\(IVNUM='PC1',DEBIT='D',IVTYPE='Q'\)/], ['ch', /HINVOICES\(IVNUM='PC1',DEBIT='D',IVTYPE='H'\)/]]) {
+    calls.length = 0;
+    await Priority.docFiles('raba', kind, 'PC1');
+    assert.match(calls[0].url, re, kind);
+  }
+  await assert.rejects(() => Priority.docFiles('raba', 'nope', 'X'), /לא מוכר/);
+});
+
+test('attachFile — לנספחים של המסמך לפי הסוג (חשבון חלקי — נבדק ב-test11); תיאור עד 32 תווים (פריוריטי קוצץ מההתחלה); סוג לא מוכר — שגיאה', async (t) => {
+  const calls = api(t, () => json({ EXTFILENUM: 4 }));
+  const num = await Priority.attachFile('test11', 'partial', 'PC260000020', { buf: Buffer.from('%PDF-1.4'), mime: 'application/pdf', description: 'הוראת העברה חתומה — תיאור ארוך מאוד שחורג מהמותר' });
+  assert.equal(num, 4);
+  assert.match(calls[0].url, /\/test11\/MED_DOCUMENTS_P\(DOCNO='PC260000020',TYPE='P'\)\/EXTFILES_SUBFORM$/);
+  assert.equal(calls[0].body.EXTFILEDES.length, 32);
+  assert.ok(calls[0].body.EXTFILEDES.startsWith('הוראת העברה חתומה'));
+  assert.match(calls[0].body.EXTFILENAME, /^data:application\/pdf;base64,/);
+  await assert.rejects(() => Priority.attachFile('test11', 'nope', 'X', { buf: Buffer.from('x') }), /לא מוכר/);
+});

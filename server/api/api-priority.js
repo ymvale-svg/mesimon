@@ -6,27 +6,37 @@
  *   • ‎GET  /api/priority/me‎        — כל עובד: לאילו מסמכים ולאילו חברות הוא מורשה, והאם הוא מנהל.
  *   • ‎GET|PUT /api/priority/settings‎ — מנהלי מערכת: חיבור, חברות, ברירות מחדל. הסיסמה לעולם לא נשלחת חזרה.
  *   • ‎POST /api/priority/settings/test‎ — בדיקת חיבור (קריאה בלבד).
- *   • ‎GET|PUT /api/priority/access‎  — מנהלי מערכת: מטריצת ההרשאות.
+ *   • ‎GET|PUT|DELETE /api/priority/settings/logo/:code‎ — 🖼 לוגו לכל חברה (למכתבים); ‎…/settings/stamp/:code‎ — ✍️ החותמת.
+ *   • ‎GET|PUT /api/priority/access‎  — מנהלי מערכת: מטריצת ההרשאות. מי שנפתחה לו הרשאה — מקבל הודעה בבוט (‎access-notice.js‎).
  *   • ‎GET  /api/priority/log‎       — יומן השינויים בהגדרות ובהרשאות.
  *   • ‎GET|POST /api/priority/parts/:token‎ — 💬 בלי התחברות (האסימון מהמייל): מנהלת הרכש עונה לעובד על מק"טים לבנייה.
  *   • ‎GET /api/priority/pricelist‎, ‎POST /api/priority/pricelist/:id‎ — 🏷️ פריטים למחירון: רק מי שברשימה "רכש — מחירונים" ומנהלי מערכת.
  *   • ‎GET /api/priority/payments‎ — 💰 תשלומים ל-15: הנהלה ומחלקת כספים — הכל; מנהל מחלקה — המחלקה שלו; עובד — מה שיזם.
  *     ‎?format=xlsx‎ — אותו סינון, כקובץ אקסל. ‎?view=closing‎ — 🔗 סגירת חשבוניות (כספים): שולם ועוד בלי חשבונית ספק.
+ *   • ‎GET /api/priority/payments?format=pdf‎ — 📦 ייצוא עם נספחים (כספים): לפי הסינון — הטבלה, דף חוצץ לכל שורה והסריקות מפריוריטי.
+ *   • ‎GET /api/priority/payments/transfers‎ — 🏦 מוכנות להעברה (כספים): הטיוטות, אקסל; ‎POST …/transfers/close‎ — הפיכה לפקודה.
+ *     ‎GET …/payments/letter?ref=‎ — ✉️ הוראת העברה: החלון; ‎POST …/payments/letter‎ — ה-PDF (מכתב לבנק, ממולא ומחושב).
+ *     ✍️ ‎POST …/payments/letter/sign‎ — שליחה למורשי החתימה; ‎DELETE …/letter/sign/:id‎ — ביטול. ‎/api/priority/sign/:token‎ (+‎/pdf‎, ‎/reject‎) —
+ *     הדף לחתימה, בלי התחברות.
+ *     ‎GET …/payments/missing-banks‎ — ספקים בלוח בלי חשבון בנק בכרטיס (להשלמה בפריוריטי).
  *   • ‎POST /api/priority/payments/move‎ — 📅 להעביר שורה ל-15 אחר (כספים). ‎POST …/payments/closing/nag‎ — תזכורת לספק: לשלוח / להפסיק / מייל.
  *   • טור המיילים והגרירה (‎priority-docs.js‎): ‎/api/priority/inbox‎, ‎/api/priority/docs‎ — כל עובד, רק שלו.
  *   • ✍️ "ממתין לאישורך" (‎priority-waiting.js‎): ‎GET /api/priority/waiting‎, ‎POST …/waiting/refresh‎, ‎GET …/waiting/:id/check‎ —
  *     כל עובד, רק מה שהוא החותם הבא בו (פריוריטי קובע — בלי מטריצת ההרשאות, הוחלט 24.11.26).
  *     מנהלי מערכת: ‎GET …/waiting/admin‎, ‎PUT …/waiting/types/:screen‎, ‎POST …/waiting/map‎.
  *   • 🏗️ פרויקטים ומנהלים (‎project-depts.js‎) — מנהלי מערכת: ‎GET /api/priority/projects‎, ‎PUT /api/priority/projects‎
+ *     📑 רשימות הפרויקט מאקסל (‎project-lists.js‎): ‎GET / PUT / DELETE /api/priority/projects/lists/:company/:project‎
  *     (‎{ company, code, name, departmentId }‎) — פרויקט בפריוריטי ← מחלקה; מנהל המחלקה ומי שמעליו רואים את מסמכי הפרויקט.
  *   • 📎 תיבת החשבוניות (‎invoice-inbox.js‎) — מנהלי מערכת: ‎GET /api/priority/invoice-box‎, ‎GET …/invoice-box/connect‎ (ל-Google),
  *     ‎POST …/invoice-box/mark‎ (תיבה נוספת קיימת), ‎POST …/invoice-box/scan‎, ‎DELETE …/invoice-box/:id‎.
  */
 const Settings = require('../priority').PrioritySettings;
 const Access = require('../priority').PriorityAccess;
+const AccessNotice = require('../priority').AccessNotice;
 const Docs = require('../priority').PriorityDocs;
 const Waiting = require('../priority').PriorityWaiting;
 const Projects = require('../priority').ProjectDepts;
+const ProjectLists = require('../priority').ProjectLists;
 const Desk = require('../priority').PriorityDesk;
 const Usage = require('../priority').PriorityUsage;
 const PdParts = require('../priority').PdParts;
@@ -34,12 +44,16 @@ const PoPricelist = require('../priority').PoPricelist;
 const Payments = require('../priority').Payments;
 const ToInvoice = require('../priority').ToInvoice;
 const ToPayment = require('../priority').ToPayment;
+const TransferBatch = require('../priority').TransferBatch;
+const TransferPackage = require('../priority').TransferPackage;
+const TransferLetter = require('../priority').TransferLetter;
+const TransferSign = require('../priority').TransferSign;
 const MailInvoices = require('../priority').MailInvoices;
 const Closing = require('../priority').InvoiceClosing;
 const InvoiceInbox = require('../priority').InvoiceInbox;
 const Gmail = require('../integrations').Gmail;
 const Priority = require('../integrations').Priority;
-const { HttpError, badRequest, forbidden, readJson, sendJson, parseUrl } = require('../core').HttpKit;
+const { HttpError, badRequest, forbidden, notFound, readJson, sendJson, parseUrl } = require('../core').HttpKit;
 
 const userOnly = (ctx) => {
   const actor = ctx.requireActor();
@@ -117,7 +131,7 @@ function register(router) {
 
   router.get('/api/priority/settings', async (req, res, ctx) => {
     adminOnly(ctx);
-    sendJson(res, 200, { ...Settings.forDisplay(), payTerms: Priority.PAY_TERMS });
+    sendJson(res, 200, { ...Settings.forDisplay(), payTerms: Priority.PAY_TERMS, taxCodes: Priority.TAX_CODES, pdTypes: Priority.PD_TYPES });
   });
 
   router.put('/api/priority/settings', async (req, res, ctx) => {
@@ -125,6 +139,29 @@ function register(router) {
     const b = await readJson(req);
     sendJson(res, 200, asBad(() => Settings.save(b, { by: who(actor) })));
   });
+
+  // 🖼 לוגו לחברה (לראש המכתבים) ו-✍️ חותמת (על חתימת המנכ"ל בסוף סבב החתימות). ‎PUT‎ ‎{ data }‎ (‎data:‎ URL או base64; לוגו —
+  // PNG / JPG, חותמת — PNG שקוף; עד 2MB) · ‎DELETE‎ · ‎GET‎ — התמונה
+  for (const kind of Object.keys(Settings.IMAGES)) {
+    const label = Settings.IMAGES[kind].label;
+    router.get(`/api/priority/settings/${kind}/:code`, async (req, res, ctx) => {
+      adminOnly(ctx);
+      const l = Settings.imageOf(kind, ctx.params.code);
+      if (!l) throw notFound(`אין ${label} לחברה`);
+      res.writeHead(200, { 'content-type': l.mime, 'content-length': l.buf.length, 'cache-control': 'no-store' });
+      res.end(l.buf);
+    });
+    router.put(`/api/priority/settings/${kind}/:code`, async (req, res, ctx) => {
+      const actor = adminOnly(ctx);
+      const b = await readJson(req);
+      const buf = Buffer.from(String(b?.data ?? '').split(',').pop(), 'base64');
+      sendJson(res, 200, asBad(() => Settings.setImage(kind, ctx.params.code, buf, { by: who(actor) })));
+    });
+    router.delete(`/api/priority/settings/${kind}/:code`, async (req, res, ctx) => {
+      const actor = adminOnly(ctx);
+      sendJson(res, 200, asBad(() => Settings.clearImage(kind, ctx.params.code, { by: who(actor) })));
+    });
+  }
 
   // 📊 צריכת הטרנזקציות של החודש (‎?month=YYYY-MM‎) — לגרף במסך ההגדרות
   router.get('/api/priority/usage', async (req, res, ctx) => {
@@ -155,15 +192,20 @@ function register(router) {
   router.put('/api/priority/access', async (req, res, ctx) => {
     const actor = adminOnly(ctx);
     const b = await readJson(req);
-    const changes = asBad(() => Access.save(b?.rows));
+    const { changes, granted } = asBad(() => Access.saveRows(b?.rows));
     Settings.note(Settings.DEFAULT_ORG, who(actor), changes);
-    sendJson(res, 200, { ...Access.matrix(), companies: Settings.companies().filter((c) => !c.test), changes });
+    // 🔓 נפתחה הרשאה — העובד מקבל הודעה מיד בבוט (אין בוט / טלפון — התראה במשימון)
+    const notified = await AccessNotice.send(granted).catch((err) => { console.error('[משימון] הודעה על הרשאה:', err.message); return []; });
+    sendJson(res, 200, { ...Access.matrix(), companies: Settings.companies().filter((c) => !c.test), changes, notified });
   });
 
   // ---------------------------------------------------------------- 🏗️ פרויקטים ומנהלים
   router.get('/api/priority/projects', async (req, res, ctx) => {
     adminOnly(ctx);
-    sendJson(res, 200, await Projects.adminView());
+    const v = await Projects.adminView();
+    const lists = ProjectLists.summary();
+    for (const p of v.projects) p.lists = lists.get(`${p.company}:${p.code}`) ?? null;
+    sendJson(res, 200, v);
   });
   router.put('/api/priority/projects', async (req, res, ctx) => {
     const actor = adminOnly(ctx);
@@ -171,6 +213,42 @@ function register(router) {
     const r = await docs(() => Projects.set(actor, b ?? {}));
     Settings.note(Settings.DEFAULT_ORG, who(actor), [`פרויקט ${r.code} (${r.company}): ${r.departmentId ? `מחלקה — ${r.managers.join(', ') || 'בלי מנהל'}` : 'הוסר השיוך'}`]);
     sendJson(res, 200, r);
+  });
+
+  // 📑 רשימות הפרויקט מאקסל (תתי פרקים ומשאבים לדרישת רכש בבוט, 10.12.26): ‎GET …/lists/:company/:project‎ — תבנית / מה שהועלה
+  // (אקסל) · ‎PUT‎ ‎{ data (base64), file }‎ — העלאה · ‎DELETE‎ — חזרה להכל מפריוריטי
+  router.get('/api/priority/projects/lists/:company/:project', async (req, res, ctx) => {
+    adminOnly(ctx);
+    const { company, project } = ctx.params;
+    const buf = await ProjectLists.template(company, project);
+    const name = `רשימות פרויקט ${company} ${project}.xlsx`;
+    res.writeHead(200, {
+      'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'content-length': buf.length,
+      'content-disposition': `attachment; filename="project-lists-${encodeURIComponent(company)}-${encodeURIComponent(project)}.xlsx"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      'cache-control': 'private, no-cache'
+    });
+    res.end(buf);
+  });
+  router.put('/api/priority/projects/lists/:company/:project', async (req, res, ctx) => {
+    const actor = adminOnly(ctx);
+    const { company, project } = ctx.params;
+    const b = await readJson(req);
+    const buf = Buffer.from(String(b?.data ?? '').split(',').pop(), 'base64');
+    let r;
+    try { r = await ProjectLists.upload(company, project, buf, { file: b?.file ?? '', by: who(actor) }); } catch (err) {
+      if (err instanceof ProjectLists.ListError) return sendJson(res, 400, { error: err.message });
+      throw err;
+    }
+    Settings.note(Settings.DEFAULT_ORG, who(actor), [`פרויקט ${project} (${company}): אקסל רשימות — ${r.chapters.length} תתי פרקים, ${r.resources.length} משאבים`]);
+    sendJson(res, 200, { chapters: r.chapters.length, resources: r.resources.length, file: r.file, at: r.at, by: r.by, warnings: r.warnings });
+  });
+  router.delete('/api/priority/projects/lists/:company/:project', async (req, res, ctx) => {
+    const actor = adminOnly(ctx);
+    const { company, project } = ctx.params;
+    ProjectLists.clear(company, project);
+    Settings.note(Settings.DEFAULT_ORG, who(actor), [`פרויקט ${project} (${company}): אקסל הרשימות הוסר — הכל מפריוריטי`]);
+    sendJson(res, 200, { ok: true });
   });
 
   // ---------------------------------------------------------------- 💰 תשלומים ל-15
@@ -181,9 +259,25 @@ function register(router) {
       bucket: sp.get('bucket') || '', type: sp.get('type') || '', company: sp.get('company') || '', project: sp.get('project') || '',
       supplier: sp.get('supplier') || '', mine: sp.get('mine') === '1', refresh: sp.get('refresh') === '1', view: sp.get('view') || 'pending'
     };
+    // 📦 ייצוא עם נספחים (07.12.26): אותו סינון ← PDF — הטבלה, ולכל שורה דף חוצץ וכל הסריקות מפריוריטי
+    if (sp.get('format') === 'pdf') {
+      try {
+        const p = await TransferPackage.build(actor, f);
+        res.writeHead(200, {
+          'content-type': 'application/pdf',
+          'content-length': p.buf.length,
+          'content-disposition': `attachment; filename="payments-attachments.pdf"; filename*=UTF-8''${encodeURIComponent(p.fileName)}`,
+          'cache-control': 'private, no-cache'
+        });
+        return res.end(p.buf);
+      } catch (err) {
+        if (!(err instanceof TransferPackage.PackageError)) throw err;
+        return sendJson(res, err.status ?? 400, { error: err.message });
+      }
+    }
     const r = await Payments.report(actor, f);
     if (sp.get('format') !== 'xlsx') return sendJson(res, 200, r);
-    const buf = Payments.toXlsx(r);
+    const buf = Payments.toXlsx(r, { banks: ToPayment.allowed(actor) });
     res.writeHead(200, {
       'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       'content-length': buf.length,
@@ -290,6 +384,110 @@ function register(router) {
     }
   });
 
+  // 🏦 "מוכנות להעברה" (כספים): הטיוטות שהוכנו מהלוח; ‎?refresh=1‎ — מפריוריטי; ‎?format=xlsx‎ — אקסל; ‎POST …/close { keys, date }‎ — הפיכה לפקודה
+  router.get('/api/priority/payments/transfers', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const sp = parseUrl(req).searchParams;
+    let r;
+    try {
+      r = sp.get('refresh') === '1' ? await TransferBatch.refresh(actor) : TransferBatch.list(actor);
+    } catch (err) {
+      if (!(err instanceof TransferBatch.BatchError)) throw err;
+      return sendJson(res, err.status ?? 400, { error: err.message });
+    }
+    if (sp.get('format') !== 'xlsx') return sendJson(res, 200, r);
+    const buf = TransferBatch.toXlsx(r);
+    res.writeHead(200, {
+      'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'content-length': buf.length,
+      'content-disposition': `attachment; filename="transfers-${r.today}.xlsx"; filename*=UTF-8''${encodeURIComponent(`מוכנות להעברה ${r.today}.xlsx`)}`,
+      'cache-control': 'private, no-cache'
+    });
+    res.end(buf);
+  });
+  router.post('/api/priority/payments/transfers/close', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, await TransferBatch.close(actor, b?.keys, { date: b?.date }));
+    } catch (err) {
+      if (!(err instanceof TransferBatch.BatchError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message });
+    }
+  });
+
+  router.get('/api/priority/payments/missing-banks', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    if (!ToPayment.allowed(actor)) return sendJson(res, 403, { error: 'רק מחלקת כספים, ההנהלה ומנהל המערכת' });
+    const sp = parseUrl(req).searchParams;
+    const r = await Payments.report(actor, { bucket: sp.get('bucket') || '', company: sp.get('company') || '', view: 'pending' });
+    sendJson(res, 200, { suppliers: TransferLetter.missingBanks(r.items) });
+  });
+  router.get('/api/priority/payments/letter', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    try {
+      const ref = parseUrl(req).searchParams.get('ref');
+      const o = await TransferLetter.options(actor, ref);
+      const co = Settings.companies().find((c) => c.code === o.company);
+      sendJson(res, 200, { ...o, sign: TransferSign.statusOf(ref), signers: (co?.signers ?? []).length, signMode: co?.signMode ?? 'all' });
+    } catch (err) {
+      if (!(err instanceof TransferLetter.LetterError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message });
+    }
+  });
+  // ✍️ שליחה לחתימה (‎transfer-sign.js‎): ‎POST …/letter/sign‎ — מה שבחלון ועוד ‎channel‎; ‎DELETE …/letter/sign/:id‎ — ביטול
+  const signErr = (res, err) => {
+    if (!(err instanceof TransferLetter.LetterError) && !(err instanceof TransferSign.SignError)) throw err;
+    sendJson(res, err.status ?? 400, { error: err.message });
+  };
+  router.post('/api/priority/payments/letter/sign', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try { sendJson(res, 200, { sign: await TransferSign.start(actor, b ?? {}) }); } catch (err) { signErr(res, err); }
+  });
+  router.delete('/api/priority/payments/letter/sign/:id', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    if (!ToPayment.allowed(actor)) throw forbidden('רק מחלקת כספים, ההנהלה ומנהל המערכת');
+    try { sendJson(res, 200, { sign: TransferSign.cancel(actor, ctx.params.id) }); } catch (err) { signErr(res, err); }
+  });
+  // הדף לחתימה (‎/sign.html?t=…‎) — בלי התחברות, מוגן באסימון של מורשה החתימה
+  router.get('/api/priority/sign/:token', async (req, res, ctx) => {
+    const v = TransferSign.view(ctx.params.token);
+    if (!v) throw notFound('הקישור אינו תקין או שפג תוקפו');
+    sendJson(res, 200, v);
+  });
+  router.get('/api/priority/sign/:token/pdf', async (req, res, ctx) => {
+    const f = await TransferSign.pdfOf(ctx.params.token);
+    if (!f) throw notFound('הקישור אינו תקין או שפג תוקפו');
+    res.writeHead(200, { 'content-type': 'application/pdf', 'content-length': f.buf.length, 'cache-control': 'no-store',
+      'content-disposition': `inline; filename="transfer-order.pdf"; filename*=UTF-8''${encodeURIComponent(f.fileName)}` });
+    res.end(f.buf);
+  });
+  router.post('/api/priority/sign/:token', async (req, res, ctx) => {
+    const b = await readJson(req);
+    try { sendJson(res, 200, await TransferSign.sign(ctx.params.token, b ?? {})); } catch (err) { signErr(res, err); }
+  });
+  router.post('/api/priority/sign/:token/reject', async (req, res, ctx) => {
+    const b = await readJson(req);
+    try { sendJson(res, 200, await TransferSign.reject(ctx.params.token, b ?? {})); } catch (err) { signErr(res, err); }
+  });
+  router.post('/api/priority/payments/letter', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      const r = await TransferLetter.build(actor, b ?? {});
+      res.writeHead(200, {
+        'content-type': 'application/pdf',
+        'content-length': r.buf.length,
+        'content-disposition': `attachment; filename="transfer-order.pdf"; filename*=UTF-8''${encodeURIComponent(r.fileName)}`,
+        'cache-control': 'private, no-cache'
+      });
+      res.end(r.buf);
+    } catch (err) {
+      if (!(err instanceof TransferLetter.LetterError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message });
+    }
+  });
   // ↩️ "להחזיר לקולט" — קבלה על כרטיס ספק לא נכון: הודעה לעובדים שהעבירו אותה לתשלום
   router.post('/api/priority/payments/to-invoice/return', async (req, res, ctx) => {
     const actor = userOnly(ctx);

@@ -355,15 +355,23 @@ const RELINK_NONE = /^(?:ה?פגישה\s+)?(?:אחרת|נכונה|ה?נכונה)
 // "זה שייך לדיון בנושא …" (סקירה 1.12.26) — רק מיד אחרי שיוך חופשי של הקלטה (נבדק ב-‎meetingAudioRelink‎)
 const LOOSE_RELINK = /^(?:זה|זו|זאת)\s+(?:שייך|שייכת|שיך|שיכת)\s+ל(?=ה?(?:דיון|ישיב|פגיש))/;
 
+/*
+ * תשובה בציטוט (Reply) מגיעה כ"הטקסט\n(בתגובה ל: "…")" (‎wa-bot.js‎, עד 200 תווים — ייתכן בלי סוגר).
+ * הציטוט אינו מה שהעובד כתב: לא "סיכום שהודבק" ולא שם של פגישה (באג 6.12.26 — ציטוט של הודעת הסיכום נקלט כסיכום מודבק)
+ */
+const QUOTE_TAIL = /\n?\(בתגובה ל:[\s\S]*$/;
+const ownText = (text) => String(text ?? '').replace(QUOTE_TAIL, '').trim();
+
 function parseRelink(text) {
-  const n = WaUi.normalize(text).replace(/[?!.]+$/, '').trim();
+  const n = WaUi.normalize(ownText(text)).replace(/[?!.]+$/, '').trim();
   const loose = LOOSE_RELINK.exec(n);
   if (loose) return { target: n.slice(loose[0].length).split('\n')[0].replace(/^ה(?=דיון|ישיב|פגיש)/, '').trim(), loose: true };
   const m = RELINK_VERB.exec(n);
   // "ההקלטה שייכת ל…" / "לשייך לפגישה אחרת" — לא "לאיזו פגישה שייכת המשימה?"
   if (!m || !(/הקלט/.test(n) || (/פגישה/.test(n) && !/משימ/.test(n) && /^(?:ל|ת)?שיי?ך|^שיוך/.test(m[0].trim())))) return null;
   const target = n.slice(m.index + m[0].length).trim()
-    .replace(/^(?:את\s+)?ה?הקלטה(?:\s+ה?אחרונה)?\s*/, '')
+    // "את ההקלטה" / "את הסיכום" / "את זה" — מה משייכים, לא לאן
+    .replace(/^(?:את\s+)?(?:ה?הקלטה|ה?סיכום|זה|זאת)(?:\s+ה?אחרונה)?\s*/, '')
     .replace(/^ל(?:פגישת\s+|פגישה\s+)?/, '')
     .replace(/^(?:של|עם)\s+/, '')
     .trim();
@@ -405,7 +413,9 @@ async function meetingAudioRelink(actor, t, state, { dry, out }) {
     // שם שמתאים לפגישה ביומן / במשימון — מיד
     const all = [...draft.options, ...draft.more];
     const words = req.target.split(/\s+/).filter((w) => w.length > 2);
-    const hit = all.find((o) => o.title.includes(req.target)) ?? all.find((o) => words.length && words.every((w) => o.title.includes(w)));
+    // "השבועית" ↔ "פגישה שבועית" — ה' הידיעה
+    const has = (title, w) => title.includes(w) || (w.length > 3 && w.startsWith('ה') && title.includes(w.slice(1)));
+    const hit = all.find((o) => o.title.includes(req.target)) ?? all.find((o) => words.length && words.every((w) => has(o.title, w)));
     if (hit) return relinkTo(actor, data.audioId, hit, { dry, out });
   }
   const free = req.target && !MeetingAudio.isBotLabel(req.target) ? WaUi.label(/פגישה/.test(req.target) ? req.target : `פגישה: ${req.target}`) : null;
@@ -458,8 +468,11 @@ async function applySummaryEdit(actor, d, { dry, out }) {
     { action: 'meeting_audio', status: 'ok', result: `הסיכום תוקן: ${d.title}`.slice(0, 300), taskId: r.taskId, buttons: MeetingAudio.nextButtons(r.meeting, r.dig, actor) });
 }
 
-async function meetingSummaryEdit(actor, t, state, { dry, out }) {
+async function meetingSummaryEdit(actor, said, state, { dry, out }) {
   if (actor?.type !== 'user') return null;
+  // רק מה שהעובד כתב — לא הציטוט של הודעת הסיכום (באג 6.12.26)
+  const t = ownText(said);
+  if (!t) return null;
   const n = WaUi.normalize(t);
   const d = state.awaiting ? state.draft : null;
   const pending = d?.kind === 'meeting_summary_edit' ? d : null;
@@ -544,7 +557,9 @@ async function applyOtherEdit(actor, d, { out }) {
 }
 
 /** ✏️ תיקון סיכום של פגישת Zoom / Timeless — ‎tg‎ מ-‎MeetingSummaryEdit.target‎ (או ‎pending‎ — תיקון שמחכה ל"כן") */
-async function otherSummaryEdit(actor, t, state, tg, pending, { dry, out }) {
+async function otherSummaryEdit(actor, said, state, tg, pending, { dry, out }) {
+  const t = ownText(said);
+  if (!t) return null;
   const n = WaUi.normalize(t);
   const d = state.awaiting ? state.draft : null;
   // באמצע שאלה אחרת — לא שלנו (חוץ משאלות על אותה פגישה: המשימות שלי, "לשלוח גם למשתתפים מבחוץ?")

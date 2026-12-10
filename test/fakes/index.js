@@ -7,6 +7,7 @@
  *   Fakes.claude(t, (opts) => ({ … }));      // תשובת ה-AI לכל קריאה (‎json‎ / ‎withTools‎)
  *   const pr = Fakes.priority(t, { getOrder: async () => ({ … }) });  // קריאות; כל כתיבה נרשמת ב-pr.writes
  */
+require('../setup'); // ההגנות (רשת חסומה, מסד זמני) גם לקובץ שרץ לבד — ראו test/helpers/db.js
 const WhatsApp = require('../../server/integrations/whatsapp');
 const Claude = require('../../server/integrations/claude');
 const Priority = require('../../server/integrations/priority');
@@ -48,7 +49,7 @@ function claude(t, responder = () => ({})) {
 const WRITES = ['createReceipt', 'addOrderLine', 'addFreeLine', 'setLineQty', 'setLineDes', 'setHeader', 'attach', 'deleteAttachment',
   'setDialog', 'finalizeReceipt', 'cancelReceipt', 'deleteLines', 'createDemand', 'addDemandLine', 'setDemand', 'submitDemand',
   'cancelDemand', 'setDemandDialog', 'attachDemand', 'appendDemandDialog', 'setDemandLine', 'deleteDemandLine', 'reopenDemand',
-  'addPriceListItem', 'deletePriceListItem', 'openPriceList', 'addSupplierPart', 'deleteSupplierPart', 'createSupplierInvoice', 'pullToInvoice', 'attachToInvoice', 'setInvoiceAccount', 'createPayment', 'setInvoiceAllocation', 'linkInvoicePayment', 'setSupplierEmail'];
+  'addPriceListItem', 'deletePriceListItem', 'openPriceList', 'addSupplierPart', 'deleteSupplierPart', 'createSupplierInvoice', 'pullToInvoice', 'attachToInvoice', 'attachFile', 'setInvoiceAccount', 'createPayment', 'setPaymentDate', 'setInvoiceAllocation', 'linkInvoicePayment', 'setSupplierEmail'];
 
 /**
  * פריוריטי: ‎reads‎ — מימושים לקריאות; ‎writes‎ — מימושים לכתיבות (ברירת מחדל: נרשם ומחזיר ‎{}‎).

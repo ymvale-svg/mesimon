@@ -239,15 +239,33 @@ function resolvePick(draft, text) {
 /** פתיחה בפועל ציווי של שליחה / סיכום — הוראה לבוט, לא נושא של פגישה */
 const INSTRUCTION = /^(?:תשלח|שלח|תשלחי|לשלוח|תעביר|העבר|תעבירי|להעביר|תסכם|סכם|תסכמי|לסכם|תכתוב|כתוב|תכתבי)(?:\s|$)/;
 
-/** כיתוב של כפתור של הבוט (‎BTN‎ כאן וב-‎WaUi.BTN‎) — לא תשובה בשפה חופשית */
+/*
+ * כיתוב של כפתור של הבוט — ‎BTN‎ כאן, וכל מה ש-‎WaUi.isBotLabel‎ מכיר (‎WaUi.BTN‎, התפריט הראשי, "היום", "📬 N מיילים לענות").
+ * לא תשובה בשפה חופשית (באג 29.11.26: "📤 לשלוח למשתתפים"; סקירה 6.12.26: "☀️ מה יש לי היום" נקלט כשם הפגישה)
+ */
+const FOLLOWUP_LABELS = ['📝 סיכום הפגישה', '📋 משימות מהפגישה', '🎥 הקלטת הפגישה'];
 function isBotLabel(text) {
-  const t = WaUi.normalize(text);
-  return [...Object.values(BTN), ...Object.values(WaUi.BTN ?? {})].some((b) => WaUi.sameLabel(t, b));
+  return WaUi.isBotLabel(text, [...Object.values(BTN), ...FOLLOWUP_LABELS]);
 }
 
 /** פגישה בשפה חופשית: "נושא עם א, ב ו-ג" — המשתתפים: עובדים שהשם שלהם מופיע */
 function freeMeeting(text) {
-  const t = WaUi.normalize(text);
+  const t = WaUi.normalize(text).replace(/[.!?]+$/, '').trim();
+  /*
+   * "פגישה / ישיבה עם X, <נושא>[, <תאריך>]" ו"פגישה עם X בנושא <נושא>" (סקירה 7.12.26: "פגישה עם איציק, סטטוס משימות תפעול,
+   * השביעי לשתים עשרה" נשמרה כ"פגישה" — הנושא אבד). הנושא — שם הפגישה; X — המשתתפים; מה שאחרי הנושא (תאריך) — לא בשם.
+   */
+  const lead = /^(?:ה?פגישה|ה?ישיבה)\s+עם\s+(.+)$/.exec(t);
+  if (lead) {
+    const about = /^(.*?)\s+(?:בנושא|לגבי|על)\s+(.+)$/.exec(lead[1]);
+    const parts = about ? [about[1], about[2]] : lead[1].split(/\s*,\s*/);
+    const who = parts[0].trim();
+    const topic = String(parts[1] ?? '').trim();
+    return {
+      source: 'free', ref: '', title: (topic ? `פגישה: ${topic}` : `פגישה עם ${who}`).slice(0, 200),
+      start: null, end: null, taskId: null, people: peopleFromText(who)
+    };
+  }
   const m = /^(.*?)\s+עם\s+(.+)$/.exec(t);
   const title = (m ? m[1] : t).replace(/^(?:זו|זאת|זה|ה?פגישה\s+של)\s+/, '').trim() || 'פגישה';
   const people = peopleFromText(m ? m[2] : t);

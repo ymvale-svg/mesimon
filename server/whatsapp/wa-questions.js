@@ -24,6 +24,8 @@ const TTL_MS = 2 * 24 * 60 * 60 * 1000;   // יומיים
 const RESTORABLE = new Set(['mail_remind', 'sent_followup', 'plain_mail']);
 /** פעולה שאין ממנה חזרה (מייל שנשלח) — חוזרת רק כשעוד לא נענתה; "שינוי דעה" עליה היה שולח פעמיים */
 const ONCE = new Set(['plain_mail']);
+/** הצעת תשובה למייל בתוקף שעתיים (#171, כמו ‎MAIL_REPLY_TTL_MS‎ ב-‎wa-mail.js‎) */
+const MAIL_REPLY_MS = 2 * 60 * 60 * 1000;
 
 const keyOf = (userId) => `wa_questions:${userId}`;
 const list = (userId) => { const v = D.getSetting(keyOf(userId), []); return Array.isArray(v) ? v : []; };
@@ -72,13 +74,17 @@ function markAnsweredKey(userId, key, answer = '') {
  *         גם אם התראה אחרת הגיעה אחריה. אחרי שטופל, היא כבר לא "פתוחה" במסד — ולא נשלח פעמיים.
  *   'closed' — כבר נענתה (אותו כפתור), או שעברה ואי אפשר להחזיר
  */
-function decide(q, currentDraft, { text = '', alertOpen = () => false, today = Workdays.todayIL() } = {}) {
+function decide(q, currentDraft, { text = '', alertOpen = () => false, today = Workdays.todayIL(), now = Date.now() } = {}) {
   if (!q || q.owner !== 'chat' || !q.awaiting || !q.draft) return 'free';
   if (draftKey(currentDraft) === q.key) return 'current';
-  // 🌙 סיכום הערב ("להעביר למחר?") שנדחק בשאלה אחרת (מייל לאישור) — חוזר כל עוד לא נענה, ורק לפני היום שאליו מעבירים (סקירה 1.12.26)
-  if (q.draft.kind === 'day_evening') return !q.answered && String(q.draft.to ?? '') > String(today) ? 'restore' : 'closed';
+  // 🌙 סיכום הערב ("להעביר למחר?") שנדחק בשאלה אחרת (מייל לאישור) — חוזר כל עוד לא נענה (סקירה 1.12.26), עד סוף היום שאליו
+  // מעבירים: לחיצה בבוקר על הסיכום של אמש מעבירה להיום (סקירה 3.12.26 — נענתה "כבר לא פתוחה")
+  if (q.draft.kind === 'day_evening') return !q.answered && String(q.draft.to ?? '') >= String(today) ? 'restore' : 'closed';
   if (RESTORABLE.has(q.draft.kind) && (!q.answered || (!ONCE.has(q.draft.kind) && q.answer && q.answer !== String(text ?? '').trim()))) return 'restore';
   if (q.draft.alert && q.draft.suggestionIds?.length && alertOpen(q.draft)) return 'restore';
+  // 📬 טיוטת תשובה למייל מהמעבר על המיילים / "זכרת?" שנדחקה ("☀️ מה יש לי היום", תפריט) — חוזרת בתוך שעתיים, כל עוד
+  // ההצעה במסד עוד ממתינה (אחרי שליחה / "לא" היא כבר לא — ולא נשלח פעמיים). סקירה 9.12.26: נענתה "כבר לא פתוחה"
+  if (q.draft.kind === 'mail_reply' && q.draft.suggestionIds?.length && now - (Date.parse(q.draft.offeredAt) || q.at || 0) < MAIL_REPLY_MS && alertOpen(q.draft)) return 'restore';
   return 'closed';
 }
 
@@ -99,6 +105,24 @@ function replyToOf(m) {
 const CLOSED_TEXT = 'ℹ️ השאלה הזו כבר לא פתוחה, אז לא עשיתי כלום. אם עדיין צריך — כתבו לי מה לעשות.';
 /** "לא" / "התעלם" / "ביטול" על שאלה שכבר לא פתוחה — זה בדיוק מה שקרה (כלום), אז עונים כך ולא "לא פתוחה" (סקירה 12.11) */
 const CLOSED_NO_TEXT = 'בסדר 👍 לא שלחתי ולא שיניתי כלום.';
+const fmtDay = (ymd) => {
+  const d = new Date(`${ymd}T12:00:00Z`);
+  return Number.isNaN(d.getTime()) ? '' : new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', weekday: 'long', day: 'numeric', month: 'numeric' }).format(d);
+};
+
+/**
+ * מה עונים על לחיצה על שאלה סגורה. "לא" — "לא שיניתי כלום". סיכום ערב שעבר — של איזה יום הוא היה, ומה לכתוב אם עדיין צריך
+ * (סקירה 3.12.26: "השאלה כבר לא פתוחה" לא אמר לעובדת כלום).
+ */
+function closedText(q, { text = '', today = Workdays.todayIL() } = {}) {
+  if (isNo(text)) return CLOSED_NO_TEXT;
+  if (q?.draft?.kind === 'day_evening' && !q.answered && String(q.draft.to ?? '') < String(today)) {
+    const day = fmtDay(q.draft.to);
+    return `ℹ️ סיכום הערב הזה הציע להעביר את המשימות ל${day || 'יום שכבר עבר'}, ולכן לא העברתי כלום. אם עדיין צריך — כתבו *להעביר למחר*.`;
+  }
+  return CLOSED_TEXT;
+}
+
 const isNo = (text) => /^(לא|התעלם|ביטול|בטל|עזוב|👎)(?=[\s,.!❌🙈🗑️]|$)/u.test(String(text ?? '').trim());
 
-module.exports = { record, find, latest, markAnswered, markAnsweredKey, decide, draftKey, replyToOf, isNo, RESTORABLE, CLOSED_TEXT, CLOSED_NO_TEXT };
+module.exports = { record, find, latest, markAnswered, markAnsweredKey, decide, closedText, draftKey, replyToOf, isNo, RESTORABLE, CLOSED_TEXT, CLOSED_NO_TEXT };

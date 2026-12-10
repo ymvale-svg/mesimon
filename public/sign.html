@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>משימון — הוראת העברה לחתימה</title>
+  <!-- הוראת העברה לחתימה (server/priority/transfer-sign.js). הקישור — מוואטסאפ או מהמייל, בלי התחברות -->
+  <style>
+    :root { --bg: #f8fafc; --card: #fff; --fg: #1e293b; --muted: #64748b; --line: #e2e8f0; --brand: #115e59; --ok: #15803d; --bad: #b91c1c; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #0f172a; --card: #1e293b; --fg: #e2e8f0; --muted: #94a3b8; --line: #334155; --brand: #5eead4; --ok: #4ade80; --bad: #f87171; } }
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, "Segoe UI", Arial, sans-serif; background: var(--bg); color: var(--fg); margin: 0; line-height: 1.6; }
+    main { max-width: 720px; margin: 0 auto; padding: 24px 16px 64px; }
+    h1 { color: var(--brand); margin: 0 0 4px; font-size: 1.4rem; }
+    .muted { color: var(--muted); }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-top: 14px; }
+    .card h2 { margin: 0 0 4px; font-size: 1.05rem; }
+    label { display: block; margin-top: 10px; font-size: .92rem; }
+    input, textarea { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); margin-top: 4px; }
+    input.ltr { direction: ltr; text-align: left; }
+    button { margin-top: 12px; font: inherit; padding: 8px 16px; border: 0; border-radius: 8px; background: var(--brand); color: var(--bg); cursor: pointer; }
+    button:disabled { opacity: .6; cursor: default; }
+    .ok { color: var(--ok); font-weight: 600; }
+    .err { color: var(--bad); }
+    ul.answers { margin: 8px 0 0; padding-inline-start: 18px; font-size: .92rem; }
+    /* טוען — טבעת מסתובבת (כמו במשימון פריוריטי, לפי Loader של Kokonut UI ב-21st.dev) */
+    .loader { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 48px 0; color: var(--brand); }
+    .loader-ring { position: relative; width: 64px; height: 64px; animation: ld-breathe 4s cubic-bezier(.4, 0, .6, 1) infinite; }
+    .loader-ring i { position: absolute; inset: 0; border-radius: 50%; }
+    .loader-ring i:nth-child(1) { background: conic-gradient(from 0deg, transparent 0deg, currentColor 90deg, transparent 180deg); -webkit-mask: radial-gradient(circle, transparent 35%, #000 37%, #000 39%, transparent 41%); mask: radial-gradient(circle, transparent 35%, #000 37%, #000 39%, transparent 41%); opacity: .8; animation: ld-spin 3s linear infinite; }
+    .loader-ring i:nth-child(2) { background: conic-gradient(from 0deg, transparent 0deg, currentColor 120deg, color-mix(in srgb, currentColor 50%, transparent) 240deg, transparent 360deg); -webkit-mask: radial-gradient(circle, transparent 42%, #000 44%, #000 48%, transparent 50%); mask: radial-gradient(circle, transparent 42%, #000 44%, #000 48%, transparent 50%); opacity: .9; animation: ld-spin 2.5s cubic-bezier(.4, 0, .6, 1) infinite; }
+    .loader-ring i:nth-child(3) { background: conic-gradient(from 180deg, transparent 0deg, currentColor 45deg, transparent 90deg); -webkit-mask: radial-gradient(circle, transparent 52%, #000 54%, #000 56%, transparent 58%); mask: radial-gradient(circle, transparent 52%, #000 54%, #000 56%, transparent 58%); opacity: .35; animation: ld-spin 4s cubic-bezier(.4, 0, .6, 1) infinite reverse; }
+    .loader-ring i:nth-child(4) { background: conic-gradient(from 270deg, transparent 0deg, currentColor 20deg, transparent 40deg); -webkit-mask: radial-gradient(circle, transparent 61%, #000 62%, #000 63%, transparent 64%); mask: radial-gradient(circle, transparent 61%, #000 62%, #000 63%, transparent 64%); opacity: .5; animation: ld-spin 3.5s linear infinite; }
+    .loader-t { color: var(--muted); font-size: 14px; animation: ld-fade 3s cubic-bezier(.4, 0, .6, 1) infinite; }
+    @keyframes ld-spin { to { transform: rotate(360deg); } }
+    @keyframes ld-breathe { 50% { transform: scale(1.03); } }
+    @keyframes ld-fade { 50% { opacity: .6; } }
+    @media (prefers-reduced-motion: reduce) { .loader-ring, .loader-t { animation: none; } .loader-ring i { animation-duration: 6s; } }
+    dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 8px 0 0; }
+    dt { color: var(--muted); }
+    dd { margin: 0; font-weight: 600; }
+    .big { font-size: 1.5rem; font-weight: 700; color: var(--brand); }
+    .num { direction: ltr; unicode-bidi: embed; }
+    .pad { position: relative; margin-top: 8px; border: 2px dashed var(--line); border-radius: 10px; background: #fff; touch-action: none; }
+    .pad canvas { display: block; width: 100%; height: 180px; }
+    .pad .hint { position: absolute; inset: auto 0 8px; text-align: center; color: #94a3b8; font-size: .85rem; pointer-events: none; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    button.ghost { background: transparent; color: var(--fg); border: 1px solid var(--line); }
+    button.bad { background: var(--bad); }
+    ol.signers { margin: 6px 0 0; padding-inline-start: 20px; }
+    a { color: var(--brand); }
+  </style>
+</head>
+<body>
+<main>
+  <h1>הוראת העברה לחתימה</h1>
+  <div id="app"><div class="loader" role="status" aria-live="polite"><span class="loader-ring" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span class="loader-t">טוען…</span></div></div>
+</main>
+<script>
+  const token = new URLSearchParams(location.search).get('t') || '';
+  const api = `/api/priority/sign/${encodeURIComponent(token)}`;
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const nis = (v) => `₪${Number(v ?? 0).toLocaleString('he-IL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const dmy = (d) => (d ? new Date(d).toLocaleDateString('he-IL') : '');
+  const STATE = { signed: 'חתם/ה', sent: 'ממתין/ה לחתימה', waiting: 'בתור', skipped: 'לא נדרש/ת', rejected: 'לא אישר/ה' };
+
+  function draw(v) {
+    const sb = v.supplierBank || {};
+    const doc = [v.doc.type, v.doc.docno].filter(Boolean).join(' ');
+    const banner = v.can === 'done' ? '<p class="ok">חתמת על ההוראה. תודה.</p>'
+      : v.can === 'closed' ? `<p class="${v.status === 'approved' ? 'ok' : 'err'}">${v.status === 'approved' ? 'ההוראה אושרה.' : v.status === 'rejected' ? 'ההוראה לא אושרה.' : 'ההוראה בוטלה.'}</p>` : '';
+    $('#app').innerHTML = `
+      <p class="muted">${esc(v.company)} · ${esc(dmy(v.date))}${v.by ? ` · נשלח על ידי ${esc(v.by)}` : ''}</p>
+      ${banner}
+      <section class="card">
+        <h2>למי</h2>
+        <div class="big">${esc(v.supplier)}</div>
+        <dl><dt>בנק</dt><dd class="num">${esc(sb.bank)}${sb.bankName ? ` (${esc(sb.bankName)})` : ''}</dd><dt>סניף</dt><dd class="num">${esc(sb.branch)}</dd><dt>חשבון</dt><dd class="num">${esc(sb.account)}</dd></dl>
+      </section>
+      <section class="card">
+        <h2>כמה</h2>
+        <div class="big">${nis(v.net)}</div>
+        <div class="muted">${esc(v.inWords)}</div>
+        <dl><dt>מאושר לתשלום</dt><dd>${nis(v.approved)}</dd>${v.wtax ? `<dt>ניכוי במקור</dt><dd>${nis(v.wtax)} (${esc(v.pct)}%)</dd>` : ''}<dt>סה"כ להעברה</dt><dd>${nis(v.net)}</dd></dl>
+      </section>
+      <section class="card">
+        <h2>איך ולמה</h2>
+        <dl><dt>מחשבון</dt><dd>${esc(v.bank)} ${esc(v.ourAccount)}</dd>${doc ? `<dt>מסמך</dt><dd>${esc(doc)}</dd>` : ''}${v.doc.project ? `<dt>פרויקט</dt><dd>${esc(v.doc.project)}</dd>` : ''}${v.doc.details ? `<dt>פרטים</dt><dd>${esc(v.doc.details)}</dd>` : ''}${v.preparedBy ? `<dt>הכין/ה</dt><dd>${esc(v.preparedBy)}</dd>` : ''}</dl>
+        <p><a href="${api}/pdf" target="_blank" rel="noopener">לצפייה בהוראה (PDF)</a></p>
+      </section>
+      <section class="card">
+        <h2>מורשי החתימה${v.mode === 'any' ? ' <span class="muted">(מספיקה חתימה אחת)</span>' : ''}</h2>
+        <ol class="signers">${v.signers.map((s) => `<li>${esc(s.name)}${s.title ? ` — ${esc(s.title)}` : ''}: <span class="${s.state === 'signed' ? 'ok' : s.state === 'rejected' ? 'err' : 'muted'}">${STATE[s.state] || ''}${s.at && s.state === 'signed' ? ` ${esc(dmy(s.at))}` : ''}</span></li>`).join('')}</ol>
+      </section>
+      ${v.can === 'sign' ? `
+      <section class="card">
+        <h2>חתימה — ${esc(v.you.name)}${v.you.title ? `, ${esc(v.you.title)}` : ''}</h2>
+        <div class="pad"><canvas id="pad" aria-label="מקום לחתימה"></canvas><span class="hint" id="hint">לחתום כאן באצבע או בעכבר</span></div>
+        <div class="row">
+          <button type="button" id="send">חתימה ושליחה</button>
+          <button type="button" class="ghost" id="clear">ניקוי</button>
+          <button type="button" class="ghost" id="no">לא לאשר</button>
+          <span id="msg" class="muted"></span>
+        </div>
+        <div id="why" hidden>
+          <label>למה לא לאשר? (יישלח למי ששלח)<textarea id="reason" rows="2"></textarea></label>
+          <button type="button" class="bad" id="reject">לא לאשר</button>
+        </div>
+      </section>` : ''}`;
+    if (v.can === 'sign') pad();
+  }
+
+  function pad() {
+    const c = $('#pad');
+    const ctx = c.getContext('2d');
+    let drawing = false; let empty = true;
+    const fit = () => { const r = c.getBoundingClientRect(); const k = window.devicePixelRatio || 1; c.width = r.width * k; c.height = r.height * k; ctx.scale(k, k); ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#0b2a6b'; };
+    fit();
+    const at = (e) => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    c.addEventListener('pointerdown', (e) => { drawing = true; c.setPointerCapture(e.pointerId); const [x, y] = at(e); ctx.beginPath(); ctx.moveTo(x, y); });
+    c.addEventListener('pointermove', (e) => { if (!drawing) return; const [x, y] = at(e); ctx.lineTo(x, y); ctx.stroke(); if (empty) { empty = false; $('#hint').hidden = true; } });
+    c.addEventListener('pointerup', () => { drawing = false; });
+    $('#clear').addEventListener('click', () => { ctx.clearRect(0, 0, c.width, c.height); empty = true; $('#hint').hidden = false; });
+    $('#no').addEventListener('click', () => { $('#why').hidden = false; $('#reason').focus(); });
+    $('#send').addEventListener('click', async () => {
+      if (empty) { $('#msg').textContent = 'צריך לחתום קודם'; $('#msg').className = 'err'; return; }
+      await post('', { image: c.toDataURL('image/png') }, $('#send'));
+    });
+    $('#reject').addEventListener('click', () => post('/reject', { reason: $('#reason').value }, $('#reject')));
+  }
+
+  async function post(path, body, btn) {
+    btn.disabled = true; $('#msg').textContent = 'שולח…'; $('#msg').className = 'muted';
+    try {
+      const r = await fetch(api + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const v = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(v.error || 'שגיאה');
+      draw(v);
+    } catch (err) { btn.disabled = false; $('#msg').textContent = err.message; $('#msg').className = 'err'; }
+  }
+
+  (async () => {
+    const r = await fetch(api);
+    const v = await r.json().catch(() => ({}));
+    if (!r.ok) { $('#app').innerHTML = `<p class="err">${esc(v.error || 'הקישור אינו תקין')}</p>`; return; }
+    draw(v);
+  })();
+</script>
+</body>
+</html>

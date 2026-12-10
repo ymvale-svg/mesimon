@@ -78,6 +78,32 @@ test('📊 צריכת טרנזקציות: מנהל — החודש, המכסות 
   assert.equal((await as(admin)('GET', '/api/priority/usage?month=oops')).json.month, r.json.month);
 });
 
+test('🖼 לוגו לחברה: עובד — 403; מנהל מעלה, רואה, ומסיר; קובץ שאינו תמונה — 400', async () => {
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  for (const m of ['GET', 'PUT', 'DELETE']) assert.equal((await as(emp)(m, '/api/priority/settings/logo/raba', m === 'PUT' ? { data: png } : undefined)).status, 403, m);
+  assert.equal((await as(admin)('GET', '/api/priority/settings/logo/raba')).status, 404);
+  assert.equal((await as(admin)('PUT', '/api/priority/settings/logo/raba', { data: 'data:text/plain;base64,aGVsbG8=' })).status, 400);
+  const up = await as(admin)('PUT', '/api/priority/settings/logo/raba', { data: png });
+  assert.equal(up.status, 200, up.text);
+  assert.match(up.json.companies.find((c) => c.code === 'raba').logo, /\.png$/);
+  const img = await as(admin)('GET', '/api/priority/settings/logo/raba');
+  assert.equal(img.status, 200);
+  assert.equal((await as(admin)('DELETE', '/api/priority/settings/logo/raba')).status, 200);
+  assert.equal((await as(admin)('GET', '/api/priority/settings/logo/raba')).status, 404);
+});
+
+test('✍️ חותמת לחברה: עובד — 403; מנהל מעלה PNG, רואה ומסיר; JPG — 400', async () => {
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  assert.equal((await as(emp)('PUT', '/api/priority/settings/stamp/raba', { data: png })).status, 403);
+  assert.equal((await as(admin)('PUT', '/api/priority/settings/stamp/raba', { data: 'data:image/jpeg;base64,/9j/4AAQ' })).status, 400);
+  const up = await as(admin)('PUT', '/api/priority/settings/stamp/raba', { data: png });
+  assert.equal(up.status, 200, up.text);
+  assert.match(up.json.companies.find((c) => c.code === 'raba').stamp, /^stamp-raba-/);
+  assert.equal((await as(admin)('GET', '/api/priority/settings/stamp/raba')).status, 200);
+  assert.equal((await as(admin)('DELETE', '/api/priority/settings/stamp/raba')).status, 200);
+  assert.equal((await as(admin)('GET', '/api/priority/settings/stamp/raba')).status, 404);
+});
+
 test('מנהל: חברה לא תקינה — 400', async () => {
   const r = await as(admin)('PUT', '/api/priority/settings', { companies: [{ code: 'bad code' }] });
   assert.equal(r.status, 400);
@@ -144,6 +170,32 @@ test('💰 תשלומים ל-15: עובד — רק שלו ובלי פרטים ט
   assert.equal((await srv.api('GET', '/api/priority/payments')).status, 401);
 });
 
+test('🏦 מוכנות להעברה: עובד — 403; מנהל — רשימה ואקסל; הפיכה לפקודה בלי סימון — 400', async () => {
+  assert.equal((await as(emp)('GET', '/api/priority/payments/transfers')).status, 403);
+  const a = await as(admin)('GET', '/api/priority/payments/transfers');
+  assert.equal(a.status, 200, a.text);
+  assert.ok(Array.isArray(a.json.items));
+  const x = await srv.api('GET', '/api/priority/payments/transfers?format=xlsx', { cookie: admin });
+  assert.equal(x.status, 200);
+  assert.match(x.headers.get('content-type'), /spreadsheetml/);
+  assert.equal((await as(admin)('POST', '/api/priority/payments/transfers/close', { keys: [] })).status, 400);
+  assert.equal((await as(emp)('POST', '/api/priority/payments/transfers/close', { keys: ['x'] })).status, 403);
+});
+
+test('✉️ הוראת העברה: עובד — 403; שורה לא קיימת — 404', async () => {
+  assert.equal((await as(emp)('GET', '/api/priority/payments/letter?ref=raba:receipt:X')).status, 403);
+  assert.equal((await as(admin)('GET', '/api/priority/payments/letter?ref=raba:receipt:X')).status, 404);
+  assert.equal((await as(admin)('POST', '/api/priority/payments/letter', { ref: 'raba:receipt:X', approved: 100 })).status, 404);
+});
+
+test('📦 ייצוא עם נספחים / ספקים בלי חשבון בנק: עובד — 403', async () => {
+  assert.equal((await as(emp)('GET', '/api/priority/payments?format=pdf')).status, 403);
+  assert.equal((await as(emp)('GET', '/api/priority/payments/missing-banks')).status, 403);
+  const m = await as(admin)('GET', '/api/priority/payments/missing-banks');
+  assert.equal(m.status, 200, m.text);
+  assert.ok(Array.isArray(m.json.suppliers));
+});
+
 test('מסך השרשרת הוסר (24.11.26) — אין נקודת קצה', async () => {
   assert.notEqual((await as(admin)('GET', '/api/priority/chain')).status, 200);
 });
@@ -186,6 +238,19 @@ test('💬 מק"טים לבנייה: דף התשובה של הרכש מוגש ב
   assert.equal((await srv.api('GET', `/api/priority/parts/${'0'.repeat(36)}`)).status, 404);
   const p = await srv.api('POST', `/api/priority/parts/${'0'.repeat(36)}`, { body: { n: 1, code: 'X-1' } });
   assert.equal(p.status, 404);
+});
+
+test('✍️ הוראת העברה לחתימה: הדף מוגש בלי התחברות; אסימון לא תקין — 404; שליחה וביטול — רק לכספים', async () => {
+  const page = await srv.api('GET', '/sign.html?t=abc');
+  assert.equal(page.status, 200);
+  assert.match(page.text, /הוראת העברה לחתימה/);
+  for (const p of ['abc', '0'.repeat(36), `${'0'.repeat(36)}/pdf`]) assert.equal((await srv.api('GET', `/api/priority/sign/${p}`)).status, 404, p);
+  assert.equal((await srv.api('POST', `/api/priority/sign/${'0'.repeat(36)}`, { body: { image: 'x' } })).status, 404);
+  assert.equal((await srv.api('POST', `/api/priority/sign/${'0'.repeat(36)}/reject`, { body: {} })).status, 404);
+  assert.equal((await as(emp)('POST', '/api/priority/payments/letter/sign', { ref: 'raba:receipt:X', approved: 100 })).status, 403);
+  assert.equal((await as(emp)('DELETE', '/api/priority/payments/letter/sign/1')).status, 403);
+  assert.equal((await as(admin)('POST', '/api/priority/payments/letter/sign', { ref: 'raba:receipt:X', approved: 100 })).status, 404);
+  assert.equal((await as(admin)('DELETE', '/api/priority/payments/letter/sign/99999')).status, 404);
 });
 
 test('🏷️ פריטים למחירון: עובד — 403 ו-me.pricelist ריק; מנהל מערכת — רואה; מנהלת הרכש — רואה', async () => {
@@ -232,4 +297,27 @@ test('🏗️ פרויקטים ומנהלים — רק למנהלי מערכת; 
   assert.ok(Array.isArray(a.json.projects) && Array.isArray(a.json.departments));
   assert.equal((await as(admin)('PUT', '/api/priority/projects', { company: '', code: '' })).status, 400);
   assert.equal((await srv.api('GET', '/api/priority/projects')).status, 401);
+});
+
+test('📑 רשימות פרויקט מאקסל — רק מנהלי מערכת; העלאה, תבנית להורדה, הסרה; קובץ לא תקין — 400', async () => {
+  const url = '/api/priority/projects/lists/test11/PR1';
+  const xlsx = require('../../server/core/xlsx-write').buildBook([
+    { name: 'תתי פרקים', rows: [['קוד', 'תיאור'], ['S0', 'מבנה A']] },
+    { name: 'משאבים', rows: [['קוד', 'תיאור'], ['20-10', 'בטון'], ['20-30', 'תבניות']] }
+  ]);
+  const data = xlsx.toString('base64');
+  assert.equal((await as(emp)('PUT', url, { data })).status, 403);
+  assert.equal((await as(emp)('GET', url)).status, 403);
+  const up = await as(admin)('PUT', url, { data, file: 'pr1.xlsx' });
+  assert.equal(up.status, 200, up.text);
+  assert.equal(up.json.chapters, 1);
+  assert.equal(up.json.resources, 2);
+  const v = await as(admin)('GET', '/api/priority/projects');
+  assert.equal(v.status, 200, v.text);
+  const t = await as(admin)('GET', url);
+  assert.equal(t.status, 200);
+  assert.match(t.headers.get('content-type'), /spreadsheetml/);
+  assert.equal((await as(admin)('PUT', url, { data: Buffer.from('xx').toString('base64') })).status, 400);
+  assert.equal((await as(admin)('DELETE', url)).status, 200);
+  assert.equal(require('../../server/priority/project-lists').get('test11', 'PR1'), null);
 });

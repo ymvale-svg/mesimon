@@ -196,3 +196,35 @@ test('באמצע טיוטה אחרת (מייל) — "תתקן …" לא נתפס
   const r = await WaMeeting.meetingSummaryEdit(actor, 'תתקן את השעה ל-13', { ...fresh(me), draft: { kind: 'email' }, awaiting: true }, { dry: false, out });
   assert.equal(r, null);
 });
+
+// באג 6.12.26 (סקירה לילית): תשובה בציטוט על הודעת הסיכום — "שייך לפגישה שבועית (בתגובה ל: "…על מה דיברו…")" — נקלטה
+// כ"סיכום שהודבק", ו"תשייך את הסיכום לפגישה השבועית" לא מצא את "פגישה שבועית …" ביומן
+const QUOTED = 'שייך לפגישה שבועית\n(בתגובה ל: "🎥 *פגישה: כפר גמלאים* — ההקלטה במשימון ✅\n\n*על מה דיברו:*\n• נקודה 1\n• נקודה 2")';
+
+test('באג: תשובה בציטוט על הסיכום — הציטוט אינו "סיכום שהודבק"', async (t) => {
+  fakeAi(t);
+  const { me, actor } = setup();
+  const out = () => assert.fail('לא אמור לענות — זו בקשת שיוך, לא תיקון סיכום');
+  const r = await WaMeeting.meetingSummaryEdit(actor, QUOTED, fresh(me), { dry: false, out });
+  assert.equal(r, null);
+});
+
+test('באג: "שייך לפגישה שבועית" בציטוט — שיוך מחדש לפגישה מהיומן; "תשייך את הסיכום לפגישה השבועית" — מוצאת אותה', async (t) => {
+  fakeAi(t);
+  for (const text of [QUOTED, 'תשייך את הסיכום לפגישה השבועית']) {
+    const { me, actor, audioId } = setup();
+    const start = new Date(Date.now() - 60 * 60000).toISOString();
+    D.run(`INSERT INTO meetings (created_by, owner_id, via_user_id, calendar_id, google_event_id, title, start_at, end_at, attendees, status, created_at, updated_at)
+      VALUES (?,?,?,?,?,?,?,?,'[]','scheduled',?,?)`, me.id, me.id, me.id, 'primary', `ev-sq${audioId}`, 'פגישה שבועית גולן/ישראל', start, start, D.nowIso(), D.nowIso());
+    const r = await Bot._internal.converse(me, actor, text, fresh(me));
+    assert.notEqual(r.next?.draft?.kind, 'meeting_summary_edit', `${text}\n${r.reply}`);
+    assert.match(r.reply, /שויכה/, `${text}\n${r.reply}`);
+    assert.equal(JSON.parse(D.get('SELECT meeting FROM meeting_audio WHERE id = ?', audioId).meeting).title, 'פגישה שבועית גולן/ישראל');
+  }
+});
+
+test('parseRelink — "את הסיכום" / "את זה" אינם חלק משם הפגישה, והציטוט לא נכנס ליעד', () => {
+  assert.deepEqual(WaMeeting.parseRelink('תשייך את הסיכום לפגישה השבועית'), { target: 'השבועית' });
+  assert.deepEqual(WaMeeting.parseRelink('תשייך את זה לפגישה שבועית'), { target: 'שבועית' });
+  assert.deepEqual(WaMeeting.parseRelink(QUOTED), { target: 'שבועית' });
+});

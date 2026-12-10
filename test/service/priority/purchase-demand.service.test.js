@@ -102,7 +102,7 @@ test('דרישת רכש מלאה בכפתורים: פרויקט, רשימת מא
 
   assert.ok(pr.writes.every((w) => w.args[0] === 'test11'), 'כל הכתיבות ל-test11');
   const [head] = pr.wrote('createDemand');
-  assert.deepEqual(head.args[1], { date: today(), project: 'PR1', warehouse: 'W1', details: `בוט: ${u.full_name}`.slice(0, 24), owner: null, approvalCode: '01' });
+  assert.deepEqual(head.args[1], { date: today(), project: 'PR1', warehouse: 'W1', details: `בוט: ${u.full_name}`.slice(0, 24), owner: null, approvalCode: '01', ordType: '02' });
   assert.deepEqual(pr.wrote('addDemandLine').map((w) => w.args.slice(1)), [
     ['PRD26000007', { part: 'M-1', qty: 10, chapter: '20', topic: '20-10' }],
     ['PRD26000007', { part: 'C-30', qty: 5, chapter: '20', topic: '20-10' }]
@@ -244,11 +244,10 @@ test('👎 כתגובה (Reaction) על "התכוונת ל…" = לא: הפרי�
   await toItems(say);
   await say('10 שקי מלט, 5 קוב בטון לתקרה');
 
+  // נענתה השאלה האחרונה — ישר ל"רק המזוהים" (09.12.26), בלי "סיום"
   let r = await say('👎', { reaction: true });
   assert.match(r.text, /בטון ← לא בקטלוג, יישלח לרכש לבניית מק"ט/);
-  H.assertButtons(r.buttons, [BTN.done, BTN.cancel]);
   // בלי מנהלת רכש מוגדרת — רק המזוהים (החסרים למנהל המערכת), לעולם לא 000
-  r = await say(BTN.done);
   assert.match(r.text, /דרישה לא יוצאת עם מק"ט כללי, ועוד לא הוגדרה מנהלת רכש/);
   H.assertButtons(r.buttons, ['רק המזוהים ✅', BTN.cancel]);
   assert.deepEqual(pr.writes, []);
@@ -393,6 +392,61 @@ test('עריכה ישירה בטבלה: "שורה 1 כמות 4" ו"שורה 2 ה
   assert.equal(edits, before, 'לא נקרא AI לעריכה');
 });
 
+test('📋 רשימה נפתחת בשורה (09.12.26): "שורה 2 מק"ט C-40" באמצע "התכוונת ל…", חזרה ל"לבנייה" ושוב למק"ט — בלי AI; 000 אף פעם לא אפשרות', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const pr = priority(t, { partByCode: async (c, code) => (code === '000' ? part('000', 'מוצר כללי') : null) });
+  let edits = 0;
+  H.claude(t, {
+    edit: () => { edits += 1; return { action: 'add', adds: [{ description: 'שק מלט', qty: 10, unit: 'שק', note: '' }, { description: 'בטון', qty: 5, unit: 'קוב', note: 'לתקרה' }], updates: [], removes: [], question: '' }; },
+    match: (input) => ({ results: input.items.map((it) => (it.description === 'בטון'
+      ? { line: it.line, kind: 'close', codes: ['C-30', 'C-40'], chapter: '20', topic: '20-10', why: '' }
+      : { line: it.line, kind: 'exact', codes: [it.candidates[0]?.code ?? ''], chapter: '20', topic: '20-10', why: '' })) })
+  });
+  const PD = require('../../../server/priority/purchase-demand');
+  const { say } = H.chat(t, u);
+  await toItems(say);
+  let r = await say('10 שקי מלט, 5 קוב בטון לתקרה');
+  assert.match(r.text, /התכוונת ל/);
+  const before = edits;
+
+  // המסך: לכל שורה — האפשרויות מהקטלוג (בלי 000), והשורה הפתוחה מסומנת
+  let v = PD.view(u.id);
+  assert.equal(v.choose, true);
+  assert.equal(v.buildLabel, 'שלח לרכש לבנייה');
+  assert.deepEqual(v.lines[1].choices.map((c) => c.code), ['C-30', 'C-40']);
+  assert.equal(v.lines[1].open, true);
+  assert.equal(v.lines[0].part, 'M-1');
+
+  // בחירה מהרשימה הנפתחת — עונה על השאלה, וממשיכים לסיכום
+  r = await say('שורה 2 מק"ט C-40');
+  assert.match(r.text, /✅ שורה 2: בטון ← בטון ב-40 \(C-40\)/);
+  assert.match(r.text, /בטון — 5 קוב _\(לתקרה\)_\n {3}✅ C-40/);
+  H.assertButtons(r.buttons, [BTN.done, BTN.cancel]);
+
+  // חזרה אחורה: לבנייה ברכש, ושוב למק"ט — האפשרויות נשמרו
+  r = await say('שורה 2 לבנייה');
+  assert.match(r.text, /🆕 שורה 2: בטון ← לא בקטלוג, יישלח לרכש לבניית מק"ט/);
+  v = PD.view(u.id);
+  assert.equal(v.lines[1].build, true);
+  assert.equal(v.lines[1].part, '', 'בלי 000 במסך');
+  assert.deepEqual(v.lines[1].choices.map((c) => c.code), ['C-30', 'C-40']);
+  r = await say('שורה 2 מק"ט C-30');
+  assert.match(r.text, /✅ C-30/);
+
+  // 000 — לא בשום דרך
+  r = await say('שורה 1 מק"ט 000');
+  assert.match(r.text, /לא יוצאת עם מק"ט כללי/);
+  assert.equal(PD.view(u.id).lines[0].part, 'M-1');
+  r = await say('שורה 9 לבנייה');
+  assert.match(r.text, /אין שורה 9/);
+  assert.equal(edits, before, 'בלי AI');
+
+  r = await say(BTN.done);
+  assert.match(r.text, /נפתחה ועברה \*לאישור\*/);
+  assert.deepEqual(pr.wrote('addDemandLine').map((w) => w.args[2].part), ['M-1', 'C-30']);
+});
+
 // ---------------------------------------------------------------------------
 // 🔒 תשובה מאוחרת או על הודעה אחרת לא שולחת דרישת רכש (#171)
 // ---------------------------------------------------------------------------
@@ -508,19 +562,18 @@ test('מק"טים לבנייה: "אף אחד" — בלי שאלה בטיוטא; 
   const sent = buyer(t);
   const { say } = H.chat(t, u);
 
+  // נענתה השאלה האחרונה — ישר ל"איך להמשיך?" (09.12.26), בלי לעצור בסיכום ובלי "סיום"
   let r = await toMissing(say);
-  assert.match(r.text, /בטון — 5 קוב _\(לתקרה\)_\n {3}🆕 לא בקטלוג — יישלח לרכש לבניית מק"ט/);
-  assert.match(r.text, /דרישה לא יוצאת עם מק"ט כללי/);
-  // אונליין (פער 1, 20.11.26): הבקשה יוצאת לרכש מיד, לא ב"סיום"
+  assert.match(r.text, /🆕 בטון ← לא בקטלוג, יישלח לרכש לבניית מק"ט/);
+  // אונליין (פער 1, 20.11.26): הבקשה יוצאת לרכש מיד
   assert.match(r.text, /📨 נשלח ל\*רותי רכש\* \(רכש\) לבניית מק"ט: בטון/);
   assert.equal(sent.length, 1, 'המייל — מיד');
-  H.assertButtons(r.buttons, [BTN.done, BTN.cancel]);
-
-  r = await say('👍');
   assert.match(r.text, /\*פריט אחד לא נמצא בקטלוג:\*\n• בטון — 5 קוב/);
   assert.match(r.text, /הרשימה כבר אצל רותי רכש \(רכש\)/);
   H.assertButtons(r.buttons, ['רק המזוהים ✅', 'לחכות לרכש ⏳', BTN.cancel]);
-  assert.equal(sent.length, 1, 'ב"סיום" — לא שוב');
+  assert.equal(sent.length, 1, 'לא שוב');
+  r = await say('👍');                          // "סיום" על השאלה — אותה שאלה
+  H.assertButtons(r.buttons, ['רק המזוהים ✅', 'לחכות לרכש ⏳', BTN.cancel]);
 
   r = await say('עם מק"ט כללי');
   assert.match(r.text, /דרישת רכש לא יוצאת עם מק"ט כללי/);
@@ -820,13 +873,12 @@ test('לרכש רק בתיאור מדויק: "פטיש" ← הבוט מבקש ת
   r = await say(BTN.done);                       // "סיום" לא עוקף
   assert.match(r.text, /קודם — תיאור מדויק ל\*פטיש\*/);
 
-  r = await say('5 ק"ג');                        // תוספת לתיאור
+  r = await say('5 ק"ג');                        // תוספת לתיאור — השאלה האחרונה: ישר ל"איך להמשיך?" (09.12.26)
   assert.match(r.text, /✏️ פטיש 5 ק"ג/);
-  assert.match(r.text, /פטיש 5 ק"ג — 2 יח'\n {3}🆕 לא בקטלוג — יישלח לרכש לבניית מק"ט/);
-  H.assertButtons(r.buttons, [BTN.done, BTN.cancel]);
+  assert.match(r.text, /• פטיש 5 ק"ג — 2 יח'/);
+  H.assertButtons(r.buttons, ['רק המזוהים ✅', 'לחכות לרכש ⏳', BTN.cancel]);
   assert.deepEqual(seen, ['פטיש', 'פטיש 5 ק"ג']);
 
-  await say(BTN.done);
   await say('לחכות לרכש ⏳');
   assert.match(sent[0].text, /1\. פטיש 5 ק"ג — 2 יח'/);
   assert.doesNotMatch(sent[0].text, /1\. פטיש — /);
@@ -1077,11 +1129,10 @@ test('📎 מפרט כקובץ: צילום בשאלה "תיאור מדויק" �
 
   r = await say('', { file: H.photo('spec.jpg') });
   assert.match(r.text, /המפרט נקלט ל\*פטיש\*/);
-  assert.match(r.text, /פטיש — 2 יח'\n {3}🆕 לא בקטלוג — יישלח לרכש לבניית מק"ט · 📎 מפרט מצורף/);
-  H.assertButtons(r.buttons, [BTN.done, BTN.cancel]);
+  assert.match(r.text, /• פטיש — 2 יח'/);
+  H.assertButtons(r.buttons, ['רק המזוהים ✅', 'לחכות לרכש ⏳', BTN.cancel]);
   assert.equal(extractCalls.length, 0, 'לא נקרא כרשימת פריטים');
 
-  await say(BTN.done);
   r = await say('רק המזוהים ✅');
   assert.match(r.text, /נפתחה ועברה \*לאישור\*/);
   assert.equal(sent.length, 1);
@@ -1741,6 +1792,20 @@ test('"התכוונת ל\'משקוף\'?": "לא" ← מבקשים לכתוב א�
   assert.match(r.text, /חלון/);
 });
 
+// סקירה לילית 26.11: בהקלטה, בשאלה "התכוונת ל…": "מדובר מכולת משרד 6 מטר." — התיאור נשמר עם "מדובר" ועם הנקודה
+test('"התכוונת ל…": "מדובר …" — רק הפריט, בלי המילה שלפניו ובלי נקודה בסוף', async (t) => {
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  priority(t);
+  ai(t);
+  const { say } = H.chat(t, u);
+  await toItems(say);
+  await say('10 שקי מלט, 5 קוב בטון לתקרה');
+  const r = await say('מדובר בטון ב-30 מיוחד.');
+  assert.match(r.text, /בטון ב-30 מיוחד — 5 קוב/);
+  assert.doesNotMatch(r.text, /מדובר|מיוחד\. —/);
+});
+
 // ---------------------------------------------------------------------------
 // 🌐 פריט של יצרן שלא בקטלוג ("דבק של משקור") — הבוט מחפש ברשת את המוצרים שלו ושואל איזה (29.11.26)
 // ---------------------------------------------------------------------------
@@ -1803,11 +1868,10 @@ test('🌐 "דבק של משקור" ← "איזה מהמוצרים של משקו
 
   r = await say(r.buttons[1]);                    // כפתור — הכיתוב הוא התשובה
   assert.match(r.text, /✅ דבק של משקור ← \*דבק פוליאוריתן משקור PU-40\*/);
-  assert.match(r.text, /דבק פוליאוריתן משקור PU-40 — 4 יח'\n {3}🆕 לא בקטלוג — יישלח לרכש לבניית מק"ט · 🌐 משקור/);
+  assert.match(r.text, /• דבק פוליאוריתן משקור PU-40 — 4 יח'/);
   assert.doesNotMatch(r.text, /תיאור מדויק/, 'השם המקצועי מספיק לבניית מק"ט');
-  H.assertButtons(r.buttons, [BTN.done, BTN.cancel]);
+  H.assertButtons(r.buttons, ['רק המזוהים ✅', 'לחכות לרכש ⏳', BTN.cancel]);
 
-  await say(BTN.done);
   await say('לחכות לרכש ⏳');
   assert.match(sent[0].text, /1\. דבק פוליאוריתן משקור PU-40 — 4 יח'.*🌐 משקור: https:\/\/maker\.example\/pu40/);
   assert.match(sent[0].html, /<a href="https:\/\/maker\.example\/pu40">/);
@@ -1842,7 +1906,7 @@ test('🌐 שם המוצר בכתב חופשי (חלק ייחודי ממנו) �
   await say('10 שקי מלט, 4 דבק של משקור');
   const r = await say('קרמיקה');
   assert.match(r.text, /✅ דבק של משקור ← \*דבק קרמיקה משקור 25 ק"ג\*/);
-  assert.match(r.text, /דרישת רכש — 2 פריטים/);
+  assert.match(r.text, /• דבק קרמיקה משקור 25 ק"ג — 4 יח'/);
 });
 
 test('🌐 החיפוש ברשת נכשל / לא מצא — לא עוצרים: ממשיכים כרגיל, בלי שאלת "איזה מהמוצרים"', async (t) => {
@@ -2085,4 +2149,176 @@ test('📍 התרחיש של 06.12.26: משאבות (לא בקטלוג) + קפה
   r = await say(BTN.done);
   r = await say('רק המזוהים ✅');
   assert.deepEqual(pr.wrote('addDemandLine').map((w) => w.args[2]), [{ part: '150-40-096', qty: 20, chapter: 'B1', topic: '150-40' }]);
+});
+
+
+/** ברירות המחדל לקליטה כאילו נשמרו במסך — ישר להגדרה, בלי ‎Settings.save‎ (שמחבר מחדש את פריוריטי המזויף) */
+const setDefaults = (d) => H.D.setSetting(Settings._key(Settings.DEFAULT_ORG), { ...Settings._raw(), defaults: { ...Settings.defaults(), ...d } });
+
+test('⚙️ ברירות המחדל לקליטה מהמסך (07.12.26): סוג הדרישה שנבחר בהגדרות — הוא שנפתח בפריוריטי', async (t) => {
+  H.companies(t, 'test11');
+  setDefaults({ pdType: '01' });
+  t.after(() => H.D.run('DELETE FROM settings WHERE key LIKE ?', 'priority_settings%'));
+  const u = H.worker();
+  const pr = priority(t);
+  ai(t);
+  const { say } = H.chat(t, u);
+  await toItems(say);
+  await toReview(say);
+  await say('👍');
+  assert.equal(pr.wrote('createDemand')[0].args[1].ordType, '01');
+});
+
+// סקירה לילית 7.12: הבוט שאל על פריט בדרישה, והעובד ענה רק אחרי כמה שעות — "דיקט צהוב תלת שכבתי". הדרישה כבר הושהתה,
+// והבוט ענה "הדרישה שמורה — כתבו דרישת רכש… מה תרצה לעשות עם 'דיקט פיני'?". עכשיו — תשובה קצרה ממשיכה את הדרישה מהשאלה.
+test('דרישה שמחכה לתשובה על פריט: תשובה קצרה אחרי הפסקה — ממשיכה את הדרישה, בלי "כתבו דרישת רכש"', async (t) => {
+  H.companies(t, 'test11');
+  const PD = require('../../../server/priority/purchase-demand');
+  for (const how of ['paused', 'expired']) {
+    const u = buyerWorker();
+    priority(t);
+    ai(t);
+    const { say } = H.chat(t, u);
+    await toItems(say);
+    let r = await say('10 שקי מלט, 5 קוב בטון לתקרה');
+    assert.match(r.text, /התכוונת ל/);
+    if (how === 'paused') PD._pause(u.id);
+    else age(u, 180);
+    assert.equal(PD.active(u.id), false, how);
+    assert.ok(PD.opens('בטון ב-30 מיוחד', u.id), `opens (${how})`);
+    // בקשה אחרת ברורה, שאלה או מילת אישור — לא תשובה לשאלה של הדרישה
+    for (const other of ['תזכיר לי מחר להתקשר לדני', 'מה המשימות שלי?', 'תפתח משימה לגולן', 'כן', 'שלום']) {
+      assert.equal(PD.opens(other, u.id), false, `${other} (${how})`);
+    }
+    r = await say('בטון ב-30 מיוחד');
+    assert.match(r.text, /ממשיכים בדרישת הרכש/, how);
+    assert.match(r.text, /בטון ב-30 מיוחד/, how);
+    assert.doesNotMatch(r.text, /כתבו \*דרישת רכש\*/, how);
+  }
+});
+
+// סקירה לילית 7.12.26 (מתן): "דיקטים" ← "התכוונת ל: דיקט טגו…" ← "לא טגו" — הבוט הפך את הפריט לפריט בשם "לא טגו",
+// שלח אותו לרכש לבנייה ושאל "מה הפריט 'לא טגו'?". שלילה היא הבהרה, לא שם חדש: התיאור נשאר, והאפשרויות שנשללו יורדות.
+test('"התכוונת ל…": "לא ב-30" — לא שם חדש לפריט; נשארות האפשרויות האחרות', async (t) => {
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  priority(t);
+  ai(t);
+  const { say } = H.chat(t, u);
+  await toItems(say);
+  let r = await say('10 שקי מלט, 5 קוב בטון לתקרה');
+  assert.match(r.text, /התכוונת ל/);
+  r = await say('לא ב-30');
+  assert.doesNotMatch(r.text, /\*לא ב-30\*/);
+  assert.match(r.text, /🔎 \*בטון\*/);
+  assert.match(r.text, /בטון ב-40/);
+  assert.doesNotMatch(r.text, /• \*בטון ב-30\*/);
+  r = await say('בטון ב-40');
+  assert.match(r.text, /בטון — 5 קוב _\(לתקרה\)_\n {3}✅ C-40/);
+});
+
+test('"התכוונת ל…": כל האפשרויות נשללו ("לא ב-30", "בלי ב-40") — התיאור המקורי עם ההבהרה יוצא לרכש', async (t) => {
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  priority(t);
+  ai(t);
+  const { say } = H.chat(t, u);
+  await toItems(say);
+  await say('10 שקי מלט, 5 קוב בטון לתקרה');
+  await say('לא ב-30');
+  const r = await say('בלי ב-40');
+  assert.doesNotMatch(r.text, /\*(?:לא|בלי) ב-40\*|🆕 (?:לא|בלי) ב-/);
+  assert.match(r.text, /🆕 בטון — לא ב-30, ב-40 ← לא בקטלוג/);
+});
+
+/** 📑 רשימות פרויקט מאקסל (10.12.26) — החברה: אזורים S0, P1, P2 ומשאבי שלד 20-10, 20-30, 20-50 */
+function excelCompany(t) {
+  const Reports = require('../../../server/integrations/priority-reports');
+  const row = (des, code) => `<tr><td></td><td></td><td>${des}</td><td>${code}</td></tr>`;
+  const html = '<table><tr><th>תאור עץ מרכזי רווח</th><th>קוד עץ מרכזי רווח</th><th>תאור מרכז רווח</th><th>מרכז רווח</th></tr>'
+    + '<tr><td>חתך: 3</td></tr>' + row('שלד', '20') + row('כללי', '101') + row('מבנה A', 'S0') + row('חניון משותף', 'P1') + row('חניון למבנה', 'P2') + row('פיתוח', 'G1')
+    + '<tr><td>חתך: 4</td></tr>' + row('בטון', '20-10') + row('תבניות', '20-30') + row('ברזל', '20-50') + '</table>';
+  t.mock.method(Reports, 'available', () => true);
+  t.mock.method(Reports, 'run', async (c, name) => { if (name === 'PROFITCENTERS') return { html, empty: false }; throw new Error('לא בבדיקה'); });
+  t.mock.method(console, 'error', () => {});
+}
+const excelOf = (chapters, resources) => require('../../../server/core/xlsx-write').buildBook([
+  { name: 'תתי פרקים', rows: [['קוד', 'תיאור'], ...chapters] },
+  { name: 'משאבים', rows: [['קוד', 'תיאור'], ...resources] }
+]);
+
+test('📑 אקסל לפרויקט — מקור האמת היחיד: האזורים והמשאבים רק מהרשימה (10.12.26)', async (t) => {
+  H.at(t);
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  Prefs.set(u.id, 'test11', 'demandCode', '01');
+  excelCompany(t);
+  // בקבלות של PR1 — G1: בלי האקסל הוא היה הכפתור
+  const gl = (ch) => ({ PARTNAME: 'X-1', PDES: 'פריט', BUD_SUBCHAPTERNAME: ch, BUD_SUBTOPICNAME: '20-10' });
+  const pr = priority(t, { projectChapters: async () => null, receiptLines: async () => [{ DOC: 1, DOCNO: 'GR1', PROJDOCNO: 'PR1', lines: [gl('G1')] }] });
+  H.claude(t, {
+    edit: () => ({ action: 'add', adds: [{ description: 'שק מלט', qty: 10, unit: 'שק', note: '' }], updates: [], removes: [], question: '' }),
+    match: (input) => ({ results: input.items.map((it) => ({ line: it.line, kind: 'exact', codes: ['M-1'], chapter: '', topic: '', why: '' })) })
+  });
+  const ProjectLists = require('../../../server/priority/project-lists');
+  const up = await ProjectLists.upload('test11', 'PR1', excelOf([['S0', ''], ['P1', 'חניון משותף']], [['20-10', 'בטון'], ['20-30', 'תבניות']]), { file: 'pr1.xlsx', by: 'ישראל' });
+  assert.equal(up.chapters[0].chapterDes, 'מבנה A', 'תיאור חסר — מהרשימה של החברה');
+  assert.deepEqual(up.warnings, []);
+
+  const { say } = H.chat(t, u);
+  await say('דרישת רכש');
+  await say('אלעד 49 צפון');
+  let r = await say('10 שקי מלט');
+  assert.match(r.text, /לאיזה אזור בפרויקט\?/);
+  assert.match(r.text, /• מבנה A \(S0\)/);
+  assert.doesNotMatch(r.text, /פיתוח|חניון למבנה/, 'רק מה שבאקסל');
+  H.assertButtons(r.buttons, ['מבנה A', 'חניון משותף']);
+  r = await say('פיתוח');
+  assert.match(r.text, /לא מצאתי אזור כזה/, 'אזור שלא באקסל — אי אפשר לבחור');
+  r = await say('חניון משותף');
+  // שלושה משאבי שלד בחברה — באקסל שניים: השאלה רק עליהם
+  assert.match(r.text, /לאיזה משאב\?\* — \*שק מלט\*/);
+  assert.doesNotMatch(r.text, /ברזל/);
+  H.assertButtons(r.buttons, ['בטון', 'תבניות']);
+  r = await say('ברזל');
+  assert.match(r.text, /לא מצאתי משאב כזה/);
+  r = await say('תבניות');
+  await say(BTN.done);
+  assert.deepEqual(pr.wrote('addDemandLine')[0].args[2], { part: 'M-1', qty: 10, chapter: 'P1', topic: '20-30' });
+});
+
+test('📑 אקסל לפרויקט: משאב אחד מתאים — בלי שאלה; לשונית ריקה — הכל מפריוריטי; הסרה — כמו קודם', async (t) => {
+  H.at(t);
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  Prefs.set(u.id, 'test11', 'demandCode', '01');
+  excelCompany(t);
+  const pr = priority(t, { projectChapters: async () => null, receiptLines: async () => [] });
+  H.claude(t, {
+    edit: () => ({ action: 'add', adds: [{ description: 'שק מלט', qty: 10, unit: 'שק', note: '' }], updates: [], removes: [], question: '' }),
+    match: (input) => ({ results: input.items.map((it) => ({ line: it.line, kind: 'exact', codes: ['M-1'], chapter: '', topic: '', why: '' })) })
+  });
+  const ProjectLists = require('../../../server/priority/project-lists');
+  // תת פרק אחד — בלי שאלה; משאב שלד אחד ברשימה (20-50) — הוא, גם כשבכרטיס הפריט 20-10
+  await ProjectLists.upload('test11', 'PR1', excelOf([['P2', '']], [['20-50', ''], ['07-10', 'אינסטלציה']]));
+  const { say } = H.chat(t, u);
+  await say('דרישת רכש');
+  await say('אלעד 49 צפון');
+  let r = await say('10 שקי מלט');
+  assert.doesNotMatch(r.text, /לאיזה אזור|לאיזה משאב/);
+  await say(BTN.done);
+  assert.deepEqual(pr.wrote('addDemandLine')[0].args[2], { part: 'M-1', qty: 10, chapter: 'P2', topic: '20-50' });
+
+  // לשונית תתי פרקים ריקה — האזורים מפריוריטי (פרויקט חדש: בלי שאלה), המשאבים — עדיין מהרשימה
+  await ProjectLists.upload('test11', 'PR1', excelOf([], [['20-50', '']]));
+  assert.deepEqual(ProjectLists.chaptersOf('test11', 'PR1'), []);
+  // הסרה — חזרה להכל
+  ProjectLists.clear('test11', 'PR1');
+  assert.equal(ProjectLists.get('test11', 'PR1'), null);
+  await say('דרישת רכש');
+  await say('אלעד 49 צפון');
+  r = await say('10 שקי מלט');
+  assert.doesNotMatch(r.text, /לאיזה אזור|לאיזה משאב/);
+  await say(BTN.done);
+  assert.deepEqual(pr.wrote('addDemandLine')[1].args[2], { part: 'M-1', qty: 10, chapter: '20', topic: '20-10' });
 });

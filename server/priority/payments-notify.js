@@ -18,7 +18,7 @@ const Access = require('./priority-access');
 
 const ORG = 1;
 const FROM_KEY = 'payments_notify_from';
-const TYPE_LABEL = { receipt: 'קבלת סחורה', partial: 'חשבון חלקי', deal: 'חשבון עסקה' };
+const TYPE_LABEL = { receipt: 'קבלת סחורה', partial: 'חשבון חלקי', deal: 'חשבון עסקה', invoice: 'חשבונית ספק' };
 const json = (s, fb) => { try { return JSON.parse(s); } catch { return fb; } };
 const dmy = (d) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}` : '');
 const money = (n) => `₪${Number(n ?? 0).toLocaleString('he-IL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -48,6 +48,13 @@ function paidRecipients(owners) {
   return [...out];
 }
 
+/** שולם לפי הוראת ההעברה (08.12.26) — "(ההעברה בוצעה, לפי הוראת ההעברה)", ומאיזו חברה כששולם מחשבון אחר (אשל) */
+function orderNote(row) {
+  const via = json(row.paid_info, {}).via;
+  const name = via ? Settings.companies().find((c) => c.code === via)?.name ?? via : '';
+  return ` (ההעברה בוצעה, לפי הוראת ההעברה${name ? ` — מחשבון ${name}` : ''})`;
+}
+
 function message(kind, d, row) {
   const doc = `${TYPE_LABEL[d.type] ?? d.type} ${d.docno}`;
   const sup = d.supplier?.name || d.supplier?.code || '';
@@ -56,7 +63,7 @@ function message(kind, d, row) {
   const lines = [
     ['חברה', company], ['ספק', sup], ['מסמך', `${doc}${d.booknum ? ` (אסמכתא ${d.booknum})` : ''}`], ['סכום', money(d.amount)],
     ...(kind === 'paid'
-      ? [['שולם', `${dmy(row.paid_at) || '—'}${row.payment_ref ? ` · ${row.payment_ref}` : ''}${row.paid_how === 'amount' ? ' (זוהה לפי סכום)' : row.paid_how === 'board' || row.paid_how === 'guess' ? ' (עוד בלי חשבונית מס)' : row.paid_how === 'manual' ? ' (אושר בהנהלת החשבונות)' : ''}`]]
+      ? [['שולם', `${dmy(row.paid_at) || '—'}${row.payment_ref ? ` · ${row.payment_ref}` : ''}${row.paid_how === 'amount' ? ' (זוהה לפי סכום)' : row.paid_how === 'board' || row.paid_how === 'guess' ? ' (עוד בלי חשבונית מס)' : row.paid_how === 'manual' ? (json(row.paid_info, {}).order ? orderNote(row) : ' (אושר בהנהלת החשבונות)') : ''}`]]
       : [['מועד התשלום', dmy(d.payDay)]]),
     ['פרויקט', d.project?.name ?? ''], ['יוזם', d.initiatorName || d.initiator || '']
   ].filter(([, v]) => v);

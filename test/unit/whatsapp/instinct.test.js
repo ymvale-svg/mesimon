@@ -505,6 +505,53 @@ test('📷 תמונה רגילה בלי כיתוב — "מה לעשות עם ה�
   assert.match(out[0].body.caption, /חוף הים/);
 });
 
+/*
+ * סקירה 8.12.26: אחרי "📷 מה לעשות עם התמונה?" העובד שאל בהקלטה "איך אני רושם שם שלי במקום יוזר?". ה-AI סיווג כ"אחר"
+ * וענה בלי התמונה ("איפה מופיע לך יוזר?… באיזו אפליקציה"). התשובה לשאלה של הבוט על התמונה היא ההוראה לתמונה —
+ * גם כשהיא שאלה, וגם כשה-AI לא זיהה אותה כבקשה לאינסטינקט. בקשה אחרת ברורה (משימה) — לא.
+ */
+test('📷 אחרי "מה לעשות עם התמונה?" — שאלה ("איך אני רושם…?") יוצאת לאינסטינקט עם התמונה, גם כשה-AI אמר "אחר"', async (t) => {
+  const wa = setup(t);
+  Fakes.claude(t, (opts) => {
+    const keys = Object.keys(opts.schema?.properties ?? {});
+    if (keys.includes('document')) return { document: false, what: 'צילום מסך' };
+    if (keys.includes('identifying')) return { identifying: false, what: '' };
+    if (keys.includes('request_id')) return { request_id: 0, asks_for_info: false, reason: '' };
+    return { intent: 'other', ready: true, reply: 'לא בטוח שהבנתי — איפה מופיע לך "יוזר"?' };
+  });
+  t.mock.method(Speech, 'download', async () => ({ buf: Buffer.alloc(20000, 1), mime: 'image/jpeg' }));
+  grOn(t);
+  const u = person();
+  await say(u.phone, '', PHOTO);
+  wa.clear();
+  await say(u.phone, 'איך אני רושם שם שלי במקום יוזר?');
+  await settle();
+  const out = toInstinct(wa);
+  assert.equal(out.length, 1, 'יצא לאינסטינקט');
+  assert.equal(out[0].body.urlFile, 'https://x/office.jpg');
+  assert.match(out[0].body.caption, /יוזר/);
+  assert.doesNotMatch(toUser(wa, u).map((c) => c.body?.message ?? '').join('\n'), /לא בטוח שהבנתי/);
+});
+
+test('📷 אחרי "מה לעשות עם התמונה?" — בקשה אחרת ברורה (משימה) לא יוצאת לאינסטינקט', async (t) => {
+  const wa = setup(t);
+  Fakes.claude(t, (opts) => {
+    const keys = Object.keys(opts.schema?.properties ?? {});
+    if (keys.includes('document')) return { document: false, what: 'צילום מסך' };
+    if (keys.includes('identifying')) return { identifying: false, what: '' };
+    if (keys.includes('request_id')) return { request_id: 0, asks_for_info: false, reason: '' };
+    return { intent: 'create_task', ready: false, reply: 'מה המשימה?', draft: { title: 'להתקשר לדני', summary: '', assignee_user_id: 0, due_date: '', priority: 'normal', project_id: 0, project_suggested: false, checklist: [], template_id: 0 } };
+  });
+  t.mock.method(Speech, 'download', async () => ({ buf: Buffer.alloc(20000, 1), mime: 'image/jpeg' }));
+  grOn(t);
+  const u = person();
+  await say(u.phone, '', PHOTO);
+  wa.clear();
+  await say(u.phone, 'תפתח משימה להתקשר לדני');
+  await settle();
+  assert.equal(toInstinct(wa).length, 0);
+});
+
 test('📷 צילום של חשבונית בלי כיתוב — קבלת סחורה, כמו קודם', async (t) => {
   const wa = setup(t);
   photoAi(t, { document: true });

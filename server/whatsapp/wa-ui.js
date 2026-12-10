@@ -49,5 +49,24 @@ const yesCancel = () => [BTN.yes, BTN.cancel];
 
 /** 📬 הכפתור שפותח את המעבר על המיילים שמחכים (‎flowMailWalk‎) — בתפריט ובסיכום הבוקר */
 const mailWalkLabel = (n) => `📬 ${n} ${n === 1 ? 'מייל' : 'מיילים'} לענות`;
+const MAIL_WALK = /^📬\s*(?:\d+\s+מיילים|מייל)\s+לענות$/;
 
-module.exports = { BTN, YES, NO, CANCEL, normalize, label, labels, sameLabel, yesNo, yesCancel, mailWalkLabel };
+/*
+ * כפתורי התפריט הראשי (‎wa-menu.js‎) — כאן, כדי שכל זרימה תזהה אותם ככפתור ולא כתשובה בשפה חופשית
+ * (סקירה 6.12.26: "☀️ מה יש לי היום" מהודעה קודמת נקלט כשם של פגישה בשאלה "לאיזו פגישה?").
+ */
+const MENU_BUTTON = Object.freeze({
+  today: '☀️ מה יש לי היום', priority: '🗂 פריוריטי', ask: '✨ לשאול את אשל', insights: '📬 תובנות', solve: '💡 יש לי בעיה',
+  send_email: '✉️ לשלוח מייל', create_task: '📝 לפתוח משימה', my_tasks: '📋 המשימות שלי', overdue: '⚠️ מה באיחור',
+  project_tasks: '📁 מה פתוח בפרויקט', agents: '🤖 הסוכנים', today_email: '📧 Today במייל'
+});
+const MENU_MORE = 'עוד אפשרויות ⬇️';
+
+/** כיתוב של כפתור שהבוט שולח (‎BTN‎, התפריט הראשי, "📬 N מיילים לענות", ‎extra‎) — לא תשובה בשפה חופשית */
+function isBotLabel(text, extra = []) {
+  const t = normalize(text);
+  if (MAIL_WALK.test(t)) return true;
+  return [...Object.values(BTN), ...Object.values(MENU_BUTTON), MENU_MORE, ...extra].some((b) => sameLabel(t, b));
+}
+
+module.exports = { BTN, YES, NO, CANCEL, MENU_BUTTON, MENU_MORE, normalize, label, labels, sameLabel, yesNo, yesCancel, mailWalkLabel, isBotLabel };

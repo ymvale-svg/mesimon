@@ -61,7 +61,7 @@ code, .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px;
 .tabs a:hover { background: var(--surface-2); }
 .tabs a[aria-current="page"] { background: var(--brand-light); color: var(--brand-ink); }
 .who { margin-inline-start: auto; color: var(--soft); font-size: 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.main { max-width: 1200px; margin: 0 auto; padding: 20px max(16px, env(safe-area-inset-right)) 48px max(16px, env(safe-area-inset-left)); display: flex; flex-direction: column; gap: 18px; }
+.main { max-width: none; margin: 0 auto; padding: 20px max(16px, env(safe-area-inset-right)) 48px max(16px, env(safe-area-inset-left)); display: flex; flex-direction: column; gap: 18px; }
 
 /* pills & buttons */
 .pill { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 1px 9px; font-size: 12.5px; font-weight: 700; white-space: nowrap; }
@@ -279,6 +279,8 @@ table.lines tr.unclear td { background: var(--warn-bg); }
 .cell-in:hover { border-color: var(--border-strong); }
 .cell-in:focus { border-color: var(--brand); background: var(--surface); outline: 2px solid var(--brand-light); }
 .cell-in.num { width: 84px; text-align: left; direction: ltr; font-variant-numeric: tabular-nums; }
+.pick-in { min-width: 160px; max-width: 280px; cursor: pointer; }
+table.lines tr:has(.pick-in) { cursor: pointer; }
 td.qty { white-space: nowrap; }
 td.qty .unit { color: var(--mute); font-size: 13px; }
 
@@ -588,6 +590,8 @@ table.defs td.ltr { text-align: right; direction: ltr; unicode-bidi: isolate; }
 .pay-inv-opt a { margin-inline-start: 6px; }
 /* 💸 תשלום: שני כפתורים בשורה (העברה / המחאה) */
 .pay-pay-btns { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.pay-letter-go { margin-inline-start: 6px; }
+.pay-letter-calc { margin: 4px 0 10px; }
 .pay-inv-f select { font: inherit; padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--text); }
 .pay-inv-f [hidden] { display: none !important; }
 /* 📄 סריקה שנגררת לחלון "חשבונית ספק" */
@@ -884,7 +888,7 @@ th[aria-sort="ascending"] .pay-sort span, th[aria-sort="descending"] .pay-sort s
 @media (max-width: 640px) { .pl-cur { padding: 0 5px; font-size: 11.5px; } .pl-offer table.t td { padding-block: 9px; } }
 
 /* ---------------------------------------------------------------- ⚙️ הגדרות: כרטסת קבועה מימין (06.12.26, לפי Settings sidebar ב-21st.dev) */
-.main.wide-set { max-width: 1360px; }
+.main.wide-set { max-width: none; }
 .set-shell { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 22px; align-items: start; }
 .set-rail { position: sticky; top: 78px; max-height: calc(100vh - 96px); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 14px 10px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow); }
 .set-rail-h { display: flex; align-items: center; gap: 8px; padding: 2px 8px 10px; border-bottom: 1px solid var(--border); font-weight: 800; font-size: 16px; color: var(--text); }
@@ -908,3 +912,43 @@ th[aria-sort="ascending"] .pay-sort span, th[aria-sort="descending"] .pay-sort s
   .set-item { white-space: nowrap; min-height: 34px; }
   .set-item[aria-current="page"]::before { display: none; }
 }
+
+/* 🏦 מוכנות להעברה — שורת הסגירה מתחת לטבלה */
+.tr-go { margin-top: 12px; align-items: center; flex-wrap: wrap; gap: 10px; }
+.tr-go label { display: inline-flex; align-items: center; gap: 6px; }
+.tr-err { color: var(--bad, #b42318); }
+
+/* פרטי החברה למכתבים (הוראת העברה) — שלושה שדות קטנים בתא אחד */
+.co-letter { display: flex; flex-direction: column; gap: 3px; min-width: 150px; }
+.co-logo { white-space: nowrap; }
+/* 🖼 לוגו / ✍️ חותמת — אריח: גרירה או לחיצה מעלים / מחליפים; בפינה (מעבר עכבר / פוקוס) — בגודל מלא והסרה */
+.co-drop { position: relative; width: 132px; height: 52px; }
+.co-pick { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; height: 100%; box-sizing: border-box; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: #fff; cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+.co-pick img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.co-drop:not(.has) .co-pick { border-style: dashed; border-color: var(--border-strong); background: var(--surface-2); color: var(--mute); font-size: 13px; }
+.co-pick .ico { width: 16px; height: 16px; }
+.co-pick:hover, .co-drop.over .co-pick { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-light); }
+.co-drop.over .co-pick { border-style: dashed; }
+.co-pick:focus-within { outline: 2px solid var(--brand); outline-offset: 2px; }
+.co-acts { position: absolute; top: -8px; inset-inline-end: -8px; display: flex; gap: 4px; opacity: 0; transition: opacity .15s; }
+.co-drop:hover .co-acts, .co-drop:focus-within .co-acts { opacity: 1; }
+.co-act { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--surface); color: var(--text); cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.co-act .ico { width: 12px; height: 12px; }
+.co-act:hover { border-color: var(--brand); color: var(--brand-ink); }
+.co-act[data-img-del]:hover { border-color: #dc2626; color: #dc2626; }
+@media (hover: none) { .co-acts { opacity: 1; } }
+/* תצוגה מקדימה בתיבה קבועה (07.12.26): תמונה צרה מאוד (חותמת) לא מתכווצת לאפס; לחיצה — בגודל מלא */
+
+/* ✍️ מורשי חתימה (הגדרות) והסבב בחלון הוראת העברה */
+.sg-co { border: 1px solid var(--line, #e2e8f0); border-radius: 10px; padding: 10px 14px; margin: 0 0 12px; }
+.sg-co legend { font-weight: 700; padding: 0 6px; }
+.sg-rows { margin: 0 0 6px; padding-inline-start: 22px; }
+.sg-rows li { display: flex; gap: 6px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
+.sg-rows input { width: 200px; }
+.sg-rows li.sg-ext input[type="tel"], .sg-rows li.sg-ext input[type="email"] { width: 170px; }
+.sg-tag { font-size: 12px; font-weight: 600; color: var(--brand-ink); background: var(--brand-light); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+.pay-sign ul { margin: 4px 0; padding-inline-start: 18px; }
+#co input[data-k="vat"] { min-width: 100px; }
+/* 📑 רשימות הפרויקט מאקסל — גרירה לשורה */
+td[data-pl-row].drop-over { outline: 2px dashed var(--prio); outline-offset: -2px; background: color-mix(in srgb, var(--prio) 16%, transparent); }
+td[data-pl-row] .row-actions { margin-top: 4px; }
