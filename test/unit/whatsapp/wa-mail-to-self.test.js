@@ -18,7 +18,8 @@ const { emailText } = require('../../../server/whatsapp/wa-base');
 
 boot();
 
-const FORWARDED = 'היי, כדי שנוכל להתקדם אשמח לקבל: תחילת עבודה, מיקום, מנופים.';
+let seq = 0;
+const FORWARDED ='היי, כדי שנוכל להתקדם אשמח לקבל: תחילת עבודה, מיקום, מנופים.';
 
 function world(t) {
   const calls = { context: 0 };
@@ -33,7 +34,8 @@ function world(t) {
   t.mock.method(MailThread, 'recentThreads', async () => []);
   t.mock.method(Gmail, 'canSend', () => true);
   t.mock.method(Gmail, 'signatureInfo', async () => ({ state: 'ok' }));
-  const u = user({ role: 'employee', full_name: 'טנגיז בדיקה', email: `self-${Date.now()}@corp.test` });
+  // מספר רץ, לא רק ‎Date.now()‎: שתי בדיקות באותה אלפית שנייה יצרו את אותו מייל ← UNIQUE (בדיקה שנכשלה לסירוגין, 9.12.26)
+  const u = user({ role: 'employee', full_name: 'טנגיז בדיקה', email: `self-${++seq}-${Date.now()}@corp.test` });
   const actor = Auth.loadActor('user', u.id);
   const me = { type: 'user', id: u.id, name: u.full_name, email: u.email };
   return { u, actor, me, calls };
@@ -67,7 +69,7 @@ test('כמה הודעות מועברות לעצמי — כולן, אחת אחר�
 
 test('מייל לאדם אחר — ההצעות וההערות נשארות, והנוסח של ה-AI', async (t) => {
   const { actor } = world(t);
-  const other = user({ role: 'employee', full_name: 'אחר בדיקה', email: `other-${Date.now()}@corp.test` });
+  const other = user({ role: 'employee', full_name: 'אחר בדיקה', email: `other-${++seq}-${Date.now()}@corp.test` });
   const instruction = withForwards([{ kind: 'forward', text: FORWARDED }], 'תשלח את זה לאחר');
   const p = await WaMail.draftEmail(actor, { type: 'user', id: other.id, name: other.full_name, email: other.email }, instruction);
   assert.equal(p.suggestions.length, 2);
