@@ -303,11 +303,42 @@ function register(router) {
     const actor = userOnly(ctx);
     const b = await readJson(req);
     try {
-      sendJson(res, 200, await ToInvoice.create(actor, b?.ref, { refs: b?.refs, booknum: b?.booknum, mailId: b?.mailId, date: b?.date, details: b?.details, account: b?.account, scanToken: b?.scanToken, allocation: b?.allocation, payments: b?.payments, force: Boolean(b?.force) }));
+      sendJson(res, 200, await ToInvoice.create(actor, b?.ref, { refs: b?.refs, booknum: b?.booknum, mailId: b?.mailId, date: b?.date, details: b?.details, account: b?.account, scanToken: b?.scanToken, allocation: b?.allocation, payments: b?.payments, force: Boolean(b?.force), net: b?.net, part: b?.part, project: b?.project }));
     } catch (err) {
       if (!(err instanceof ToInvoice.ToInvoiceError)) throw err;
       sendJson(res, err.status ?? 400, { error: err.message, link: err.link ?? null, ivnum: err.ivnum ?? null, need: err.need ?? null, suggest: err.suggest ?? '', duplicate: err.duplicate ?? null });
     }
+  });
+  // 🔗 תשלום בלי חשבונית + חשבונית ספק פתוחה באותו סכום — רק לשייך (סעיף 15): ‎{ ref, ivnum }‎
+  router.post('/api/priority/payments/to-invoice/link-existing', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, await ToInvoice.linkExisting(actor, b?.ref, b?.ivnum));
+    } catch (err) {
+      if (!(err instanceof ToInvoice.ToInvoiceError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message, link: err.link ?? null });
+    }
+  });
+  // 📥 סגירת חשבוניות — החשבוניות מתיבת האינבויס שעוד לא נפתחה מהן חשבונית ספק (צד שמאל, לגרירה לשורה)
+  router.get('/api/priority/payments/closing/inbox', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    if (!ToInvoice.allowed(actor)) throw forbidden('רק מחלקת כספים ומנהל המערכת');
+    const cos = Access.paymentCompanies(actor, Settings.companies().filter((c) => !c.test).map((c) => c.code));
+    sendJson(res, 200, { items: Closing.inbox(cos) });
+  });
+  router.get('/api/priority/payments/closing/inbox/:id/file', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    if (!ToInvoice.allowed(actor)) throw forbidden('רק מחלקת כספים ומנהל המערכת');
+    let f;
+    try { f = await Closing.inboxFile(ctx.params.id); } catch (err) {
+      console.warn('[closing-inbox] הורדת הקובץ נכשלה:', err.message);
+      throw new HttpError(502, 'לא הצלחתי להוריד את הקובץ מהמייל — נסו שוב בעוד כמה דקות');
+    }
+    if (!f) throw new HttpError(404, 'החשבונית לא נמצאה');
+    res.writeHead(200, { 'content-type': f.mime || 'application/octet-stream', 'content-length': f.buf.length,
+      'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'cache-control': 'private, no-cache' });
+    res.end(f.buf);
   });
   // ✅ "שולם" ביד (כספים ומנהל מערכת) — יוצא מ"ממתין לתשלום"; ‎undo‎ — מחזיר
   router.post('/api/priority/payments/confirm-paid', async (req, res, ctx) => {

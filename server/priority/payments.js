@@ -31,6 +31,7 @@ const SupplierIndex = require('./supplier-index');
 const SupplierPayments = require('./supplier-payments');
 const SupplierCards = require('./supplier-cards');
 const Closing = require('./invoice-closing');
+const Unbilled = require('./unbilled');
 const Ports = require('../core').Ports;
 
 const ORG = 1;
@@ -414,6 +415,8 @@ async function stage2Now({ force = false } = {}) {
       if (r.newlyPaid.length) await Notify.paid(r.newlyPaid);
       // 🔎 כמה תשלומים באותו סכום — בלי מייל (ישיבה 03.12.26: "ההתראה הזאת מיותרת"); מוצג ב"סגירת חשבוניות" ובסיכום הבוקר
       // 🔗 סגירת חשבוניות: תזכורות לספקים ששולמו ולא שלחו חשבונית מס (רק כשהופעל), ו"בוקר טוב" לכספים
+      // 🧾 תשלומים בלי חשבונית ספק (הוראות קבע, העברות, המחאות) — מהדוח "חשבוניות פתוחות", פעם ביום (‎unbilled.js‎)
+      await Unbilled.sync().catch((err) => console.error('[משימון] תשלומים בלי חשבונית:', err.message));
       await Closing.nagRound({ today: todayIL() }).catch((err) => console.error('[משימון] סגירת חשבוניות — תזכורות:', err.message));
     }
     await Notify.unpaid({ today: todayIL() });
@@ -710,7 +713,7 @@ async function report(actor, f = {}) {
     errors: all ? data.errors : [],
     // 🧾 "לחשבונית ספק" — רק לכספים ולמנהל המערכת; ליד כל שורה שאפשר, והטיוטא שכבר נוצרה (‎to-invoice.js‎)
     toInvoice: ToInvoice.allowed(actor) && (view === 'pending' || view === 'closing')
-      ? { types: TYPES.map((t) => t.key).filter(ToInvoice.supports), drafts: ToInvoice.draftsFor(shown.map((i) => i.ref)),
+      ? { types: [...TYPES.map((t) => t.key).filter(ToInvoice.supports), ...(view === 'closing' ? ['payment'] : [])], drafts: ToInvoice.draftsFor(shown.map((i) => i.ref)),
         // חשבון עסקה — קישור למסך שלו. "הצעות סגירה" — בוטל (03.12.26): ההצעה בשורה של סגירת חשבוניות
         deals: Object.fromEntries(shown.filter((i) => i.type === 'deal').map((i) => [i.ref, ToInvoice.dealLink(i.company, i.docno)])),
         invoices: Object.fromEntries(shown.filter((i) => i.type === 'invoice').map((i) => [i.ref, Priority.docLink(i.company, 'PINVOICES', i.docno)])) } : null,
