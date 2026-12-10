@@ -421,10 +421,6 @@ button.kpi:hover:not([aria-pressed="true"]) { background: var(--surface-2); }
 .kpi-dots i { width: 6px; height: 6px; border-radius: 3px; background: color-mix(in oklab, var(--text) 14%, transparent); transition: width .2s, background-color .2s; }
 .kpi-dots i.on { width: 16px; background: var(--brand); }
 .kpi:focus-visible { outline: 2px solid color-mix(in oklab, var(--brand) 45%, transparent); outline-offset: 1px; }
-.pay-warn { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 12px; background: var(--warn-bg); color: var(--warn); border: 1px solid color-mix(in oklab, var(--warn) 30%, transparent); font-size: 14px; }
-.pay-warn > .ico { width: 17px; height: 17px; flex: none; }
-.pay-warn > span { flex: 1; }
-.pay-warn.on { box-shadow: 0 0 0 2px color-mix(in oklab, var(--warn) 45%, transparent); }
 /* 📅 המועד — כפתור לכספים: לחיצה ← להזיז לחודש אחר (06.12.26) */
 .pay-date { display: inline-flex; align-items: center; gap: 3px; padding: 2px 6px; margin: -2px -6px; border: 1px solid transparent; border-radius: 8px; background: none; font: inherit; color: inherit; cursor: pointer; }
 .pay-date .ico { width: 14px; height: 14px; color: var(--mute); }

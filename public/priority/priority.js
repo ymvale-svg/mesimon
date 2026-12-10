@@ -1154,9 +1154,7 @@
       <button type="button" class="kpi kpi-run" data-run="${esc(curRun)}" aria-pressed="${r.bucket === curRun}" title="${r.bucket === curRun ? 'לחיצה — ה-15 הבא' : 'להציג'}" aria-label="לתשלום ב-${dmy15(curRun)}${r.bucket === curRun ? ' — לחיצה עוברת ל-15 הבא' : ''}">${kpiBody(curRun, 'brand', `לתשלום ב-<b class="num">${dmy15(curRun)}</b>`, ri === 0 ? ' <span class="kpi-tag">הקרוב</span>' : '')}
         ${runs.length > 1 ? `<span class="kpi-dots" aria-hidden="true">${runs.map((x, k) => `<i${k === ri ? ' class="on"' : ''}></i>`).join('')}</span>` : ''}</button>
       <button type="button" class="kpi" data-b="" aria-pressed="${r.bucket === ''}">${kpiBody('', 'mute', 'הכל')}</button>
-    </div>
-    ${r.canConfirm && r.byBucket?.none?.count ? `<div class="pay-warn${r.bucket === 'none' ? ' on' : ''}">${ui('alert')}<span><b>${docs(r.byBucket.none.count)}</b> (₪${shekel(r.byBucket.none.ils)}) בלי תנאי תשלום — אין להם מועד. לתקן בפריוריטי.</span>
-      <button type="button" class="btn small" data-b="${r.bucket === 'none' ? esc(curRun) : 'none'}">${r.bucket === 'none' ? 'סגירה' : 'להציג'}</button></div>` : ''}`;
+    </div>`;
     const opt = (v, label, cur) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(label)}</option>`;
     // 💰 שלב 2: ממתין לתשלום · בחשבונית (יצא מהרשימה של פריוריטי, עוד לא שולם) · שולם (120 הימים האחרונים)
     // 🔗 סגירת חשבוניות — רק לכספים (שולם ועוד בלי חשבונית ספק; תזכורות לספק)
@@ -1354,7 +1352,6 @@
       const k = e.target.closest('.kpi[data-b]');
       if (k) go(k.dataset.b, `.kpi[data-b="${k.dataset.b}"]`);
     });
-    main.querySelector('.pay-warn button')?.addEventListener('click', (e) => go(e.currentTarget.dataset.b, '.pay-warn button'));
     // שקעים: חצים במקלדת עוברים בין האפשרויות (כמו ‎radiogroup‎)
     main.querySelectorAll('.seg').forEach((g) => g.addEventListener('keydown', (e) => {
       if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
