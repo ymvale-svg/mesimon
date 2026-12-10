@@ -161,11 +161,11 @@ test('תשלומים — שלושה אריחים: טרם שולם · לתשלו�
   assert.doesNotMatch(pay, /kpi-step/);
   assert.match(pay, /class="kpi-dots"/);
   assert.doesNotMatch(pay, /data-b="late"/, '"באיחור" הוחלף ב"טרם שולם"');
-  // חסר תנאי תשלום — רק למי שמאשר (כספים)
-  assert.match(pay, /\$\{r\.canConfirm && r\.byBucket\?\.none\?\.count \? `<div class="pay-warn/);
+  // הפס "בלי תנאי תשלום" הוסר — מיותר (10.12.26)
+  assert.doesNotMatch(pay, /pay-warn|בלי תנאי תשלום/);
   assert.match(css, /\.pay-kpis \{[^}]*grid-template-columns/);
   assert.match(css, /\.kpi\[aria-pressed="true"\] \{/);
-  assert.match(css, /\.pay-warn \{/);
+  assert.doesNotMatch(css, /\.pay-warn/);
   assert.match(css, /prefers-reduced-motion: reduce\) \{ \.seg-o, \.kpi/);
 });
 
