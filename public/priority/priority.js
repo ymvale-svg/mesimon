@@ -2405,7 +2405,7 @@
       const list = shown();
       const n = $('#pj-n'); if (n) n.textContent = `${list.length} מתוך ${v.projects.length}`;
       $('#pj').innerHTML = list.length ? `<div class="scroll" tabindex="0" role="region" aria-label="פרויקטים"><table class="t">
-        <thead><tr><th>פרויקט בפריוריטי</th><th>חברה</th><th>מחלקה במשימון</th><th>רואים את המסמכים</th><th>ממתינים עכשיו</th></tr></thead>
+        <thead><tr><th>פרויקט בפריוריטי</th><th>חברה</th><th>מחלקה במשימון</th><th>רואים את המסמכים</th><th>ממתינים עכשיו</th><th>תתי פרקים ומשאבים לדרישת רכש</th></tr></thead>
         <tbody>${list.map((p) => {
           const i = v.projects.indexOf(p);
           const who = p.managers.length ? `${esc(p.managers[0])}${p.managers.length > 1 ? `<span class="sub">ומעליו: ${esc(p.managers.slice(1).join(', '))}</span>` : ''}`
@@ -2415,12 +2415,53 @@
           return `<tr><td><b>${esc(p.name || p.code)}</b><span class="sub ltr">${esc(p.code)}</span>${p.gone ? ' <span class="pill p-warn">לא נמצא בפריוריטי</span>' : ''}</td>
             <td>${esc(p.companyName)}</td>
             <td><select data-pj="${i}" aria-label="מחלקה לפרויקט ${esc(p.name || p.code)}">${opts(p.departmentId)}</select>${sug}</td>
-            <td>${who}</td><td class="num">${p.waiting || ''}</td></tr>`;
+            <td>${who}</td><td class="num">${p.waiting || ''}</td><td data-pl-row="${i}">${listsCell(p, i)}</td></tr>`;
         }).join('')}</tbody></table></div>
-        <p class="hint">פרויקט ששויך למחלקה — מנהל המחלקה רואה אותו, וגם כל מנהל של מחלקה מעליה.</p>`
+        <p class="hint">פרויקט ששויך למחלקה — מנהל המחלקה רואה אותו, וגם כל מנהל של מחלקה מעליה.</p>
+        <p class="hint"><b>תתי פרקים ומשאבים:</b> אקסל לפרויקט (לשוניות "תתי פרקים" ו"משאבים") הוא מקור האמת היחיד לדרישת רכש בבוט —
+          הבוט יציע רק את מה שברשימה. לשונית ריקה, או בלי אקסל — הכל מפריוריטי. מורידים תבנית, מוחקים מה שלא רלוונטי וגוררים את הקובץ לשורת הפרויקט.</p>
+        <input type="file" id="pl-file" accept=".xlsx" hidden>`
         : `<p class="muted">${v.projects.length ? 'אין פרויקטים שמתאימים לסינון.' : 'לא נמצאו פרויקטים בפריוריטי.'}</p>`;
     }
+    // 📑 רשימות הפרויקט מאקסל (10.12.26)
+    function listsCell(p, i) {
+      const l = p.lists;
+      const base = `/api/priority/projects/lists/${encodeURIComponent(p.company)}/${encodeURIComponent(p.code)}`;
+      const state = l ? `<b>${l.chapters ? `${l.chapters} תתי פרקים` : 'תתי פרקים: הכל'} · ${l.resources ? `${l.resources} משאבים` : 'משאבים: הכל'}</b>
+        <span class="sub" title="${esc(l.file)}">${esc(l.by || '')}${l.at ? ` · ${new Date(l.at).toLocaleDateString('he-IL')}` : ''}</span>` : '<span class="muted">הכל מפריוריטי</span>';
+      return `${state}<div class="row-actions">
+        <a class="btn small" href="${base}" download>${ui('download')}<span>${l ? 'הורדה' : 'תבנית'}</span></a>
+        <button class="btn small" data-pl-up="${i}">${ui('upload')}<span>העלאה</span></button>
+        ${l ? `<button class="btn small ghost" data-pl-del="${i}" aria-label="הסרת הרשימות של ${esc(p.name || p.code)}">${ui('x')}</button>` : ''}</div>`;
+    }
+    let upFor = -1;
+    async function uploadLists(i, file) {
+      const p = v.projects[i];
+      if (!file) return;
+      if (!/\.xlsx$/i.test(file.name)) { toast('צריך קובץ xlsx', true); return; }
+      try {
+        const data = await readAsDataUrl(file);
+        const r = await api('PUT', `/api/priority/projects/lists/${encodeURIComponent(p.company)}/${encodeURIComponent(p.code)}`, { data, file: file.name });
+        p.lists = { chapters: r.chapters, resources: r.resources, file: r.file, at: r.at, by: r.by };
+        toast(`נשמר — ${r.chapters || 'כל'} תתי פרקים, ${r.resources || 'כל ה'} משאבים${r.warnings.length ? ` · ${r.warnings.length} אזהרות` : ''}`, Boolean(r.warnings.length));
+        if (r.warnings.length) alert(`נשמר, עם אזהרות:\n\n${r.warnings.slice(0, 30).join('\n')}${r.warnings.length > 30 ? `\n… ועוד ${r.warnings.length - 30}` : ''}`);
+      } catch (err) { toast(err.message, true); }
+      draw();
+    }
     drawFilters(); draw();
+    box.addEventListener('dragover', (e) => { const td = e.target.closest('[data-pl-row]'); if (!td || !e.dataTransfer?.types?.includes('Files')) return; e.preventDefault(); td.classList.add('drop-over'); });
+    box.addEventListener('dragleave', (e) => { const td = e.target.closest('[data-pl-row]'); if (td && !td.contains(e.relatedTarget)) td.classList.remove('drop-over'); });
+    box.addEventListener('drop', (e) => {
+      const td = e.target.closest('[data-pl-row]');
+      if (!td) return;
+      e.preventDefault(); td.classList.remove('drop-over');
+      uploadLists(Number(td.dataset.plRow), e.dataTransfer.files[0]);
+    });
+    box.addEventListener('change', (e) => {
+      if (e.target.id !== 'pl-file') return;
+      const f = e.target.files[0]; e.target.value = '';
+      if (upFor >= 0) uploadLists(upFor, f);
+    });
     async function save(i, departmentId) {
       const p = v.projects[i];
       try {
@@ -2440,7 +2481,16 @@
       const m = e.target.closest('[data-pmore]');
       if (m) { showEmpty = m.dataset.pmore === '1'; drawFilters(); draw(); return; }
       const s2 = e.target.closest('[data-sug]');
-      if (s2) save(Number(s2.dataset.sug), v.projects[Number(s2.dataset.sug)].suggested);
+      if (s2) { save(Number(s2.dataset.sug), v.projects[Number(s2.dataset.sug)].suggested); return; }
+      const up = e.target.closest('[data-pl-up]');
+      if (up) { upFor = Number(up.dataset.plUp); $('#pl-file').click(); return; }
+      const del = e.target.closest('[data-pl-del]');
+      if (del) {
+        const p = v.projects[Number(del.dataset.plDel)];
+        if (!confirm(`להסיר את רשימות האקסל של ${p.name || p.code}? הבוט יחזור להציע הכל מפריוריטי.`)) return;
+        api('DELETE', `/api/priority/projects/lists/${encodeURIComponent(p.company)}/${encodeURIComponent(p.code)}`)
+          .then(() => { p.lists = null; toast('הרשימות הוסרו — הכל מפריוריטי'); draw(); }).catch((err) => toast(err.message, true));
+      }
     });
     box.addEventListener('input', (e) => {
       if (e.target.id !== 'pj-q') return;

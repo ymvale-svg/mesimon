@@ -25,6 +25,7 @@
  *     כל עובד, רק מה שהוא החותם הבא בו (פריוריטי קובע — בלי מטריצת ההרשאות, הוחלט 24.11.26).
  *     מנהלי מערכת: ‎GET …/waiting/admin‎, ‎PUT …/waiting/types/:screen‎, ‎POST …/waiting/map‎.
  *   • 🏗️ פרויקטים ומנהלים (‎project-depts.js‎) — מנהלי מערכת: ‎GET /api/priority/projects‎, ‎PUT /api/priority/projects‎
+ *     📑 רשימות הפרויקט מאקסל (‎project-lists.js‎): ‎GET / PUT / DELETE /api/priority/projects/lists/:company/:project‎
  *     (‎{ company, code, name, departmentId }‎) — פרויקט בפריוריטי ← מחלקה; מנהל המחלקה ומי שמעליו רואים את מסמכי הפרויקט.
  *   • 📎 תיבת החשבוניות (‎invoice-inbox.js‎) — מנהלי מערכת: ‎GET /api/priority/invoice-box‎, ‎GET …/invoice-box/connect‎ (ל-Google),
  *     ‎POST …/invoice-box/mark‎ (תיבה נוספת קיימת), ‎POST …/invoice-box/scan‎, ‎DELETE …/invoice-box/:id‎.
@@ -35,6 +36,7 @@ const AccessNotice = require('../priority').AccessNotice;
 const Docs = require('../priority').PriorityDocs;
 const Waiting = require('../priority').PriorityWaiting;
 const Projects = require('../priority').ProjectDepts;
+const ProjectLists = require('../priority').ProjectLists;
 const Desk = require('../priority').PriorityDesk;
 const Usage = require('../priority').PriorityUsage;
 const PdParts = require('../priority').PdParts;
@@ -200,7 +202,10 @@ function register(router) {
   // ---------------------------------------------------------------- 🏗️ פרויקטים ומנהלים
   router.get('/api/priority/projects', async (req, res, ctx) => {
     adminOnly(ctx);
-    sendJson(res, 200, await Projects.adminView());
+    const v = await Projects.adminView();
+    const lists = ProjectLists.summary();
+    for (const p of v.projects) p.lists = lists.get(`${p.company}:${p.code}`) ?? null;
+    sendJson(res, 200, v);
   });
   router.put('/api/priority/projects', async (req, res, ctx) => {
     const actor = adminOnly(ctx);
@@ -208,6 +213,42 @@ function register(router) {
     const r = await docs(() => Projects.set(actor, b ?? {}));
     Settings.note(Settings.DEFAULT_ORG, who(actor), [`פרויקט ${r.code} (${r.company}): ${r.departmentId ? `מחלקה — ${r.managers.join(', ') || 'בלי מנהל'}` : 'הוסר השיוך'}`]);
     sendJson(res, 200, r);
+  });
+
+  // 📑 רשימות הפרויקט מאקסל (תתי פרקים ומשאבים לדרישת רכש בבוט, 10.12.26): ‎GET …/lists/:company/:project‎ — תבנית / מה שהועלה
+  // (אקסל) · ‎PUT‎ ‎{ data (base64), file }‎ — העלאה · ‎DELETE‎ — חזרה להכל מפריוריטי
+  router.get('/api/priority/projects/lists/:company/:project', async (req, res, ctx) => {
+    adminOnly(ctx);
+    const { company, project } = ctx.params;
+    const buf = await ProjectLists.template(company, project);
+    const name = `רשימות פרויקט ${company} ${project}.xlsx`;
+    res.writeHead(200, {
+      'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'content-length': buf.length,
+      'content-disposition': `attachment; filename="project-lists-${encodeURIComponent(company)}-${encodeURIComponent(project)}.xlsx"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      'cache-control': 'private, no-cache'
+    });
+    res.end(buf);
+  });
+  router.put('/api/priority/projects/lists/:company/:project', async (req, res, ctx) => {
+    const actor = adminOnly(ctx);
+    const { company, project } = ctx.params;
+    const b = await readJson(req);
+    const buf = Buffer.from(String(b?.data ?? '').split(',').pop(), 'base64');
+    let r;
+    try { r = await ProjectLists.upload(company, project, buf, { file: b?.file ?? '', by: who(actor) }); } catch (err) {
+      if (err instanceof ProjectLists.ListError) return sendJson(res, 400, { error: err.message });
+      throw err;
+    }
+    Settings.note(Settings.DEFAULT_ORG, who(actor), [`פרויקט ${project} (${company}): אקסל רשימות — ${r.chapters.length} תתי פרקים, ${r.resources.length} משאבים`]);
+    sendJson(res, 200, { chapters: r.chapters.length, resources: r.resources.length, file: r.file, at: r.at, by: r.by, warnings: r.warnings });
+  });
+  router.delete('/api/priority/projects/lists/:company/:project', async (req, res, ctx) => {
+    const actor = adminOnly(ctx);
+    const { company, project } = ctx.params;
+    ProjectLists.clear(company, project);
+    Settings.note(Settings.DEFAULT_ORG, who(actor), [`פרויקט ${project} (${company}): אקסל הרשימות הוסר — הכל מפריוריטי`]);
+    sendJson(res, 200, { ok: true });
   });
 
   // ---------------------------------------------------------------- 💰 תשלומים ל-15

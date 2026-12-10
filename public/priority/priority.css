@@ -949,3 +949,6 @@ th[aria-sort="ascending"] .pay-sort span, th[aria-sort="descending"] .pay-sort s
 .sg-tag { font-size: 12px; font-weight: 600; color: var(--brand-ink); background: var(--brand-light); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
 .pay-sign ul { margin: 4px 0; padding-inline-start: 18px; }
 #co input[data-k="vat"] { min-width: 100px; }
+/* 📑 רשימות הפרויקט מאקסל — גרירה לשורה */
+td[data-pl-row].drop-over { outline: 2px dashed var(--prio); outline-offset: -2px; background: color-mix(in srgb, var(--prio) 16%, transparent); }
+td[data-pl-row] .row-actions { margin-top: 4px; }
