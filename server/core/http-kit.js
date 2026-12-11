@@ -223,6 +223,26 @@ function serveStatic(res, rootDir, urlPath, req = null) {
   return true;
 }
 
+/**
+ * 🛡️ קובץ ממקור חיצוני (קובץ מצורף ממייל): הסוג שהשולח הצהיר לא קובע איך הדפדפן מציג אותו. PDF ותמונה רגילה —
+ * נפתחים בדפדפן; כל סוג אחר (HTML, SVG, XML…) — הורדה כ-octet-stream, כי אחרת סקריפט בקובץ רץ באתר בשם העובד.
+ * תמיד ‎nosniff‎; בהורדה גם ‎sandbox‎ (לא ב-PDF — כרום לא מציג PDF בדף עם sandbox). ‎f = { buf, mime, name }‎
+ */
+const SAFE_INLINE = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+function sendUntrustedFile(res, f) {
+  const type = String(f?.mime ?? '').split(';')[0].trim().toLowerCase();
+  const inline = SAFE_INLINE.has(type);
+  res.writeHead(200, {
+    'content-type': inline ? type : 'application/octet-stream',
+    'content-length': f.buf.length,
+    'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name ?? 'file')}`,
+    'cache-control': 'private, no-cache',
+    'x-content-type-options': 'nosniff',
+    'content-security-policy': inline ? "frame-ancestors 'self'" : "sandbox; default-src 'none'; frame-ancestors 'none'"
+  });
+  res.end(f.buf);
+}
+
 function parseUrl(req) {
   return new URL(req.url, `http://${req.headers.host ?? 'localhost'}`);
 }
@@ -231,5 +251,5 @@ module.exports = {
   Router, HttpError, MIME,
   badRequest, unauthorized, forbidden, notFound,
   parseCookies, readBody, readJson,
-  sendJson, sendText, serveStatic, parseUrl
+  sendJson, sendText, sendUntrustedFile, serveStatic, parseUrl
 };
