@@ -39,7 +39,7 @@ const DEFAULT_PHONE = '16508702892';
  * האחרון שביקש. בלי התראה למנהלים. לאינסטינקט — כמו קודם.
  */
 const PROVIDERS = Object.freeze({
-  meta_ai: { phone: '13135550002', name: 'Meta AI', quotes: false, timeoutMs: 3 * 60 * 1000, trusted: true },
+  meta_ai: { phone: '13135550002', name: 'Meta AI', quotes: false, timeoutMs: 3 * 60 * 1000, trusted: true, fresh: true },
   instinct: { phone: DEFAULT_PHONE, name: 'אינסטינקט', quotes: true, timeoutMs: 6 * 60 * 1000, trusted: false }
 });
 const provider = () => PROVIDERS[D.getSetting('instinct_provider', 'meta_ai')] ?? PROVIDERS.meta_ai;
@@ -88,6 +88,11 @@ const allowed = (actor) => WaActions.allowed(actor, 'instinct');
  * בקשה על מסמך (קובץ שצורף, או המשך / תשובה בבקשה שהיה בה קובץ) — שורה קבועה בסוף, בלי שום פרט עלינו: נתון שאין
  * לו בוודאות — לא להשלים. באג 17.11.26: בתיקון אישור יתרה ל-30.09 אינסטינקט הכין מסמך עם יתרה ש"עדיין טעונה אימות".
  */
+/**
+ * 🧹 Meta AI זוכר את השיחה, והשיחה איתו משותפת לכל העובדים (11.12.26: לשאלה "מה מס' הטל' שלך?" ענה "…רוצה שנמשיך
+ * עם נושא השכר / הטקסט למנכ"ל?" — נושא של בקשה קודמת). בקשה חדשה שאינה המשך (‎fresh‎ בספק) — עם השורה הזו בראש.
+ */
+const FRESH = 'בקשה חדשה, לא קשורה לשיחה הקודמת — אל תתייחס לנושאים קודמים ואל תזכיר אותם:';
 const NO_GUESS = '⚠️ חשוב: אם אין לך נתון בוודאות (סכום, תאריך, יתרה) — אל תשלים, אל תעגל ואל תעתיק אותו מתאריך או ממסמך אחר. השאר אותו ריק או סמן "לבדיקה", ושאל אותי.';
 const aboutFile = (row) => String(row?.text ?? '').startsWith('[📎');
 const rowById = (id) => D.get('SELECT * FROM instinct_requests WHERE id = ?', id);
@@ -386,12 +391,14 @@ async function send(id, user, text, { file, question }) {
   const prev = question ? null : previousOf(user.id);
   if (prev) body = body ? `בהמשך לבקשה הקודמת: "${prev.text.slice(0, 300)}"\nעכשיו: ${body}` : `בהמשך לבקשה הקודמת: "${prev.text.slice(0, 300)}"`;
   if (file || aboutFile(prev) || aboutFile(question)) body = body ? `${body}\n\n${NO_GUESS}` : NO_GUESS;
+  // ההקשר של הבקשה נשמר בלי השורה — כדי שהמשך לא יצטט אותה
+  const wire = !prev && !question && provider().fresh && body ? `${FRESH}\n${body}` : body;
   let sent;
   if (file) {
-    sent = await WhatsApp.call(ch, 'sendFileByUrl', { http: 'POST', body: { chatId: chatId(), urlFile: file.url, fileName: file.name || 'file', caption: body, ...(question ? { quotedMessageId: question.in_id } : {}) } });
+    sent = await WhatsApp.call(ch, 'sendFileByUrl', { http: 'POST', body: { chatId: chatId(), urlFile: file.url, fileName: file.name || 'file', caption: wire, ...(question ? { quotedMessageId: question.in_id } : {}) } });
   } else {
     if (!body) throw new Error('בקשה ריקה');
-    sent = await WhatsApp.call(ch, 'sendMessage', { http: 'POST', body: { chatId: chatId(), message: body, ...(question ? { quotedMessageId: question.in_id } : {}) } });
+    sent = await WhatsApp.call(ch, 'sendMessage', { http: 'POST', body: { chatId: chatId(), message: wire, ...(question ? { quotedMessageId: question.in_id } : {}) } });
   }
   D.run("UPDATE instinct_requests SET status = 'sent', text = ?, out_id = ?, sent_at = ? WHERE id = ?",
     `${file ? `[📎 ${file.name || 'קובץ'}] ` : ''}${body}`.slice(0, 1000), String(sent?.idMessage ?? ''), D.nowIso(), id);
@@ -463,7 +470,8 @@ function targetOf(msg) {
   // המשך של מה שהועבר לעובד עכשיו (קישור או קובץ אחרי הטקסט) — כשאין בקשה פתוחה של עובד אחר
   if (lastDelivery.id && Date.now() - lastDelivery.at < cfg.CONTINUE_MS) {
     const last = rowById(lastDelivery.id);
-    if (last && open.every((r) => r.user_id === last.user_id)) return last;
+    // … אבל בקשה חדשה יותר כבר יצאה (בקשת המשך של העובד, 11.12.26) — התשובה שלה, לא המשך של הקודמת
+    if (last && open.every((r) => r.user_id === last.user_id && r.id < last.id)) return last;
   }
   // בקשה אחת בטיפול, או כמה — כולן של אותו עובד (בקשה ואחריה "בצבע כחול"): לו, לאחרונה
   if (open.length && open.every((r) => r.user_id === open[0].user_id)) return open[0];
@@ -698,6 +706,6 @@ function reset() {
 
 module.exports = {
   DEFAULT_PHONE, PROVIDERS, name, trusted, clean, TRIGGER, MENTION, phone, isInstinct, isAssistantChat, allowed, redact, checkFile, offerFile, askedFile, peekFile, takeFile, takeFiles, fileCount, requestFiles, request, search, receive, openQuestion, awaitingReply, isReplyTo, inConversation, looksLikeDocument,
-  NO_GUESS,
+  NO_GUESS, FRESH,
   _internal: { cfg, reset, targetOf, classify, expire }
 };

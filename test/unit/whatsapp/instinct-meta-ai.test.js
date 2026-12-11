@@ -232,3 +232,41 @@ test('@bot כשהספק הוא אינסטינקט — לא מזוהה כעוזר
   assert.equal(Instinct.isAssistantChat('867051314767696@bot'), false);
   assert.equal(Instinct.isAssistantChat(`${Instinct.DEFAULT_PHONE}@c.us`), true);
 });
+
+// ---------------------------------------------------------------------------
+// 🧹 Meta AI זוכר את השיחה (11.12.26, צילום: "רוצה שנמשיך עם נושא השכר?") — בקשה חדשה מבקשת להתעלם מהקודם
+// ---------------------------------------------------------------------------
+
+test('Meta AI — בקשה חדשה יוצאת עם "בקשה חדשה, לא קשורה לשיחה הקודמת"; המשך — עם ההקשר, בלי השורה', async (t) => {
+  const wa = setup(t);
+  const a = person();
+  const b = person();
+  await say(a.phone, 'אינסטינקט, תנסח הודעה למנכ"ל על השכר');
+  await settle();
+  assert.ok(toMeta(wa)[0].body.message.startsWith(Instinct.FRESH));
+  await fromMeta('הנה נוסח. רוצה שאשנה משהו?');
+  await settle();
+  // המשך של אותו עובד — עם ההקשר, בלי "בקשה חדשה"
+  await say(a.phone, 'אינסטינקט, תקצר את זה');
+  await settle();
+  assert.match(toMeta(wa)[1].body.message, /בהמשך לבקשה הקודמת/);
+  assert.doesNotMatch(toMeta(wa)[1].body.message, /לא קשורה לשיחה הקודמת/);
+  await fromMeta('קיצרתי');
+  await settle();
+  assert.equal(toUser(wa, a).at(-1).body.message, 'קיצרתי');
+  assert.equal(D.get("SELECT status FROM instinct_requests WHERE text LIKE 'בהמשך%'").status, 'answered', 'התשובה שייכת לבקשת ההמשך, לא לקודמת');
+  // עובד אחר — בקשה חדשה
+  await say(b.phone, 'אינסטינקט, מה מספר הטלפון שלך?');
+  await settle();
+  assert.ok(toMeta(wa)[2].body.message.startsWith(Instinct.FRESH));
+});
+
+test('אינסטינקט — בלי השורה (כמו קודם)', async (t) => {
+  setup(t, { provider: 'instinct' });
+  const wa = Fakes.whatsapp(t);
+  const u = person();
+  await say(u.phone, 'אינסטינקט, מתכון לעוגה');
+  await settle();
+  const out = wa.calls.filter((c) => c.body?.chatId === `${Instinct.DEFAULT_PHONE}@c.us`);
+  assert.doesNotMatch(out[0].body.message, /לא קשורה לשיחה הקודמת/);
+});
