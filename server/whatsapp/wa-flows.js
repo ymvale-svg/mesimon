@@ -1306,7 +1306,7 @@ async function flowInstinctReply({ user, actor, dry, out, state, t }) {
   if (!quoted && words > SHORT_REPLY_WORDS) return NEXT;
   if (dry) return out(`🤖 (בדיקה) תשובה לאינסטינקט: "${Instinct.redact(t)}"`, {}, { action: 'instinct', status: 'ok', result: 'תשובה לשאלה (בדיקה — לא נשלח)' });
   Instinct.request(user, t, { question: asked, ref: currentMsg.get(actor.id) });
-  return out('📤 נשלח לאינסטינקט', {}, { action: 'instinct', status: 'ok', result: `תשובה לשאלה שבסוף התשובה של אינסטינקט (${quoted ? 'בציטוט' : 'קצרה'}) — ברקע` });
+  return out(`📤 נשלח ל${Instinct.name()}`, {}, { action: 'instinct', status: 'ok', result: `תשובה לשאלה שבסוף התשובה של אינסטינקט (${quoted ? 'בציטוט' : 'קצרה'}) — ברקע` });
 }
 
 /**
@@ -1348,7 +1348,7 @@ async function flowOnInstinctFile(ctx) {
       const taken = Instinct.takeFiles(user.id);
       const list = taken.length ? taken : [file].filter(Boolean);
       Instinct.requestFiles(user, text, list, { ref: currentMsg.get(actor.id) });
-      return out('📤 נשלח לאינסטינקט', { draft: null }, { action: 'instinct', status: 'ok', result: `בקשה לאינסטינקט + ${list.length > 1 ? `${list.length} קבצים` : `קובץ (${file?.name || 'קובץ'})`} — אושר, ברקע` });
+      return out(`📤 נשלח ל${Instinct.name()}`, { draft: null }, { action: 'instinct', status: 'ok', result: `בקשה לאינסטינקט + ${list.length > 1 ? `${list.length} קבצים` : `קובץ (${file?.name || 'קובץ'})`} — אושר, ברקע` });
     }
     if (WaUi.NO.test(n) || CANCEL.test(t)) {
       return out('בסדר, הקובץ לא נשלח 👍', { draft: null }, { action: 'instinct', status: 'ok', result: 'לא: קובץ לאינסטינקט' });

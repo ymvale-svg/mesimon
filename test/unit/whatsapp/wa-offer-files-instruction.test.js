@@ -17,6 +17,7 @@ const WaActions = require('../../../server/whatsapp/wa-actions');
 boot();
 Bot.save({ apiUrl: 'http://localhost:9', instanceId: '1', apiToken: 'tok', phone: '0509999999' });
 D.setSetting('wa_actions', {});
+D.setSetting('instinct_provider', 'instinct');
 
 const IN_CHAT = '16508702892@c.us';
 let seq = 0;

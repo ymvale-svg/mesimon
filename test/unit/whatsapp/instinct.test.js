@@ -15,6 +15,7 @@ const WaActions = require('../../../server/whatsapp/wa-actions');
 boot();
 Bot.save({ apiUrl: 'http://localhost:9', instanceId: '1', apiToken: 'tok', phone: '0509999999' });
 D.setSetting('wa_actions', {});
+D.setSetting('instinct_provider', 'instinct'); // הבדיקות כאן — לספק שעונה בציטוט; Meta AI (בלי ציטוט, בתור) — ‎instinct-meta-ai.test.js‎
 
 const IN = '16508702892';
 const IN_CHAT = `${IN}@c.us`;
@@ -323,8 +324,10 @@ test('שתי בקשות פתוחות של אותו עובד — תשובה בל�
   assert.deepEqual(toUser(wa, u).map((c) => c.body.message), ['הנה ההזמנה בכחול']);
 });
 
-test('עיצוב לוקח זמן — 90 שניות אינן "לא ענה"; הזמן הקצוב הוא דקות', () => {
-  assert.ok(Instinct._internal.cfg.TIMEOUT_MS >= 5 * 60 * 1000);
+test('עיצוב לוקח זמן — 90 שניות אינן "לא ענה"; הזמן הקצוב הוא דקות (לפי הספק)', () => {
+  assert.equal(Instinct._internal.cfg.TIMEOUT_MS, null, 'הזמן הקצוב — של הספק');
+  assert.ok(Instinct.PROVIDERS.instinct.timeoutMs >= 5 * 60 * 1000);
+  assert.ok(Instinct.PROVIDERS.meta_ai.timeoutMs >= 2 * 60 * 1000);
 });
 
 test('הודעה יזומה — ה-AI רואה גם בקשה שעוד בטיפול', async (t) => {
