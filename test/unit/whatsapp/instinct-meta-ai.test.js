@@ -107,3 +107,59 @@ test('אינסטינקט (עונה בציטוט) — בלי תור: שתי בק�
   await settle();
   assert.equal(wa.calls.filter((c) => c.body?.chatId === `${Instinct.DEFAULT_PHONE}@c.us`).length, 2);
 });
+
+// ---------------------------------------------------------------------------
+// 🤝 Meta AI — ספק שסומכים עליו (ישראל 11.12.26): בלי ניקוי פרטים, בלי חסימת קבצים, בלי חסימת הודעות יזומות
+// ---------------------------------------------------------------------------
+
+test('Meta AI — הטקסט יוצא כמו שהוא, עם טלפון ומייל', async (t) => {
+  const wa = setup(t);
+  const u = person();
+  await say(u.phone, 'אינסטינקט, תנסח הודעה לדני 054-1234567 dan@x.co.il');
+  await settle();
+  assert.match(toMeta(wa)[0].body.message, /054-1234567/);
+  assert.match(toMeta(wa)[0].body.message, /dan@x\.co\.il/);
+});
+
+test('Meta AI — קובץ יוצא בלי בדיקת פרטים מזהים', async (t) => {
+  const wa = setup(t);
+  const Speech = require('../../../server/integrations/speech');
+  t.mock.method(Speech, 'download', async () => ({ buf: Buffer.alloc(20000, 1), mime: 'image/jpeg' }));
+  const u = person();
+  Instinct.request(u, 'תעצב לי את התמונה', { file: { url: 'https://x/id.jpg', mime: 'image/jpeg', name: 'id.jpg' } });
+  await settle();
+  const out = toMeta(wa);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].method, 'sendFileByUrl');
+});
+
+test('Meta AI — הודעה יזומה: לעובד של הבקשה שה-AI זיהה, גם כשהוא לא האחרון', async (t) => {
+  const wa = setup(t);
+  const a = person();
+  const b = person();
+  for (const [u, text] of [[a, 'טיסה לאילת'], [b, 'מתכון לעוגה']]) {
+    D.run("INSERT INTO instinct_requests (user_id, kind, status, text, user_chat_id, created_at, answered_at) VALUES (?, 'request', 'answered', ?, ?, ?, ?)",
+      u.id, text, `${u.phone}@c.us`, D.nowIso(), D.nowIso());
+  }
+  const flight = D.get('SELECT id FROM instinct_requests WHERE user_id = ?', a.id).id;
+  Fakes.claude(t, () => ({ request_id: flight, asks_for_info: true, reason: 'על הטיסה' }));
+  await fromMeta('הטיסה יוצאת מחר בבוקר — לשריין?');
+  await settle();
+  assert.deepEqual(toUser(wa, a).map((c) => c.body.message), ['הטיסה יוצאת מחר בבוקר — לשריין?'], 'לא נחסם גם כשסווג כ"מבקש מידע"');
+  assert.equal(toUser(wa, b).length, 0);
+});
+
+test('Meta AI — הודעה יזומה שה-AI לא שייך: לעובד האחרון שביקש, בלי התראה למנהלים', async (t) => {
+  const wa = setup(t);
+  const a = person();
+  const b = person();
+  for (const u of [a, b]) {
+    D.run("INSERT INTO instinct_requests (user_id, kind, status, text, user_chat_id, created_at, answered_at) VALUES (?, 'request', 'answered', 'בקשה', ?, ?, ?)",
+      u.id, `${u.phone}@c.us`, D.nowIso(), D.nowIso());
+  }
+  Fakes.claude(t, () => ({ request_id: 0, asks_for_info: false, reason: '' }));
+  await fromMeta('עוד משהו?');
+  await settle();
+  assert.deepEqual(toUser(wa, b).map((c) => c.body.message), ['עוד משהו?']);
+  assert.equal(toUser(wa, a).length, 0, 'בלי התראה');
+});

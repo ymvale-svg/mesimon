@@ -34,13 +34,19 @@ const DEFAULT_PHONE = '16508702892';
  * 🔀 הספק של העוזר הכללי — ההגדרה ‎instinct_provider‎ (11.12.26: אינסטינקט יוצא מוואטסאפ בגלל מגבלות של מטא —
  * עוברים ל-Meta AI). ‎quotes‎ — עונה בבועת ציטוט על הבקשה. מי שלא (Meta AI) — בקשה אחת בכל פעם (‎acquire‎), כדי
  * שהתשובה תגיע לעובד הנכון גם כשכמה עובדים שואלים במקביל.
+ * ‎trusted‎ — ספק שסומכים עליו (Meta AI, ישראל 11.12.26: "אני סומך על מטא"): הטקסט יוצא בלי ניקוי פרטים מזהים, כל
+ * קובץ יוצא (בלי בדיקה), והודעה יזומה שלו לא נחסמת: ה-AI משייך אותה לבקשה (כמו קודם) ולעובד שלה; לא שויכה — לעובד
+ * האחרון שביקש. בלי התראה למנהלים. לאינסטינקט — כמו קודם.
  */
 const PROVIDERS = Object.freeze({
-  meta_ai: { phone: '13135550002', name: 'Meta AI', quotes: false, timeoutMs: 3 * 60 * 1000 },
-  instinct: { phone: DEFAULT_PHONE, name: 'אינסטינקט', quotes: true, timeoutMs: 6 * 60 * 1000 }
+  meta_ai: { phone: '13135550002', name: 'Meta AI', quotes: false, timeoutMs: 3 * 60 * 1000, trusted: true },
+  instinct: { phone: DEFAULT_PHONE, name: 'אינסטינקט', quotes: true, timeoutMs: 6 * 60 * 1000, trusted: false }
 });
 const provider = () => PROVIDERS[D.getSetting('instinct_provider', 'meta_ai')] ?? PROVIDERS.meta_ai;
 const name = () => provider().name;
+const trusted = () => Boolean(provider().trusted);
+/** הטקסט שיוצא: לספק שסומכים עליו — כמו שהוא; לאחר — בלי פרטים מזהים (‎redact‎) */
+const clean = (text) => (trusted() ? String(text ?? '') : redact(text));
 
 const cfg = {
   TIMEOUT_MS: null,                  // בלי תשובה — העובד מקבל הודעה. ‎null‎ — לפי הספק (אינסטינקט 6 דקות: עיצוב לוקח לו דקות; Meta AI — 3)
@@ -295,7 +301,7 @@ function request(user, text, { file = null, ref = null, question = null } = {}) 
  * תשובה בכמה הודעות — נאספת עד שקט של ‎SEARCH_QUIET_MS‎.
  */
 function search(userId, text, { timeoutMs = cfg.SEARCH_MS } = {}) {
-  const body = redact(text).trim();
+  const body = clean(text).trim();
   const ch = channel();
   if (!ch || !body) return Promise.resolve(null);
   const id = Number(D.run(
@@ -351,12 +357,12 @@ function collect(row, msg) {
 async function send(id, user, text, { file, question }) {
   const ch = channel();
   if (!ch) throw new Error('הבוט אינו מחובר');
-  let body = redact(text).trim();
+  let body = clean(text).trim();
   let buf = null;
   if (file) {
     const got = await Speech.download(file.url, file.mime);
     buf = got.buf;
-    const check = await checkFile({ ...file, buf, mime: got.mime || file.mime });
+    const check = trusted() ? { ok: true } : await checkFile({ ...file, buf, mime: got.mime || file.mime });
     if (!check.ok) {
       D.run("UPDATE instinct_requests SET status = 'blocked', text = ? WHERE id = ?", `[📎 ${file.name || 'קובץ'}] ${body}`.slice(0, 1000), id);
       log({ channel: 'private', userId: user.id, who: user.full_name, text: `[📎 ${file.name || 'קובץ'}] ${body}`, action: 'instinct', status: 'denied', result: `קובץ לא נשלח: ${check.why}` });
@@ -563,11 +569,19 @@ function soleRecent() {
   return rows.length && rows.every((r) => r.user_id === rows[0].user_id) ? rows[0] : null;
 }
 
+/** העובד האחרון שביקש (ביממה האחרונה) — לספק שסומכים עליו, הודעה יזומה היא שלו */
+function lastRecent() {
+  return D.get("SELECT * FROM instinct_requests WHERE kind IN ('request', 'answer') AND status <> 'blocked' AND created_at >= ? ORDER BY id DESC LIMIT 1",
+    new Date(Date.now() - cfg.RELATED_MS).toISOString()) ?? null;
+}
+
 async function unsolicited(msg) {
   const text = String(msg.text ?? '').trim();
-  const base = { channel: 'private', chatId: msg.chatId, who: 'אינסטינקט', text: (text || `[📎 ${msg.file?.name || 'קובץ'}]`).slice(0, 500), action: 'instinct' };
+  const base = { channel: 'private', chatId: msg.chatId, who: name(), text: (text || `[📎 ${msg.file?.name || 'קובץ'}]`).slice(0, 500), action: 'instinct' };
   // קובץ — אין טקסט לסווג: רק לפי מי ביקש לאחרונה (‎soleRecent‎)
-  const c = text && !msg.file ? await classify(text) : { requestId: 0, asksForInfo: false, reason: 'קובץ יזום' };
+  let c = text && !msg.file ? await classify(text) : { requestId: 0, asksForInfo: false, reason: 'קובץ יזום' };
+  // ספק שסומכים עליו — לא חוסמים: ה-AI מצא את הבקשה — לעובד שלה; לא מצא — לעובד האחרון שביקש
+  if (trusted()) c = { requestId: c.requestId || lastRecent()?.id || 0, asksForInfo: false, reason: c.requestId ? c.reason : 'לא זוהתה בקשה — לעובד האחרון שביקש' };
   if (c.asksForInfo) {
     log({ ...base, status: 'denied', result: `אינסטינקט ביקש מידע — לא נענה. ${c.reason}` });
     alertAdmins(`⚠️ ${name()} ביקש מידע, ולא נענה:\n«${text.slice(0, 400)}»`);
@@ -672,7 +686,7 @@ function reset() {
 }
 
 module.exports = {
-  DEFAULT_PHONE, PROVIDERS, name, TRIGGER, MENTION, phone, isInstinct, allowed, redact, checkFile, offerFile, askedFile, peekFile, takeFile, takeFiles, fileCount, requestFiles, request, search, receive, openQuestion, awaitingReply, isReplyTo, inConversation, looksLikeDocument,
+  DEFAULT_PHONE, PROVIDERS, name, trusted, clean, TRIGGER, MENTION, phone, isInstinct, allowed, redact, checkFile, offerFile, askedFile, peekFile, takeFile, takeFiles, fileCount, requestFiles, request, search, receive, openQuestion, awaitingReply, isReplyTo, inConversation, looksLikeDocument,
   NO_GUESS,
   _internal: { cfg, reset, targetOf, classify, expire }
 };

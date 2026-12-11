@@ -1232,7 +1232,7 @@ function instinctSend({ user, actor, dry, out, text, explicit = false }) {
   const question = explicit ? null : Instinct.openQuestion(user.id);
   const list = question || dry ? [] : Instinct.takeFiles(user.id);
   const what = question ? 'תשובה לשאלה של אינסטינקט' : `בקשה לאינסטינקט${list.length > 1 ? ` + ${list.length} קבצים` : list.length ? ' + קובץ' : ''}`;
-  if (dry) return out(`🤖 (בדיקה) ${what}: "${Instinct.redact(text)}"`, {}, { action: 'instinct', status: 'ok', result: `${what} (בדיקה — לא נשלח)` });
+  if (dry) return out(`🤖 (בדיקה) ${what}: "${Instinct.clean(text)}"`, {}, { action: 'instinct', status: 'ok', result: `${what} (בדיקה — לא נשלח)` });
   Instinct.requestFiles(user, text, list, { question, ref: currentMsg.get(actor.id) });
   return out('', {}, { action: 'instinct', status: 'ok', result: `${what} — ברקע`, react: question ? '📤' : '⏳' });
 }
@@ -1304,7 +1304,7 @@ async function flowInstinctReply({ user, actor, dry, out, state, t }) {
   const quoted = Instinct.isReplyTo(asked, incoming.get(actor.id)?.replyTo);
   const words = t.replace(QUOTE_TAIL, '').trim().split(/\s+/).filter(Boolean).length;
   if (!quoted && words > SHORT_REPLY_WORDS) return NEXT;
-  if (dry) return out(`🤖 (בדיקה) תשובה לאינסטינקט: "${Instinct.redact(t)}"`, {}, { action: 'instinct', status: 'ok', result: 'תשובה לשאלה (בדיקה — לא נשלח)' });
+  if (dry) return out(`🤖 (בדיקה) תשובה לאינסטינקט: "${Instinct.clean(t)}"`, {}, { action: 'instinct', status: 'ok', result: 'תשובה לשאלה (בדיקה — לא נשלח)' });
   Instinct.request(user, t, { question: asked, ref: currentMsg.get(actor.id) });
   return out(`📤 נשלח ל${Instinct.name()}`, {}, { action: 'instinct', status: 'ok', result: `תשובה לשאלה שבסוף התשובה של אינסטינקט (${quoted ? 'בציטוט' : 'קצרה'}) — ברקע` });
 }
@@ -1343,7 +1343,7 @@ async function flowOnInstinctFile(ctx) {
     const n = WaUi.normalize(t);
     if (WaUi.YES.test(n) && user && Instinct.allowed(actor)) {
       const { text, file } = state.draft;
-      if (dry) return out(`🤖 (בדיקה) בקשה לאינסטינקט + קובץ: "${Instinct.redact(text)}"`, { draft: null }, { action: 'instinct', status: 'ok', result: 'בקשה + קובץ (בדיקה — לא נשלח)' });
+      if (dry) return out(`🤖 (בדיקה) בקשה לאינסטינקט + קובץ: "${Instinct.clean(text)}"`, { draft: null }, { action: 'instinct', status: 'ok', result: 'בקשה + קובץ (בדיקה — לא נשלח)' });
       // כמה קבצים ששלח לפני הבקשה (גם מהצעת קבלת סחורה שירדה) — כולם; אחרת הקובץ שבטיוטה
       const taken = Instinct.takeFiles(user.id);
       const list = taken.length ? taken : [file].filter(Boolean);
