@@ -53,7 +53,7 @@ const Closing = require('../priority').InvoiceClosing;
 const InvoiceInbox = require('../priority').InvoiceInbox;
 const Gmail = require('../integrations').Gmail;
 const Priority = require('../integrations').Priority;
-const { HttpError, badRequest, forbidden, notFound, readJson, sendJson, parseUrl } = require('../core').HttpKit;
+const { HttpError, badRequest, forbidden, notFound, readJson, sendJson, sendUntrustedFile, parseUrl } = require('../core').HttpKit;
 
 const userOnly = (ctx) => {
   const actor = ctx.requireActor();
@@ -336,9 +336,7 @@ function register(router) {
       throw new HttpError(502, 'לא הצלחתי להוריד את הקובץ מהמייל — נסו שוב בעוד כמה דקות');
     }
     if (!f) throw new HttpError(404, 'החשבונית לא נמצאה');
-    res.writeHead(200, { 'content-type': f.mime || 'application/octet-stream', 'content-length': f.buf.length,
-      'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'cache-control': 'private, no-cache' });
-    res.end(f.buf);
+    sendUntrustedFile(res, f); // 🛡️ הסוג שהשולח הצהיר לא קובע — HTML/SVG יורדים, לא נפתחים באתר
   });
   // ✅ "שולם" ביד (כספים ומנהל מערכת) — יוצא מ"ממתין לתשלום"; ‎undo‎ — מחזיר
   router.post('/api/priority/payments/confirm-paid', async (req, res, ctx) => {
@@ -564,9 +562,7 @@ function register(router) {
       throw new HttpError(502, 'לא הצלחתי להוריד את הקובץ מהמייל — נסו שוב בעוד כמה דקות');
     }
     if (!f) throw new HttpError(404, 'החשבונית לא נמצאה');
-    res.writeHead(200, { 'content-type': f.mime || 'application/octet-stream', 'content-length': f.buf.length,
-      'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'cache-control': 'private, no-cache' });
-    res.end(f.buf);
+    sendUntrustedFile(res, f); // 🛡️ הסוג שהשולח הצהיר לא קובע — HTML/SVG יורדים, לא נפתחים באתר
   });
 
   // ---------------------------------------------------------------- 📎 תיבת החשבוניות (מנהלי מערכת)
