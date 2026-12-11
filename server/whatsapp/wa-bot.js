@@ -220,14 +220,16 @@ async function receiveOne(ch, timeout = LISTEN_TIMEOUT) {
       log({ channel: 'private', chatId, userId: staleUser?.id ?? null, who: b.senderData?.senderName ?? '', text: textOf(b.messageData ?? {}).slice(0, 300), action: 'stale', status: 'skipped', result: 'הודעה ישנה (נכתבה כשהבוט היה מנותק) — לא נענתה' });
       // … אבל העובד יודע: הודעה אחת, לא אחת לכל הודעה (סקירה 6.12.26)
       noteStaleMissed(staleUser, chatId, b.timestamp);
-    } else if (b.typeWebhook === 'incomingMessageReceived' && chatId.endsWith('@c.us')) {
+    } else if (b.typeWebhook === 'incomingMessageReceived' && (chatId.endsWith('@c.us') || Instinct.isAssistantChat(chatId))) {
       const m = b.messageData ?? {};
+      // 🤖 העוזר הכללי (Meta AI) — גם מצ'אט של בוט (‎@bot‎): מזוהה לפי המספר שלו, ומשם רק ל-‎Instinct.receive‎
+      const assistant = Instinct.isAssistantChat(chatId);
       // מסמך (PDF) מגיע עם שם הקובץ בכיתוב — זה לא טקסט שהעובד כתב
       const fname = String(m.fileMessageData?.fileName ?? '').trim();
       const raw = (buttonReplyText(m) || textOf(m)).trim();
       direct = {
         chatId,
-        phone: chatId.replace(/@c\.us$/, ''),
+        phone: assistant ? Instinct.phone() : chatId.replace(/@c\.us$/, ''),
         // תגובה (Reaction) על הודעה — רק האימוג'י, בלי ציטוט ההודעה
         text: m.typeMessage === 'reactionMessage' ? String(m.extendedTextMessageData?.text ?? '').trim()
           : m.typeMessage === 'documentMessage' && fname && raw === fname ? '' : raw,

@@ -69,7 +69,18 @@ const MENTION = /(?:^|[\s,.])(?:ב|ל|דרך\s+)?(?:אינסט[א-ת]*|instinct)
 
 const phone = () => WhatsApp.normalizePhone(D.getSetting('instinct_phone', '') || provider().phone);
 const timeoutMs = () => cfg.TIMEOUT_MS ?? provider().timeoutMs;
-const chatId = () => `${phone()}@c.us`;
+/**
+ * הצ'אט שאליו שולחים. Meta AI עשוי להופיע ב-Green API כצ'אט של בוט (‎…@bot‎) ולא כמספר (11.12.26) — ההגדרה
+ * ‎instinct_chat_id‎ גוברת (ריק — ‎<המספר>@c.us‎).
+ */
+const chatId = () => String(D.getSetting('instinct_chat_id', '') || '').trim() || `${phone()}@c.us`;
+/** הודעה נכנסת מהצ'אט של העוזר — גם כשהוא צ'אט של בוט (‎@bot‎) ולא מספר. ‎@bot‎ — רק כשהספק הוא Meta AI */
+const isAssistantChat = (id) => {
+  const c = String(id ?? '');
+  if (!c) return false;
+  if (c === chatId() || c === `${phone()}@c.us`) return true;
+  return c.endsWith('@bot') && provider() === PROVIDERS.meta_ai;
+};
 const isInstinct = (p) => Boolean(p) && WhatsApp.normalizePhone(p) === phone();
 const allowed = (actor) => WaActions.allowed(actor, 'instinct');
 
@@ -686,7 +697,7 @@ function reset() {
 }
 
 module.exports = {
-  DEFAULT_PHONE, PROVIDERS, name, trusted, clean, TRIGGER, MENTION, phone, isInstinct, allowed, redact, checkFile, offerFile, askedFile, peekFile, takeFile, takeFiles, fileCount, requestFiles, request, search, receive, openQuestion, awaitingReply, isReplyTo, inConversation, looksLikeDocument,
+  DEFAULT_PHONE, PROVIDERS, name, trusted, clean, TRIGGER, MENTION, phone, isInstinct, isAssistantChat, allowed, redact, checkFile, offerFile, askedFile, peekFile, takeFile, takeFiles, fileCount, requestFiles, request, search, receive, openQuestion, awaitingReply, isReplyTo, inConversation, looksLikeDocument,
   NO_GUESS,
   _internal: { cfg, reset, targetOf, classify, expire }
 };

@@ -163,3 +163,72 @@ test('Meta AI — הודעה יזומה שה-AI לא שייך: לעובד האח
   assert.deepEqual(toUser(wa, b).map((c) => c.body.message), ['עוד משהו?']);
   assert.equal(toUser(wa, a).length, 0, 'בלי התראה');
 });
+
+// ---------------------------------------------------------------------------
+// 🔁 מקצה לקצה דרך התור של Green API (‎receiveOne‎ ← ‎dispatch‎): העובד כותב, הבקשה יוצאת ל-Meta AI, והתשובה
+// חוזרת לעובד — גם כש-Meta AI מופיע כצ'אט של בוט (‎…@bot‎), לא כמספר
+// ---------------------------------------------------------------------------
+
+const Base = require('../../../server/whatsapp/wa-base');
+const WhatsApp = require('../../../server/integrations/whatsapp');
+
+function greenApi(t) {
+  const notes = [];
+  const sent = [];
+  t.mock.method(WhatsApp, 'call', async (ch, method, opts = {}) => {
+    if (method === 'receiveNotification') { const n = notes.shift(); return n ? { receiptId: ++seq, body: n } : {}; }
+    if (/^send/.test(method)) sent.push({ method, body: opts.body });
+    return { idMessage: `out${sent.length}` };
+  });
+  /** הודעה אחת מהתור, ומחכים (עד 2 שניות) שתצא הודעה חדשה — בלי תלות בעומס של הריצה המלאה */
+  const pump = async () => {
+    const before = sent.length;
+    const r = await Bot._internal.receiveOne(Base.channel(), 0);
+    if (r.direct) Bot._internal.dispatch(r.direct);
+    for (let i = 0; i < 100 && sent.filter((s) => s.method !== 'sendReaction').length <= before - sent.slice(0, before).filter((s) => s.method === 'sendReaction').length; i++) {
+      await new Promise((res) => setTimeout(res, 20));
+    }
+    await settle();
+  };
+  return { notes, sent, pump };
+}
+const incoming = (chat, text) => ({ typeWebhook: 'incomingMessageReceived', timestamp: Math.floor(Date.now() / 1000), idMessage: `g${++seq}`,
+  senderData: { chatId: chat, senderName: '' }, messageData: { typeMessage: 'textMessage', textMessageData: { textMessage: text } } });
+
+for (const metaChat of [META_CHAT, '867051314767696@bot']) {
+  test(`מקצה לקצה — Meta AI עונה מ-${metaChat}, והתשובה מגיעה לעובד`, async (t) => {
+    setup(t);
+    D.setSetting('wa_hours', '');
+    D.setSetting('wa_shabbat', false);
+    Base.setState('authorized');
+    const g = greenApi(t);
+    const u = person();
+    g.notes.push(incoming(`${u.phone}@c.us`, 'אינסטינקט, מה הבירה של צרפת?'));
+    await g.pump();
+    const out = g.sent.filter((s) => s.body?.chatId === META_CHAT);
+    assert.equal(out.length, 1, 'הבקשה יצאה ל-Meta AI');
+    assert.match(out[0].body.message, /הבירה של צרפת/);
+
+    g.notes.push(incoming(metaChat, 'הבירה של צרפת היא פריז.'));
+    await g.pump();
+    const toU = g.sent.filter((s) => s.body?.chatId === `${u.phone}@c.us` && s.method !== 'sendReaction').map((s) => s.body.message);
+    assert.deepEqual(toU, ['הבירה של צרפת היא פריז.']);
+    assert.equal(D.get('SELECT status FROM instinct_requests WHERE user_id = ?', u.id).status, 'answered');
+  });
+}
+
+test('instinct_chat_id — הבקשה יוצאת לצ\'אט שבהגדרה (Meta AI כצ\'אט של בוט)', async (t) => {
+  const wa = setup(t);
+  D.setSetting('instinct_chat_id', '867051314767696@bot');
+  t.after(() => D.setSetting('instinct_chat_id', ''));
+  const u = person();
+  await say(u.phone, 'אינסטינקט, מה השעה בטוקיו?');
+  await settle();
+  assert.equal(wa.calls.filter((c) => c.body?.chatId === '867051314767696@bot').length, 1);
+});
+
+test('@bot כשהספק הוא אינסטינקט — לא מזוהה כעוזר', (t) => {
+  setup(t, { provider: 'instinct' });
+  assert.equal(Instinct.isAssistantChat('867051314767696@bot'), false);
+  assert.equal(Instinct.isAssistantChat(`${Instinct.DEFAULT_PHONE}@c.us`), true);
+});
