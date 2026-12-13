@@ -692,7 +692,7 @@ function headerLines(s, { notes = [] } = {}) {
   return [
     companyLine(s.company),
     `📅 תאריך: *${ymdHe(s.date)}*${s.date === today() ? ' (היום)' : ''}`,
-    s.project ? `📁 פרויקט: *${s.project.des}* (${s.project.code})${s.projectFrom === 'pref' ? ' — הבחירה האחרונה שלך' : s.projectFrom === 'only' ? ' — הפרויקט היחיד בחברה' : ''}` : null,
+    s.project ? `📁 פרויקט: *${s.project.des}* (${s.project.code})${s.projectFrom === 'pref' ? ' — הבחירה האחרונה שלך (פרויקט אחר? כתבו "פרויקט …")' : s.projectFrom === 'only' ? ' — הפרויקט היחיד בחברה' : ''}` : null,
     s.warehouse ? `🏬 מחסן: *${s.warehouseName || s.warehouse}* (${s.warehouse})${s.warehouseFrom === 'pref' ? ' — הבחירה האחרונה שלך' : ''}` : null,
     s.building ? `📍 ${partLabel(s)}: *${buildingName(s.building)}* (${s.building.chapter})${s.buildingFrom === 'pref' ? ' — הבחירה האחרונה שלך' : s.buildingFrom === 'only' ? ' — היחיד בפרויקט' : s.buildingFrom === 'hint' ? ' — לפי הבקשה' : s.buildingFrom === 'project' ? ' — כמו בקבלות של הפרויקט' : ''}` : null,
     s.demandCode ? `📋 ${s.demandCode.des}${s.codeFrom === 'pref' ? ' — הבחירה האחרונה שלך' : ''}` : null,
@@ -713,8 +713,12 @@ function itemLine(it, edit = false) {
 function askItems(s, pre = []) {
   s.step = 'items';
   return reply(s, [...pre, '🛒 *דרישת רכש*', ...headerLines(s), CHANGE_HINT, '',
-    '📝 *מה צריך?* שלחו את רשימת הפריטים — צילום של רשימה (מודפסת עדיף, או בכתב יד), הקלטה, או הקלדה: פריט וכמות.'].join('\n'), [BTN.cancel]);
+    '📝 *מה צריך?* שלחו את רשימת הפריטים — צילום של רשימה (מודפסת עדיף, או בכתב יד), הקלטה, או הקלדה: פריט וכמות.'].join('\n'), [...otherProject(s), BTN.cancel]);
 }
+
+/** 📁 הפרויקט נבחר לבד (הבחירה האחרונה) — כפתור לשינוי בשלב הפריטים (‎PROJECT_CMD‎ מבין אותו) */
+const BTN_OTHER_PROJECT = 'פרויקט אחר';
+const otherProject = (s) => (s.projectFrom === 'pref' && !s.editOf ? [BTN_OTHER_PROJECT] : []);
 
 /** הפריט הבא שמחכה לבחירה — "התכוונת ל…" בכפתורים; אין — הסיכום */
 function nextQuestion(s, pre = []) {
@@ -946,7 +950,7 @@ function showList(s, pre = []) {
       : allMissing ? `*${BTN_WAIT}* — הדרישה נשמרת ומחכה למק"טים מהרכש.`
         : '*סיום* 🏁 — הדרישה נפתחת בפריוריטי ועוברת *לאישור*.'
   ].filter((x) => x !== null).join('\n'),
-  [allMissing ? BTN_WAIT : BTN.done, BTN.cancel]);
+  [allMissing ? BTN_WAIT : BTN.done, ...otherProject(s), BTN.cancel]);
 }
 
 /** ב"סיום", כשיש פריטים בלי מק"ט: רק המזוהים / לחכות לבנייה (בלי מנהלת רכש — רק המזוהים) */
@@ -1112,12 +1116,16 @@ function pickCompany(s, t) {
 /** הכותרת אחרי שנקבעה סביבה: פרויקט (ברירת מחדל או שאלה), מחסן, ואז הפריטים */
 async function afterCompany(s, pre = []) {
   if (!s.project) {
-    // 📁 הסדר (הוחלט 26.11.26): חברה ← פרויקט (מגרש) ← תת פרק ← מק"ט ← משאב. הפרויקט — שאלה בכל דרישה (הבחירה
-    // האחרונה — הכפתור הראשון), חוץ מכשהבקשה כבר אמרה אותו ("דרישת רכש לנהריה") או כשיש פרויקט אחד
+    // 📁 הסדר (הוחלט 26.11.26): חברה ← פרויקט (מגרש) ← תת פרק ← מק"ט ← משאב. הפרויקט (שונה 13.12.26): הבקשה
+    // ("דרישת רכש לנהריה") ← פרויקט יחיד ← הבחירה האחרונה, בלי לעצור — מוצגת בשלב הפריטים עם "פרויקט …" לשינוי;
+    // אין אף אחד מהם — שאלה
     const all = await projectsOf(s.company);
     const hinted = s.partHint ? projectFromText(all, s.partHint) : null;
+    const lastCode = s.noPref ? null : Prefs.of(s.uid, s.company)?.project?.code;
+    const last = lastCode ? all.find((p) => p.code === lastCode) : null;
     if (hinted) { s.project = hinted; s.projectFrom = 'hint'; }
     else if (all.length === 1) { s.project = all[0]; s.projectFrom = 'only'; }
+    else if (last) { s.project = last; s.projectFrom = 'pref'; }
     else return askProject(s, all, pre);
   }
   await chooseWarehouse(s);
