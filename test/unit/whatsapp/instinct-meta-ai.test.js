@@ -32,7 +32,7 @@ function person() {
 function setup(t, settings = {}) {
   Instinct._internal.reset();
   D.run('DELETE FROM instinct_requests');
-  D.setSetting('instinct_provider', settings.provider ?? null);
+  D.setSetting('instinct_provider', settings.provider ?? 'meta_ai');
   D.setSetting('instinct_phone', '');
   Instinct._internal.cfg.HOLD_MS = 0;
   t.after(() => { Instinct._internal.reset(); Instinct._internal.cfg.HOLD_MS = 15 * 1000; });
@@ -43,7 +43,14 @@ function setup(t, settings = {}) {
 const toMeta = (wa) => wa.calls.filter((c) => c.body?.chatId === META_CHAT);
 const toUser = (wa, u) => wa.calls.filter((c) => c.method !== 'sendReaction' && c.body?.chatId === `${u.phone}@c.us`);
 
-test('ברירת המחדל — Meta AI: המספר שלו, ובקשה יוצאת אליו', async (t) => {
+test('ברירת המחדל — אינסטינקט (Meta AI לא נגיש דרך Green API, 13.12.26)', (t) => {
+  setup(t);
+  D.setSetting('instinct_provider', null);
+  assert.equal(Instinct.name(), 'אינסטינקט');
+  assert.equal(Instinct.phone(), Instinct.DEFAULT_PHONE);
+});
+
+test('instinct_provider = meta_ai — המספר שלו, ובקשה יוצאת אליו', async (t) => {
   const wa = setup(t);
   assert.equal(Instinct.phone(), META);
   assert.equal(Instinct.name(), 'Meta AI');

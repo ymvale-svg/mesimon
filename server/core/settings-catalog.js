@@ -156,7 +156,7 @@ const HIDDEN = {
   org_logo_note: 'הערה על הלוגו',
   signup_token: 'קוד הרשמה',
   timezone: 'אזור הזמן (ברירת מחדל Asia/Jerusalem)',
-  instinct_provider: 'העוזר הכללי — הספק: meta_ai (ברירת מחדל, מ-11.12.26) או instinct',
+  instinct_provider: 'העוזר הכללי — הספק: instinct (ברירת מחדל) או meta_ai (לא נגיש דרך Green API — נבדק 13.12.26)',
   instinct_phone: 'העוזר הכללי — המספר שלו (ברירת מחדל: לפי הספק)',
   instinct_chat_id: 'העוזר הכללי — מזהה הצ\'אט ב-Green API, כשהוא לא <מספר>@c.us (למשל Meta AI כ-…@bot)',
   instinct_users: 'אינסטינקט — מי בפיילוט (נקבע בבוט: "אינסטינקט רק לי")',

@@ -42,7 +42,9 @@ const PROVIDERS = Object.freeze({
   meta_ai: { phone: '13135550002', name: 'Meta AI', quotes: false, timeoutMs: 3 * 60 * 1000, trusted: true, fresh: true },
   instinct: { phone: DEFAULT_PHONE, name: 'אינסטינקט', quotes: true, timeoutMs: 6 * 60 * 1000, trusted: false }
 });
-const provider = () => PROVIDERS[D.getSetting('instinct_provider', 'meta_ai')] ?? PROVIDERS.meta_ai;
+// ברירת המחדל — אינסטינקט (13.12.26): בבדיקה, ה"שלום" ל-Meta AI מהטלפון של הבוט לא הופיע ב-Green API, ושליחה מ-Green API
+// ל-13135550002@c.us לא נמסרה — Green API לא רואה את הצ'אט עם Meta AI. Meta AI נשאר אפשרות בהגדרה בלבד
+const provider = () => PROVIDERS[D.getSetting('instinct_provider', 'instinct')] ?? PROVIDERS.instinct;
 const name = () => provider().name;
 const trusted = () => Boolean(provider().trusted);
 /** הטקסט שיוצא: לספק שסומכים עליו — כמו שהוא; לאחר — בלי פרטים מזהים (‎redact‎) */
