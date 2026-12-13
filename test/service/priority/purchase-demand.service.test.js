@@ -2337,3 +2337,25 @@ test('📁 שם הפרויקט שנשלח באמצע הפריטים — לא פ�
   assert.match(r.text, /פרויקט: \*נהריה מגרש 12\* \(PR2\)/);
   assert.doesNotMatch(r.text, /נוספו|נוסף/);
 });
+
+// סקירה לילית 13.12.26 (מתן): בשאלה "לאיזה פרויקט?" כתב "היי" — הבוט חיפש פרויקט בשם "היי" והציע שניים לא קשורים;
+// אחר כך "שלום" חמש פעמים — בכל פעם אותה הודעה ארוכה. ברכה איננה שם פרויקט: שורה קצרה שמזכירה מה מחכה, בלי חיפוש.
+test('שאלת הפרויקט: "היי" / "שלום" — לא חיפוש פרויקט; ברכה חוזרת — שורה קצרה', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  priority(t);
+  ai(t);
+  const { say } = H.chat(t, u);
+  let r = await say('דרישת רכש');
+  assert.match(r.text, /לאיזה פרויקט/);
+  r = await say('היי');
+  assert.doesNotMatch(r.text, /לאיזה מהם התכוונת|לא מצאתי פרויקט/);
+  assert.match(r.text, /מחכה לפרויקט/);
+  H.assertButtons(r.buttons, ['אלעד 49 צפון', 'נהריה מגרש 12', BTN.cancel]);
+  r = await say('שלום');
+  assert.match(r.text, /אני כאן/);
+  assert.ok(r.text.length < 80, `שורה קצרה: ${r.text}`);
+  // אחרי הברכות — שם פרויקט עדיין נקלט
+  r = await say('אלעד 49 צפון');
+  assert.match(r.text, /איזו דרישה\?/);
+});
