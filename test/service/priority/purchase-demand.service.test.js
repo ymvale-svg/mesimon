@@ -2319,3 +2319,21 @@ test('📑 אקסל לפרויקט: משאב אחד מתאים — בלי שאל
   await say(BTN.done);
   assert.deepEqual(pr.wrote('addDemandLine')[1].args[2], { part: 'M-1', qty: 10, chapter: '20', topic: '20-10' });
 });
+
+test('📁 שם הפרויקט שנשלח באמצע הפריטים — לא פריט: אותו פרויקט ← "כבר", פרויקט אחר ← מחליף (באג 13.12.26)', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  Prefs.remember(u.id, { company: 'test11', project: { code: 'PR1', des: 'אלעד 49 צפון' }, warehouse: 'W1' });
+  Prefs.set(u.id, 'test11', 'demandCode', '01');
+  priority(t);
+  ai(t);
+  const { say } = H.chat(t, u);
+  let r = await say('דרישת רכש');
+  assert.match(r.text, /מה צריך\?/);
+  r = await say('אלעד 49 צפון');
+  assert.match(r.text, /📁 הפרויקט כבר \*אלעד 49 צפון\*/);
+  assert.doesNotMatch(r.text, /נוספו|נוסף/);
+  r = await say('נהריה מגרש 12');
+  assert.match(r.text, /פרויקט: \*נהריה מגרש 12\* \(PR2\)/);
+  assert.doesNotMatch(r.text, /נוספו|נוסף/);
+});

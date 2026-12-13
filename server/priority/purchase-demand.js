@@ -1437,6 +1437,22 @@ function back(s, note) {
   return askItems(s, [note, '']);
 }
 
+/*
+ * 📁 שם של פרויקט, לבד, באמצע הדרישה ("מבואות דרומיים מגרש 207") — לא פריט ולא תשובה לשאלה על פריט (באג 13.12.26:
+ * נקלט כתיאור של פריט). אותו פרויקט — "כבר", והשאלה שהייתה פתוחה חוזרת; פרויקט אחר — כמו "פרויקט …".
+ */
+const PROJECT_NAME_STEPS = ['items', 'review', 'pick', 'detail', 'maker', 'topic'];
+async function projectByName(s, t) {
+  if (!PROJECT_NAME_STEPS.includes(s.step) || !s.project) return null;
+  const n = normalize(t).toLowerCase();
+  if (!n || n.length < 3) return null;
+  const all = await projectsOf(s.company).catch(() => []);
+  const p = all.find((x) => x.des && normalize(x.des).toLowerCase() === n) ?? all.find((x) => x.code && x.code.toLowerCase() === n);
+  if (!p) return null;
+  if (p.code === s.project.code) return back(s, `📁 הפרויקט כבר *${p.des}* (${p.code}).`);
+  return headerCommand(s, `פרויקט ${p.des}`);
+}
+
 async function projectAnswer(s, t, all) {
   all = all ?? [];
   const byBtn = (s.projectOptions ?? []).find((p) => sameLabel(t, p.btn ?? label(p.des)));
@@ -2191,6 +2207,8 @@ async function step(user, s, t, file, { reaction, stale = false }) {
   if (!file && s.company && s.step !== 'company' && !s.editOf) {
     const h = await headerCommand(s, t);
     if (h) return h;
+    const pn = await projectByName(s, t);
+    if (pn) return pn;
   }
   // 📋 "שורה 2 מק"ט …" / "שורה 2 לבנייה" — הרשימה הנפתחת במסך, או מוקלד
   const lc = !file && !s.prdno && LINE_STEPS.includes(s.step) ? lineChoice(t) : null;
