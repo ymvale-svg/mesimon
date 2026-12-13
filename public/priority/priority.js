@@ -2166,7 +2166,7 @@
         <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('building')}</span>חברות</h2><p>כל החברות בפריוריטי. כתיבה — לאן מותר לקלוט מהבוט ומהמסך. התראות — באילו חברות שולחים "הזמנה הועברה לספק" והודעה לחותם הבא על דרישה.</p></div>
         <div class="scroll sticky-wrap" tabindex="0" role="region" aria-label="טבלת החברות"><table class="t" id="co"></table></div>
         <div class="row-actions"><button class="btn small" id="co-add">${ui('plus')}<span>חברה</span></button>
-          <label class="btn small">${ui('plus')}<span>העלאת חותמות — כמה קבצים</span><input type="file" id="co-stamps" accept="image/png,image/jpeg" multiple hidden></label>
+          <label class="btn small co-stamps-btn">${ui('plus')}<span>העלאת חותמות — כמה קבצים</span><input type="file" id="co-stamps" class="sr-only" accept="image/png,image/jpeg" multiple></label>
           <span class="muted small">חותמת — סריקה או צילום (PNG / JPG), והיא הופכת ל-PNG שקוף לפני השמירה. כמה קבצים — לפי שם הקובץ: קוד החברה או הח.פ. (raba.png, 516941705.jpg).</span></div>
       </section>
 
