@@ -198,9 +198,11 @@ async function sendText(chatId, message, q = null) {
 
 /*
  * הודעה עם כפתורי תשובה (Green API ‎sendInteractiveButtonsReply‎: עד 3 כפתורים, כיתוב קצר). הכיתוב של הכפתור הוא
- * התשובה שהבוט מבין, ולכן גם לחיצה שחוזרת כטקסט עובדת. נכשל (החשבון / הלקוח לא תומך) — טקסט רגיל, ולא מנסים
- * שוב שעה. גוף ארוך מ-1000 תווים — הטקסט לבד, והכפתורים בהודעה קצרה אחריו.
+ * התשובה שהבוט מבין, ולכן גם לחיצה שחוזרת כטקסט עובדת. נכשל — ניסיון שני מיד (תקלה רגעית בשירות לא מעלימה את
+ * הכפתורים); נכשל שוב — טקסט רגיל, ולא מנסים ‎BUTTONS_OFF_MS‎ (היה שעה — וכל הבוט נשאר בלי כפתורים, 13.12.26).
+ * גוף ארוך מ-1000 תווים — הטקסט לבד, והכפתורים בהודעה קצרה אחריו.
  */
+const BUTTONS_OFF_MS = 10 * 60 * 1000;
 let buttonsOffUntil = 0;
 
 /**
@@ -216,11 +218,15 @@ async function sendButtons(chatId, message, buttons, q = null) {
   if (Date.now() < buttonsOffUntil) return sendText(chatId, `${message}\n\n${buttons.slice(0, 3).map((b) => `▫️ ${b}`).join('\n')}`);
   let body = message;
   if (String(message).length > 1000) { await sendText(chatId, message); body = '👇'; }
+  const send = () => WhatsApp.call(ch, 'sendInteractiveButtonsReply', { http: 'POST', body: {
+    chatId, body,
+    buttons: buttons.slice(0, 3).map((t, i) => ({ buttonId: String(i + 1), buttonText: String(t).slice(0, 20) }))
+  } });
   try {
-    const sent = await WhatsApp.call(ch, 'sendInteractiveButtonsReply', { http: 'POST', body: {
-      chatId, body,
-      buttons: buttons.slice(0, 3).map((t, i) => ({ buttonId: String(i + 1), buttonText: String(t).slice(0, 20) }))
-    } });
+    const sent = await send().catch((err) => {
+      console.error('[משימון] כפתורים בוואטסאפ נכשלו, ניסיון שני:', err.message);
+      return send();
+    });
     if (q && sent?.idMessage) {
       const u = userByPhone(String(chatId).replace(/@c\.us$/, ''));
       if (u) WaQuestions.record(u.id, sent.idMessage, q);
@@ -228,7 +234,7 @@ async function sendButtons(chatId, message, buttons, q = null) {
     return sent?.idMessage ?? null;
   } catch (err) {
     console.error('[משימון] כפתורים בוואטסאפ לא נשלחו, נשלח טקסט:', err.message);
-    buttonsOffUntil = Date.now() + 60 * 60 * 1000;
+    buttonsOffUntil = Date.now() + BUTTONS_OFF_MS;
     return sendText(chatId, `${body !== '👇' ? `${message}\n\n` : ''}${buttons.slice(0, 3).map((b) => `▫️ ${b}`).join('\n')}`);
   }
 }
