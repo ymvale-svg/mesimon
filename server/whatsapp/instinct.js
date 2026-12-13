@@ -21,6 +21,7 @@ const D = require('../core').Db;
 const DocText = require('../core').DocText;
 const Claude = require('../integrations').Claude;
 const WhatsApp = require('../integrations').Whatsapp;
+const Telegram = require('../integrations').Telegram;
 const Speech = require('../integrations').Speech;
 const OrgKnowledge = require('../agents').OrgKnowledge;
 const WaActions = require('./wa-actions');
@@ -40,12 +41,27 @@ const DEFAULT_PHONE = '16508702892';
  */
 const PROVIDERS = Object.freeze({
   meta_ai: { phone: '13135550002', name: 'Meta AI', quotes: false, timeoutMs: 3 * 60 * 1000, trusted: true, fresh: true },
-  instinct: { phone: DEFAULT_PHONE, name: 'אינסטינקט', quotes: true, timeoutMs: 6 * 60 * 1000, trusted: false }
+  instinct: { phone: DEFAULT_PHONE, name: 'אינסטינקט', quotes: true, timeoutMs: 6 * 60 * 1000, trusted: false },
+  // ✈️ אינסטינקט בטלגרם (13.12.26): מחשבון הטלגרם של הבוט (‎integrations/telegram.js‎) ל-‎instinct_telegram_user‎.
+  // העובדים ממשיכים בוואטסאפ; רק השיחה בין הבוט לאינסטינקט עוברת לטלגרם
+  instinct_telegram: { phone: DEFAULT_PHONE, name: 'אינסטינקט', quotes: true, timeoutMs: 6 * 60 * 1000, trusted: false, transport: 'telegram' }
 });
 // ברירת המחדל — אינסטינקט (13.12.26): בבדיקה, ה"שלום" ל-Meta AI מהטלפון של הבוט לא הופיע ב-Green API, ושליחה מ-Green API
 // ל-13135550002@c.us לא נמסרה — Green API לא רואה את הצ'אט עם Meta AI. Meta AI נשאר אפשרות בהגדרה בלבד
 const provider = () => PROVIDERS[D.getSetting('instinct_provider', 'instinct')] ?? PROVIDERS.instinct;
 const name = () => provider().name;
+const viaTelegram = () => provider().transport === 'telegram';
+/** אינסטינקט בטלגרם — שם המשתמש שלו (‎@…‎), מההגדרה ‎instinct_telegram_user‎ */
+const telegramPeer = () => {
+  const u = String(D.getSetting('instinct_telegram_user', '') || '').trim();
+  return u && !u.startsWith('@') && !/^\d+$/.test(u) ? `@${u}` : u;
+};
+/** מזהה הודעה בטלגרם — עם קידומת, כדי שלא יתנגש במזהים של וואטסאפ (‎out_id‎, ‎in_id‎) */
+const TG = 'tg:';
+const tgId = (id) => (id ? `${TG}${id}` : '');
+const fromTg = (id) => (String(id ?? '').startsWith(TG) ? String(id).slice(TG.length) : null);
+/** אפשר לשלוח לעוזר עכשיו */
+const ready = () => (viaTelegram() ? Telegram.configured() && Boolean(telegramPeer()) : Boolean(channel()));
 const trusted = () => Boolean(provider().trusted);
 /** הטקסט שיוצא: לספק שסומכים עליו — כמו שהוא; לאחר — בלי פרטים מזהים (‎redact‎) */
 const clean = (text) => (trusted() ? String(text ?? '') : redact(text));
@@ -87,14 +103,14 @@ const isInstinct = (p) => Boolean(p) && WhatsApp.normalizePhone(p) === phone();
 const allowed = (actor) => WaActions.allowed(actor, 'instinct');
 
 /**
- * בקשה על מסמך (קובץ שצורף, או המשך / תשובה בבקשה שהיה בה קובץ) — שורה קבועה בסוף, בלי שום פרט עלינו: נתון שאין
- * לו בוודאות — לא להשלים. באג 17.11.26: בתיקון אישור יתרה ל-30.09 אינסטינקט הכין מסמך עם יתרה ש"עדיין טעונה אימות".
- */
-/**
  * 🧹 Meta AI זוכר את השיחה, והשיחה איתו משותפת לכל העובדים (11.12.26: לשאלה "מה מס' הטל' שלך?" ענה "…רוצה שנמשיך
  * עם נושא השכר / הטקסט למנכ"ל?" — נושא של בקשה קודמת). בקשה חדשה שאינה המשך (‎fresh‎ בספק) — עם השורה הזו בראש.
  */
 const FRESH = 'בקשה חדשה, לא קשורה לשיחה הקודמת — אל תתייחס לנושאים קודמים ואל תזכיר אותם:';
+/**
+ * בקשה על מסמך (קובץ שצורף, או המשך / תשובה בבקשה שהיה בה קובץ) — שורה קבועה בסוף, בלי שום פרט עלינו: נתון שאין
+ * לו בוודאות — לא להשלים. באג 17.11.26: בתיקון אישור יתרה ל-30.09 אינסטינקט הכין מסמך עם יתרה ש"עדיין טעונה אימות".
+ */
 const NO_GUESS = '⚠️ חשוב: אם אין לך נתון בוודאות (סכום, תאריך, יתרה) — אל תשלים, אל תעגל ואל תעתיק אותו מתאריך או ממסמך אחר. השאר אותו ריק או סמן "לבדיקה", ושאל אותי.';
 const aboutFile = (row) => String(row?.text ?? '').startsWith('[📎');
 const rowById = (id) => D.get('SELECT * FROM instinct_requests WHERE id = ?', id);
@@ -320,8 +336,7 @@ function request(user, text, { file = null, ref = null, question = null } = {}) 
  */
 function search(userId, text, { timeoutMs = cfg.SEARCH_MS } = {}) {
   const body = clean(text).trim();
-  const ch = channel();
-  if (!ch || !body) return Promise.resolve(null);
+  if (!ready() || !body) return Promise.resolve(null);
   const id = Number(D.run(
     "INSERT INTO instinct_requests (user_id, kind, status, text, user_msg_id, user_chat_id, created_at) VALUES (?, 'search', 'queued', ?, '', '', ?)",
     userId, body.slice(0, 1000), D.nowIso()
@@ -344,8 +359,8 @@ function search(userId, text, { timeoutMs = cfg.SEARCH_MS } = {}) {
     // ספק בלי ציטוט — בתור, אחרי הבקשה הקודמת. נגמר הזמן בתור — לא נשלח בכלל
     acquire(id).then(async () => {
       if (!searches.has(id)) return;
-      const sent = await WhatsApp.call(ch, 'sendMessage', { http: 'POST', body: { chatId: chatId(), message: body } });
-      D.run("UPDATE instinct_requests SET status = 'sent', out_id = ?, sent_at = ? WHERE id = ?", String(sent?.idMessage ?? ''), D.nowIso(), id);
+      const outId = await transmit({ text: body });
+      D.run("UPDATE instinct_requests SET status = 'sent', out_id = ?, sent_at = ? WHERE id = ?", outId, D.nowIso(), id);
       log({ channel: 'private', userId, text: body.slice(0, 500), action: 'instinct', status: 'ok', result: `חיפוש בשביל הקוד — נשלח ל${name()}` });
     }).catch((err) => {
       console.error('[משימון] חיפוש דרך העוזר הכללי נכשל:', err.message);
@@ -372,9 +387,29 @@ function collect(row, msg) {
   entry.quiet = setTimeout(entry.finish, cfg.SEARCH_QUIET_MS);
 }
 
-async function send(id, user, text, { file, question }) {
+/**
+ * 📤 ההודעה יוצאת לעוזר — בוואטסאפ (Green API) או בטלגרם, לפי הספק. ‎quote‎ — מזהה ההודעה שלו לציטוט. מחזיר את
+ * המזהה של ההודעה שלנו (בטלגרם — עם ‎tg:‎).
+ */
+async function transmit({ text, file = null, buf = null, quote = '' }) {
+  if (viaTelegram()) {
+    const peer = telegramPeer();
+    if (!peer) throw new Error('לא הוגדר שם המשתמש של אינסטינקט בטלגרם');
+    const replyTo = fromTg(quote);
+    if (file) return tgId(await Telegram.sendFile(peer, { buf, name: file.name || 'file', caption: text, replyTo }));
+    return tgId(await Telegram.sendText(peer, text, { replyTo }));
+  }
   const ch = channel();
   if (!ch) throw new Error('הבוט אינו מחובר');
+  const q = quote && !fromTg(quote) ? { quotedMessageId: quote } : {};
+  const sent = file
+    ? await WhatsApp.call(ch, 'sendFileByUrl', { http: 'POST', body: { chatId: chatId(), urlFile: file.url, fileName: file.name || 'file', caption: text, ...q } })
+    : await WhatsApp.call(ch, 'sendMessage', { http: 'POST', body: { chatId: chatId(), message: text, ...q } });
+  return String(sent?.idMessage ?? '');
+}
+
+async function send(id, user, text, { file, question }) {
+  if (!ready()) throw new Error(viaTelegram() ? 'טלגרם לא מחובר' : 'הבוט אינו מחובר');
   let body = clean(text).trim();
   let buf = null;
   if (file) {
@@ -395,15 +430,10 @@ async function send(id, user, text, { file, question }) {
   if (file || aboutFile(prev) || aboutFile(question)) body = body ? `${body}\n\n${NO_GUESS}` : NO_GUESS;
   // ההקשר של הבקשה נשמר בלי השורה — כדי שהמשך לא יצטט אותה
   const wire = !prev && !question && provider().fresh && body ? `${FRESH}\n${body}` : body;
-  let sent;
-  if (file) {
-    sent = await WhatsApp.call(ch, 'sendFileByUrl', { http: 'POST', body: { chatId: chatId(), urlFile: file.url, fileName: file.name || 'file', caption: wire, ...(question ? { quotedMessageId: question.in_id } : {}) } });
-  } else {
-    if (!body) throw new Error('בקשה ריקה');
-    sent = await WhatsApp.call(ch, 'sendMessage', { http: 'POST', body: { chatId: chatId(), message: wire, ...(question ? { quotedMessageId: question.in_id } : {}) } });
-  }
+  if (!file && !body) throw new Error('בקשה ריקה');
+  const outId = await transmit({ text: wire, file, buf, quote: question?.in_id ?? '' });
   D.run("UPDATE instinct_requests SET status = 'sent', text = ?, out_id = ?, sent_at = ? WHERE id = ?",
-    `${file ? `[📎 ${file.name || 'קובץ'}] ` : ''}${body}`.slice(0, 1000), String(sent?.idMessage ?? ''), D.nowIso(), id);
+    `${file ? `[📎 ${file.name || 'קובץ'}] ` : ''}${body}`.slice(0, 1000), outId, D.nowIso(), id);
   log({ channel: 'private', userId: user.id, who: user.full_name, text: body.slice(0, 500), action: 'instinct', status: 'ok', result: question ? `תשובה לשאלה — נשלחה ל${name()}` : `נשלח ל${name()}` });
   const timer = setTimeout(() => { void expire(id); }, timeoutMs());
   timer.unref?.();
@@ -507,7 +537,10 @@ async function deliver(row, msg) {
   const text = String(msg.text ?? '').trim();
   const ch = channel();
   let sentId = null;
-  if (msg.file && ch) {
+  if (msg.file?.buf && ch) {
+    // מטלגרם — הקובץ כבר הורד: עולה לוואטסאפ של העובד
+    sentId = (await WhatsApp.sendFile(ch, to, { buf: msg.file.buf, fileName: msg.file.name || 'file', mime: msg.file.mime || 'application/octet-stream', caption: text }))?.idMessage ?? null;
+  } else if (msg.file && ch) {
     sentId = (await WhatsApp.call(ch, 'sendFileByUrl', { http: 'POST', body: { chatId: to, urlFile: msg.file.url, fileName: msg.file.name || 'file', caption: text } }))?.idMessage ?? null;
   } else if (text) {
     sentId = await sendText(to, text);
@@ -691,6 +724,29 @@ function alertAdmins(text) {
 }
 
 
+/**
+ * ✈️ האזנה לאינסטינקט בטלגרם — כשהספק הוא ‎instinct_telegram‎. נקרא כשהבוט עולה (‎WaBot.start‎) ואחרי שינוי בהגדרה או
+ * התחברות. הודעה מטלגרם נכנסת ל-‎receive‎ כמו הודעה מוואטסאפ: מזהים עם ‎tg:‎, ציטוט לפי ‎replyTo‎, קובץ — עם התוכן.
+ */
+let unlisten = null;
+let listening = '';
+function start() {
+  const peer = viaTelegram() ? telegramPeer() : '';
+  if (peer === listening) return Boolean(peer);
+  unlisten?.();
+  unlisten = null;
+  listening = peer;
+  if (!peer) return false;
+  unlisten = Telegram.listen(peer, (m) => receive({
+    ...m,
+    id: tgId(m.id),
+    replyTo: { id: tgId(m.replyTo?.id), button: false },
+    phone: phone(),
+    chatId: `telegram:${peer}`
+  }));
+  return true;
+}
+
 function reset() {
   for (const t of timers.values()) clearTimeout(t);
   timers.clear();
@@ -701,13 +757,16 @@ function reset() {
   forwarded.clear();
   alerts = [];
   lastDelivery = { id: 0, at: 0 };
+  unlisten?.();
+  unlisten = null;
+  listening = '';
   for (const release of holds.values()) release();
   holds.clear();
   line = Promise.resolve();
 }
 
 module.exports = {
-  DEFAULT_PHONE, PROVIDERS, name, trusted, clean, TRIGGER, MENTION, phone, isInstinct, isAssistantChat, allowed, redact, checkFile, offerFile, askedFile, peekFile, takeFile, takeFiles, fileCount, requestFiles, request, search, receive, openQuestion, awaitingReply, isReplyTo, inConversation, looksLikeDocument,
+  DEFAULT_PHONE, PROVIDERS, name, trusted, clean, start, ready, telegramPeer, TRIGGER, MENTION, phone, isInstinct, isAssistantChat, allowed, redact, checkFile, offerFile, askedFile, peekFile, takeFile, takeFiles, fileCount, requestFiles, request, search, receive, openQuestion, awaitingReply, isReplyTo, inConversation, looksLikeDocument,
   NO_GUESS, FRESH,
   _internal: { cfg, reset, targetOf, classify, expire }
 };

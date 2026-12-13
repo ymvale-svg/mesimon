@@ -21,5 +21,6 @@ module.exports = {
   get Timeless() { return require('./timeless'); },
   get Tiful360() { return require('./tiful360'); },
   get Mailer() { return require('./mailer'); },
-  get McpClient() { return require('./mcp-client'); }
+  get McpClient() { return require('./mcp-client'); },
+  get Telegram() { return require('./telegram'); }
 };
