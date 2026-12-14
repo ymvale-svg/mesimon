@@ -584,8 +584,11 @@ async function suggestionDecision(actor, { approve, letters }, state, { dry, out
         continue;
       }
       try {
-        taskId = dry ? null : await MailScan.approve(id, actor, { dueDate: d.dueDate || localDay(0), how: 'bot' });
-        lines.push(`✅ ${letter}. נפתחה משימה: ${title}${d.dueDate && d.dueDate !== localDay(0) ? ` · 📅 ${shortDate(d.dueDate)}` : ''}${test}`);
+        // יעד שכבר עבר ← היום: העובד פותח את המשימה עכשיו, כדי לטפל בה — לא שתיוולד באיחור (סקירה 10.12.26).
+        // כמו הצעה בלי יעד, שנפתחת להיום. יעד עתידי — כמו שהוא
+        const due = d.dueDate && d.dueDate > localDay(0) ? d.dueDate : localDay(0);
+        taskId = dry ? null : await MailScan.approve(id, actor, { dueDate: due, how: 'bot' });
+        lines.push(`✅ ${letter}. נפתחה משימה: ${title}${due !== localDay(0) ? ` · 📅 ${shortDate(due)}` : ''}${test}`);
         done.push(`אושרה: ${title}`);
       } catch (err) {
         lines.push(`❌ ${letter}. לא הצלחתי: ${err.message}`);
