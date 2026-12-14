@@ -1205,7 +1205,9 @@
     const invLink = (d) => `<a class="btn small prio" href="${esc(d.link)}" target="_blank" rel="noopener">פתיחה בפריוריטי · <span class="ltr-inline">${esc(d.ivnum)}</span></a>${d.by ? `<div class="muted small">נוצרה ע"י ${esc(d.by)}${d.at ? ` · ${esc(dm(String(d.at).slice(0, 10)))}` : ''}</div>` : ''}`;
     // 🅿️ (10.12.26) בטבלת "ממתין לתשלום" — אייקון פריוריטי, P בעיגול: ירוק — יש חשבונית ספק ועוד לא קושר אליה תשלום
     // (העברה / המחאה); אדום — כל השאר (אין חשבונית, או שכבר יצא תשלום). הקישור / הכפתור — כמו קודם, בלי הכיתוב
-    const prioP = (ok) => `<span class="prio-p ${ok ? 'pp-ok' : 'pp-bad'}" aria-hidden="true">P</span>`;
+    // הסמל של פריוריטי (‎priority-mark.svg‎) בלבן — בתוך העיגול הצבעוני (14.12.26: במקום האות P)
+    const PRIO_MARK = '<svg viewBox="18 -2 226 270" fill="currentColor"><path d="M80 0h4a11 11 0 0 1 11 11v104a10 10 0 0 1-4.6 8.4L40 153a12 12 0 0 1-18-10.3V60A60 60 0 0 1 80 0z"/><path d="M122 0h46a72 72 0 0 1 72 72v120a13 13 0 0 1-13 13h-42a13 13 0 0 1-13-13V86a13 13 0 0 0-13-13h-37a12 12 0 0 1-12-12V12a12 12 0 0 1 12-12z"/><path d="M105 137h41a12 12 0 0 1 12 12v46a12 12 0 0 1-12 12h-36a12 12 0 0 0-12 12v34a12 12 0 0 1-12 12H42a12 12 0 0 1-12-12v-41a75 75 0 0 1 75-75z"/></svg>';
+    const prioP = (ok) => `<span class="prio-p ${ok ? 'pp-ok' : 'pp-bad'}" aria-hidden="true">${PRIO_MARK}</span>`;
     const prioPaid = (i) => Boolean(r.toPayment?.made?.[i.ref] || i.paymentRef);
     const prioLink = (i, href, title) => `<a class="btn small icon-only prio-go" href="${esc(href)}" target="_blank" rel="noopener" title="${esc(title)}" aria-label="${esc(title)}">${prioP(!prioPaid(i))}</a>`;
     const invCell = (i) => {

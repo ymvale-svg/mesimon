@@ -393,6 +393,8 @@ test('לוח התשלומים (10.12.26): העברה / המחאה / הוראת �
   assert.match(js, /const prioPaid = \(i\) => Boolean\(r\.toPayment\?\.made\?\.\[i\.ref\] \|\| i\.paymentRef\)/);
   assert.match(js, /prioP\(!prioPaid\(i\)\)/, 'יש חשבונית: ירוק רק כשלא קושר תשלום');
   assert.match(js, /pay-inv-go" title="[^"]*">\$\{prioP\(false\)\}<span class="sr-only">חשבונית ספק<\/span>/, 'אין חשבונית — אדום');
+  assert.match(js, /const PRIO_MARK = '<svg viewBox="18 -2 226 270" fill="currentColor">/, 'הסמל של פריוריטי, לא האות P (14.12.26)');
+  assert.match(js, /aria-hidden="true">\$\{PRIO_MARK\}<\/span>/);
   assert.match(css, /\.prio-p\.pp-ok \{ background: var\(--ok\); \}/);
   assert.match(css, /\.prio-p\.pp-bad \{ background: var\(--bad\); \}/);
 });
