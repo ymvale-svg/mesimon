@@ -10,6 +10,7 @@ module.exports = {
   get GoodsReceipt() { return require('./goods-receipt'); },
   get GrPdf() { return require('./gr-pdf'); },
   get PurchaseDemand() { return require('./purchase-demand'); },
+  get FlowConverse() { return require('./flow-converse'); },
   get PdReturn() { return require('./pd-return'); },
   get PdParts() { return require('./pd-parts'); },
   get BuyerNotices() { return require('./buyer-notices'); },
