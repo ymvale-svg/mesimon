@@ -15,6 +15,7 @@ const WaActions = require('../../../server/whatsapp/wa-actions');
 boot();
 Bot.save({ apiUrl: 'http://localhost:9', instanceId: '1', apiToken: 'tok', phone: '0509999999' });
 D.setSetting('wa_actions', {});
+D.setSetting('instinct_provider', 'instinct'); // הבדיקות כאן — לספק שעונה בציטוט; Meta AI (בלי ציטוט, בתור) — ‎instinct-meta-ai.test.js‎
 
 const IN = '16508702892';
 const IN_CHAT = `${IN}@c.us`;
@@ -323,8 +324,10 @@ test('שתי בקשות פתוחות של אותו עובד — תשובה בל�
   assert.deepEqual(toUser(wa, u).map((c) => c.body.message), ['הנה ההזמנה בכחול']);
 });
 
-test('עיצוב לוקח זמן — 90 שניות אינן "לא ענה"; הזמן הקצוב הוא דקות', () => {
-  assert.ok(Instinct._internal.cfg.TIMEOUT_MS >= 5 * 60 * 1000);
+test('עיצוב לוקח זמן — 90 שניות אינן "לא ענה"; הזמן הקצוב הוא דקות (לפי הספק)', () => {
+  assert.equal(Instinct._internal.cfg.TIMEOUT_MS, null, 'הזמן הקצוב — של הספק');
+  assert.ok(Instinct.PROVIDERS.instinct.timeoutMs >= 5 * 60 * 1000);
+  assert.ok(Instinct.PROVIDERS.meta_ai.timeoutMs >= 2 * 60 * 1000);
 });
 
 test('הודעה יזומה — ה-AI רואה גם בקשה שעוד בטיפול', async (t) => {
@@ -552,6 +555,51 @@ test('📷 אחרי "מה לעשות עם התמונה?" — בקשה אחרת �
   assert.equal(toInstinct(wa).length, 0);
 });
 
+/*
+ * 🔒 סריקת אבטחה 10.12.26: התשובה ל"מה לעשות עם התמונה?" שולחת רק את התמונה שעליה נשאלה השאלה — לא קובץ אחר שממתין
+ * (למשל מסמך מהצעת קבלת סחורה שירדה), שעליו צריך לשאול כן/לא (#238). ו"טעות" / "לא" — התמונה לא יוצאת.
+ */
+const otherAi = (t) => Fakes.claude(t, (opts) => {
+  const keys = Object.keys(opts.schema?.properties ?? {});
+  if (keys.includes('document')) return { document: false, what: 'צילום מסך' };
+  if (keys.includes('identifying')) return { identifying: false, what: '' };
+  if (keys.includes('request_id')) return { request_id: 0, asks_for_info: false, reason: '' };
+  return { intent: 'other', ready: true, reply: 'בסדר' };
+});
+
+test('🔒 אחרי "מה לעשות עם התמונה?" — רק התמונה יוצאת, לא מסמך אחר שממתין', async (t) => {
+  const wa = setup(t);
+  otherAi(t);
+  t.mock.method(Speech, 'download', async () => ({ buf: Buffer.alloc(20000, 1), mime: 'image/jpeg' }));
+  grOn(t);
+  const u = person();
+  Instinct.offerFile(u.id, { url: 'https://x/invoice.pdf', mime: 'application/pdf', name: 'invoice.pdf' });
+  await say(u.phone, '', PHOTO);
+  wa.clear();
+  await say(u.phone, 'איך אני רושם שם שלי במקום יוזר?');
+  await settle();
+  const out = toInstinct(wa);
+  assert.equal(out.length, 1, 'רק בקשה אחת');
+  assert.equal(out[0].body.urlFile, 'https://x/office.jpg');
+  assert.ok(!out.some((c) => JSON.stringify(c.body).includes('invoice.pdf')), 'המסמך האחר לא יצא');
+});
+
+for (const no of ['טעות', 'לא', 'סתם, שלחתי בטעות']) {
+  test(`🔒 אחרי "מה לעשות עם התמונה?" — "${no}": התמונה לא יוצאת`, async (t) => {
+    const wa = setup(t);
+    otherAi(t);
+    t.mock.method(Speech, 'download', async () => ({ buf: Buffer.alloc(20000, 1), mime: 'image/jpeg' }));
+    grOn(t);
+    const u = person();
+    await say(u.phone, '', PHOTO);
+    wa.clear();
+    await say(u.phone, no);
+    await settle();
+    assert.equal(toInstinct(wa).length, 0);
+    assert.equal(Instinct.fileCount(u.id), 0, 'התמונה ירדה');
+  });
+}
+
 test('📷 צילום של חשבונית בלי כיתוב — קבלת סחורה, כמו קודם', async (t) => {
   const wa = setup(t);
   photoAi(t, { document: true });
@@ -720,6 +768,25 @@ test('📎 "תעביר את הקובץ הזה" (ה-AI: "אחר") — שואלי�
   await settle();
   assert.equal(toInstinct(wa).length, 0);
   assert.deepEqual(wa.reactions(), ['👌'], '"בסדר, הקובץ לא נשלח" — כמו בשאר הבוט: 👌 על ההודעה');
+});
+
+// 🔒 סריקת אבטחה 10.12.26: "כן" שולח רק את הקבצים שנספרו בשאלה — קובץ שהגיע אחריה לא יוצא בלי שאלה משלו
+test('📎 "לשלוח את הקובץ לאינסטינקט?" — קובץ שהגיע אחרי השאלה לא יוצא עם ה"כן"', async (t) => {
+  const wa = setup(t);
+  ai(t, { intent: 'other' });
+  t.mock.method(Speech, 'download', async () => ({ buf: Buffer.alloc(20000, 1), mime: 'application/pdf' }));
+  const u = person();
+  await say(u.phone, '', { kind: 'documentMessage', file: { url: 'https://x/d.pdf', mime: 'application/pdf', name: 'd.PDF' } });
+  await say(u.phone, 'תעביר את הקובץ הזה');
+  await settle();
+  assert.match(wa.texts().at(-1), /לשלוח את הקובץ לאינסטינקט\?/);
+  Instinct.offerFile(u.id, { url: 'https://x/late.pdf', mime: 'application/pdf', name: 'late.pdf' });
+  await say(u.phone, 'כן ✅');
+  await settle();
+  const out = toInstinct(wa);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].body.urlFile, 'https://x/d.pdf');
+  assert.ok(!out.some((c) => JSON.stringify(c.body).includes('late.pdf')));
 });
 
 test('התשובה של אינסטינקט נגמרת בשאלה ("להכין כך?") — "כן, אבל על העמוד השני" חוזר אליו בציטוט, גם כשה-AI לא מזהה', async (t) => {

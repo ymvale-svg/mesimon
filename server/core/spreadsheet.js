@@ -148,6 +148,29 @@ function parseXlsx(buffer) {
   return parseSheet(sheet, shared);
 }
 
+/**
+ * כל הגיליונות לפי השם, בסדר שבחוברת: ‎[{ name, rows }]‎. הקשר בין השם לקובץ — ב-‎xl/_rels/workbook.xml.rels‎
+ * (‎r:id‎ ← ‎Target‎); אין קשר — לפי המספר של הגיליון.
+ */
+function parseXlsxSheets(buffer) {
+  const zip = readZip(buffer, (name) =>
+    name === 'xl/sharedStrings.xml' || name === 'xl/workbook.xml' || name === 'xl/_rels/workbook.xml.rels' || /^xl\/worksheets\/sheet\d+\.xml$/.test(name));
+  const shared = parseSharedStrings(zip.get('xl/sharedStrings.xml')?.toString('utf8'));
+  const book = zip.get('xl/workbook.xml')?.toString('utf8') ?? '';
+  const rels = new Map([...(zip.get('xl/_rels/workbook.xml.rels')?.toString('utf8') ?? '')
+    .matchAll(/<Relationship\b[^>]*?\bId="([^"]+)"[^>]*?\bTarget="([^"]+)"/g)].map(([, id, target]) => [id, target]));
+  const out = [];
+  [...book.matchAll(/<sheet\b([^>]*)\/?>/g)].forEach(([, attrs], i) => {
+    const name = decodeXml(/\bname="([^"]*)"/.exec(attrs)?.[1] ?? `גיליון${i + 1}`);
+    const rid = /\br:id="([^"]+)"/.exec(attrs)?.[1];
+    const target = rels.get(rid)?.replace(/^\/?(xl\/)?/, '') ?? `worksheets/sheet${i + 1}.xml`;
+    const xml = zip.get(`xl/${target}`);
+    if (xml) out.push({ name, rows: parseSheet(xml.toString('utf8'), shared) });
+  });
+  if (!out.length) return [{ name: 'גיליון1', rows: parseXlsx(buffer) }];
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // CSV
 // ---------------------------------------------------------------------------
@@ -227,4 +250,4 @@ function parse(buffer, filename = '') {
   return parseCsv(buffer);
 }
 
-module.exports = { parse, parseCsv, parseXlsx, decodeText, columnIndex, readZip, decodeXml };
+module.exports = { parse, parseCsv, parseXlsx, parseXlsxSheets, decodeText, columnIndex, readZip, decodeXml };

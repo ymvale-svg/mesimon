@@ -174,6 +174,22 @@ function statusOf(ref) {
   };
 }
 
+/**
+ * 🚦 המצב של הוראת ההעברה בכל שורה בלוח (10.12.26) — לצבע הכפתור: ‎{ [ref]: 'pending' | 'approved' | 'rejected' | 'cancelled' }‎,
+ * לפי הבקשה האחרונה של השורה. שורה בלי בקשה — לא ברשימה.
+ */
+function statusesOf(refs) {
+  const list = [...new Set((refs ?? []).map(String))];
+  if (!list.length) return {};
+  const out = {};
+  for (let i = 0; i < list.length; i += 500) {
+    const part = list.slice(i, i + 500);
+    const rows = D.all(`SELECT ref, status FROM transfer_signs WHERE id IN (SELECT MAX(id) FROM transfer_signs WHERE ref IN (${part.map(() => '?').join(',')}) GROUP BY ref)`, ...part);
+    for (const r of rows) out[r.ref] = r.status;
+  }
+  return out;
+}
+
 function cancelRow(id, actor, why) {
   const r = load(id);
   if (!r || r.status !== 'pending') return false;
@@ -249,6 +265,16 @@ async function pdfOf(token) {
   const x = byToken(token);
   if (!x) return null;
   return { buf: await Letter.render(x.r.company, x.r.letter, signedOf(x.r)), fileName: `הוראת העברה — ${x.r.supplier}.pdf` };
+}
+
+/**
+ * ✅ (10.12.26) הכפתור הירוק בשורה — ה-PDF החתום של ההוראה שאושרה (האחרונה של השורה), להורדה ישר. ‎null‎ — אין הוראה מאושרת.
+ */
+async function signedPdf(ref) {
+  const x = D.get("SELECT id FROM transfer_signs WHERE ref = ? ORDER BY id DESC LIMIT 1", String(ref ?? ''));
+  const r = x ? load(x.id) : null;
+  if (!r || r.status !== 'approved') return null;
+  return { buf: await Letter.render(r.company, r.letter, signedOf(r)), fileName: `הוראת העברה חתומה — ${r.supplier} — ${Letter.dmy(r.letter.date)}.pdf` };
 }
 
 /** חתימה: ‎image‎ — ‎data:image/png;base64,…‎ מהקנבס */
@@ -333,4 +359,4 @@ async function complete(r) {
   return result;
 }
 
-module.exports = { stampAt, isCeo, start, statusOf, cancel, view, pdfOf, sign, reject, complete, SignError, TTL_DAYS, ATTACH_KINDS, _byToken: byToken };
+module.exports = { stampAt, isCeo, start, statusOf, statusesOf, signedPdf, cancel, view, pdfOf, sign, reject, complete, SignError, TTL_DAYS, ATTACH_KINDS, _byToken: byToken };

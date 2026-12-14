@@ -97,7 +97,8 @@ async function morning(userId, { events = async () => [] } = {}) {
   if (reminders.length) lines.push(`⏰ ${joinSome(reminders.map((r) => `${oneLine(r.text, 45)} — ${time(r.due_at)}`))}`);
   if (suggestions) lines.push(`💡 ${suggestions === 1 ? 'הצעת משימה אחת' : `${suggestions} הצעות משימה`} במשימון`);
 
-  if (!lines.length) return { text: `${hello}, אין היום שום דבר דחוף. יום טוב! 🌼` };
+  // 🔕 "לא רוצה עדכון יומי כשאין לי כלום" (‎botPrefs.digestSkipEmpty‎, סקירה 9.12.26) — יום בלי כלום, בלי הודעה
+  if (!lines.length) return D.userPrefs(userId)?.botPrefs?.digestSkipEmpty ? null : { text: `${hello}, אין היום שום דבר דחוף. יום טוב! 🌼` };
   const buttons = [toAnswer.length ? WaUi.mailWalkLabel(toAnswer.length) : null, TODAY_BTN].filter(Boolean);
   return { text: [hello, ...lines].slice(0, MORNING_MAX_LINES).join('\n'), buttons };
 }
@@ -173,4 +174,33 @@ async function tick(io) {
   }
 }
 
-module.exports = { tick, answer, morning, evening, moveTo, BTN };
+/*
+ * 🔕 / 🔔 העדכון היומי מהבוט (סקירה 9.12.26: "לא רוצה לקבל עדכון יומי אם אין לי שום דבר היום" נענה "אני לא יכול לשנות מכאן").
+ *   • "… כשאין לי כלום" ← ‎botPrefs.digestSkipEmpty‎: יום בלי כלום — בלי הודעת בוקר; ביום עם משהו — כרגיל.
+ *   • "… בכלל" / "בלי עדכון יומי" ← ‎botPrefs.dayDigest = false‎ (ההגדרה הקיימת: בלי סיכום בוקר וערב).
+ *   • "תחזיר את העדכון היומי" ← שניהם חוזרים.
+ */
+const DIGEST_WORD = '(?:ה?עדכון|ה?סיכום|ה?הודעה)\\s+(?:ה?יומי(?:ת)?|ה?בוקר|של\\s+ה?בוקר)';
+const STOP_DIGEST = new RegExp(`^(?:אני\\s+)?(?:לא\\s+(?:רוצה|רוצים|צריך|צריכה)|בלי|תפסיק(?:י)?|אל\\s+(?:תשלח|תשלחי))(?:\\s+(?:לקבל|לשלוח|לי|את))*\\s+${DIGEST_WORD}`);
+const EMPTY_DAY = /(?:אין\s+(?:לי\s+)?(?:כלום|שום\s+דבר|משהו|מה)|כשאין|ריק)/;
+const BACK_DIGEST = new RegExp(`^(?:תחזיר(?:י)?|להחזיר|החזר|תפעיל(?:י)?|להפעיל)\\s+(?:לי\\s+)?(?:את\\s+)?${DIGEST_WORD}`);
+
+/** פקודה בבוט על העדכון היומי. ‎{ text, result }‎, או ‎null‎ — לא פקודה כזו */
+function command(userId, text) {
+  const n = WaUi.normalize(text).replace(/[.!]+$/, '').trim();
+  const prefs = D.userPrefs(userId)?.botPrefs ?? {};
+  const save = (patch) => D.setUserPref(userId, 'botPrefs', { ...prefs, ...patch });
+  if (BACK_DIGEST.test(n)) {
+    save({ dayDigest: true, digestSkipEmpty: false });
+    return { text: '☀️ חזרנו — סיכום בוקר בכל יום עבודה, וסיכום סוף יום ב-17:00.', result: 'החזיר עדכון יומי' };
+  }
+  if (!STOP_DIGEST.test(n)) return null;
+  if (EMPTY_DAY.test(n)) {
+    save({ digestSkipEmpty: true, dayDigest: true });
+    return { text: '🔕 סגור — ביום שאין בו כלום לא אשלח עדכון בוקר. ביום שיש משהו — כרגיל. להחזיר: "תחזיר את העדכון היומי".', result: 'בלי עדכון בוקר ביום ריק' };
+  }
+  save({ dayDigest: false });
+  return { text: '🔕 סגור — לא אשלח יותר סיכום בוקר וסיכום סוף יום. להחזיר: "תחזיר את העדכון היומי".', result: 'בלי עדכון יומי' };
+}
+
+module.exports = { tick, answer, morning, evening, moveTo, command, BTN };

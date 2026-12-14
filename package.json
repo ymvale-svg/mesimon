@@ -14,7 +14,8 @@
     "arch": "node tools/arch.js"
   },
   "optionalDependencies": {
-    "priority-web-sdk": "3.0.39"
+    "priority-web-sdk": "3.0.39",
+    "teleproto": "^1.237.0"
   },
   "engines": {
     "node": ">=22.5.0"

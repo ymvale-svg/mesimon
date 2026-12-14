@@ -214,6 +214,20 @@ function parseOutput(data) {
  * @param {boolean} [opts.live]              מישהו מחכה (✨ שאל, הבוט) — מצב מהיר, כמו ב-‎json‎
  * @returns {Promise<{text: string, calls: Array<{name, input, ok, ms}>}>}
  */
+/*
+ * 🧩 קריאה לכלי שנכתבה כמלל (סקירה לילית 9.12.26): בסבב שבו אין למודל כלים (הסבב האחרון) הוא לפעמים "קורא" לכלי
+ * במלל — '<invoke name="…"><parameter …>…' — וזה הגיע לעובד בוואטסאפ כתשובה. מלל כזה לעולם לא חוזר.
+ */
+const TOOL_MARKUP = /<\/?(?:antml:)?(?:function_calls|invoke|parameter)\b/;
+function stripToolMarkup(text) {
+  return String(text ?? '')
+    .replace(/<(?:antml:)?function_calls>[\s\S]*?(?:<\/(?:antml:)?function_calls>|$)/g, '')
+    .replace(/<(?:antml:)?invoke\b[\s\S]*?(?:<\/(?:antml:)?invoke>|$)/g, '')
+    .replace(/<\/?(?:antml:)?(?:function_calls|invoke|parameter)\b[^>]*>/g, '')
+    .trim();
+}
+const NO_MORE_TOOLS = 'אין עוד כלים בשיחה הזו — ענה עכשיו במלל רגיל, ממה שכבר יש לך, בלי לכתוב קריאות לכלים.';
+
 async function withTools({ system, content, tools, onTool, effort = 'medium', model: modelId = null, maxTurns = 6, onUsage = null, live = false, feature = null, userId = null, serverTools = null }) {
   // כלים שרצים אצל Anthropic (חיפוש ברשת — ‎WEB_SEARCH‎) — לצד הכלים שלנו; ‎onTool‎ לא נקרא עליהם
   const allTools = [...(tools ?? []), ...(serverTools ?? [])];
@@ -225,8 +239,9 @@ async function withTools({ system, content, tools, onTool, effort = 'medium', mo
   const messages = [{ role: 'user', content }];
   const calls = [];
 
+  let retried = false;
   for (let turn = 0; ; turn++) {
-    const last = turn >= maxTurns;
+    const last = turn >= maxTurns || retried;
     const body = {
       model: chosen,
       max_tokens: 16000,
@@ -283,8 +298,20 @@ async function withTools({ system, content, tools, onTool, effort = 'medium', mo
     }
     const uses = blocks.filter((b) => b.type === 'tool_use');
     if (data?.stop_reason !== 'tool_use' || !uses.length || last) {
-      const text = blocks.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
+      let text = blocks.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
       if (!text && data?.stop_reason === 'max_tokens') throw new AiError('תשובת ה-AI נקטעה באמצע');
+      if (TOOL_MARKUP.test(text)) {
+        console.error(`[משימון] ה-AI כתב קריאה לכלי כמלל (${feature ?? 'other'}, סבב ${turn + 1}${last ? ', אחרון' : ''}) — לא נשלח לעובד`);
+        text = stripToolMarkup(text);
+        if (!text) {
+          // סבב אחד נוסף, בלי כלים, עם בקשה מפורשת לענות במלל
+          if (retried) throw new AiError('ה-AI לא החזיר תשובה תקינה (כתב קריאה לכלי במקום תשובה)');
+          retried = true;
+          messages.push({ role: 'assistant', content: [{ type: 'text', text: '…' }] });
+          messages.push({ role: 'user', content: [{ type: 'text', text: NO_MORE_TOOLS }] });
+          continue;
+        }
+      }
       return { text, calls };
     }
 
@@ -302,7 +329,8 @@ async function withTools({ system, content, tools, onTool, effort = 'medium', mo
         return { type: 'tool_result', tool_use_id: u.id, content: `שגיאה: ${err.message}`, is_error: true };
       }
     }));
-    messages.push({ role: 'user', content: results });
+    // הסבב הבא הוא האחרון (בלי כלים) — אומרים לו, כדי שלא "יקרא" לכלי במלל
+    messages.push({ role: 'user', content: turn + 1 >= maxTurns ? [...results, { type: 'text', text: NO_MORE_TOOLS }] : results });
   }
 }
 

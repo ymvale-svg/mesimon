@@ -89,3 +89,18 @@ test('decide — התראה על מייל שנדחקה: חוזרת כל עוד �
   assert.equal(Q.decide(q, null, { alertOpen: () => false }), 'closed', 'כבר נענתה — לא שולחים פעמיים');
   assert.equal(Q.decide({ ...q, draft: { kind: 'email' }, key: Q.draftKey({ kind: 'email' }) }, null, { alertOpen: () => true }), 'closed', 'טיוטת מייל רגילה — לא מוחזרת');
 });
+
+// סקירה 9.12.26: "📬 מייל לענות" ← טיוטת תשובה ("כן, לשלוח ✅") ← "☀️ מה יש לי היום" (הטיוטה נדחקה) ← "כן, לשלוח ✅" על הטיוטה
+// נענה "השאלה הזו כבר לא פתוחה", והתשובה לא יצאה. הצעת תשובה למייל בתוקף שעתיים — כל עוד ההצעה עוד ממתינה, הכפתור מחזיר אותה.
+test('📬 טיוטת תשובה למייל (מהמעבר על המיילים) שנדחקה ב"היום" — "כן" עליה חוזר, בתוך שעתיים ועד שנענתה', () => {
+  const now = Date.parse('2026-12-09T06:17:00Z');
+  const draft = { kind: 'mail_reply', reply: { to: 'x', subject: 's', body: 'b' }, suggestionIds: [41], walk: true, buttons: ['כן ✅', 'לא ❌'], offeredAt: '2026-12-09T06:17:00.000Z' };
+  // הטיוטה נדחקה — סומנה "נענתה" כשהשיחה עברה ל"היום" (‎markAnsweredKey‎)
+  const q = { id: 'm1', at: now, owner: 'chat', draft, key: Q.draftKey(draft), awaiting: true, answered: true, answer: '' };
+  assert.equal(Q.decide(q, null, { text: 'כן, לשלוח ✅', alertOpen: () => true, now: now + 60000 }), 'restore');
+  assert.equal(Q.decide(q, null, { text: 'כן, לשלוח ✅', alertOpen: () => false, now: now + 60000 }), 'closed', 'ההצעה כבר טופלה (נשלחה) — לא שולחים פעמיים');
+  assert.equal(Q.decide(q, null, { text: 'כן, לשלוח ✅', alertOpen: () => true, now: now + 3 * 60 * 60 * 1000 }), 'closed', 'אחרי שעתיים — לא');
+  // טיוטת תשובה בלי הצעה במסד — אין איך לבדוק שלא נשלחה — לא מוחזרת
+  const bare = { kind: 'mail_reply', reply: { to: 'x' }, offeredAt: draft.offeredAt };
+  assert.equal(Q.decide({ ...q, draft: bare, key: Q.draftKey(bare) }, null, { alertOpen: () => true, now: now + 60000 }), 'closed');
+});

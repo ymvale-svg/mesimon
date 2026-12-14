@@ -58,6 +58,9 @@ const GUESS_EARLY_DAYS = 3;
 // 📅 לפי הוראת ההעברה (07.12.26): עד 10 ימים אחרי — ודאי; חודש אחורה — הצעה
 const ORDER_AFTER_DAYS = 10;
 const ORDER_BEFORE_DAYS = 30;
+// ✅ "שולם" לפי סכום ותאריך (10.12.26): תשלום עד 10 ימים אחרי תאריך המסמך, ואין מאחוריו מסמך פתוח או תשלום לא מותאם של הספק —
+//    זה התשלום שלו: יוצא מ"ממתין לתשלום" ל"שולם" ול"סגירת חשבוניות" (‎nearPaid‎)
+const NEAR_AFTER_DAYS = 10;
 // 🏦 החברה שמשלמת לפעמים בשביל האחרות (ומתקזזת אחר כך) — אשל הירדן יזום ובנין
 const PAYER = 'a160226';
 const addDays = (iso, n) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
@@ -282,6 +285,31 @@ function guessPaid({ items, payments }) {
     }
   }
   return { paid, ambiguous };
+}
+
+/**
+ * ✅ "שולם" לפי סכום ותאריך (טהור; 10.12.26 — "קבלת סחורה ב-15.10, ו-4 ימים אחר כך שולם — זה התשלום שלו"). מתוך מה ש-‎guessPaid‎ מצא
+ * (‎paid‎), שיוך אחד מול אחד (לא "לבדיקה", לא תשלום אחד לכמה מסמכים) הוא ודאי כש:
+ *   • התשלום מיום המסמך ועד ‎NEAR_AFTER_DAYS‎ אחריו;
+ *   • אין מאחוריו מסמך פתוח של הספק — מסמך מוקדם יותר שלא נמצא לו תשלום (אולי התשלום הזה שלו, של החודש הקודם);
+ *   • אין מאחוריו תשלום לא מותאם של הספק — תשלום שלא שויך לאף מסמך, מחודש לפני המסמך ועד התשלום (אולי הוא התשלום של המסמך).
+ * ‎items‎ / ‎payments‎ — כמו ב-‎guessPaid‎ (כל המסמכים הפתוחים של החברה, וכל התשלומים שלא נקשרו). מחזיר ‎Set‎ של ‎ref‎.
+ */
+function nearPaid({ items, payments, paid }) {
+  const out = new Set();
+  const usedPays = new Set([...paid.values()].flatMap((m) => String(m.ref).split(', ')));
+  const day = (it) => String(it.date || '').slice(0, 10);
+  for (const it of items) {
+    const m = paid.get(it.ref);
+    if (!m || m.ambiguous || m.suggest || m.group || m.order || !/^\d{4}-\d{2}-\d{2}$/.test(day(it))) continue;
+    if (!(m.date >= day(it) && m.date <= addDays(day(it), NEAR_AFTER_DAYS))) continue;
+    const openBehind = items.some((x) => x.ref !== it.ref && x.supplier === it.supplier && Number(x.amount) > 0 && !paid.has(x.ref) && day(x) && day(x) < day(it));
+    if (openBehind) continue;
+    const from = addDays(day(it), -ORDER_BEFORE_DAYS);
+    const payBehind = payments.some((p) => p.supplier === it.supplier && p.ref !== m.ref && !usedPays.has(p.ref) && p.date >= from && p.date <= m.date);
+    if (!payBehind) out.add(it.ref);
+  }
+  return out;
 }
 
 /** הצירופים (2–4 מסמכים, עד שניים) שסכומם ‎amount‎ (עד ₪2) — לתשלום אחד על כמה מסמכים */
@@ -522,6 +550,12 @@ async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) 
     const usedO = new Set([...o.paid.values()].map((x) => x.ref));
     const g = guessPaid({ items: o.rest, payments: all.filter((x) => !usedO.has(x.ref)) });
     for (const [ref, m] of o.paid) g.paid.set(ref, m);
+    // ✅ לפי סכום ותאריך — ודאי (‎nearPaid‎); שורה שהוחזרה ביד לממתין מאותו תשלום (‎undone‎) — נשארת "נראה ששולם"
+    const undone = new Map(open3.map(({ row: r }) => [r.ref, parse(r.paid_info, {})?.undone ?? []]));
+    for (const ref of nearPaid({ items: open3.map((x) => x.item), payments: all, paid: g.paid })) {
+      const m = g.paid.get(ref);
+      if (!undone.get(ref).includes(m.ref)) m.near = true;
+    }
     for (const { row: r, item } of open3) {
       const p = g.paid.get(r.ref);
       if (p) writeGuess(r, p, newlyPaid);
@@ -543,16 +577,17 @@ async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) 
  * "שולם" ליוזם — כשהשיוך ודאי וחדש
  */
 function writeGuess(r, p, newlyPaid) {
-  if (p.order) {
-    const info = JSON.stringify({ kind: p.kind, check: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, ...(p.kind === 'CH' && p.clearedOn ? { clearedOn: p.clearedOn } : {}), order: true, ...(p.exVat ? { exVat: true } : {}), ...(p.via ? { via: p.via } : {}) });
+  const undone = parse(r.paid_info, {})?.undone;
+  if (p.order || p.near) {
+    const info = JSON.stringify({ kind: p.kind, check: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, ...(p.kind === 'CH' && p.clearedOn ? { clearedOn: p.clearedOn } : {}), ...(p.order ? { order: true } : { near: true }), ...(p.exVat ? { exVat: true } : {}), ...(p.via ? { via: p.via } : {}) });
     D.run("UPDATE payment_items SET stage = 'paid', paid_how = 'manual', paid_at = ?, payment_ref = ?, paid_info = ?, stage_at = ? WHERE ref = ?", p.date, p.ref, info, D.nowIso(), r.ref);
     newlyPaid.push(r.ref);
     return;
   }
-  const info = JSON.stringify({ kind: p.kind, check: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, ...(p.kind === 'CH' && p.clearedOn ? { clearedOn: p.clearedOn } : {}), ambiguous: p.ambiguous, options: p.options, ...(p.exVat ? { exVat: true } : {}), ...(p.group ? { group: p.group } : {}), ...(p.suggest ? { suggest: true } : {}), ...(p.via ? { via: p.via } : {}) });
+  const info = JSON.stringify({ kind: p.kind, check: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, ...(p.kind === 'CH' && p.clearedOn ? { clearedOn: p.clearedOn } : {}), ambiguous: p.ambiguous, options: p.options, ...(p.exVat ? { exVat: true } : {}), ...(p.group ? { group: p.group } : {}), ...(p.suggest ? { suggest: true } : {}), ...(p.via ? { via: p.via } : {}), ...(undone?.length ? { undone } : {}) });
   D.run("UPDATE payment_items SET paid_at = ?, payment_ref = ?, paid_how = 'guess', paid_info = ? WHERE ref = ?", p.date, p.ref, info, r.ref);
   const was = parse(r.paid_info, {}) ?? {};
   if (!p.ambiguous && (r.paid_how !== 'guess' || r.payment_ref !== p.ref || (was.via || '') !== (p.via || '') || was.ambiguous)) newlyPaid.push(r.ref);
 }
 
-module.exports = { orderPaid, payerPaid, orderOf, PAYER, ORDER_AFTER_DAYS, ORDER_BEFORE_DAYS, refreshInvoiced, INVOICES_KEY, invoicesPlan, LEDGER_KEY, LEDGER_RECHECK_DAYS, ledgerPlan, matchLedger, matchReports, guessPaid, subsetFor, resolvePaid, scopeOf, LOOKBACK_DAYS, EARLY_DAYS, GUESS_TOL };
+module.exports = { orderPaid, nearPaid, NEAR_AFTER_DAYS, payerPaid, orderOf, PAYER, ORDER_AFTER_DAYS, ORDER_BEFORE_DAYS, refreshInvoiced, INVOICES_KEY, invoicesPlan, LEDGER_KEY, LEDGER_RECHECK_DAYS, ledgerPlan, matchLedger, matchReports, guessPaid, subsetFor, resolvePaid, scopeOf, LOOKBACK_DAYS, EARLY_DAYS, GUESS_TOL };

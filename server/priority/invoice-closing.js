@@ -29,6 +29,8 @@ const Gmail = require('../integrations').Gmail;
 const Settings = require('./priority-settings');
 const ToInvoice = require('./to-invoice');
 const MailInvoices = require('./mail-invoices');
+const Unbilled = require('./unbilled');
+const SupplierIndex = require('./supplier-index');
 
 const ORG = 1;
 const NAG = 'payments_invoice_nag';        // { "חברה:ספק": { count, last, sent: [יום], to, threadId, stopped, stoppedBy, missing } } — מצב פנימי
@@ -165,11 +167,16 @@ function nagView(key, due, cfg, today) {
  */
 function rows(companies = null, today = todayIL()) {
   const cfg = config();
-  const all = [...paidRows(companies), ...proposalRows(companies)];
+  const docs = [...paidRows(companies), ...proposalRows(companies)];
+  // 🧾 ועוד כל תשלום בלי חשבונית ספק מהדוח (הוראות קבע, העברות, המחאות — ‎unbilled.js‎, סעיף 15); מה שכבר בשורה של מסמך — לא פעמיים
+  const skip = new Set(docs.flatMap((it) => String(it.paymentRef ?? '').split(',').map((x) => x.trim()).filter(Boolean)));
+  const drafts = D.getSetting(INV_MAP, {}) ?? {};
+  const all = [...docs, ...Unbilled.rows(companies, { skip, drafts, link: (c, iv) => Priority.docLink(c, 'PINVOICES', iv) })];
   const items = [];
   for (const [key, list] of groups(all)) {
     const hits = mailHits(list);
-    const due = list.filter((it) => !hits[it.ref] && !it.draft && !it.proposal);
+    // תזכורת לספק — רק על תשלום של מסמך מהלוח (על הוראת קבע / העברה בלי מסמך — עוד לא הוחלט)
+    const due = list.filter((it) => !hits[it.ref] && !it.draft && !it.proposal && !it.unbilled);
     const nag = nagView(key, due, cfg, today);
     for (const it of list) {
       items.push({ ...it, days: it.paidAt ? Math.max(0, daysBetween(it.paidAt, today)) : null, mailInvoice: hits[it.ref] ?? null, nag: { ...nag, on: due.includes(it) } });
@@ -177,6 +184,30 @@ function rows(companies = null, today = todayIL()) {
   }
   items.sort((a, b) => (a.paidAt || '9999').localeCompare(b.paidAt || '9999') || a.supplier.name.localeCompare(b.supplier.name, 'he'));
   return items;
+}
+
+const INBOX_DAYS = 90;
+/**
+ * 📥 צד שמאל של המסך (סעיף 15, 10.12.26): החשבוניות מתיבת האינבויס (‎mail_accounts.purpose = 'invoices'‎) שעוד לא נפתחה מהן חשבונית
+ * ספק — לגרירה לשורה. לכל אחת — הספק לפי הח.פ. (רק בחברות שמותר לראות). ‎[{ id, number, total, net, date, filename, vat, suppliers,
+ * file }]‎, החדשה ראשונה. ‎companies‎ — ‎null‎: כולן.
+ */
+function inbox(companies = null, now = D.nowIso()) {
+  const since = new Date(Date.parse(now) - INBOX_DAYS * 86400000).toISOString();
+  return D.all(`SELECT m.id, m.doc_number, m.total, m.net, m.doc_date, m.filename, m.vat, m.created_at FROM mail_goods_docs m
+    JOIN mail_accounts a ON a.id = m.box AND a.purpose = ?
+    WHERE m.kind = 'invoice' AND m.linked_ref = '' AND m.created_at >= ? ORDER BY m.created_at DESC LIMIT 200`, Gmail.INVOICES ?? 'invoices', since)
+    .map((m) => ({
+      id: m.id, number: m.doc_number, total: m.total, net: m.net, date: m.doc_date, filename: m.filename, vat: m.vat, at: m.created_at,
+      suppliers: SupplierIndex.byVat(m.vat).filter((x) => !companies || companies.includes(x.company)),
+      file: `/api/priority/payments/closing/inbox/${m.id}/file`
+    }));
+}
+
+/** הקובץ של חשבונית מהאינבויס — רק מתיבת האינבויס (לא מתיבות המייל של העובדים). ‎null‎ — לא משם */
+async function inboxFile(id) {
+  const m = D.get(`SELECT m.id FROM mail_goods_docs m JOIN mail_accounts a ON a.id = m.box AND a.purpose = ? WHERE m.id = ? AND m.kind = 'invoice'`, Gmail.INVOICES ?? 'invoices', Number(id));
+  return m ? MailInvoices.file(m.id) : null;
 }
 
 /** ההגדרות לתצוגה בראש המסך */
@@ -389,4 +420,4 @@ async function nagAction(actor, key, { action, email } = {}) {
   return { key: k, sent: true, count: r.count };
 }
 
-module.exports = { rows, paidRows, proposalRows, nagInfo, nagStart, nagMessage, nagRound, nagAction, senderOf, allowed, ClosingError, NAG };
+module.exports = { rows, inbox, inboxFile, paidRows, proposalRows, nagInfo, nagStart, nagMessage, nagRound, nagAction, senderOf, allowed, ClosingError, NAG };

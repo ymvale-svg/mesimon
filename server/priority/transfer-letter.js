@@ -325,15 +325,31 @@ const prefOf = (userId, company) => (D.userPrefs(userId)?.[ToPayment.PREF] ?? {}
  * חשבון הבנק של הספק — **רק מכרטיס הספק בפריוריטי** (מקור האמת היחיד — הוחלט 07.12.26: "כדי שלא יהיה בלבול"). נקרא מחדש
  * מפריוריטי בכל פתיחה (‎SupplierCards.read‎); נכשל — מה שנשמר. ‎{ bank, card, at, fresh }‎.
  */
-async function supplierBankOf(company, code) {
+async function supplierBankOf(company, code, now = Date.now()) {
   let card = null;
   let fresh = false;
   if (code) {
+    // ⚡ (10.12.26) נקרא בדקות האחרונות (פתיחה קודמת, או המילוי ברקע של הלוח) — בלי לחכות שוב ל-Web SDK
+    const kept = SupplierCards.get(company, code);
+    if (kept?.at && now - Date.parse(kept.at) < CARD_FRESH_MS) return { bank: SupplierCards.mainBank(kept) ?? null, card: kept, at: kept.at, fresh: false };
     card = await SupplierCards.read(company, code).catch(() => null);
     fresh = Boolean(card);
-    if (!card) card = SupplierCards.get(company, code);
+    if (!card) card = kept;
   }
   return { bank: SupplierCards.mainBank(card) ?? null, card, at: card?.at ?? '', fresh };
+}
+
+/** כרטיס שנקרא לפני פחות מזה — לא נקרא שוב בפתיחת החלון */
+const CARD_FRESH_MS = 10 * 60 * 1000;
+/** החשבונות של החברה שמהם יוצאות העברות — כמעט לא משתנים: שמורים בזיכרון חצי שעה (‎{ [company]: { list, at } }‎) */
+const BANKS_MS = 30 * 60 * 1000;
+const banksMemo = new Map();
+async function companyBanks(company, now = Date.now()) {
+  const m = banksMemo.get(company);
+  if (m && now - m.at < BANKS_MS) return m.list;
+  const list = await Priority.paymentBanks(company, 'bt');
+  if (list?.length) banksMemo.set(company, { list, at: now });
+  return list ?? [];
 }
 
 const NO_BANK = 'אין חשבון בנק בכרטיס הספק בפריוריטי (ספקים - כספים ← חשבונות בנק). מעדכנים בכרטיס — ואז מפיקים.';
@@ -346,9 +362,11 @@ async function options(actor, ref) {
   const row = rowOf(ref);
   check(actor, row);
   const sup = row.it.supplier ?? {};
-  const sb = await supplierBankOf(row.company, sup.code);
-  let list = [];
-  try { list = await Priority.paymentBanks(row.company, 'bt'); } catch (err) { console.error(`[משימון] הוראת העברה — חשבונות הבנק ב-${row.company}:`, err.message); }
+  // ⚡ שתי הקריאות לפריוריטי במקביל (עד 10.12.26 — אחת אחרי השנייה)
+  const [sb, list] = await Promise.all([
+    supplierBankOf(row.company, sup.code),
+    companyBanks(row.company).catch((err) => { console.error(`[משימון] הוראת העברה — חשבונות הבנק ב-${row.company}:`, err.message); return []; })
+  ]);
   const last = prefOf(actor.id, row.company).bt ?? '';
   const draft = ToPayment.made()[row.ref];
   const chosen = draft?.cashname || last;
@@ -439,4 +457,4 @@ function missingBanks(items) {
   return [...m.values()].sort((a, b) => b.rows - a.rows || b.total - a.total);
 }
 
-module.exports = { prepare, render, defaultSigners, dmy, money, rowOf, letterFonts, missingBanks, inWords, ourAccount, calc, companyOf, logoFor, draw, pdf, options, build, supplierBankOf, LetterError, NO_BANK, A4 };
+module.exports = { prepare, render, defaultSigners, dmy, money, rowOf, letterFonts, missingBanks, inWords, ourAccount, calc, companyOf, logoFor, draw, pdf, options, build, supplierBankOf, companyBanks, CARD_FRESH_MS, _clearBanks: () => banksMemo.clear(), LetterError, NO_BANK, A4 };

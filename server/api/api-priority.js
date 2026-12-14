@@ -9,6 +9,7 @@
  *   • ‎GET|PUT|DELETE /api/priority/settings/logo/:code‎ — 🖼 לוגו לכל חברה (למכתבים); ‎…/settings/stamp/:code‎ — ✍️ החותמת.
  *   • ‎GET|PUT /api/priority/access‎  — מנהלי מערכת: מטריצת ההרשאות. מי שנפתחה לו הרשאה — מקבל הודעה בבוט (‎access-notice.js‎).
  *   • ‎GET  /api/priority/log‎       — יומן השינויים בהגדרות ובהרשאות.
+ *   • ‎GET  /api/priority/finance-log‎ — 🧾 מנהלי מערכת: יומן הפעולות הכספיות בלוח התשלומים (‎finance-audit.js‎).
  *   • ‎GET|POST /api/priority/parts/:token‎ — 💬 בלי התחברות (האסימון מהמייל): מנהלת הרכש עונה לעובד על מק"טים לבנייה.
  *   • ‎GET /api/priority/pricelist‎, ‎POST /api/priority/pricelist/:id‎ — 🏷️ פריטים למחירון: רק מי שברשימה "רכש — מחירונים" ומנהלי מערכת.
  *   • ‎GET /api/priority/payments‎ — 💰 תשלומים ל-15: הנהלה ומחלקת כספים — הכל; מנהל מחלקה — המחלקה שלו; עובד — מה שיזם.
@@ -16,7 +17,7 @@
  *   • ‎GET /api/priority/payments?format=pdf‎ — 📦 ייצוא עם נספחים (כספים): לפי הסינון — הטבלה, דף חוצץ לכל שורה והסריקות מפריוריטי.
  *   • ‎GET /api/priority/payments/transfers‎ — 🏦 מוכנות להעברה (כספים): הטיוטות, אקסל; ‎POST …/transfers/close‎ — הפיכה לפקודה.
  *     ‎GET …/payments/letter?ref=‎ — ✉️ הוראת העברה: החלון; ‎POST …/payments/letter‎ — ה-PDF (מכתב לבנק, ממולא ומחושב).
- *     ✍️ ‎POST …/payments/letter/sign‎ — שליחה למורשי החתימה; ‎DELETE …/letter/sign/:id‎ — ביטול. ‎/api/priority/sign/:token‎ (+‎/pdf‎, ‎/reject‎) —
+ *     ✍️ ‎POST …/payments/letter/sign‎ — שליחה למורשי החתימה; ‎GET …/letter/signed?ref=‎ — ה-PDF החתום (הכפתור הירוק); ‎POST …/payments/letters‎ — מצב ההוראות (לעדכון בלי רענון); ‎DELETE …/letter/sign/:id‎ — ביטול. ‎/api/priority/sign/:token‎ (+‎/pdf‎, ‎/reject‎) —
  *     הדף לחתימה, בלי התחברות.
  *     ‎GET …/payments/missing-banks‎ — ספקים בלוח בלי חשבון בנק בכרטיס (להשלמה בפריוריטי).
  *   • ‎POST /api/priority/payments/move‎ — 📅 להעביר שורה ל-15 אחר (כספים). ‎POST …/payments/closing/nag‎ — תזכורת לספק: לשלוח / להפסיק / מייל.
@@ -25,6 +26,7 @@
  *     כל עובד, רק מה שהוא החותם הבא בו (פריוריטי קובע — בלי מטריצת ההרשאות, הוחלט 24.11.26).
  *     מנהלי מערכת: ‎GET …/waiting/admin‎, ‎PUT …/waiting/types/:screen‎, ‎POST …/waiting/map‎.
  *   • 🏗️ פרויקטים ומנהלים (‎project-depts.js‎) — מנהלי מערכת: ‎GET /api/priority/projects‎, ‎PUT /api/priority/projects‎
+ *     📑 רשימות הפרויקט מאקסל (‎project-lists.js‎): ‎GET / PUT / DELETE /api/priority/projects/lists/:company/:project‎
  *     (‎{ company, code, name, departmentId }‎) — פרויקט בפריוריטי ← מחלקה; מנהל המחלקה ומי שמעליו רואים את מסמכי הפרויקט.
  *   • 📎 תיבת החשבוניות (‎invoice-inbox.js‎) — מנהלי מערכת: ‎GET /api/priority/invoice-box‎, ‎GET …/invoice-box/connect‎ (ל-Google),
  *     ‎POST …/invoice-box/mark‎ (תיבה נוספת קיימת), ‎POST …/invoice-box/scan‎, ‎DELETE …/invoice-box/:id‎.
@@ -35,6 +37,7 @@ const AccessNotice = require('../priority').AccessNotice;
 const Docs = require('../priority').PriorityDocs;
 const Waiting = require('../priority').PriorityWaiting;
 const Projects = require('../priority').ProjectDepts;
+const ProjectLists = require('../priority').ProjectLists;
 const Desk = require('../priority').PriorityDesk;
 const Usage = require('../priority').PriorityUsage;
 const PdParts = require('../priority').PdParts;
@@ -42,6 +45,7 @@ const PoPricelist = require('../priority').PoPricelist;
 const Payments = require('../priority').Payments;
 const ToInvoice = require('../priority').ToInvoice;
 const ToPayment = require('../priority').ToPayment;
+const FinanceAudit = require('../priority').FinanceAudit;
 const TransferBatch = require('../priority').TransferBatch;
 const TransferPackage = require('../priority').TransferPackage;
 const TransferLetter = require('../priority').TransferLetter;
@@ -51,7 +55,7 @@ const Closing = require('../priority').InvoiceClosing;
 const InvoiceInbox = require('../priority').InvoiceInbox;
 const Gmail = require('../integrations').Gmail;
 const Priority = require('../integrations').Priority;
-const { HttpError, badRequest, forbidden, notFound, readJson, sendJson, parseUrl } = require('../core').HttpKit;
+const { HttpError, badRequest, forbidden, notFound, readJson, sendJson, sendUntrustedFile, parseUrl } = require('../core').HttpKit;
 
 const userOnly = (ctx) => {
   const actor = ctx.requireActor();
@@ -200,7 +204,10 @@ function register(router) {
   // ---------------------------------------------------------------- 🏗️ פרויקטים ומנהלים
   router.get('/api/priority/projects', async (req, res, ctx) => {
     adminOnly(ctx);
-    sendJson(res, 200, await Projects.adminView());
+    const v = await Projects.adminView();
+    const lists = ProjectLists.summary();
+    for (const p of v.projects) p.lists = lists.get(`${p.company}:${p.code}`) ?? null;
+    sendJson(res, 200, v);
   });
   router.put('/api/priority/projects', async (req, res, ctx) => {
     const actor = adminOnly(ctx);
@@ -208,6 +215,42 @@ function register(router) {
     const r = await docs(() => Projects.set(actor, b ?? {}));
     Settings.note(Settings.DEFAULT_ORG, who(actor), [`פרויקט ${r.code} (${r.company}): ${r.departmentId ? `מחלקה — ${r.managers.join(', ') || 'בלי מנהל'}` : 'הוסר השיוך'}`]);
     sendJson(res, 200, r);
+  });
+
+  // 📑 רשימות הפרויקט מאקסל (תתי פרקים ומשאבים לדרישת רכש בבוט, 10.12.26): ‎GET …/lists/:company/:project‎ — תבנית / מה שהועלה
+  // (אקסל) · ‎PUT‎ ‎{ data (base64), file }‎ — העלאה · ‎DELETE‎ — חזרה להכל מפריוריטי
+  router.get('/api/priority/projects/lists/:company/:project', async (req, res, ctx) => {
+    adminOnly(ctx);
+    const { company, project } = ctx.params;
+    const buf = await ProjectLists.template(company, project);
+    const name = `רשימות פרויקט ${company} ${project}.xlsx`;
+    res.writeHead(200, {
+      'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'content-length': buf.length,
+      'content-disposition': `attachment; filename="project-lists-${encodeURIComponent(company)}-${encodeURIComponent(project)}.xlsx"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      'cache-control': 'private, no-cache'
+    });
+    res.end(buf);
+  });
+  router.put('/api/priority/projects/lists/:company/:project', async (req, res, ctx) => {
+    const actor = adminOnly(ctx);
+    const { company, project } = ctx.params;
+    const b = await readJson(req);
+    const buf = Buffer.from(String(b?.data ?? '').split(',').pop(), 'base64');
+    let r;
+    try { r = await ProjectLists.upload(company, project, buf, { file: b?.file ?? '', by: who(actor) }); } catch (err) {
+      if (err instanceof ProjectLists.ListError) return sendJson(res, 400, { error: err.message });
+      throw err;
+    }
+    Settings.note(Settings.DEFAULT_ORG, who(actor), [`פרויקט ${project} (${company}): אקסל רשימות — ${r.chapters.length} תתי פרקים, ${r.resources.length} משאבים`]);
+    sendJson(res, 200, { chapters: r.chapters.length, resources: r.resources.length, file: r.file, at: r.at, by: r.by, warnings: r.warnings });
+  });
+  router.delete('/api/priority/projects/lists/:company/:project', async (req, res, ctx) => {
+    const actor = adminOnly(ctx);
+    const { company, project } = ctx.params;
+    ProjectLists.clear(company, project);
+    Settings.note(Settings.DEFAULT_ORG, who(actor), [`פרויקט ${project} (${company}): אקסל הרשימות הוסר — הכל מפריוריטי`]);
+    sendJson(res, 200, { ok: true });
   });
 
   // ---------------------------------------------------------------- 💰 תשלומים ל-15
@@ -234,9 +277,21 @@ function register(router) {
         return sendJson(res, err.status ?? 400, { error: err.message });
       }
     }
-    const r = await Payments.report(actor, f);
-    if (sp.get('format') !== 'xlsx') return sendJson(res, 200, r);
-    const buf = Payments.toXlsx(r, { banks: ToPayment.allowed(actor) });
+    // 🚦 הוראת העברה בכל שורה: נשלחה לחתימה (אדום) / אושרה (ירוק)
+    const withLetters = (r) => { if (r.toPayment) r.toPayment.letters = TransferSign.statusesOf((r.items ?? []).map((i) => i.ref)); return r; };
+    if (sp.get('format') !== 'xlsx') return sendJson(res, 200, withLetters(await Payments.report(actor, f)));
+    // 🧾 ייצוא לאקסל — ביומן הפעולות הכספיות (#376), גם כשנכשל. ‎ref‎ — הסינון; ‎amount‎ — סך השורות בש"ח
+    const audit = { actor, action: 'export-xlsx', company: f.company, supplier: f.supplier,
+      ref: Object.entries({ view: f.view, bucket: f.bucket, type: f.type, project: f.project, mine: f.mine ? '1' : '' }).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join(' ') };
+    let r, buf;
+    try {
+      r = withLetters(await Payments.report(actor, f));
+      buf = Payments.toXlsx(r, { banks: ToPayment.allowed(actor) });
+    } catch (err) {
+      FinanceAudit.record({ ...audit, error: err });
+      throw err;
+    }
+    FinanceAudit.record({ ...audit, doc: `${r.items.length} שורות`, amount: r.totals?.all?.ils ?? null });
     res.writeHead(200, {
       'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       'content-length': buf.length,
@@ -260,11 +315,40 @@ function register(router) {
     const actor = userOnly(ctx);
     const b = await readJson(req);
     try {
-      sendJson(res, 200, await ToInvoice.create(actor, b?.ref, { refs: b?.refs, booknum: b?.booknum, mailId: b?.mailId, date: b?.date, details: b?.details, account: b?.account, scanToken: b?.scanToken, allocation: b?.allocation, payments: b?.payments, force: Boolean(b?.force) }));
+      sendJson(res, 200, await ToInvoice.create(actor, b?.ref, { refs: b?.refs, booknum: b?.booknum, mailId: b?.mailId, date: b?.date, details: b?.details, account: b?.account, scanToken: b?.scanToken, allocation: b?.allocation, payments: b?.payments, force: Boolean(b?.force), net: b?.net, part: b?.part, project: b?.project }));
     } catch (err) {
       if (!(err instanceof ToInvoice.ToInvoiceError)) throw err;
       sendJson(res, err.status ?? 400, { error: err.message, link: err.link ?? null, ivnum: err.ivnum ?? null, need: err.need ?? null, suggest: err.suggest ?? '', duplicate: err.duplicate ?? null });
     }
+  });
+  // 🔗 תשלום בלי חשבונית + חשבונית ספק פתוחה באותו סכום — רק לשייך (סעיף 15): ‎{ ref, ivnum }‎
+  router.post('/api/priority/payments/to-invoice/link-existing', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, await ToInvoice.linkExisting(actor, b?.ref, b?.ivnum));
+    } catch (err) {
+      if (!(err instanceof ToInvoice.ToInvoiceError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message, link: err.link ?? null });
+    }
+  });
+  // 📥 סגירת חשבוניות — החשבוניות מתיבת האינבויס שעוד לא נפתחה מהן חשבונית ספק (צד שמאל, לגרירה לשורה)
+  router.get('/api/priority/payments/closing/inbox', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    if (!ToInvoice.allowed(actor)) throw forbidden('רק מחלקת כספים ומנהל המערכת');
+    const cos = Access.paymentCompanies(actor, Settings.companies().filter((c) => !c.test).map((c) => c.code));
+    sendJson(res, 200, { items: Closing.inbox(cos) });
+  });
+  router.get('/api/priority/payments/closing/inbox/:id/file', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    if (!ToInvoice.allowed(actor)) throw forbidden('רק מחלקת כספים ומנהל המערכת');
+    let f;
+    try { f = await Closing.inboxFile(ctx.params.id); } catch (err) {
+      console.warn('[closing-inbox] הורדת הקובץ נכשלה:', err.message);
+      throw new HttpError(502, 'לא הצלחתי להוריד את הקובץ מהמייל — נסו שוב בעוד כמה דקות');
+    }
+    if (!f) throw new HttpError(404, 'החשבונית לא נמצאה');
+    sendUntrustedFile(res, f); // 🛡️ הסוג שהשולח הצהיר לא קובע — HTML/SVG יורדים, לא נפתחים באתר
   });
   // ✅ "שולם" ביד (כספים ומנהל מערכת) — יוצא מ"ממתין לתשלום"; ‎undo‎ — מחזיר
   router.post('/api/priority/payments/confirm-paid', async (req, res, ctx) => {
@@ -404,6 +488,24 @@ function register(router) {
     const b = await readJson(req);
     try { sendJson(res, 200, { sign: await TransferSign.start(actor, b ?? {}) }); } catch (err) { signErr(res, err); }
   });
+  // 🚦 מצב ההוראות שנשלחו לחתימה (‎{ refs: [...] }‎ ← ‎{ letters: { [ref]: status } }‎) — הכפתור בלוח מתעדכן בלי רענון
+  router.post('/api/priority/payments/letters', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    if (!ToPayment.allowed(actor)) throw forbidden('רק מחלקת כספים, ההנהלה ומנהל המערכת');
+    const b = await readJson(req);
+    const refs = Array.isArray(b?.refs) ? b.refs.slice(0, 500) : [];
+    sendJson(res, 200, { letters: TransferSign.statusesOf(refs) });
+  });
+  // ✅ הכפתור הירוק: ה-PDF החתום (‎?ref=‎) — ישר להורדה
+  router.get('/api/priority/payments/letter/signed', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    if (!ToPayment.allowed(actor)) throw forbidden('רק מחלקת כספים, ההנהלה ומנהל המערכת');
+    const f = await TransferSign.signedPdf(parseUrl(req).searchParams.get('ref'));
+    if (!f) throw notFound('אין הוראת העברה מאושרת לשורה הזו');
+    res.writeHead(200, { 'content-type': 'application/pdf', 'content-length': f.buf.length, 'cache-control': 'no-store',
+      'content-disposition': `attachment; filename="transfer-order-signed.pdf"; filename*=UTF-8''${encodeURIComponent(f.fileName)}` });
+    res.end(f.buf);
+  });
   router.delete('/api/priority/payments/letter/sign/:id', async (req, res, ctx) => {
     const actor = userOnly(ctx);
     if (!ToPayment.allowed(actor)) throw forbidden('רק מחלקת כספים, ההנהלה ומנהל המערכת');
@@ -472,9 +574,7 @@ function register(router) {
       throw new HttpError(502, 'לא הצלחתי להוריד את הקובץ מהמייל — נסו שוב בעוד כמה דקות');
     }
     if (!f) throw new HttpError(404, 'החשבונית לא נמצאה');
-    res.writeHead(200, { 'content-type': f.mime || 'application/octet-stream', 'content-length': f.buf.length,
-      'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'cache-control': 'private, no-cache' });
-    res.end(f.buf);
+    sendUntrustedFile(res, f); // 🛡️ הסוג שהשולח הצהיר לא קובע — HTML/SVG יורדים, לא נפתחים באתר
   });
 
   // ---------------------------------------------------------------- 📎 תיבת החשבוניות (מנהלי מערכת)
@@ -641,6 +741,11 @@ function register(router) {
     sendJson(res, 200, await docs(() => Waiting.mapUser(b?.login, b?.userId)));
   });
 
+  // 🧾 יומן הפעולות הכספיות בלוח התשלומים (#376) — מנהלי מערכת בלבד
+  router.get('/api/priority/finance-log', async (req, res, ctx) => {
+    adminOnly(ctx);
+    sendJson(res, 200, { items: FinanceAudit.list({ limit: parseUrl(req).searchParams.get('limit') || 200 }) });
+  });
   router.get('/api/priority/log', async (req, res, ctx) => {
     adminOnly(ctx);
     sendJson(res, 200, { items: Settings.history().slice(0, 100) });

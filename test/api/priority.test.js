@@ -170,6 +170,19 @@ test('💰 תשלומים ל-15: עובד — רק שלו ובלי פרטים ט
   assert.equal((await srv.api('GET', '/api/priority/payments')).status, 401);
 });
 
+test('🧾 יומן הפעולות הכספיות: ייצוא הלוח לאקסל נרשם; רק מנהלי מערכת רואים (#376)', async () => {
+  const x = await srv.api('GET', '/api/priority/payments?format=xlsx&company=a160226', { cookie: admin });
+  assert.equal(x.status, 200);
+  assert.equal((await as(emp)('GET', '/api/priority/finance-log')).status, 403);
+  assert.equal((await srv.api('GET', '/api/priority/finance-log')).status, 401);
+  const r = await as(admin)('GET', '/api/priority/finance-log');
+  assert.equal(r.status, 200, r.text);
+  const e = r.json.items.find((i) => i.action === 'export-xlsx');
+  assert.ok(e, 'הייצוא ביומן');
+  assert.deepEqual([e.company, e.status, e.userName.length > 0], ['a160226', 'ok', true]);
+  assert.match(e.ref, /view=pending/);
+});
+
 test('🏦 מוכנות להעברה: עובד — 403; מנהל — רשימה ואקסל; הפיכה לפקודה בלי סימון — 400', async () => {
   assert.equal((await as(emp)('GET', '/api/priority/payments/transfers')).status, 403);
   const a = await as(admin)('GET', '/api/priority/payments/transfers');
@@ -251,6 +264,14 @@ test('✍️ הוראת העברה לחתימה: הדף מוגש בלי התחב
   assert.equal((await as(emp)('DELETE', '/api/priority/payments/letter/sign/1')).status, 403);
   assert.equal((await as(admin)('POST', '/api/priority/payments/letter/sign', { ref: 'raba:receipt:X', approved: 100 })).status, 404);
   assert.equal((await as(admin)('DELETE', '/api/priority/payments/letter/sign/99999')).status, 404);
+  // 🚦 (10.12.26) מצב ההוראות — לעדכון הכפתור בלוח בלי רענון; ✅ ה-PDF החתום — רק לכספים, ובלי הוראה מאושרת — 404
+  assert.equal((await as(emp)('POST', '/api/priority/payments/letters', { refs: ['raba:receipt:X'] })).status, 403);
+  const st = await as(admin)('POST', '/api/priority/payments/letters', { refs: ['raba:receipt:X'] });
+  assert.equal(st.status, 200);
+  assert.deepEqual(st.json.letters, {});
+  assert.deepEqual((await as(admin)('POST', '/api/priority/payments/letters', {})).json.letters, {});
+  assert.equal((await as(emp)('GET', '/api/priority/payments/letter/signed?ref=raba:receipt:X')).status, 403);
+  assert.equal((await as(admin)('GET', '/api/priority/payments/letter/signed?ref=raba:receipt:X')).status, 404);
 });
 
 test('🏷️ פריטים למחירון: עובד — 403 ו-me.pricelist ריק; מנהל מערכת — רואה; מנהלת הרכש — רואה', async () => {
@@ -297,4 +318,37 @@ test('🏗️ פרויקטים ומנהלים — רק למנהלי מערכת; 
   assert.ok(Array.isArray(a.json.projects) && Array.isArray(a.json.departments));
   assert.equal((await as(admin)('PUT', '/api/priority/projects', { company: '', code: '' })).status, 400);
   assert.equal((await srv.api('GET', '/api/priority/projects')).status, 401);
+});
+
+test('📑 רשימות פרויקט מאקסל — רק מנהלי מערכת; העלאה, תבנית להורדה, הסרה; קובץ לא תקין — 400', async () => {
+  const url = '/api/priority/projects/lists/test11/PR1';
+  const xlsx = require('../../server/core/xlsx-write').buildBook([
+    { name: 'תתי פרקים', rows: [['קוד', 'תיאור'], ['S0', 'מבנה A']] },
+    { name: 'משאבים', rows: [['קוד', 'תיאור'], ['20-10', 'בטון'], ['20-30', 'תבניות']] }
+  ]);
+  const data = xlsx.toString('base64');
+  assert.equal((await as(emp)('PUT', url, { data })).status, 403);
+  assert.equal((await as(emp)('GET', url)).status, 403);
+  const up = await as(admin)('PUT', url, { data, file: 'pr1.xlsx' });
+  assert.equal(up.status, 200, up.text);
+  assert.equal(up.json.chapters, 1);
+  assert.equal(up.json.resources, 2);
+  const v = await as(admin)('GET', '/api/priority/projects');
+  assert.equal(v.status, 200, v.text);
+  const t = await as(admin)('GET', url);
+  assert.equal(t.status, 200);
+  assert.match(t.headers.get('content-type'), /spreadsheetml/);
+  assert.equal((await as(admin)('PUT', url, { data: Buffer.from('xx').toString('base64') })).status, 400);
+  assert.equal((await as(admin)('DELETE', url)).status, 200);
+  assert.equal(require('../../server/priority/project-lists').get('test11', 'PR1'), null);
+});
+
+test('🧾 סגירת חשבוניות — האינבויס בצד המסך ו"רק לשייך": רק כספים ומנהל המערכת; תשלום שלא קיים — 404', async () => {
+  const a = await as(admin)('GET', '/api/priority/payments/closing/inbox');
+  assert.equal(a.status, 200, a.text);
+  assert.ok(Array.isArray(a.json.items));
+  assert.equal((await as(emp)('GET', '/api/priority/payments/closing/inbox')).status, 403);
+  assert.equal((await as(emp)('POST', '/api/priority/payments/to-invoice/link-existing', { ref: 'pay:a160226:ST:1:600001', ivnum: 'GI1' })).status, 403);
+  assert.equal((await as(admin)('POST', '/api/priority/payments/to-invoice/link-existing', { ref: 'pay:a160226:ST:1:600001', ivnum: 'GI1' })).status, 404);
+  assert.equal((await as(admin)('GET', '/api/priority/payments/closing/inbox/999999/file')).status, 404);
 });

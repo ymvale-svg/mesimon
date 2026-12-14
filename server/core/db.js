@@ -920,6 +920,23 @@ CREATE TABLE IF NOT EXISTS supplier_payments (
   PRIMARY KEY (company, ref)
 );
 CREATE INDEX IF NOT EXISTS idx_supplier_payments_sup ON supplier_payments(company, supname);
+-- 🧾 תשלומים בלי חשבונית ספק (‎server/priority/unbilled.js‎, 10.12.26) — מהדוח "חשבוניות פתוחות" (‎SUPNOTRECON‎): שורות תשלום שלא הותאמו
+--    בכרטיס הספק — הוראות קבע שנרשמו בהתאמת הבנק ("הת" ← ‎ST‎), העברות (‎BT‎) והמחאות (‎CH‎). ‎ref‎ — מספר ההעברה / ההמחאה, ולהוראת קבע
+--    תנועת היומן. ‎kind = 'GI'‎ — חשבונית ספק פתוחה (‎ref‎ = ‎IVNUM‎, ‎check_no‎ = מספר החשבונית של הספק): "יש כבר חשבונית — רק לשייך"
+CREATE TABLE IF NOT EXISTS unbilled_payments (
+  company    TEXT    NOT NULL,
+  kind       TEXT    NOT NULL,
+  ref        TEXT    NOT NULL,
+  supname    TEXT    NOT NULL,
+  supdes     TEXT    NOT NULL DEFAULT '',
+  amount     REAL    NOT NULL DEFAULT 0,
+  pay_date   TEXT    NOT NULL DEFAULT '',
+  details    TEXT    NOT NULL DEFAULT '',
+  check_no   TEXT    NOT NULL DEFAULT '',
+  updated_at TEXT    NOT NULL,
+  PRIMARY KEY (company, kind, ref, supname)
+);
+CREATE INDEX IF NOT EXISTS idx_unbilled_payments_sup ON unbilled_payments(company, supname);
 -- 🏦 המחאות שנפרעו — "משיכת שק" בדפי הבנק (בזק זהב), מכל חשבונות הבנק של החברה (‎priority/supplier-payments.js‎, 07.12.26).
 --    ‎check_no‎ — בלי אפסים מובילים
 CREATE TABLE IF NOT EXISTS bank_checks (
@@ -970,6 +987,40 @@ CREATE TABLE IF NOT EXISTS payment_items (
   notified      TEXT    NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS idx_payment_items_stage ON payment_items(org_id, stage, pay_day);
+
+/*
+ * 🧾 יומן הפעולות הכספיות בלוח התשלומים (‎priority/finance-audit.js‎, #376): מי, מתי, איזו חברה, מה (‎action‎:
+ * payment-draft · mark-paid · unmark-paid · supplier-invoice · export-xlsx), השורה / המסמך, הסכום, הספק (קוד) וחשבון הבנק — ממוסך
+ * (4 הספרות האחרונות בלבד). ‎status‎: ok, או ‎error:<קוד>‎ כשהפעולה נכשלה. רק מוסיפים — לא עורכים ולא מוחקים (נאכף ב-DB).
+ * ‎user_id‎ בלי מפתח זר — מחיקת משתמש לא נוגעת ביומן (השם נשמר ב-‎user_name‎).
+ */
+CREATE TABLE IF NOT EXISTS finance_audit (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  org_id      INTEGER NOT NULL DEFAULT 1,
+  at          TEXT    NOT NULL,
+  user_id     INTEGER,
+  user_name   TEXT    NOT NULL DEFAULT '',
+  company     TEXT    NOT NULL DEFAULT '',
+  action      TEXT    NOT NULL,
+  ref         TEXT    NOT NULL DEFAULT '',
+  doc         TEXT    NOT NULL DEFAULT '',
+  amount      REAL,
+  supplier    TEXT    NOT NULL DEFAULT '',
+  account     TEXT    NOT NULL DEFAULT '',
+  status      TEXT    NOT NULL DEFAULT 'ok',
+  error       TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_finance_audit_at ON finance_audit(org_id, at);
+CREATE TRIGGER IF NOT EXISTS finance_audit_no_update
+BEFORE UPDATE ON finance_audit
+BEGIN
+  SELECT RAISE(ABORT, 'יומן הפעולות הכספיות אינו ניתן לעריכה');
+END;
+CREATE TRIGGER IF NOT EXISTS finance_audit_no_delete
+BEFORE DELETE ON finance_audit
+BEGIN
+  SELECT RAISE(ABORT, 'יומן הפעולות הכספיות אינו ניתן למחיקה');
+END;
 
 /*
  * 🛒 פנייה לספקים להצעת מחיר (‎ai/rfq.js‎). ‎item‎ — מה מבוקש (JSON), ‎draft‎ — נושא וגוף המייל,
@@ -1093,6 +1144,8 @@ CREATE INDEX IF NOT EXISTS idx_po_pricelist_status ON po_pricelist_offers(status
 /*
  * 🔗 קישור קבוע: ספק + תיאור ← מק"ט (‎priority/pd-parts.js‎, פער 6 בפרק 15 באפיון המאוחד). נשמר כשהרכש בונה מק"ט לשורה
  * שנקלטה על 000 (או מציין מק"ט קיים), והקבלה הבאה של אותו פריט מאותו ספק נקלטת עליו (‎goods-receipt.js‎, ‎codeLines‎).
+ * 🔒 ‎source‎ (#312, 10.12.26): ‎tick‎ — נמצא בקטלוג בסבב, חל אוטומטית; ‎link‎ — מהקישור לרכש (בלי התחברות), ו-‎legacy‎ — מלפני
+ * השינוי: חלים רק אחרי שעובד אישר בקבלה (‎confirmed_by‎ / ‎confirmed_at‎). ‎saved_by‎ — מי שמר, כשידוע.
  */
 CREATE TABLE IF NOT EXISTS part_aliases (
   company     TEXT    NOT NULL,
@@ -1101,6 +1154,10 @@ CREATE TABLE IF NOT EXISTS part_aliases (
   partname    TEXT    NOT NULL,
   description TEXT    NOT NULL DEFAULT '',
   created_at  TEXT    NOT NULL,
+  source      TEXT    NOT NULL DEFAULT 'legacy',
+  saved_by    TEXT,
+  confirmed_by INTEGER,
+  confirmed_at TEXT,
   PRIMARY KEY (company, supname, des_key)
 );
 /*
@@ -2506,6 +2563,12 @@ function migrate() {
   // 💰 תשלומים, שלב 2 (24.11.26): איך זוהה "שולם" (‎amount‎ — לפי סכום), ומה כבר נשלח (‎{ paid: true, unpaid: '2026-12-15' }‎)
   // ✍️ ממתין לאישורך — "ששלחתי לאישור": מי פתח את המסמך (‎priority/priority-waiting.js‎, 26.11.26)
   // ✏️ סיכום של Timeless שתוקן מהבוט (1.12.26) — גובר על הסיכום של Timeless בכל מקום (בוט, מייל, תדריך); הסנכרון לא נוגע בו
+  // 🔒 כינוי מק"ט (#312, 10.12.26): מאיפה נשמר ומי אישר. כינויים קיימים — ‎legacy‎: לא ידוע אם באו מהקישור, אז כמו קישור —
+  // הבוט מציע אותם לעובד בקבלה הבאה, ורק אחרי "כן" הם חלים לבד
+  addColumn('part_aliases', 'source', "TEXT NOT NULL DEFAULT 'legacy'");
+  addColumn('part_aliases', 'saved_by', 'TEXT');
+  addColumn('part_aliases', 'confirmed_by', 'INTEGER');
+  addColumn('part_aliases', 'confirmed_at', 'TEXT');
   addColumn('timeless_meetings', 'summary_edit', 'TEXT');
   addColumn('timeless_meetings', 'summary_edit_at', 'TEXT');
   addColumn('priority_waiting', 'owner_login', 'TEXT');
