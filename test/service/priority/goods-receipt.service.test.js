@@ -1177,7 +1177,8 @@ test('פער 6 (25.11.26): מק"ט שהרכש בנה לפריט מספק — ה�
   ai(t, doc());
   buyer(t);
   // הרכש בנה בעבר את B-31 ל"בטון ב30" מהספק S100 (בכתיב קצת אחר)
-  Parts._remember({ company: 'test11', header: { supcode: 'S100' } }, { description: 'בטון ב30', built: { code: 'B-31' } });
+  // (מהסבב — המק"ט נמצא בקטלוג: חל אוטומטית, גם אחרי #312)
+  Parts._remember({ company: 'test11', header: { supcode: 'S100' } }, { description: 'בטון ב30', built: { code: 'B-31' } }, { source: 'tick' });
   assert.equal(Parts.aliasOf('test11', 'S100', 'בטון ב-30'), 'B-31');
   assert.equal(Parts.aliasOf('test11', 'S999', 'בטון ב-30'), null, 'ספק אחר — לא');
   const { say } = H.chat(t, u);
@@ -1188,6 +1189,70 @@ test('פער 6 (25.11.26): מק"ט שהרכש בנה לפריט מספק — ה�
   assert.match(r.text, /B-31/);
   assert.match(r.text, /המק"ט שהרכש בנה לפריט הזה/);
   assert.doesNotMatch(r.text, /← 000/);
+});
+
+// 🔒 סריקת אבטחה 10.12.26 (#312): הקישור לרכש פתוח בלי התחברות. מק"ט שנקבע משם נשמר כ"ספק + תיאור ← מק"ט" ונקלט לבד בכל
+// קבלה הבאה — מי שמחזיק בקישור קבע את הקידוד של קבלות עתידיות. עכשיו: הבוט מציע אותו לעובד, ורק אחרי "כן" הוא קבוע.
+const B31 = { PARTNAME: 'B-31', PARTDES: 'בטון ב-30 מובא', STATDES: 'פעיל', BUD_SUBCHAPTERNAME: '20', BUD_SUBCHAPTERDES: 'שלד', BUD_SUBTOPICNAME: '20-10', BUD_SUBTOPICDES: 'בטון' };
+async function linkAlias(t) {
+  H.at(t);
+  H.companies(t, 'test11');
+  H.D.run('DELETE FROM part_aliases');
+  const u = grWorker();
+  const pr = priority(t, { reads: { findPartExact: async () => null, searchParts: async () => [], partByCode: async (c, code) => (code === 'B-31' ? B31 : null) } });
+  ai(t, doc());
+  buyer(t);
+  // תשובה בקישור לרכש (‎POST /api/priority/parts/:token‎) — "המק"ט כבר קיים: B-31"
+  const token = require('node:crypto').randomBytes(18).toString('hex');
+  H.D.run('INSERT INTO pd_part_requests (user_id, company, header, items, missing, mode, sent_to, token, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    u.id, 'test11', JSON.stringify({ supcode: 'S100' }), '[]', JSON.stringify([{ n: 1, description: 'בטון ב30', qty: 5, unit: 'קוב' }]), 'receipt', 'ruti@example.com', token, H.D.nowIso());
+  await Parts.buyerAnswer(token, { n: 1, code: 'B-31' });
+  const row = H.D.get('SELECT partname, source, saved_by, confirmed_at FROM part_aliases');
+  assert.deepEqual({ ...row }, { partname: 'B-31', source: 'link', saved_by: 'ruti@example.com', confirmed_at: null });
+  assert.equal(Parts.aliasOf('test11', 'S100', 'בטון ב-30'), null, 'מהקישור — לא חל לבד');
+  const { say } = H.chat(t, u);
+  await say('קבלת סחורה', { file: H.photo() });
+  await say('👍');
+  await say('בלי הזמנה ❌');
+  const r = await say(BTN.yes);
+  assert.match(r.text, /בפעם הקודמת הרכש קבע מק"ט \*B-31/);
+  H.assertButtons(r.buttons, [BTN.yes, BTN.no]);
+  return { u, pr, say };
+}
+
+test('🔒 #312: מק"ט מתשובת הרכש בקישור — לא נקלט לבד; "לא" — ממשיכים כאילו אין', async (t) => {
+  const { say } = await linkAlias(t);
+  const r = await say(BTN.no);
+  assert.match(r.text, /מק"ט, תת פרק ומשאב/);
+  assert.doesNotMatch(r.text, /B-31/);
+  assert.equal(Parts.aliasOf('test11', 'S100', 'בטון ב-30'), null, 'עדיין לא קבוע');
+});
+
+test('🔒 #312: מק"ט מתשובת הרכש בקישור — "כן" 👍: נקלט עליו, ומעכשיו קבוע (בלי שאלה)', async (t) => {
+  const { u, say } = await linkAlias(t);
+  let r = await say('👍');
+  assert.match(r.text, /B-31/);
+  assert.match(r.text, /המק"ט שהרכש קבע — אישרת/);
+  const row = H.D.get('SELECT confirmed_by, confirmed_at FROM part_aliases');
+  assert.equal(row.confirmed_by, u.id);
+  assert.ok(row.confirmed_at);
+  assert.equal(Parts.aliasOf('test11', 'S100', 'בטון ב-30'), 'B-31');
+  await say(BTN.cancel);
+  // קבלה הבאה — ישר על B-31
+  await say('קבלת סחורה', { file: H.photo('b.jpg') });
+  await say('👍');
+  await say('בלי הזמנה ❌');
+  r = await say(BTN.yes);
+  assert.doesNotMatch(r.text, /בפעם הקודמת הרכש קבע/);
+  assert.match(r.text, /המק"ט שהרכש בנה לפריט הזה/);
+});
+
+test('🔒 #312: כינוי מלפני השינוי (‎legacy‎) — כמו קישור, דורש אישור', () => {
+  H.D.run('DELETE FROM part_aliases');
+  H.D.run("INSERT INTO part_aliases (company, supname, des_key, partname, created_at) VALUES ('test11', 'S100', ?, 'B-31', ?)", Parts.desKey('בטון ב30'), H.D.nowIso());
+  assert.equal(H.D.get('SELECT source FROM part_aliases').source, 'legacy');
+  assert.equal(Parts.aliasOf('test11', 'S100', 'בטון ב30'), null);
+  assert.equal(Parts.aliasToConfirm('test11', 'S100', 'בטון ב30'), 'B-31');
 });
 
 // סקירה לילית 25.11: במסמך "חברת החשמל לישראל", בפריוריטי "חברת חשמל לישראל" — בכל אחד מ-12 המסמכים הבוט לא

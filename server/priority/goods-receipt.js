@@ -134,6 +134,7 @@ function buttonsFor(s) {
     case 'lines': return [BTN.yes, BTN.cancel];
     case 'parts': return [BTN.yes, 'כללי'];
     case 'parts_build': return [BTN.yes, BTN.no];
+    case 'part_alias': return [BTN.yes, BTN.no];
     case 'shortage': return [BTN.yes, BTN.no];
     case 'files': return [BTN.done];
     case 'supplier_docs': return [SEND_SUP_BTN, BTN.cancel];
@@ -1309,6 +1310,11 @@ async function codeLines(s) {
     const alias = Parts.aliasOf(s.company, s.supplier?.code, l.description);
     const a = alias ? await Priority.partByCode(s.company, alias).catch(() => null) : null;
     if (a && (a.STATDES ?? 'פעיל') === 'פעיל') { l.part = partOf(a, 'המק"ט שהרכש בנה לפריט הזה'); continue; }
+    // 🔒 מק"ט מתשובת הרכש בקישור (בלי התחברות, #312) — לא חל לבד: נשמר כהצעה, והעובד מאשר אותו (‎askAlias‎). עד אז — כאילו אין
+    l.aliasOffer = null;
+    const offered = alias ? null : Parts.aliasToConfirm(s.company, s.supplier?.code, l.description);
+    const o = offered ? await Priority.partByCode(s.company, offered).catch(() => null) : null;
+    if (o && (o.STATDES ?? 'פעיל') === 'פעיל') l.aliasOffer = o;
     const p = await Priority.findPartExact(s.company, l.description).catch(() => null);
     l.part = p ? partOf(p, 'תיאור זהה בקטלוג') : null;
   }
@@ -1362,7 +1368,34 @@ async function codeLines(s) {
 
 const codeText = (p) => `*${p.code} ${p.des}*${p.chapter ? ` · ${p.chapterDes || p.chapter} / ${p.topicDes || p.topic || '—'}` : ''}`;
 
+/*
+ * 🔒 "בפעם הקודמת הרכש קבע מק"ט X" (#312, 10.12.26): מק"ט שנשמר מתשובה בקישור לרכש (בלי התחברות) לא נקלט לבד — שואלים
+ * את העובד, שורה אחר שורה. *כן* 👍 — השורה עליו, והכינוי קבוע מעכשיו; *לא* 👎 — ממשיכים כאילו אין כינוי.
+ */
+function askAlias(s, l) {
+  s.step = 'part_alias';
+  s.aliasLine = l.n;
+  const p = partOf(l.aliasOffer, 'לפי הרכש');
+  return reply(s, [`🔗 *${l.n}.* ${l.description}`, `בפעם הקודמת הרכש קבע מק"ט ${codeText(p)}`, '',
+    'לקלוט עליו? *כן* 👍 — ומעכשיו גם בפעם הבאה · *לא* 👎 — להמשיך בלי (לפי הקטלוג וההיסטוריה).'].join('\n'));
+}
+
+function answerAlias(user, s, yes) {
+  const l = s.lines.find((x) => x.n === s.aliasLine && x.aliasOffer);
+  s.aliasLine = null;
+  if (l) {
+    if (yes) {
+      l.part = partOf(l.aliasOffer, 'המק"ט שהרכש קבע — אישרת');
+      Parts.confirmAlias(s.company, s.supplier?.code, l.description, l.aliasOffer.PARTNAME, user.id);
+    }
+    l.aliasOffer = null;
+  }
+  return askParts(s);
+}
+
 function askParts(s) {
+  const pendingAlias = s.lines.find((l) => !l.order && l.aliasOffer);
+  if (pendingAlias) return askAlias(s, pendingAlias);
   s.step = 'parts';
   const free = s.lines.filter((l) => !l.order && l.part);
   if (!free.length) return askProject(s);
@@ -2380,7 +2413,7 @@ async function handle({ user, text = '', file = null, reaction = false, allow = 
   if (t === '👍' && !file && s.step === 'order') return { replies: ['כתבו את מספר ההזמנה (PO…), או *בלי הזמנה* 👎.'], status: 'ok', result: '👍 בשאלת ההזמנה' };
   // 👎 — "לא": בשאלת כן/לא — לא; על סיכום — לא ממשיכים ושואלים מה לתקן; על הטיוטא — מבקשים אישור לביטול
   if (t === '👎' && !file) {
-    if (s.pendingList || s.pendingNew || ['offer', 'doctype', 'shortage'].includes(s.step)) t = 'לא';
+    if (s.pendingList || s.pendingNew || ['offer', 'doctype', 'shortage', 'part_alias'].includes(s.step)) t = 'לא';
     else if (s.step === 'order') t = 'בלי הזמנה';      // "יש מספר הזמנה?" — 👎 = אין, בלי הזמנה
     else if (s.step === 'files') t = 'סיום';           // "יש עוד נספחים?" — 👎 = אין
     else if (s.step === 'review') return askCancel(user, s, { mark: '👎', result: '👎 בבדיקת הטיוטא' });
@@ -2761,6 +2794,12 @@ async function step(user, s, t, file, allow = { gr: true, pd: false }) {
       if (queueOf(s).length) return startQueued(user, s, [note]);
       return { s: null, replies: [note], status: 'ok', result: `חוסר ${s.docno}: ${yes ? 'נשלח' : 'לא'}` };
     }
+    case 'part_alias': {
+      if (YES.test(t) || sameLabel(t, BTN.yes)) return answerAlias(user, s, true);
+      if (NO_WORD.test(t) || sameLabel(t, BTN.no)) return answerAlias(user, s, false);
+      if (looksUnrelated(t)) return pass(s, 'לא תשובה למק"ט מהרכש');
+      return reply(s, `${s.lastPrompt ?? ''}`.trim());
+    }
     case 'parts_build': {
       if (YES.test(t)) return answerBuild(user, s, true);
       if (NO_WORD.test(t)) return answerBuild(user, s, false);
@@ -3038,7 +3077,7 @@ function dropMenu(userId) { const s = load(userId); if (s?.step === 'menu') clea
  */
 const VIEW_STEP = {
   offer: 'מסמך מהמייל', doc: 'קריאת המסמך', doctype: 'סוג המסמך', company: 'חברה', supplier: 'ספק', order: 'הזמנה',
-  lines: 'השוואת שורות', parts: 'פריטים בלי הזמנה', parts_build: 'מק"טים לבנייה', shortage: 'חוסר / פגם — לשלוח לספק?', project: 'פרויקט', warehouse: 'מחסן', area: 'אזור בפרויקט', header: 'פרטי הכותרת',
+  lines: 'השוואת שורות', parts: 'פריטים בלי הזמנה', parts_build: 'מק"טים לבנייה', part_alias: 'מק"ט שהרכש קבע', shortage: 'חוסר / פגם — לשלוח לספק?', project: 'פרויקט', warehouse: 'מחסן', area: 'אזור בפרויקט', header: 'פרטי הכותרת',
   files: 'נספחים', review: 'טיוטא בפריוריטי — מחכה ל"מאשר"'
 };
 function view(userId) {
