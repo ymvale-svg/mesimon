@@ -24,7 +24,7 @@
  * מצב השיחה נשמר בהגדרה ‎goods_receipt:<userId>‎, והקבצים — בתיקיית ההעלאות
  * עד סוף הקליטה.
  */
-const { notOpening } = require('./opens-guard');
+const { notOpening, isQuestion } = require('./opens-guard');
 const MyDocs = require('./my-docs');
 const fs = require('node:fs');
 const Paths = require('../core').Paths;
@@ -750,6 +750,9 @@ function withList(main, d) {
 /** "חשבון לתשלום 2011796" / "רשימת הפריטים שבנספח" */
 const detailName = (x) => x.label || `${x.doc_type === 'invoice' ? 'חשבונית' : 'חשבון לתשלום'} ${x.doc_number}`;
 
+/** סוג המסמך לפי ה-AI הוא מסך של מערכת ("מסך קבלת סחורה בפריוריטי", "צילום מסך") */
+const SCREEN_LABEL = /(?:^|[\s"'(])(?:צילום\s+)?מסך(?=[\s"',.)]|$)|screen/i;
+
 async function onMainDoc(user, s, file, pre = null) {
   s.files = [file.path ? { ...file, label: 'מסמך ראשי' } : await saveFile(user.id, file, 'מסמך ראשי')];
   let doc;
@@ -773,6 +776,11 @@ async function onMainDoc(user, s, file, pre = null) {
     .slice(0, 3);
   s.doc = doc;
   // כמעט מכל מסמך ספק אפשר לקלוט קבלת סחורה (גם אגרה או שובר תשלום). רק כשלא ברור שזה מסמך ספק — שואלים
+  // צילום מסך של מערכת (פריוריטי, אתר) — לא מסמך ספק: לא מציעים "לקלוט בכל זאת" (סקירה 14.12.26 — נקלט, ו"לא מצאתי שורות")
+  if (doc.doc_type === 'other' && SCREEN_LABEL.test(doc.doc_label ?? '')) {
+    return reply(null, `📱 זה נראה כמו צילום מסך${doc.doc_label ? ` (${doc.doc_label})` : ''}, לא תעודת משלוח או חשבונית — לא קלטתי אותו.\nיש שאלה על המסך? כתבו אותה. לקליטת סחורה — שלחו צילום של התעודה או החשבונית.`,
+      { status: 'unclear', result: `צילום מסך: ${doc.doc_label}` });
+  }
   if (doc.doc_type === 'other') {
     s.step = 'doctype';
     return reply(s, [`🤔 זה נראה כמו *${docName(doc)}*${doc.doc_number ? ` ${doc.doc_number}` : ''}${doc.supplier_name ? ` של ${doc.supplier_name}` : ''}, לא תעודת משלוח או חשבונית.`,
@@ -1894,6 +1902,14 @@ const LATER_WORD = /נפרד|אחר\s*כך|אחרי\s*זה|בתור|לתור|⏭
  */
 async function routeFile(user, s, file, t) {
   const saved = await saveFile(user.id, file, `נספח ${s.files.length}`);
+  // כיתוב שהוא שאלה ("איך עושים את זה?") — לא מסווגים ולא מאמצים שורות מהתמונה: שואלים מה לעשות בה (סקירה 14.12.26)
+  if (isQuestion(t)) {
+    s.pendingNew = { file: saved, label: '' };
+    return { s, replies: [['❓ זו נראית כמו שאלה על התמונה, לא מסמך לקבלת הסחורה — לא צירפתי אותה ולא שיניתי שורות.',
+      'לשאלות על פריוריטי — סיימו או בטלו את הקליטה, ושאלו שוב.',
+      `*צרף כנספח* — ${s.docno ? `ל-${s.docno}` : 'לקבלת הסחורה הנוכחית'}`, '*קבלה נפרדת* ⏭️ — אקלוט אותה אחרי הנוכחית',
+      `*להתעלם* ❌ — וחוזרים ל: ${waitingQuestion(s)}`].join('\n')] };
+  }
   if (ATTACH_WORD.test(t)) return attachNow(user, s, saved);
   if (isTrigger(t)) return queueNew(user, s, saved, null);
   let cls = null;
