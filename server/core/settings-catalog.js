@@ -156,13 +156,17 @@ const HIDDEN = {
   org_logo_note: 'הערה על הלוגו',
   signup_token: 'קוד הרשמה',
   timezone: 'אזור הזמן (ברירת מחדל Asia/Jerusalem)',
-  instinct_phone: 'אינסטינקט — המספר שלו (ברירת מחדל בקוד)',
+  instinct_provider: 'העוזר הכללי — הספק: instinct (וואטסאפ, ברירת מחדל), instinct_telegram (נקבע בבוט: "אינסטינקט בטלגרם @…") או meta_ai (לא נגיש דרך Green API — נבדק 13.12.26)',
+  instinct_phone: 'העוזר הכללי — המספר שלו (ברירת מחדל: לפי הספק)',
+  instinct_chat_id: 'העוזר הכללי — מזהה הצ\'אט ב-Green API, כשהוא לא <מספר>@c.us (למשל Meta AI כ-…@bot)',
+  instinct_telegram_user: 'אינסטינקט בטלגרם — שם המשתמש שלו (נקבע בבוט: "אינסטינקט בטלגרם @…")',
   instinct_users: 'אינסטינקט — מי בפיילוט (נקבע בבוט: "אינסטינקט רק לי")',
   instinct_open: 'אינסטינקט — פתוח לכולם (נקבע בבוט: "תפתח את אינסטינקט לכולם")'
 };
 
 /** מצב פנימי של הקוד — לא הגדרה. מפתחות מדויקים */
 const INTERNAL = new Set([
+  'telegram_session', // ✈️ מפתח ההתחברות של חשבון הטלגרם של הבוט — מוצפן (‎integrations/telegram.js‎)
   'agents_health_last', 'ai_morning_last', 'boot_count', 'dup_scan_last', 'installed_at', 'mail_remind_since',
   'migr_bot_pilot_open', 'migr_memory_always_on', 'migr_memory_conservative', 'org_merge_last', 'org_merge_rounds', 'org_refresh_last',
   'org_topics_migrated', 'po_notify_baseline', 'po_notify_watch', 'po_pricelist_no_handler', 'sent_fu_scanned', 'vapid_private_pem', 'vapid_public', 'wa_mail_alert_since',

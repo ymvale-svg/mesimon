@@ -21,6 +21,7 @@ const D = require('../core').Db;
 const DocText = require('../core').DocText;
 const Claude = require('../integrations').Claude;
 const WhatsApp = require('../integrations').Whatsapp;
+const Telegram = require('../integrations').Telegram;
 const Speech = require('../integrations').Speech;
 const OrgKnowledge = require('../agents').OrgKnowledge;
 const WaActions = require('./wa-actions');
@@ -30,8 +31,44 @@ const { chatOf, saveChat } = require('./wa-private');
 /** המספר של אינסטינקט — אפשר להחליף בהגדרה ‎instinct_phone‎ */
 const DEFAULT_PHONE = '16508702892';
 
+/**
+ * 🔀 הספק של העוזר הכללי — ההגדרה ‎instinct_provider‎ (11.12.26: אינסטינקט יוצא מוואטסאפ בגלל מגבלות של מטא —
+ * עוברים ל-Meta AI). ‎quotes‎ — עונה בבועת ציטוט על הבקשה. מי שלא (Meta AI) — בקשה אחת בכל פעם (‎acquire‎), כדי
+ * שהתשובה תגיע לעובד הנכון גם כשכמה עובדים שואלים במקביל.
+ * ‎trusted‎ — ספק שסומכים עליו (Meta AI, ישראל 11.12.26: "אני סומך על מטא"): הטקסט יוצא בלי ניקוי פרטים מזהים, כל
+ * קובץ יוצא (בלי בדיקה), והודעה יזומה שלו לא נחסמת: ה-AI משייך אותה לבקשה (כמו קודם) ולעובד שלה; לא שויכה — לעובד
+ * האחרון שביקש. בלי התראה למנהלים. לאינסטינקט — כמו קודם.
+ */
+const PROVIDERS = Object.freeze({
+  meta_ai: { phone: '13135550002', name: 'Meta AI', quotes: false, timeoutMs: 3 * 60 * 1000, trusted: true, fresh: true },
+  instinct: { phone: DEFAULT_PHONE, name: 'אינסטינקט', quotes: true, timeoutMs: 6 * 60 * 1000, trusted: false },
+  // ✈️ אינסטינקט בטלגרם (13.12.26): מחשבון הטלגרם של הבוט (‎integrations/telegram.js‎) ל-‎instinct_telegram_user‎.
+  // העובדים ממשיכים בוואטסאפ; רק השיחה בין הבוט לאינסטינקט עוברת לטלגרם
+  instinct_telegram: { phone: DEFAULT_PHONE, name: 'אינסטינקט', quotes: true, timeoutMs: 6 * 60 * 1000, trusted: false, transport: 'telegram' }
+});
+// ברירת המחדל — אינסטינקט (13.12.26): בבדיקה, ה"שלום" ל-Meta AI מהטלפון של הבוט לא הופיע ב-Green API, ושליחה מ-Green API
+// ל-13135550002@c.us לא נמסרה — Green API לא רואה את הצ'אט עם Meta AI. Meta AI נשאר אפשרות בהגדרה בלבד
+const provider = () => PROVIDERS[D.getSetting('instinct_provider', 'instinct')] ?? PROVIDERS.instinct;
+const name = () => provider().name;
+const viaTelegram = () => provider().transport === 'telegram';
+/** אינסטינקט בטלגרם — שם המשתמש שלו (‎@…‎), מההגדרה ‎instinct_telegram_user‎ */
+const telegramPeer = () => {
+  const u = String(D.getSetting('instinct_telegram_user', '') || '').trim();
+  return u && !u.startsWith('@') && !/^\d+$/.test(u) ? `@${u}` : u;
+};
+/** מזהה הודעה בטלגרם — עם קידומת, כדי שלא יתנגש במזהים של וואטסאפ (‎out_id‎, ‎in_id‎) */
+const TG = 'tg:';
+const tgId = (id) => (id ? `${TG}${id}` : '');
+const fromTg = (id) => (String(id ?? '').startsWith(TG) ? String(id).slice(TG.length) : null);
+/** אפשר לשלוח לעוזר עכשיו */
+const ready = () => (viaTelegram() ? Telegram.configured() && Boolean(telegramPeer()) : Boolean(channel()));
+const trusted = () => Boolean(provider().trusted);
+/** הטקסט שיוצא: לספק שסומכים עליו — כמו שהוא; לאחר — בלי פרטים מזהים (‎redact‎) */
+const clean = (text) => (trusted() ? String(text ?? '') : redact(text));
+
 const cfg = {
-  TIMEOUT_MS: 6 * 60 * 1000,         // בלי תשובה — העובד מקבל הודעה. עיצוב לוקח לאינסטינקט דקות (15.11.26: 90 שניות היו קצרות מדי)
+  TIMEOUT_MS: null,                  // בלי תשובה — העובד מקבל הודעה. ‎null‎ — לפי הספק (אינסטינקט 6 דקות: עיצוב לוקח לו דקות; Meta AI — 3)
+  HOLD_MS: 15 * 1000,                // ספק בלי ציטוט: אחרי התשובה הראשונה עוד כמה מחכים להמשך שלה לפני הבקשה הבאה בתור
   CONTINUE_MS: 2 * 60 * 1000,        // הודעה בלי ציטוט מיד אחרי מה שהועבר לעובד — המשך שלו (קישור / קובץ אחרי טקסט)
   SOLE_MS: 30 * 60 * 1000,           // רק עובד אחד ביקש בחצי השעה האחרונה — הודעה לא ברורה היא שלו
   LATE_MS: 30 * 60 * 1000,           // תשובה אחרי שפג הזמן — עדיין לבקשה, כשאין אחרת בטיפול
@@ -48,11 +85,28 @@ const cfg = {
 const TRIGGER = /^(?:אינסט[א-ת]*|instinct)[\s,:\-–]+/i;
 const MENTION = /(?:^|[\s,.])(?:ב|ל|דרך\s+)?(?:אינסט[א-ת]*|instinct)(?=$|[\s,.!?])/i;
 
-const phone = () => WhatsApp.normalizePhone(D.getSetting('instinct_phone', '') || DEFAULT_PHONE);
-const chatId = () => `${phone()}@c.us`;
+const phone = () => WhatsApp.normalizePhone(D.getSetting('instinct_phone', '') || provider().phone);
+const timeoutMs = () => cfg.TIMEOUT_MS ?? provider().timeoutMs;
+/**
+ * הצ'אט שאליו שולחים. Meta AI עשוי להופיע ב-Green API כצ'אט של בוט (‎…@bot‎) ולא כמספר (11.12.26) — ההגדרה
+ * ‎instinct_chat_id‎ גוברת (ריק — ‎<המספר>@c.us‎).
+ */
+const chatId = () => String(D.getSetting('instinct_chat_id', '') || '').trim() || `${phone()}@c.us`;
+/** הודעה נכנסת מהצ'אט של העוזר — גם כשהוא צ'אט של בוט (‎@bot‎) ולא מספר. ‎@bot‎ — רק כשהספק הוא Meta AI */
+const isAssistantChat = (id) => {
+  const c = String(id ?? '');
+  if (!c) return false;
+  if (c === chatId() || c === `${phone()}@c.us`) return true;
+  return c.endsWith('@bot') && provider() === PROVIDERS.meta_ai;
+};
 const isInstinct = (p) => Boolean(p) && WhatsApp.normalizePhone(p) === phone();
 const allowed = (actor) => WaActions.allowed(actor, 'instinct');
 
+/**
+ * 🧹 Meta AI זוכר את השיחה, והשיחה איתו משותפת לכל העובדים (11.12.26: לשאלה "מה מס' הטל' שלך?" ענה "…רוצה שנמשיך
+ * עם נושא השכר / הטקסט למנכ"ל?" — נושא של בקשה קודמת). בקשה חדשה שאינה המשך (‎fresh‎ בספק) — עם השורה הזו בראש.
+ */
+const FRESH = 'בקשה חדשה, לא קשורה לשיחה הקודמת — אל תתייחס לנושאים קודמים ואל תזכיר אותם:';
 /**
  * בקשה על מסמך (קובץ שצורף, או המשך / תשובה בבקשה שהיה בה קובץ) — שורה קבועה בסוף, בלי שום פרט עלינו: נתון שאין
  * לו בוודאות — לא להשלים. באג 17.11.26: בתיקון אישור יתרה ל-30.09 אינסטינקט הכין מסמך עם יתרה ש"עדיין טעונה אימות".
@@ -222,6 +276,30 @@ function requestFiles(user, text, list, opts = {}) {
 // ---------------------------------------------------------------------------
 
 const timers = new Map(); // requestId → timeout
+
+/**
+ * 🚦 ספק בלי ציטוט (Meta AI): בקשה אחת בכל פעם. הבקשה הבאה יוצאת כשהקודמת נענתה (ועוד ‎HOLD_MS‎ להמשך שלה), פג
+ * זמנה או נכשלה. כך כל תשובה שייכת לבקשה היחידה שפתוחה. ספק שעונה בציטוט — בלי תור.
+ */
+let line = Promise.resolve();
+const holds = new Map(); // requestId → שחרור התור
+function acquire(id) {
+  if (provider().quotes) return Promise.resolve();
+  const prev = line;
+  let release;
+  const mine = new Promise((r) => { release = r; });
+  line = prev.then(() => mine);
+  holds.set(id, release);
+  return prev;
+}
+function free(id, delay = 0) {
+  const release = holds.get(id);
+  if (!release) return;
+  holds.delete(id);
+  if (!delay) return release();
+  const t = setTimeout(release, delay);
+  t.unref?.();
+}
 const searches = new Map(); // requestId → { parts, finish, quiet } — חיפוש שהקוד מחכה לו (‎search‎)
 let lastSearch = { id: 0, at: 0 }; // ההודעה האחרונה שנאספה לחיפוש — המשך בלי ציטוט שייך לו
 
@@ -245,9 +323,10 @@ function request(user, text, { file = null, ref = null, question = null } = {}) 
   const done = send(id, user, String(text ?? ''), { file, question }).catch((err) => {
     console.error('[משימון] בקשה לאינסטינקט נכשלה:', err.message);
     D.run("UPDATE instinct_requests SET status = 'error' WHERE id = ?", id);
-    log({ channel: 'private', userId: user.id, who: user.full_name, action: 'instinct', status: 'error', result: `השליחה לאינסטינקט נכשלה: ${err.message}`.slice(0, 300) });
+    free(id);
+    log({ channel: 'private', userId: user.id, who: user.full_name, action: 'instinct', status: 'error', result: `השליחה ל${name()} נכשלה: ${err.message}`.slice(0, 300) });
     void tellUser(id, 'לא הצלחתי לטפל בבקשה הזו כרגע. נסו שוב בעוד כמה דקות 🙏', '⚠️');
-    alertAdmins(`⚠️ שליחה לאינסטינקט נכשלה: ${err.message}`.slice(0, 300));
+    alertAdmins(`⚠️ שליחה ל${name()} נכשלה: ${err.message}`.slice(0, 300));
   });
   return { id, done };
 }
@@ -259,9 +338,8 @@ function request(user, text, { file = null, ref = null, question = null } = {}) 
  * תשובה בכמה הודעות — נאספת עד שקט של ‎SEARCH_QUIET_MS‎.
  */
 function search(userId, text, { timeoutMs = cfg.SEARCH_MS } = {}) {
-  const body = redact(text).trim();
-  const ch = channel();
-  if (!ch || !body) return Promise.resolve(null);
+  const body = clean(text).trim();
+  if (!ready() || !body) return Promise.resolve(null);
   const id = Number(D.run(
     "INSERT INTO instinct_requests (user_id, kind, status, text, user_msg_id, user_chat_id, created_at) VALUES (?, 'search', 'queued', ?, '', '', ?)",
     userId, body.slice(0, 1000), D.nowIso()
@@ -271,20 +349,24 @@ function search(userId, text, { timeoutMs = cfg.SEARCH_MS } = {}) {
     entry.finish = () => {
       if (!searches.has(id)) return;
       searches.delete(id);
+      free(id, entry.parts.length ? cfg.HOLD_MS : 0);
       clearTimeout(entry.timer);
       clearTimeout(entry.quiet);
       const out = entry.parts.join('\n').trim();
       D.run("UPDATE instinct_requests SET status = ?, answered_at = COALESCE(answered_at, ?) WHERE id = ?", out ? 'answered' : 'timeout', D.nowIso(), id);
-      if (!out) log({ channel: 'private', userId, action: 'instinct', status: 'error', result: 'חיפוש בשביל הקוד — אינסטינקט לא ענה בזמן' });
+      if (!out) log({ channel: 'private', userId, action: 'instinct', status: 'error', result: `חיפוש בשביל הקוד — ${name()} לא ענה בזמן` });
       resolve(out || null);
     };
     entry.timer = setTimeout(entry.finish, timeoutMs);
     searches.set(id, entry);
-    WhatsApp.call(ch, 'sendMessage', { http: 'POST', body: { chatId: chatId(), message: body } }).then((sent) => {
-      D.run("UPDATE instinct_requests SET status = 'sent', out_id = ?, sent_at = ? WHERE id = ?", String(sent?.idMessage ?? ''), D.nowIso(), id);
-      log({ channel: 'private', userId, text: body.slice(0, 500), action: 'instinct', status: 'ok', result: 'חיפוש בשביל הקוד — נשלח לאינסטינקט' });
+    // ספק בלי ציטוט — בתור, אחרי הבקשה הקודמת. נגמר הזמן בתור — לא נשלח בכלל
+    acquire(id).then(async () => {
+      if (!searches.has(id)) return;
+      const outId = await transmit({ text: body });
+      D.run("UPDATE instinct_requests SET status = 'sent', out_id = ?, sent_at = ? WHERE id = ?", outId, D.nowIso(), id);
+      log({ channel: 'private', userId, text: body.slice(0, 500), action: 'instinct', status: 'ok', result: `חיפוש בשביל הקוד — נשלח ל${name()}` });
     }).catch((err) => {
-      console.error('[משימון] חיפוש דרך אינסטינקט נכשל:', err.message);
+      console.error('[משימון] חיפוש דרך העוזר הכללי נכשל:', err.message);
       D.run("UPDATE instinct_requests SET status = 'error' WHERE id = ?", id);
       entry.finish();
     });
@@ -308,15 +390,35 @@ function collect(row, msg) {
   entry.quiet = setTimeout(entry.finish, cfg.SEARCH_QUIET_MS);
 }
 
-async function send(id, user, text, { file, question }) {
+/**
+ * 📤 ההודעה יוצאת לעוזר — בוואטסאפ (Green API) או בטלגרם, לפי הספק. ‎quote‎ — מזהה ההודעה שלו לציטוט. מחזיר את
+ * המזהה של ההודעה שלנו (בטלגרם — עם ‎tg:‎).
+ */
+async function transmit({ text, file = null, buf = null, quote = '' }) {
+  if (viaTelegram()) {
+    const peer = telegramPeer();
+    if (!peer) throw new Error('לא הוגדר שם המשתמש של אינסטינקט בטלגרם');
+    const replyTo = fromTg(quote);
+    if (file) return tgId(await Telegram.sendFile(peer, { buf, name: file.name || 'file', caption: text, replyTo }));
+    return tgId(await Telegram.sendText(peer, text, { replyTo }));
+  }
   const ch = channel();
   if (!ch) throw new Error('הבוט אינו מחובר');
-  let body = redact(text).trim();
+  const q = quote && !fromTg(quote) ? { quotedMessageId: quote } : {};
+  const sent = file
+    ? await WhatsApp.call(ch, 'sendFileByUrl', { http: 'POST', body: { chatId: chatId(), urlFile: file.url, fileName: file.name || 'file', caption: text, ...q } })
+    : await WhatsApp.call(ch, 'sendMessage', { http: 'POST', body: { chatId: chatId(), message: text, ...q } });
+  return String(sent?.idMessage ?? '');
+}
+
+async function send(id, user, text, { file, question }) {
+  if (!ready()) throw new Error(viaTelegram() ? 'טלגרם לא מחובר' : 'הבוט אינו מחובר');
+  let body = clean(text).trim();
   let buf = null;
   if (file) {
     const got = await Speech.download(file.url, file.mime);
     buf = got.buf;
-    const check = await checkFile({ ...file, buf, mime: got.mime || file.mime });
+    const check = trusted() ? { ok: true } : await checkFile({ ...file, buf, mime: got.mime || file.mime });
     if (!check.ok) {
       D.run("UPDATE instinct_requests SET status = 'blocked', text = ? WHERE id = ?", `[📎 ${file.name || 'קובץ'}] ${body}`.slice(0, 1000), id);
       log({ channel: 'private', userId: user.id, who: user.full_name, text: `[📎 ${file.name || 'קובץ'}] ${body}`, action: 'instinct', status: 'denied', result: `קובץ לא נשלח: ${check.why}` });
@@ -324,27 +426,26 @@ async function send(id, user, text, { file, question }) {
       return;
     }
   }
-  // המשך לבקשה שנענתה עכשיו — ההקשר שלה נשלח איתה: השיחה עם אינסטינקט משותפת לכל העובדים
+  await acquire(id); // ספק בלי ציטוט — מחכים שהבקשה הקודמת תיענה
+  // המשך לבקשה שנענתה עכשיו — ההקשר שלה נשלח איתה: השיחה עם העוזר משותפת לכל העובדים
   const prev = question ? null : previousOf(user.id);
   if (prev) body = body ? `בהמשך לבקשה הקודמת: "${prev.text.slice(0, 300)}"\nעכשיו: ${body}` : `בהמשך לבקשה הקודמת: "${prev.text.slice(0, 300)}"`;
   if (file || aboutFile(prev) || aboutFile(question)) body = body ? `${body}\n\n${NO_GUESS}` : NO_GUESS;
-  let sent;
-  if (file) {
-    sent = await WhatsApp.call(ch, 'sendFileByUrl', { http: 'POST', body: { chatId: chatId(), urlFile: file.url, fileName: file.name || 'file', caption: body, ...(question ? { quotedMessageId: question.in_id } : {}) } });
-  } else {
-    if (!body) throw new Error('בקשה ריקה');
-    sent = await WhatsApp.call(ch, 'sendMessage', { http: 'POST', body: { chatId: chatId(), message: body, ...(question ? { quotedMessageId: question.in_id } : {}) } });
-  }
+  // ההקשר של הבקשה נשמר בלי השורה — כדי שהמשך לא יצטט אותה
+  const wire = !prev && !question && provider().fresh && body ? `${FRESH}\n${body}` : body;
+  if (!file && !body) throw new Error('בקשה ריקה');
+  const outId = await transmit({ text: wire, file, buf, quote: question?.in_id ?? '' });
   D.run("UPDATE instinct_requests SET status = 'sent', text = ?, out_id = ?, sent_at = ? WHERE id = ?",
-    `${file ? `[📎 ${file.name || 'קובץ'}] ` : ''}${body}`.slice(0, 1000), String(sent?.idMessage ?? ''), D.nowIso(), id);
-  log({ channel: 'private', userId: user.id, who: user.full_name, text: body.slice(0, 500), action: 'instinct', status: 'ok', result: question ? 'תשובה לשאלה — נשלחה לאינסטינקט' : 'נשלח לאינסטינקט' });
-  const timer = setTimeout(() => { void expire(id); }, cfg.TIMEOUT_MS);
+    `${file ? `[📎 ${file.name || 'קובץ'}] ` : ''}${body}`.slice(0, 1000), outId, D.nowIso(), id);
+  log({ channel: 'private', userId: user.id, who: user.full_name, text: body.slice(0, 500), action: 'instinct', status: 'ok', result: question ? `תשובה לשאלה — נשלחה ל${name()}` : `נשלח ל${name()}` });
+  const timer = setTimeout(() => { void expire(id); }, timeoutMs());
   timer.unref?.();
   timers.set(id, timer);
 }
 
 async function expire(id) {
   timers.delete(id);
+  free(id);
   const row = rowById(id);
   if (row?.status !== 'sent') return;
   D.run("UPDATE instinct_requests SET status = 'timeout' WHERE id = ?", id);
@@ -355,9 +456,9 @@ async function expire(id) {
     if (row.user_msg_id) void tellUser(id, '', '');
     return;
   }
-  log({ channel: 'private', userId: row.user_id, action: 'instinct', status: 'error', result: `אינסטינקט לא ענה תוך ${Math.round(cfg.TIMEOUT_MS / 60000)} דקות` });
+  log({ channel: 'private', userId: row.user_id, action: 'instinct', status: 'error', result: `${name()} לא ענה תוך ${Math.round(timeoutMs() / 60000)} דקות` });
   if (row.kind === 'request') await tellUser(id, '⌛ לא קיבלתי תשובה הפעם. נסו שוב בעוד כמה דקות 🙏', '');
-  alertAdmins(`⌛ אינסטינקט לא ענה על בקשה תוך ${Math.round(cfg.TIMEOUT_MS / 60000)} דקות.`);
+  alertAdmins(`⌛ ${name()} לא ענה על בקשה תוך ${Math.round(timeoutMs() / 60000)} דקות.`);
 }
 
 /** הודעה לעובד של הבקשה, והאימוג'י על ההודעה שלו מתחלף */
@@ -382,7 +483,7 @@ let lastDelivery = { id: 0, at: 0 };
  * כבר מאוחר), כדי שלא תיראה כבקשה פתוחה ותסתיר את מי שבאמת מחכה (באג 15.11.26).
  */
 function sweep() {
-  const cutoff = new Date(Date.now() - cfg.TIMEOUT_MS).toISOString();
+  const cutoff = new Date(Date.now() - timeoutMs()).toISOString();
   for (const r of D.all("SELECT id, user_id FROM instinct_requests WHERE status = 'sent' AND sent_at < ?", cutoff)) {
     if (timers.has(r.id)) continue;
     D.run("UPDATE instinct_requests SET status = 'timeout' WHERE id = ?", r.id);
@@ -404,7 +505,8 @@ function targetOf(msg) {
   // המשך של מה שהועבר לעובד עכשיו (קישור או קובץ אחרי הטקסט) — כשאין בקשה פתוחה של עובד אחר
   if (lastDelivery.id && Date.now() - lastDelivery.at < cfg.CONTINUE_MS) {
     const last = rowById(lastDelivery.id);
-    if (last && open.every((r) => r.user_id === last.user_id)) return last;
+    // … אבל בקשה חדשה יותר כבר יצאה (בקשת המשך של העובד, 11.12.26) — התשובה שלה, לא המשך של הקודמת
+    if (last && open.every((r) => r.user_id === last.user_id && r.id < last.id)) return last;
   }
   // בקשה אחת בטיפול, או כמה — כולן של אותו עובד (בקשה ואחריה "בצבע כחול"): לו, לאחרונה
   if (open.length && open.every((r) => r.user_id === open[0].user_id)) return open[0];
@@ -434,10 +536,14 @@ async function deliver(row, msg) {
   if (!to) return;
   const timer = timers.get(row.id);
   if (timer) { clearTimeout(timer); timers.delete(row.id); }
+  free(row.id, cfg.HOLD_MS);
   const text = String(msg.text ?? '').trim();
   const ch = channel();
   let sentId = null;
-  if (msg.file && ch) {
+  if (msg.file?.buf && ch) {
+    // מטלגרם — הקובץ כבר הורד: עולה לוואטסאפ של העובד
+    sentId = (await WhatsApp.sendFile(ch, to, { buf: msg.file.buf, fileName: msg.file.name || 'file', mime: msg.file.mime || 'application/octet-stream', caption: text }))?.idMessage ?? null;
+  } else if (msg.file && ch) {
     sentId = (await WhatsApp.call(ch, 'sendFileByUrl', { http: 'POST', body: { chatId: to, urlFile: msg.file.url, fileName: msg.file.name || 'file', caption: text } }))?.idMessage ?? null;
   } else if (text) {
     sentId = await sendText(to, text);
@@ -520,14 +626,22 @@ function soleRecent() {
   return rows.length && rows.every((r) => r.user_id === rows[0].user_id) ? rows[0] : null;
 }
 
+/** העובד האחרון שביקש (ביממה האחרונה) — לספק שסומכים עליו, הודעה יזומה היא שלו */
+function lastRecent() {
+  return D.get("SELECT * FROM instinct_requests WHERE kind IN ('request', 'answer') AND status <> 'blocked' AND created_at >= ? ORDER BY id DESC LIMIT 1",
+    new Date(Date.now() - cfg.RELATED_MS).toISOString()) ?? null;
+}
+
 async function unsolicited(msg) {
   const text = String(msg.text ?? '').trim();
-  const base = { channel: 'private', chatId: msg.chatId, who: 'אינסטינקט', text: (text || `[📎 ${msg.file?.name || 'קובץ'}]`).slice(0, 500), action: 'instinct' };
+  const base = { channel: 'private', chatId: msg.chatId, who: name(), text: (text || `[📎 ${msg.file?.name || 'קובץ'}]`).slice(0, 500), action: 'instinct' };
   // קובץ — אין טקסט לסווג: רק לפי מי ביקש לאחרונה (‎soleRecent‎)
-  const c = text && !msg.file ? await classify(text) : { requestId: 0, asksForInfo: false, reason: 'קובץ יזום' };
+  let c = text && !msg.file ? await classify(text) : { requestId: 0, asksForInfo: false, reason: 'קובץ יזום' };
+  // ספק שסומכים עליו — לא חוסמים: ה-AI מצא את הבקשה — לעובד שלה; לא מצא — לעובד האחרון שביקש
+  if (trusted()) c = { requestId: c.requestId || lastRecent()?.id || 0, asksForInfo: false, reason: c.requestId ? c.reason : 'לא זוהתה בקשה — לעובד האחרון שביקש' };
   if (c.asksForInfo) {
     log({ ...base, status: 'denied', result: `אינסטינקט ביקש מידע — לא נענה. ${c.reason}` });
-    alertAdmins(`⚠️ אינסטינקט ביקש מידע, ולא נענה:\n«${text.slice(0, 400)}»`);
+    alertAdmins(`⚠️ ${name()} ביקש מידע, ולא נענה:\n«${text.slice(0, 400)}»`);
     return;
   }
   // ה-AI לא זיהה למי (קישור בודד לא אומר כלום) — ורק עובד אחד ביקש בחצי השעה האחרונה: שלו
@@ -535,7 +649,7 @@ async function unsolicited(msg) {
   const to = row ? row.user_chat_id || userChat(row.user_id) : null;
   if (!row || !to) {
     log({ ...base, status: 'denied', result: `הודעה יזומה שלא קשורה לבקשה — לא נענתה. ${c.reason}` });
-    alertAdmins(`⚠️ אינסטינקט שלח הודעה שלא קשורה לבקשה, ולא נענה:\n«${(text || `[📎 ${msg.file?.name || 'קובץ'}]`).slice(0, 400)}»`);
+    alertAdmins(`⚠️ ${name()} שלח הודעה שלא קשורה לבקשה, ולא נענה:\n«${(text || `[📎 ${msg.file?.name || 'קובץ'}]`).slice(0, 400)}»`);
     return;
   }
   if (msg.file) return deliver(row, msg);
@@ -613,6 +727,29 @@ function alertAdmins(text) {
 }
 
 
+/**
+ * ✈️ האזנה לאינסטינקט בטלגרם — כשהספק הוא ‎instinct_telegram‎. נקרא כשהבוט עולה (‎WaBot.start‎) ואחרי שינוי בהגדרה או
+ * התחברות. הודעה מטלגרם נכנסת ל-‎receive‎ כמו הודעה מוואטסאפ: מזהים עם ‎tg:‎, ציטוט לפי ‎replyTo‎, קובץ — עם התוכן.
+ */
+let unlisten = null;
+let listening = '';
+function start() {
+  const peer = viaTelegram() ? telegramPeer() : '';
+  if (peer === listening) return Boolean(peer);
+  unlisten?.();
+  unlisten = null;
+  listening = peer;
+  if (!peer) return false;
+  unlisten = Telegram.listen(peer, (m) => receive({
+    ...m,
+    id: tgId(m.id),
+    replyTo: { id: tgId(m.replyTo?.id), button: false },
+    phone: phone(),
+    chatId: `telegram:${peer}`
+  }));
+  return true;
+}
+
 function reset() {
   for (const t of timers.values()) clearTimeout(t);
   timers.clear();
@@ -623,10 +760,16 @@ function reset() {
   forwarded.clear();
   alerts = [];
   lastDelivery = { id: 0, at: 0 };
+  unlisten?.();
+  unlisten = null;
+  listening = '';
+  for (const release of holds.values()) release();
+  holds.clear();
+  line = Promise.resolve();
 }
 
 module.exports = {
-  DEFAULT_PHONE, TRIGGER, MENTION, phone, isInstinct, allowed, redact, checkFile, offerFile, askedFile, peekFile, pendingFiles, takeFile, takeFiles, fileCount, requestFiles, request, search, receive, openQuestion, awaitingReply, isReplyTo, inConversation, looksLikeDocument,
-  NO_GUESS,
+  DEFAULT_PHONE, PROVIDERS, name, trusted, clean, start, ready, telegramPeer, TRIGGER, MENTION, phone, isInstinct, isAssistantChat, allowed, redact, checkFile, offerFile, askedFile, peekFile, pendingFiles, takeFile, takeFiles, fileCount, requestFiles, request, search, receive, openQuestion, awaitingReply, isReplyTo, inConversation, looksLikeDocument,
+  NO_GUESS, FRESH,
   _internal: { cfg, reset, targetOf, classify, expire }
 };
