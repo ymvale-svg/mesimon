@@ -1464,7 +1464,7 @@ async function handleDirectAs(msg) {
     await notice;
     log({ ...base, text, action: 'purchase_demand', status: 'denied', result: 'דרישת רכש — אין הרשאה', reply: PD_DENIED });
     await sendText(msg.chatId, PD_DENIED);
-    pdDeniedToAdmins(user, text);
+    deniedToAdmins(user, text, 'pd');
     return;
   }
   // 🔐 פריוריטי לא פתוח לעובד (אין לו אף מסמך במטריצה) — "פריוריטי" / "קבלת סחורה" / "דרישת רכש" (גם כפתור מהודעה ישנה):
@@ -1476,6 +1476,15 @@ async function handleDirectAs(msg) {
     await notice;
     log({ ...base, text, action: 'goods_receipt', status: 'denied', result: 'פריוריטי — לא מורשה', reply: PriorityAccess.NO_ACCESS });
     await sendText(msg.chatId, PriorityAccess.NO_ACCESS);
+    return;
+  }
+  // 🔐 "קבלת סחורה" ממי שמורשה לדרישת רכש אבל לא לקבלת סחורה (סקירה 13.12.26): הבקשה נפלה ל-AI הכללי, שהמציא הוראות
+  // ("כתבו קבלת סחורה עם פרטי הספק…") שלוש פעמים. עכשיו — תשובה ברורה, והבקשה עוברת למנהל המערכת (כמו דרישת רכש)
+  if (!forceChat && !forceFlow && !grAllowed && !msg.file && GoodsReceipt.isTrigger(text) && GoodsReceipt.opens(text) && !PurchaseDemand.opens(text)) {
+    await notice;
+    log({ ...base, text, action: 'goods_receipt', status: 'denied', result: 'קבלת סחורה — אין הרשאה', reply: GR_DENIED });
+    await sendText(msg.chatId, GR_DENIED);
+    deniedToAdmins(user, text, 'gr');
     return;
   }
   const prioMenuOnly = !grAllowed && pdAllowed && !msg.file && (GoodsReceipt.isPriority(text) || GoodsReceipt.inMenu(user.id));
@@ -1936,18 +1945,27 @@ async function personalHousekeeping() {
 
 const PD_DENIED = '🛒 דרישת רכש — אין לך הרשאה ליצור דרישת רכש. העברתי את הבקשה למנהל המערכת.';
 
-/** 🔐 בקשת דרישת רכש בלי הרשאה — למנהלי המערכת בוואטסאפ, בשם העובד. פעם ביום לכל עובד */
-function pdDeniedToAdmins(user, text) {
+const GR_DENIED = '📦 קבלת סחורה מהבוט לא פתוחה אצלך. העברתי את הבקשה למנהל המערכת — הוא יכול לפתוח לך גישה.';
+
+/** סוגי בקשה בלי הרשאה — מה המנהל מקבל, ואיפה נזכר שכבר דיווחנו היום */
+const DENIED = {
+  pd: { what: 'דרישת רכש', pref: 'pdDeniedNoticeOn', action: 'purchase_demand' },
+  gr: { what: 'קבלת סחורה', pref: 'grDeniedNoticeOn', action: 'goods_receipt' }
+};
+
+/** 🔐 בקשת דרישת רכש / קבלת סחורה בלי הרשאה — למנהלי המערכת בוואטסאפ, בשם העובד. פעם ביום לכל עובד ולכל סוג */
+function deniedToAdmins(user, text, kind = 'pd') {
+  const k = DENIED[kind] ?? DENIED.pd;
   // נתון של עובד אחד — ב-‎user_prefs‎ (CLAUDE.md), לא בטבלת ההגדרות
   const day = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' });
-  if (D.userPrefs(user.id).pdDeniedNoticeOn === day || !isConfigured()) return;
-  D.setUserPref(user.id, 'pdDeniedNoticeOn', day);
-  const body = `🔐 *${user.full_name}* ביקש/ה בבוט לפתוח דרישת רכש, ואין הרשאה לדרישת רכש (מטריצת ההרשאות של פריוריטי).\n💬 "${String(text ?? '').trim().slice(0, 200)}"\nלפתוח — במסך ההרשאות של פריוריטי.`;
+  if (D.userPrefs(user.id)[k.pref] === day || !isConfigured()) return;
+  D.setUserPref(user.id, k.pref, day);
+  const body = `🔐 *${user.full_name}* ביקש/ה בבוט ${k.what}, ואין הרשאה ל${k.what} (מטריצת ההרשאות של פריוריטי).\n💬 "${String(text ?? '').trim().slice(0, 200)}"\nלפתוח — במסך ההרשאות של פריוריטי.`;
   for (const a of D.all("SELECT id, full_name, phone FROM users WHERE status = 'active' AND role IN ('superadmin','admin') AND COALESCE(phone, '') <> '' AND id <> ?", user.id)) {
     const chatId = `${a.phone}@c.us`;
     sendText(chatId, body)
-      .then(() => log({ channel: 'summary', chatId, userId: a.id, who: a.full_name, action: 'purchase_demand', status: 'ok', result: `בקשת הרשאה לדרישת רכש: ${user.full_name}` }))
-      .catch((err) => console.error('[משימון] הודעה למנהל על בקשת דרישת רכש נכשלה:', err.message));
+      .then(() => log({ channel: 'summary', chatId, userId: a.id, who: a.full_name, action: k.action, status: 'ok', result: `בקשת הרשאה ל${k.what}: ${user.full_name}` }))
+      .catch((err) => console.error(`[משימון] הודעה למנהל על בקשת ${k.what} נכשלה:`, err.message));
   }
 }
 

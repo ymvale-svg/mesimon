@@ -38,6 +38,19 @@
       ]
     },
     {
+      "id": "pd_project_default",
+      "action": "purchase_demand",
+      "used": "pd_project_default",
+      "added": "2026-12-13",
+      "icon": "📁",
+      "title": "דרישת רכש — בלי לשאול על הפרויקט",
+      "lines": [
+        "בדרישת רכש הבוט ממשיך עם הפרויקט של הדרישה הקודמת שלך, ומציג אותו למעלה ברשימת הפריטים.",
+        "פרויקט אחר? הכפתור *פרויקט אחר*, או כתבו \"פרויקט אלעד 49\"."
+      ],
+      "button": "דרישת רכש"
+    },
+    {
       "id": "pd_order",
       "action": "purchase_demand",
       "used": "pd_order",

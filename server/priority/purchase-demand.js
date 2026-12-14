@@ -692,7 +692,7 @@ function headerLines(s, { notes = [] } = {}) {
   return [
     companyLine(s.company),
     `📅 תאריך: *${ymdHe(s.date)}*${s.date === today() ? ' (היום)' : ''}`,
-    s.project ? `📁 פרויקט: *${s.project.des}* (${s.project.code})${s.projectFrom === 'pref' ? ' — הבחירה האחרונה שלך' : s.projectFrom === 'only' ? ' — הפרויקט היחיד בחברה' : ''}` : null,
+    s.project ? `📁 פרויקט: *${s.project.des}* (${s.project.code})${s.projectFrom === 'pref' ? ' — הבחירה האחרונה שלך (פרויקט אחר? כתבו "פרויקט …")' : s.projectFrom === 'only' ? ' — הפרויקט היחיד בחברה' : ''}` : null,
     s.warehouse ? `🏬 מחסן: *${s.warehouseName || s.warehouse}* (${s.warehouse})${s.warehouseFrom === 'pref' ? ' — הבחירה האחרונה שלך' : ''}` : null,
     s.building ? `📍 ${partLabel(s)}: *${buildingName(s.building)}* (${s.building.chapter})${s.buildingFrom === 'pref' ? ' — הבחירה האחרונה שלך' : s.buildingFrom === 'only' ? ' — היחיד בפרויקט' : s.buildingFrom === 'hint' ? ' — לפי הבקשה' : s.buildingFrom === 'project' ? ' — כמו בקבלות של הפרויקט' : ''}` : null,
     s.demandCode ? `📋 ${s.demandCode.des}${s.codeFrom === 'pref' ? ' — הבחירה האחרונה שלך' : ''}` : null,
@@ -713,8 +713,12 @@ function itemLine(it, edit = false) {
 function askItems(s, pre = []) {
   s.step = 'items';
   return reply(s, [...pre, '🛒 *דרישת רכש*', ...headerLines(s), CHANGE_HINT, '',
-    '📝 *מה צריך?* שלחו את רשימת הפריטים — צילום של רשימה (מודפסת עדיף, או בכתב יד), הקלטה, או הקלדה: פריט וכמות.'].join('\n'), [BTN.cancel]);
+    '📝 *מה צריך?* שלחו את רשימת הפריטים — צילום של רשימה (מודפסת עדיף, או בכתב יד), הקלטה, או הקלדה: פריט וכמות.'].join('\n'), [...otherProject(s), BTN.cancel]);
 }
+
+/** 📁 הפרויקט נבחר לבד (הבחירה האחרונה) — כפתור לשינוי בשלב הפריטים (‎PROJECT_CMD‎ מבין אותו) */
+const BTN_OTHER_PROJECT = 'פרויקט אחר';
+const otherProject = (s) => (s.projectFrom === 'pref' && !s.editOf ? [BTN_OTHER_PROJECT] : []);
 
 /** הפריט הבא שמחכה לבחירה — "התכוונת ל…" בכפתורים; אין — הסיכום */
 function nextQuestion(s, pre = []) {
@@ -946,7 +950,7 @@ function showList(s, pre = []) {
       : allMissing ? `*${BTN_WAIT}* — הדרישה נשמרת ומחכה למק"טים מהרכש.`
         : '*סיום* 🏁 — הדרישה נפתחת בפריוריטי ועוברת *לאישור*.'
   ].filter((x) => x !== null).join('\n'),
-  [allMissing ? BTN_WAIT : BTN.done, BTN.cancel]);
+  [allMissing ? BTN_WAIT : BTN.done, ...otherProject(s), BTN.cancel]);
 }
 
 /** ב"סיום", כשיש פריטים בלי מק"ט: רק המזוהים / לחכות לבנייה (בלי מנהלת רכש — רק המזוהים) */
@@ -1112,12 +1116,16 @@ function pickCompany(s, t) {
 /** הכותרת אחרי שנקבעה סביבה: פרויקט (ברירת מחדל או שאלה), מחסן, ואז הפריטים */
 async function afterCompany(s, pre = []) {
   if (!s.project) {
-    // 📁 הסדר (הוחלט 26.11.26): חברה ← פרויקט (מגרש) ← תת פרק ← מק"ט ← משאב. הפרויקט — שאלה בכל דרישה (הבחירה
-    // האחרונה — הכפתור הראשון), חוץ מכשהבקשה כבר אמרה אותו ("דרישת רכש לנהריה") או כשיש פרויקט אחד
+    // 📁 הסדר (הוחלט 26.11.26): חברה ← פרויקט (מגרש) ← תת פרק ← מק"ט ← משאב. הפרויקט (שונה 13.12.26): הבקשה
+    // ("דרישת רכש לנהריה") ← פרויקט יחיד ← הבחירה האחרונה, בלי לעצור — מוצגת בשלב הפריטים עם "פרויקט …" לשינוי;
+    // אין אף אחד מהם — שאלה
     const all = await projectsOf(s.company);
     const hinted = s.partHint ? projectFromText(all, s.partHint) : null;
+    const lastCode = s.noPref ? null : Prefs.of(s.uid, s.company)?.project?.code;
+    const last = lastCode ? all.find((p) => p.code === lastCode) : null;
     if (hinted) { s.project = hinted; s.projectFrom = 'hint'; }
     else if (all.length === 1) { s.project = all[0]; s.projectFrom = 'only'; }
+    else if (last) { s.project = last; s.projectFrom = 'pref'; }
     else return askProject(s, all, pre);
   }
   await chooseWarehouse(s);
@@ -1317,6 +1325,10 @@ function projectFromText(all, text) {
  * "לאיזה פרויקט?" — בכפתורים: עד 3 פרויקטים בחברה — כולם; יותר — שני הפרויקטים הנפוצים בדרישות האחרונות של החברה,
  * וכתיבה חופשית ("אלעד 49"). ‎options‎ — תוצאות חיפוש להצגה.
  */
+// ברכה, או רק "?" — בשאלת הפרויקט אינה תשובה (‎case 'project'‎)
+const GREETING = /^(?:היי+|הי|שלום(?:\s+(?:לך|רב))?|אהלן|הלו|בוקר\s+טוב|ערב\s+טוב|צהריים\s+טובים|מה\s+נשמע|[?？!.…]+)[\s!?.…🙂👋]*$/;
+const GREET_REPEAT_MS = 10 * 60 * 1000;
+
 async function askProject(s, all, pre = [], options = null, head = '📁 *לאיזה פרויקט?*') {
   s.step = 'project';
   let opts = options ?? (all.length <= 3 ? all : []);
@@ -1427,6 +1439,22 @@ function back(s, note) {
   if (needBuilding(s) || (s.items ?? []).some((x) => x.status === 'ask' || topicOpen(x))) return nextQuestion(s, [note, '']);
   if ((s.items ?? []).length) return showList(s, [note, '']);
   return askItems(s, [note, '']);
+}
+
+/*
+ * 📁 שם של פרויקט, לבד, באמצע הדרישה ("מבואות דרומיים מגרש 207") — לא פריט ולא תשובה לשאלה על פריט (באג 13.12.26:
+ * נקלט כתיאור של פריט). אותו פרויקט — "כבר", והשאלה שהייתה פתוחה חוזרת; פרויקט אחר — כמו "פרויקט …".
+ */
+const PROJECT_NAME_STEPS = ['items', 'review', 'pick', 'detail', 'maker', 'topic'];
+async function projectByName(s, t) {
+  if (!PROJECT_NAME_STEPS.includes(s.step) || !s.project) return null;
+  const n = normalize(t).toLowerCase();
+  if (!n || n.length < 3) return null;
+  const all = await projectsOf(s.company).catch(() => []);
+  const p = all.find((x) => x.des && normalize(x.des).toLowerCase() === n) ?? all.find((x) => x.code && x.code.toLowerCase() === n);
+  if (!p) return null;
+  if (p.code === s.project.code) return back(s, `📁 הפרויקט כבר *${p.des}* (${p.code}).`);
+  return headerCommand(s, `פרויקט ${p.des}`);
 }
 
 async function projectAnswer(s, t, all) {
@@ -2183,6 +2211,8 @@ async function step(user, s, t, file, { reaction, stale = false }) {
   if (!file && s.company && s.step !== 'company' && !s.editOf) {
     const h = await headerCommand(s, t);
     if (h) return h;
+    const pn = await projectByName(s, t);
+    if (pn) return pn;
   }
   // 📋 "שורה 2 מק"ט …" / "שורה 2 לבנייה" — הרשימה הנפתחת במסך, או מוקלד
   const lc = !file && !s.prdno && LINE_STEPS.includes(s.step) ? lineChoice(t) : null;
@@ -2197,6 +2227,12 @@ async function step(user, s, t, file, { reaction, stale = false }) {
     }
     case 'project': {
       if (file) return reply(s, 'קודם הפרויקט — ואז הרשימה.', s.lastButtons ?? []);
+      // 👋 ברכה / "?" איננה שם פרויקט (סקירה 13.12.26: "היי" חיפש פרויקט, ו"שלום" ×5 חזר על אותה הודעה ארוכה)
+      if (GREETING.test(t)) {
+        const again = s.greetedAt && Date.now() - s.greetedAt < GREET_REPEAT_MS;
+        s.greetedAt = Date.now();
+        return reply(s, again ? 'אני כאן 🙂 מחכה לפרויקט.' : '⏳ מחכה לפרויקט — בחרו בכפתור, או כתבו את שם הפרויקט.', s.lastButtons ?? []);
+      }
       const all = await projectsOf(s.company);
       return projectAnswer(s, t, all);
     }

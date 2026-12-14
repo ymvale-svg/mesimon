@@ -99,6 +99,46 @@ test('כפתורים נכשלו — נשלח טקסט עם האפשרויות כ
   assert.match(text.body.message, /▫️ /);
 });
 
+test('כפתורים: תקלה רגעית — ניסיון שני מיד, והכפתורים נשלחים (לא טקסט עם ▫️)', async (t) => {
+  user({ phone: '972502000015', role: 'employee' });
+  const calls = [];
+  let fails = 1;
+  const t0 = Date.now() + 60 * 60 * 1000; // אחרי חלון הכיבוי של הבדיקה הקודמת
+  t.mock.method(Date, 'now', () => t0);
+  t.mock.method(console, 'error', () => {});
+  t.mock.method(WhatsApp, 'call', async (ch, method, opts) => {
+    calls.push({ method, body: opts?.body });
+    if (method === 'sendInteractiveButtonsReply' && fails-- > 0) throw new Error('timeout');
+    return {};
+  });
+  await say('972502000015', 'היי');
+  assert.equal(calls.filter((c) => c.method === 'sendInteractiveButtonsReply').length, 2);
+  assert.ok(!calls.some((c) => c.method === 'sendMessage' && /▫️ /.test(c.body.message)), 'בלי טקסט חלופי');
+});
+
+test('כפתורים נכשלו פעמיים — אחרי 10 דקות מנסים שוב (לא שעה)', async (t) => {
+  user({ phone: '972502000016', role: 'employee' });
+  const calls = [];
+  let broken = true;
+  const t0 = Date.now() + 2 * 60 * 60 * 1000; // אחרי חלונות הכיבוי של הבדיקות הקודמות
+  let now = t0;
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(console, 'error', () => {});
+  t.mock.method(WhatsApp, 'call', async (ch, method, opts) => {
+    calls.push({ method, body: opts?.body });
+    if (method === 'sendInteractiveButtonsReply' && broken) throw new Error('לא נתמך');
+    return {};
+  });
+  await say('972502000016', 'היי');
+  assert.match(calls.filter((c) => c.method === 'sendMessage').pop().body.message, /▫️ /);
+  broken = false;
+  calls.length = 0;
+  now = t0 + 11 * 60 * 1000;
+  await say('972502000016', 'היי');
+  assert.ok(calls.some((c) => c.method === 'sendInteractiveButtonsReply'), 'הכפתורים חזרו');
+  assert.ok(!calls.some((c) => c.method === 'sendMessage' && /▫️ /.test(c.body.message)));
+});
+
 test('simulate — "ביטול הכול" מנקה את הכול בלי לשלוח', async (t) => {
   const calls = fakeWhatsApp(t);
   const admin = user({ role: 'superadmin' });

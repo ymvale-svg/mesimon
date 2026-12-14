@@ -263,19 +263,46 @@ async function requestBuild(user, s, list, { source = 'demand', mode = 'wait' } 
 /** מפתח לתיאור: בלי גרשיים, רווחים כפולים וסימנים — "בטון ב-30" ו"בטון ב30" הם אותו פריט */
 const desKey = (t) => String(t ?? '').toLowerCase().replace(/["'״׳`]/g, '').replace(/(\S)[-–](?=\S)/g, '$1').replace(/[-–_,.:;()/\\]+/g, ' ').replace(/\s+/g, ' ').trim();
 
-/** מק"ט שנבנה (או צוין) לשורה מספק מסוים — נשמר, והקבלה הבאה של אותו פריט נקלטת עליו */
-function remember(r, m) {
+/*
+ * 🔒 מאיפה הכינוי (סריקת אבטחה 10.12.26, #312): ‎tick‎ — המק"ט נמצא בקטלוג אחרי שנבנה (הסבב) — חל אוטומטית, כמו קודם;
+ * ‎link‎ — תשובה מהקישור במייל לרכש (בלי התחברות, רק אסימון) — לא חל לבד: בקבלה הבאה הבוט מציע אותו לעובד, ורק
+ * אחרי "כן" הוא קבוע (‎confirmed_by‎ / ‎confirmed_at‎). ‎legacy‎ — כינוי מלפני השינוי (לא ידוע מאיפה) — כמו ‎link‎.
+ * ‎saved_by‎ — מי שמר, כשידוע: בקישור — המייל שאליו נשלח הקישור (מי שלחץ בפועל לא ידוע).
+ */
+const AUTO_SOURCES = new Set(['tick']);
+
+/** מק"ט שנבנה (או צוין) לשורה מספק מסוים — נשמר, והקבלה הבאה של אותו פריט נקלטת עליו (מקישור — רק אחרי אישור העובד) */
+function remember(r, m, { source = 'link', by = null } = {}) {
   const sup = r.header?.supcode;
   if (!sup || !m?.built?.code || !desKey(m.description)) return;
-  D.run(`INSERT INTO part_aliases (company, supname, des_key, partname, description, created_at) VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT(company, supname, des_key) DO UPDATE SET partname = excluded.partname, created_at = excluded.created_at`,
-  r.company, sup, desKey(m.description), m.built.code, String(m.description).slice(0, 200), D.nowIso());
+  D.run(`INSERT INTO part_aliases (company, supname, des_key, partname, description, created_at, source, saved_by, confirmed_by, confirmed_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)
+    ON CONFLICT(company, supname, des_key) DO UPDATE SET partname = excluded.partname, created_at = excluded.created_at,
+      source = excluded.source, saved_by = excluded.saved_by, confirmed_by = NULL, confirmed_at = NULL`,
+  r.company, sup, desKey(m.description), m.built.code, String(m.description).slice(0, 200), D.nowIso(), source, by ? String(by).slice(0, 200) : null);
 }
 
-/** המק"ט שנקבע לפריט הזה מהספק הזה, או ‎null‎ */
+const aliasRow = (company, supname, description) => (!supname || !desKey(description) ? null
+  : D.get('SELECT partname, source, confirmed_at FROM part_aliases WHERE company = ? AND supname = ? AND des_key = ?', company, supname, desKey(description)));
+const isAuto = (a) => AUTO_SOURCES.has(a.source) || Boolean(a.confirmed_at);
+
+/** המק"ט שנקבע לפריט הזה מהספק הזה וחל אוטומטית (מהסבב, או שעובד אישר), או ‎null‎ */
 function aliasOf(company, supname, description) {
-  if (!supname || !desKey(description)) return null;
-  return D.get('SELECT partname FROM part_aliases WHERE company = ? AND supname = ? AND des_key = ?', company, supname, desKey(description))?.partname ?? null;
+  const a = aliasRow(company, supname, description);
+  return a && isAuto(a) ? a.partname : null;
+}
+
+/** 🔒 מק"ט מתשובת הרכש בקישור שעוד לא אושר — להציע לעובד ("בפעם הקודמת הרכש קבע…"), או ‎null‎ */
+function aliasToConfirm(company, supname, description) {
+  const a = aliasRow(company, supname, description);
+  return a && !isAuto(a) ? a.partname : null;
+}
+
+/** העובד אישר את המק"ט שהוצע — מעכשיו הכינוי חל אוטומטית (רק אם המק"ט לא השתנה בינתיים) */
+function confirmAlias(company, supname, description, partname, userId) {
+  if (!supname || !desKey(description)) return false;
+  return D.run('UPDATE part_aliases SET confirmed_by = ?, confirmed_at = ? WHERE company = ? AND supname = ? AND des_key = ? AND partname = ?',
+    userId ?? null, D.nowIso(), company, supname, desKey(description), partname).changes > 0;
 }
 
 /** ההודעה בבוט למנהלת הרכש: מי, מה, ומה לכתוב כשנפתח */
@@ -510,7 +537,7 @@ async function tick({ force = false } = {}) {
       for (const { r, m, p } of await builtIn(company, list, { force })) {
         if (m.built) continue;
         m.built = partOf(p);
-        remember(r, m);
+        remember(r, m, { source: 'tick' });
         if (!freshOf.has(r.id)) freshOf.set(r.id, []);
         freshOf.get(r.id).push(m);
       }
@@ -650,7 +677,7 @@ async function buyerAnswer(token, { n, code = '', note = '' } = {}) {
     if (!p || (p.STATDES ?? 'פעיל') !== 'פעיל') throw Object.assign(new Error(`אין מק"ט פעיל ${c} ב${Priority.companyOf(r.company)?.name ?? r.company}`), { status: 400 });
     part = { ...partOf(p), why: 'לפי הרכש' };
     m.built = part;
-    remember(r, m);
+    remember(r, m, { source: 'link', by: r.sent_to });
   }
   // 🔒 הקישור בלי התחברות — כל תשובה שולחת לעובד הודעה; לא בלי סוף
   if ((m.answers?.length ?? 0) >= MAX_ANSWERS) throw Object.assign(new Error('יותר מדי תשובות לפריט הזה — כתבו לעובד ישירות'), { status: 429 });
@@ -664,4 +691,4 @@ async function buyerAnswer(token, { n, code = '', note = '' } = {}) {
   return forBuyer(token);
 }
 
-module.exports = { builtCommand, aliasOf, desKey, _remember: remember, _sendMail: sendMail, _ai: ai, BTN_REBUILD, BTN_MORE, BTN_SKIP, notifyBuyer, mailPerson, alertAdmins, forBuyer, buyerAnswer, cleanup, contact, requestBuild, setMode, tick, start, owns, _marks: { MARKS, pausedUntil, searchedAt }, answer, setHooks, _findBuilt: findBuilt, _mailOf: mailOf, _row: row };
+module.exports = { builtCommand, aliasOf, aliasToConfirm, confirmAlias, desKey, _remember: remember, _sendMail: sendMail, _ai: ai, BTN_REBUILD, BTN_MORE, BTN_SKIP, notifyBuyer, mailPerson, alertAdmins, forBuyer, buyerAnswer, cleanup, contact, requestBuild, setMode, tick, start, owns, _marks: { MARKS, pausedUntil, searchedAt }, answer, setHooks, _findBuilt: findBuilt, _mailOf: mailOf, _row: row };
