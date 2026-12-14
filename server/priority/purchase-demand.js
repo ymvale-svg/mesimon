@@ -2405,13 +2405,6 @@ async function understand(user, s, t, { asked, askedButtons, from }) {
   return tag(r, 'תשובה');
 }
 
-/** שחזור המצב לפני השלב (המזהה הקשיח כבר כתב בו "לא מצאתי…") — בן השיח עונה על השאלה המקורית */
-function restore(s, json) {
-  const before = JSON.parse(json);
-  for (const k of Object.keys(s)) if (!(k in before)) delete s[k];
-  Object.assign(s, before);
-}
-
 // הודעה קצרה בשלב הפריטים שהיא שם מקטלוג אחר ("נהריה", "חניון") — קודם בן השיח, לפני שנקלטת כפריט
 const TALK_FIRST_STEPS = ['items', 'review'];
 const HEADER_CMDS = [DATE_CMD, PROJECT_CMD, BUILDING_CMD, WAREHOUSE_CMD, COMPANY_CMD];
@@ -2437,16 +2430,16 @@ async function step(user, s, t, file, opts) {
   if (!file && t && await namesOtherCatalog(s, t)) {
     const u = await understand(user, s, t, { asked, askedButtons, from });
     if (u) return u;
-    restore(s, before);
+    Converse.restore(s, before);
   }
   const out = await stepCore(user, s, t, file, opts);
   if (file || !t || (out && !out.miss)) return out;
   // המזהה לא הבין (שאל שוב, או "לא לדרישה") — בן השיח, על המצב שלפני
   const after = JSON.stringify(s);
-  restore(s, before);
+  Converse.restore(s, before);
   const u = await understand(user, s, t, { asked, askedButtons, from });
   if (u) return u;
-  restore(s, after);
+  Converse.restore(s, after);
   return out;
 }
 

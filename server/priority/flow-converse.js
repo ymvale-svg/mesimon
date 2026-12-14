@@ -176,7 +176,14 @@ function remember(s, who, text) {
   s.talkLog = [...(s.talkLog ?? []), { who, text: String(text).slice(0, 400) }].slice(-LOG_MAX);
 }
 
+/** שחזור מצב הזרימה לפני השלב (המזהה הקשיח כבר כתב בו "לא מצאתי…") — בן השיח עונה על השאלה המקורית */
+function restore(s, json) {
+  const before = JSON.parse(json);
+  for (const k of Object.keys(s)) if (!(k in before)) delete s[k];
+  Object.assign(s, before);
+}
+
 /** השיחה ממשיכה בשאלה שנשאלה, אבל לא באותה הודעה: התשובה של בן השיח לפניה */
 const withSay = (say, text) => (say ? `${say}\n\n${text}` : text);
 
-module.exports = { turn, entityHits, remember, withSay, SCHEMA, TYPES, _norm: norm };
+module.exports = { turn, entityHits, remember, withSay, restore, SCHEMA, TYPES, _norm: norm };
