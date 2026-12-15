@@ -89,7 +89,7 @@ const { answerLike, busyFor, meetCoordRun, meetCoordTick, pushToUser, questionTt
 const { businessCommand, closeAlerted, closureDecision, confirmPending, contactOf, createFromDraft, draftEmail, findRecipients, splitNames, mailActionAlerts, mailAlertFor, mailAlerts, parseThreadAdd, resolveCc, solveText, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON } = require('./wa-mail');
 const { MENU, MENU_FREE_HINT, MENU_MORE, PLAIN_AGENTS, agentsText, cut, dayItems, isMenuButton, menuButtonOf, menuButtons, menuOptions, menuPick, menuText, moreMenuGroups, pairsOf, parseClosureCommand, parseSuggestionCommand, recordingReply, todayMessage, walkAction, walkButtons, walkText } = require('./wa-menu');
 const { flowReply, logoIntent, meetingAudioAllowed, meetingAudioTurn, meetingFollowups, processMeetingAudio, receiveMeetingAudio, timelessAudioTick, TRANSLATE } = require('./wa-meeting');
-const { DRAFT_ONLY, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowTelegramSetup, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels } = require('./wa-flows');
+const { CAL_WISH, taskWithCalendar, flowOnTaskCalendar, DRAFT_ONLY, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowTelegramSetup, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels } = require('./wa-flows');
 
 const RECENT_FILE_MS = 15 * 60 * 1000;
 // הכפתור הוא בדיוק הבקשה ש-flowBoqFile מבין
@@ -390,7 +390,7 @@ function botCommand(userId, text) {
 
 async function converse(user, actor, text, state, { dry = false } = {}) {
   let t = text.trim();
-  const keep = { draft: state.draft, awaiting: false, lastList: state.lastList, greetedOn: state.greetedOn ?? '', insights: state.insights ?? [], suggestions: state.suggestions ?? [], queue: state.queue ?? [], walk: state.walk ?? null };
+  const keep = { draft: state.draft, awaiting: false, lastList: state.lastList, greetedOn: state.greetedOn ?? '', insights: state.insights ?? [], suggestions: state.suggestions ?? [], queue: state.queue ?? [], walk: state.walk ?? null, calWish: state.calWish ?? null };
   // ‎notice‎ — שורה לפני התשובה: הטיוטה הקודמת ירדה כי עברנו לנושא אחר
   let notice = '';
   // הטיוטה שירדה — אם התשובה היא שוב אותה טיוטה (אותה כותרת), זה היה תיקון, ובלי "עברתי לבקשה החדשה" (סקירה 2.12.26)
@@ -461,6 +461,8 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
         { action: 'other', status: 'ok', result: open ? 'פיילוט נפתח לכולם' : 'חזרה לפיילוט' });
     }
   }
+  // 📝📅 "תתאם ביומן" / "גם ליומן" על טיוטת משימה שממתינה — היומן מצטרף לטיוטה
+  { const r = await flowOnTaskCalendar({ actor, dry, out, state, t, user }); if (r !== NEXT) return r; }
   // 📅 תיאום פגישה עם גורם חיצוני — "תקבע לי פגישה עם …", ובתוך הזרימה
   { const c = { actor, dry, keep, out, state, t }; const r = await flowOnMeetCoord(c); if (r !== NEXT) return r; state = c.state; }
   { const r = await flowMeetCoordRequest({ actor, dry, out, t }); if (r !== NEXT) return r; }
@@ -1095,22 +1097,30 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
         return out(batchText(draft, user), { draft, awaiting: true },
           { action: 'create_task', status: 'ok', result: `טיוטה: ${draft.items.length} משימות — ${draft.items.map((x) => x.title).join(' · ')}`.slice(0, 300) });
       }
+      // 📝📅 "וגם ליומן" — גם כשה-AI שאל קודם על הפרטים, והמועד הגיע בהודעה הבאה (סקירה 8.12.26: היומן נשכח)
+      const wish = CAL_WISH.test(t) ? [state.calWish?.text, t].filter(Boolean).join('\n')
+        : Date.now() - (Date.parse(state.calWish?.at ?? '') || 0) < CAL_WISH_TTL_MS ? `${state.calWish.text}\n${t}` : '';
       if (u.ready && u.draft.title) {
-        const draft = checkDraft(actor, u.draft);
-        return out(draftText(draft, user), { draft, awaiting: true },
-          { action: 'create_task', status: draft.warnings.length ? 'denied' : 'ok', result: `טיוטה: ${draft.title}${draft.warnings.length ? ` · ${draft.warnings.join(' · ')}` : ''}` });
+        let draft = checkDraft(actor, u.draft);
+        if (wish && !dry && WaActions.allowed(actor, 'calendar_chat')) draft = await taskWithCalendar(actor, draft, `${draft.title}\n${wish}`);
+        return out(draftText(draft, user), { draft, awaiting: true, calWish: null },
+          { action: 'create_task', status: draft.warnings.length ? 'denied' : 'ok', result: `טיוטה: ${draft.title}${draft.calendar ? ' + יומן' : ''}${draft.warnings.length ? ` · ${draft.warnings.join(' · ')}` : ''}` });
       }
       // "לפתוח בלי פרויקט?" — שאלת כן/לא על טיוטה שלמה: "כן" פותח אותה, ולא מציג אותה שוב (באג 18.11.26)
       if (u.draft.title && OPEN_ASK.test(u.reply ?? '')) {
-        const draft = checkDraft(actor, u.draft);
-        return out(u.reply, { draft, awaiting: true },
+        let draft = checkDraft(actor, u.draft);
+        if (wish && !dry && WaActions.allowed(actor, 'calendar_chat')) draft = await taskWithCalendar(actor, draft, `${draft.title}\n${wish}`);
+        return out(u.reply, { draft, awaiting: true, calWish: null },
           { action: 'create_task', status: 'unclear', result: `שאלה לפני פתיחה: ${draft.title}` });
       }
-      return out(u.reply || 'מה לכתוב בכותרת המשימה?', { draft: u.draft.title ? u.draft : null },
+      return out(u.reply || 'מה לכתוב בכותרת המשימה?', { draft: u.draft.title ? u.draft : null, calWish: wish ? { text: wish.slice(-600), at: new Date().toISOString() } : null },
         { action: 'create_task', status: 'unclear', result: 'חסרים פרטים' });
   }
 }
 
+
+/** "משימה וגם ליומן" כשה-AI שאל על הפרטים — הבקשה ליומן נזכרת לתשובה הבאה (חצי שעה) */
+const CAL_WISH_TTL_MS = 30 * 60 * 1000;
 
 const CANCEL_ALL = /^ביטול\s+(?:הכו?ל|כל)/;
 

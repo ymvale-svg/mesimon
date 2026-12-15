@@ -820,6 +820,8 @@ const calendarOut = (out, r, action) => out(r.text, { draft: r.draft ?? null, aw
 async function flowCalendarChatRequest({ actor, out, state, t }) {
   if (actor?.type !== 'user' || !WaActions.allowed(actor, 'calendar_chat') || (state.awaiting && state.draft && state.draft.kind !== 'menu')) return NEXT;
   if (!CalendarChat.isAbout(t)) return NEXT;
+  // 📝📅 "תוסיף לי משימה וגם ליומן" — משימה (והיומן מצטרף אליה), לא קביעה ביומן לבד
+  if (/משימה/.test(t) && CAL_WISH.test(t)) return NEXT;
   const r = await CalendarChat.answer(actor, t, { searchContacts: hooks.mail?.searchContacts })
     .catch((err) => ({ text: 'לא הצלחתי להגיע ליומן כרגע. נסו שוב בעוד כמה דקות 🙏', result: err.message, error: true }));
   return r ? calendarOut(out, r, 'calendar_chat') : NEXT;
@@ -888,12 +890,45 @@ async function flowAlertNo({ actor, dry, out, state, t }) {
 const SEND_NOW = /^(?:שלח|תשלח|תשלחי|שלחי|לשלוח)(?:\s+(?:את\s+)?(?:זה|אותו|אותה|ה?מייל|ה?תשובה|ה?הודעה))?(?:[\s.,!-]+(?:אל\s+תוסיף[^\n]{0,40}|בלי\s+(?:ה?תוספות|ה?הצעות|מה\s+שהצעת)[^\n]{0,20}|כמו\s+שה(?:וא|יא)|ככה|עכשיו))?[\s.!👍]*$/;
 const SEND_KINDS = ['email', 'mail_reply'];
 
+/**
+ * 📝📅 "משימה וגם ליומן" (סקירה 8.12.26): בקשה למשימה שמזכירה יומן ("וגם ליומן", "ותכניס ליומן").
+ * ‎CAL_ADD‎ — אותו דבר כתשובה על טיוטת משימה שממתינה ("תתאם ביומן", סקירה 1.12.26: הבוט ענה שאין לו אפשרות).
+ */
+const CAL_WISH = /(?:^|[\s,])(?:ו?גם|ו?תכניס[יו]?|ו?תוסיף|ו?תוסיפי|ו?תשים|ו?תשימי|ו?תרשום|ו?תרשמי|ו?תתאם|ו?תקבע)(?:\s+(?:לי|גם|את\s+זה|אותה|אותו|את\s+המשימה))*\s+(?:ב|ל)יומן(?=$|[\s,.!?])/;
+const CAL_ADD = /^(?:ו?(?:תתאם|תתאמי|תקבע|תקבעי|תכניס|תכניסי|תוסיף|תוסיפי|תשים|תשימי|תרשום|תרשמי|לתאם|לקבוע|להכניס|להוסיף|לשים|שים|הכנס|קבע)(?:\s+(?:לי|גם|את\s+זה|אותה|אותו|את\s+המשימה))*\s+|ו?גם\s+)(?:ב|ל)יומן(?=$|[\s,.!?])/;
+
+/** הטיוטה עם האירוע ביומן (או ההסבר למה לא) — ‎CalendarChat.forTask‎ */
+async function taskWithCalendar(actor, draft, text) {
+  const calendar = await CalendarChat.forTask(actor, { text, title: draft.title, dueDate: draft.dueDate })
+    .catch(() => ({ line: '⚠️ לא הצלחתי להגיע ליומן כרגע — אפתח רק את המשימה. אפשר לבקש ממני לקבוע ביומן אחר כך.' }));
+  return { ...draft, calendar };
+}
+
+/** "תתאם ביומן" / "גם ליומן" על טיוטת משימה שממתינה — היומן מצטרף לטיוטה, ו"כן" פותח וקובע */
+async function flowOnTaskCalendar({ actor, dry, out, state, t, user }) {
+  if (!(state.awaiting && state.draft?.kind === 'task' && CAL_ADD.test(t.trim()))) return NEXT;
+  if (!WaActions.allowed(actor, 'calendar_chat')) {
+    return out('קביעה ביומן אינה זמינה לך בוואטסאפ — אפשר לפתוח את המשימה (*כן*), ולקבוע ביומן ידנית.', { draft: state.draft, awaiting: true },
+      { action: 'create_task', status: 'denied', result: 'יומן למשימה — אין הרשאה' });
+  }
+  const draft = dry ? state.draft : await taskWithCalendar(actor, state.draft, `${state.draft.title}\n${t}`);
+  return out(draftText(draft, user), { draft, awaiting: true },
+    { action: 'create_task', status: 'ok', result: `טיוטה + יומן: ${draft.title}`, buttons: [WaUi.BTN.yes, WaUi.BTN.no] });
+}
+
 async function flowApproval({ actor, cancelYes, dry, isAbout, out, state, t }) {
   const sendNow = SEND_KINDS.includes(state.draft?.kind) && SEND_NOW.test(t);
   const approval = state.awaiting && state.draft && (cancelYes || sendNow || (YES.test(t)
     && (!switchCancels() || t.split(/\s+/).filter(Boolean).length <= 3 || await isAbout())));
   if (approval) {
     const r = await confirmPending(actor, state.draft, dry);
+    // 📝📅 המשימה נפתחה — והיומן שביקשו איתה: נקבע עכשיו, או שאלה על השעה
+    const cal = state.draft.kind === 'task' && r.status === 'ok' && !dry ? await CalendarChat.afterTask(actor, state.draft.calendar) : null;
+    if (cal) {
+      const { reply, ...meta } = r;
+      return out(`${reply}\n\n${cal.text}`, { draft: cal.draft ?? null, awaiting: Boolean(cal.awaiting) },
+        { ...meta, result: `${r.result} · ${cal.result}`.slice(0, 300) });
+    }
     return out(r.reply, { draft: r.keep ? state.draft : null, awaiting: Boolean(r.keep) }, r);
   }
   return NEXT;
@@ -1491,5 +1526,6 @@ const switchCancels = () => Boolean(D.getSetting('wa_topic_switch_cancels', true
 const DRAFT_ONLY = /(?:(?:בלי|לא\s+משנה|אין\s+לי\s+(?:את\s+)?|עזוב(?:\s+את)?)\s*ה?(?:כתובת|מייל|נמען)|רק\s+ת?(?:נסח|כתוב)|ת?נסח\s+(?:לי\s+)?(?:רק\s+)?(?:את\s+)?ה?(?:מלל|טקסט|נוסח))/;
 
 module.exports = {
+  CAL_WISH, taskWithCalendar, flowOnTaskCalendar,
   SEND_NOW, DRAFT_ONLY, BOQ_REQUEST, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowTelegramSetup, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels
 };

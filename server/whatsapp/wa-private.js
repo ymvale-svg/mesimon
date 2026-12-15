@@ -170,9 +170,11 @@ function draftText(draft, user) {
     draft.priority !== 'normal' ? `⚡ עדיפות: ${PRIORITY[draft.priority]}` : null,
     draft.templateId && draft.templateName ? `📋 תבנית: ${draft.templateName}` : null,
     checklist.length ? `☑ ${checklist.map((c, i) => `${i + 1}. ${c}`).join('\n')}` : null,
+    // 📝📅 "וגם ליומן" — מה ייכנס ליומן עם האישור
+    draft.calendar?.line ?? null,
     ...(draft.warnings ?? []).map((w) => `⚠️ ${w}`),
     '',
-    'לפתוח? השיבו *כן*, או כתבו מה לתקן.'
+    draft.calendar?.event || draft.calendar?.ask ? 'לפתוח ולשים ביומן? השיבו *כן*, או כתבו מה לתקן.' : 'לפתוח? השיבו *כן*, או כתבו מה לתקן.'
   ].filter((l) => l !== null).join('\n');
 }
 
