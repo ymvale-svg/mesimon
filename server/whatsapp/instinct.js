@@ -74,7 +74,8 @@ const cfg = {
   LATE_MS: 30 * 60 * 1000,           // תשובה אחרי שפג הזמן — עדיין לבקשה, כשאין אחרת בטיפול
   FOLLOW_MS: 10 * 60 * 1000,         // בקשה אחרי תשובה — המשך שלה: ההקשר נשלח איתה
   FILE_MS: 5 * 60 * 1000,            // קובץ שנשלח לבוט — זמין לבקשה שאחריו
-  RELATED_MS: 24 * 60 * 60 * 1000,   // שאלה יזומה — נבדקת מול הבקשות של היממה האחרונה
+  RELATED_MS: 7 * 24 * 60 * 60 * 1000, // שאלה יזומה — נבדקת מול הבקשות של השבוע האחרון (15.12.26: "הטיסה ליפן מחר" — ימים אחרי הבקשה)
+  LAST_MS: 24 * 60 * 60 * 1000,      // ספק שסומכים עליו, הודעה שלא זוהתה — לעובד האחרון שביקש ביממה האחרונה (לא שבוע: מי שביקש מזמן לא מצפה)
   QUESTION_MS: 30 * 60 * 1000,       // שאלה שהועברה לעובד — פתוחה לתשובה
   SEARCH_MS: 4 * 60 * 1000,          // חיפוש בשביל הקוד (ספקים ברשת) — כמה מחכים לתשובה
   SEARCH_QUIET_MS: 20 * 1000,        // אחרי הודעה בחיפוש — עוד כמה מחכים להמשך (תשובה בכמה הודעות)
@@ -587,7 +588,7 @@ async function classify(text) {
   const recent = D.all(
     // גם תשובה של עובד לשאלה (‎answer‎) — היא יכולה להיות הבקשה עצמה (באג 22.11.26: "תזכיר לי … בעשר וחצי" יצאה כתשובה,
     // והתזכורת של אינסטינקט שעתיים אחר כך נדחתה כ"לא קשורה")
-    "SELECT id, text, reply FROM instinct_requests WHERE kind IN ('request', 'answer') AND status IN ('sent', 'answered', 'timeout') AND created_at >= ? ORDER BY id DESC LIMIT 20",
+    "SELECT id, text, reply FROM instinct_requests WHERE kind IN ('request', 'answer') AND status IN ('sent', 'answered', 'timeout') AND created_at >= ? ORDER BY id DESC LIMIT 40",
     new Date(Date.now() - cfg.RELATED_MS).toISOString()
   );
   if (!Claude.isEnabled()) return { requestId: 0, asksForInfo: false, reason: 'אין AI' };
@@ -631,7 +632,7 @@ function soleRecent() {
 /** העובד האחרון שביקש (ביממה האחרונה) — לספק שסומכים עליו, הודעה יזומה היא שלו */
 function lastRecent() {
   return D.get("SELECT * FROM instinct_requests WHERE kind IN ('request', 'answer') AND status <> 'blocked' AND created_at >= ? ORDER BY id DESC LIMIT 1",
-    new Date(Date.now() - cfg.RELATED_MS).toISOString()) ?? null;
+    new Date(Date.now() - cfg.LAST_MS).toISOString()) ?? null;
 }
 
 async function unsolicited(msg) {

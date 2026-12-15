@@ -372,6 +372,20 @@ test('הודעה יזומה שסווגה "מבקשת מידע" אבל שייכת
   assert.match(claude.calls.at(-1).opts.system, /מאיזה שדה הוא יוצא/, 'ה-AI מקבל את הכלל: פרט שהעובד עצמו מוסר — אינו בקשת מידע');
 });
 
+test('שאלה יזומה — נבדקת מול הבקשות של השבוע האחרון (בקשה מלפני 3 ימים — כן, מלפני 8 — לא)', async (t) => {
+  // 15.12.26: "הטיסה ליפן מחר עדיין רלוונטית?" — יכולה להגיע ימים אחרי הבקשה
+  setup(t);
+  const claude = ai(t);
+  const u = person();
+  const ago = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  D.run("INSERT INTO instinct_requests (user_id, kind, status, text, created_at, answered_at) VALUES (?, 'request', 'answered', 'טיסה ליפן', ?, ?)", u.id, ago(3), ago(3));
+  D.run("INSERT INTO instinct_requests (user_id, kind, status, text, created_at, answered_at) VALUES (?, 'request', 'answered', 'מתכון ישן', ?, ?)", u.id, ago(8), ago(8));
+  await Instinct._internal.classify('הטיסה ליפן מחר עדיין רלוונטית?');
+  const prompt = claude.calls.at(-1).opts.content[0].text.split('ההודעה מהעוזר')[0];
+  assert.match(prompt, /טיסה ליפן/);
+  assert.doesNotMatch(prompt, /מתכון ישן/);
+});
+
 /*
  * באג 22.11.26: הרשימה יצאה לאינסטינקט כתשובה לשאלה שלו (kind ‎answer‎), והוא שלח מעצמו, שעתיים אחר כך, "תזכורת
  * ל-10:30: …" וקישור. ה-AI ראה רק בקשות (‎request‎), לא תשובות — ולא מצא למה זה שייך: שתי התראות "לא קשורה לבקשה".
