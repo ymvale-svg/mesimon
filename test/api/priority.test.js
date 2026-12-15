@@ -160,7 +160,8 @@ test('💰 תשלומים ל-15: עובד — רק שלו ובלי פרטים ט
   assert.equal(w.status, 200, w.text);
   assert.equal(w.json.scope, 'mine');
   assert.deepEqual(w.json.errors, []);
-  assert.ok(w.json.runs.length >= 3, 'לפחות שלושת ה-15 הקרובים');
+  assert.equal(w.json.view, 'all', 'עובד / מנהל פרויקט — ברירת המחדל "הכל" (15.12.26)');
+  assert.ok((await as(emp)('GET', '/api/priority/payments?view=pending')).json.runs.length >= 3, 'לפחות שלושת ה-15 הקרובים');
   const a = await as(admin)('GET', '/api/priority/payments?bucket=next&type=receipt');
   assert.equal(a.json.scope, 'all');
   assert.ok(a.json.errors.length > 0, 'בבדיקות אין חיבור לפריוריטי — המנהל רואה את התקלה');
@@ -168,6 +169,19 @@ test('💰 תשלומים ל-15: עובד — רק שלו ובלי פרטים ט
   assert.equal(x.status, 200);
   assert.match(x.headers.get('content-type'), /spreadsheetml/);
   assert.equal((await srv.api('GET', '/api/priority/payments')).status, 401);
+});
+
+test('🧾 יומן הפעולות הכספיות: ייצוא הלוח לאקסל נרשם; רק מנהלי מערכת רואים (#376)', async () => {
+  const x = await srv.api('GET', '/api/priority/payments?format=xlsx&company=a160226', { cookie: admin });
+  assert.equal(x.status, 200);
+  assert.equal((await as(emp)('GET', '/api/priority/finance-log')).status, 403);
+  assert.equal((await srv.api('GET', '/api/priority/finance-log')).status, 401);
+  const r = await as(admin)('GET', '/api/priority/finance-log');
+  assert.equal(r.status, 200, r.text);
+  const e = r.json.items.find((i) => i.action === 'export-xlsx');
+  assert.ok(e, 'הייצוא ביומן');
+  assert.deepEqual([e.company, e.status, e.userName.length > 0], ['a160226', 'ok', true]);
+  assert.match(e.ref, /view=pending/);
 });
 
 test('🏦 מוכנות להעברה: עובד — 403; מנהל — רשימה ואקסל; הפיכה לפקודה בלי סימון — 400', async () => {

@@ -10,7 +10,9 @@
  *   1. ניתוק (‎notAuthorized‎) או חסימה — התראה מיד: צריך לטפל בטלפון של הבוט.
  *      מצב אחר (טלפון כבוי, אין תשובה מ-Green API…) — רק אם הוא נמשך 10 דקות: תקלה רגעית חולפת לבד.
  *   2. כל עוד זה נמשך — תזכורת כל 6 שעות.
- *   3. הבוט חזר — מייל אחד: כמה זמן זה נמשך.
+ *   3. הבוט חזר — מייל אחד: כמה זמן זה נמשך (רק אם נשלחה התראה על התקלה).
+ *   4. רגע לפני שהתראה יוצאת — בודקים שוב (‎confirm‎). כבר מחובר — לא שולחים (סקירה 33, 15.12.26: ניתוק של
+ *      כמה דקות ← מייל "לא מחובר" שעה וחצי אחר כך). תקלה שלא נראתה שוב יותר מ-‎STALE_MS‎ — הספירה מתחילה מחדש.
  *
  * המצב נשמר במסד (‎settings‎), כך שהוא שורד הפעלה מחדש של השרת.
  */
@@ -21,6 +23,7 @@ const KEY = 'wa_link_watch';
 const CHECK_EVERY_MS = 5 * 60 * 1000;      // בדיקה יזומה מול Green API
 const GRACE_MS = 10 * 60 * 1000;           // תקלה שאינה ניתוק — מתריעים רק אם היא נמשכת
 const REMIND_EVERY_MS = 6 * 60 * 60 * 1000;
+const STALE_MS = 3 * CHECK_EVERY_MS;       // תקלה שלא דווחה ולא נראתה שוב זמן כזה — כבר לא אותה תקלה
 
 /** מצבים שאינם תקלה: מחובר, או באמצע עלייה */
 const FINE = new Set(['authorized', 'starting', 'unknown', 'not_configured']);
@@ -63,17 +66,20 @@ function note(current, now = Date.now()) {
     };
   }
   // תקלה
-  const pendingSince = s.pendingSince ?? s.since ?? now;
   const reported = Boolean(s.since);
+  // תקלה שעוד לא דווחה ולא נראתה שוב זמן רב — הספירה מתחילה מחדש (לא מצרפים לה תקלה רגעית חדשה)
+  const stale = !reported && s.pendingSince && now - (s.seenAt ?? s.pendingSince) > STALE_MS;
+  const pendingSince = stale ? now : (s.pendingSince ?? s.since ?? now);
   const due = reported ? now - (s.lastAlert ?? 0) >= REMIND_EVERY_MS : (URGENT.has(current) || now - pendingSince >= GRACE_MS);
   const changed = reported && s.state !== current && URGENT.has(current);
   if (!due && !changed) {
-    D.setSetting(KEY, { ...s, pendingSince, state: current });
+    D.setSetting(KEY, { ...s, pendingSince, seenAt: now, state: current });
     return null;
   }
-  D.setSetting(KEY, { pendingSince, since: s.since ?? pendingSince, lastAlert: now, state: current });
+  D.setSetting(KEY, { pendingSince, seenAt: now, since: s.since ?? pendingSince, lastAlert: now, state: current });
   const why = reasonOf(current);
   return {
+    prev: s,
     subject: reported ? '⚠️ בוט הוואטסאפ של משימון עדיין לא מחובר' : '⚠️ בוט הוואטסאפ של משימון לא מחובר',
     text: [
       `⚠️ ${why.text}`,
@@ -85,6 +91,21 @@ function note(current, now = Date.now()) {
       '_תזכורת — בעוד 6 שעות, אם זה נמשך. כשהבוט יחזור — תגיע הודעה._'
     ].filter((x) => x !== null).join('\n')
   };
+}
+
+/**
+ * 🔁 רגע לפני ששולחים התראה על תקלה — בודקים שוב (‎recheck‎ מחזיר את המצב עכשיו). כבר מחובר:
+ * התראה ראשונה — לא נשלחת, והתקלה נמחקת (וגם "חזר לפעול" לא יישלח); תזכורת — במקומה "חזר לפעול".
+ * הבדיקה נכשלה או שהתקלה נמשכת — ההתראה יוצאת כמו שהיא.
+ */
+async function confirm(alert, recheck, now = Date.now()) {
+  if (!alert?.prev || typeof recheck !== 'function') return alert;
+  let current;
+  try { current = await recheck(); } catch { return alert; }
+  if (current !== 'authorized') return alert;
+  if (!alert.prev.since) { D.setSetting(KEY, null); return null; }
+  D.setSetting(KEY, alert.prev);
+  return note('authorized', now);
 }
 
 const admins = () => D.all("SELECT id, full_name, email FROM users WHERE status = 'active' AND role IN ('superadmin','admin')");
@@ -113,4 +134,4 @@ const html = (text) => `<div dir="rtl" style="font-family:Arial,sans-serif;font-
 
 const hhmm = (ms) => new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(ms));
 
-module.exports = { note, deliver, reasonOf, isDown, CHECK_EVERY_MS, GRACE_MS, REMIND_EVERY_MS, KEY };
+module.exports = { note, confirm, deliver, reasonOf, isDown, CHECK_EVERY_MS, GRACE_MS, REMIND_EVERY_MS, STALE_MS, KEY };

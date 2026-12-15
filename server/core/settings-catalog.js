@@ -102,6 +102,7 @@ const FORM = {
   ai_scan_model: { tab: 'models', label: "📧 סריקת מיילים: מודל המיון", hint: "מחליט לכל מייל אם יש בו משימה או בקשה לתשובה — קריאה לכל מייל. ברירת המחדל claude-haiku-5-5 (זול). ריק = המודל הראשי. התשובה למייל — תמיד במודל הראשי" },
   mail_memory_model: { tab: 'models', label: "🧠 זיכרון העבודה: מודל", hint: "ברירת המחדל claude-haiku-5-5 — זול, ומספיק לסיכום שרשורים" },
   // 🏢 הארגון
+  priority_fast_mode: { tab: 'org', label: "⚡ פריוריטי בבוט: קבלת סחורה ודרישת רכש מהירות", hint: "דלוק: כל עובד בוחר בפעם הראשונה מהירה / רגילה (טיוטא אחת לפני הכתיבה, ובלי שאלות באמצע). כבוי — רק התהליך הרגיל" },
   max_upload_mb: { tab: 'org', label: "גודל מרבי לקובץ (MB)", hint: "נאכף בכל העלאת קובץ — הן במשימות והן בפורטל הספקים" },
   allowed_extensions: { tab: 'org', label: "סוגי קבצים מותרים (מופרדים בפסיק)", hint: "קובץ מסוג שאינו ברשימה יידחה בהעלאה" },
   org_name: { tab: 'org', label: "שם הארגון", hint: "מופיע בכותרות המערכת ובהזמנות שנשלחות במייל" },
@@ -156,13 +157,17 @@ const HIDDEN = {
   org_logo_note: 'הערה על הלוגו',
   signup_token: 'קוד הרשמה',
   timezone: 'אזור הזמן (ברירת מחדל Asia/Jerusalem)',
-  instinct_phone: 'אינסטינקט — המספר שלו (ברירת מחדל בקוד)',
+  instinct_provider: 'העוזר הכללי — הספק: instinct (וואטסאפ, ברירת מחדל), instinct_telegram (נקבע בבוט: "אינסטינקט בטלגרם @…") או meta_ai (לא נגיש דרך Green API — נבדק 13.12.26)',
+  instinct_phone: 'העוזר הכללי — המספר שלו (ברירת מחדל: לפי הספק)',
+  instinct_chat_id: 'העוזר הכללי — מזהה הצ\'אט ב-Green API, כשהוא לא <מספר>@c.us (למשל Meta AI כ-…@bot)',
+  instinct_telegram_user: 'אינסטינקט בטלגרם — שם המשתמש שלו (נקבע בבוט: "אינסטינקט בטלגרם @…")',
   instinct_users: 'אינסטינקט — מי בפיילוט (נקבע בבוט: "אינסטינקט רק לי")',
   instinct_open: 'אינסטינקט — פתוח לכולם (נקבע בבוט: "תפתח את אינסטינקט לכולם")'
 };
 
 /** מצב פנימי של הקוד — לא הגדרה. מפתחות מדויקים */
 const INTERNAL = new Set([
+  'telegram_session', // ✈️ מפתח ההתחברות של חשבון הטלגרם של הבוט — מוצפן (‎integrations/telegram.js‎)
   'agents_health_last', 'ai_morning_last', 'boot_count', 'dup_scan_last', 'installed_at', 'mail_remind_since',
   'migr_bot_pilot_open', 'migr_memory_always_on', 'migr_memory_conservative', 'org_merge_last', 'org_merge_rounds', 'org_refresh_last',
   'org_topics_migrated', 'po_notify_baseline', 'po_notify_watch', 'po_pricelist_no_handler', 'sent_fu_scanned', 'vapid_private_pem', 'vapid_public', 'wa_mail_alert_since',
@@ -187,6 +192,7 @@ const INTERNAL = new Set([
   'priority_users_cache', // 👥 רשימת משתמשי פריוריטי, ליום — שורדת הפעלה מחדש של השרת (integrations/priority.js, 02.12.26)
   'payment_invoices_seen', // 💰 "שולם": מתי נקראו כל חשבוניות הספק (פעם בשבוע) ומאז רק מה שהוקלד — payments-paid.js, 03.12.26
   'payment_ledger_skip', // 💰 "שולם": ספקים שכרטיסם נבדק ולא השתנה מאז — לא נקרא שוב (payments-paid.js, 02.12.26)
+  'flow_aliases', // 🏷️ כינויים שבן השיח למד בדרישה ובקבלה ("הבניין של משה" ← פרויקט), לפי חברה — flow-converse.js
   'pd_return_chats' // שיחות פתוחות של החזרה לבדיקה (המחזיר / המסביר), לפי עובד, 30 דקות — pd-return.js
 ]);
 
@@ -228,6 +234,7 @@ const PERSONAL = {
   mailClient: { tab: 'view', label: 'פתיחת מייל מהאלפון — Gmail / Outlook' },
   mailDose: { label: '📉 מינון המייל — מתי השתמש לאחרונה, מדרגה (‎mail-dose.js‎)', ui: false },
   priorityPrefs: { label: 'פריוריטי — הבחירה האחרונה (סביבה, פרויקט, מחסן)', ui: false },
+  priorityFast: { label: '⚡ קבלת סחורה / דרישת רכש — מהירה או רגילה (‎fast-mode.js‎)', ui: false },
   paymentPrefs: { label: '💸 תשלום מלוח התשלומים — חשבון הבנק האחרון לכל חברה (‎to-payment.js‎)', ui: false },
   boardFilters: { ui: false }, boardView: { ui: false }, projectScope: { ui: false }, sidebar: { ui: false }, mobileFilter: { ui: false },
   projectOrder: { ui: false }, trackerProject: { ui: false }, trackerScope: { ui: false }, trackerColumns: { ui: false },

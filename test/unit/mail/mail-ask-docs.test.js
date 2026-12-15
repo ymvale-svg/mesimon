@@ -7,7 +7,7 @@
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { boot, user } = require('../../helpers/db');
+const { boot, user, uniqueEmail } = require('../../helpers/db');
 const Fakes = require('../../fakes');
 const Gmail = require('../../../server/integrations/gmail');
 const Xlsx = require('../../../server/core/xlsx-write');
@@ -43,7 +43,7 @@ function rawMail(xlsx) {
 }
 
 function setup(t) {
-  const u = user({ role: 'employee', full_name: 'אדי מייל', email: `eddie-ask-${Date.now()}@corp.test` });
+  const u = user({ role: 'employee', full_name: 'אדי מייל', email: uniqueEmail('eddie-ask', 'corp.test') });
   const xlsx = Xlsx.build([['שלב', 'אחוז'], ['תכנון מוקדם', '15'], ['היתר בנייה', '25']], { sheetName: 'תקציב' });
   t.mock.method(Gmail, 'boxesOf', () => [u.id]);
   t.mock.method(Gmail, 'labels', async () => []);

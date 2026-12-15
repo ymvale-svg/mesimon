@@ -200,7 +200,7 @@ const remove = (userId) => D.run("DELETE FROM user_channels WHERE user_id = ? AN
  * שליחת קובץ (PDF, תמונה) — ‎sendFileByUpload‎. Green API מקבל קבצים בשרת
  * ה-media שלו: ‎1103.api.green-api.com‎ ← ‎1103.media.green-api.com‎.
  */
-async function sendFile(channel, chatId, { buf, fileName, mime = 'application/pdf', caption = '' }) {
+async function sendFileOnce(channel, chatId, { buf, fileName, mime = 'application/pdf', caption = '' }) {
   const base = String(channel.api_url || DEFAULT_API_URL).replace(/\/+$/, '');
   const media = base.replace(/\.api\.green-api\.com$/, '.media.green-api.com').replace(/^https:\/\/api\.green-api\.com$/, 'https://media.green-api.com');
   const form = new FormData();
@@ -212,8 +212,27 @@ async function sendFile(channel, chatId, { buf, fileName, mime = 'application/pd
     method: 'POST', body: form, signal: AbortSignal.timeout(60000)
   });
   const text = await res.text();
-  if (!res.ok) throw new Error(`שליחת הקובץ נכשלה (${res.status}): ${text.slice(0, 200)}`);
+  if (!res.ok) throw Object.assign(new Error(`שליחת הקובץ נכשלה (${res.status}): ${text.slice(0, 200)}`), { status: res.status });
   try { return text ? JSON.parse(text) : null; } catch { return null; }
+}
+
+/**
+ * 🔁 ניסיון חוזר (סקירה 14.12.26: ה-PDF של קבלת הסחורה נתקע 4 פעמים על זמן קצוב) — עוד שני ניסיונות, רק בתקלה
+ * רגעית: זמן קצוב, רשת, שגיאת שרת (5xx). דחייה (4xx) — הקובץ עצמו לא מתקבל, ניסיון נוסף לא יעזור.
+ * ‎_retry.delays‎ — ההמתנה לפני כל ניסיון נוסף (בבדיקות: אפס).
+ */
+const _retry = { delays: [3000, 10000] };
+const transient = (err) => (err?.status ? err.status >= 500 : true);
+async function sendFile(channel, chatId, file) {
+  for (let i = 0; ; i++) {
+    try {
+      return await sendFileOnce(channel, chatId, file);
+    } catch (err) {
+      if (i >= _retry.delays.length || !transient(err)) throw err;
+      console.error(`[משימון] שליחת קובץ בוואטסאפ — ניסיון ${i + 2}:`, err.message);
+      await new Promise((r) => setTimeout(r, _retry.delays[i]));
+    }
+  }
 }
 
 const connectedUsers = () => D.all(
@@ -224,5 +243,5 @@ module.exports = {
   send, receive, download, checkState, isReady, save, remove, publicChannel, connectedUsers, enableOutgoingNotifications,
   normalizePhone, chatIdOf, DEFAULT_API_URL,
   // לבוט הארגוני (‎server/ai/wa-bot.js‎), שמחזיק חיבור משלו ולא של משתמש
-  call, sendFile
+  call, sendFile, _retry
 };

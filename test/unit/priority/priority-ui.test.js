@@ -114,7 +114,9 @@ test('תשלומים: כל שורה — שולם (ירוק, עם התאריך) �
   const pay = js.slice(js.indexOf('async function payments('), js.indexOf('// ---------------------------------------------------------------- 📊'));
   // תשלום באותו סכום לאותו ספק (עד חצי שקל) — שולם, בירוק, גם לפני שיש חשבונית (הוחלט 02.12.26)
   // הצעה (תשלום עד חודש לפני הוראת ההעברה, 07.12.26) — עוד לא "שולם"
-  assert.match(pay, /const isPaid = \(i\) => r\.view === 'paid' \|\| \(Boolean\(i\.paidAt\) && !i\.paySuggest\)/);
+  assert.match(pay, /const isPaid = \(i\) => vw\(i\) === 'paid' \|\| \(Boolean\(i\.paidAt\) && !i\.paySuggest\)/);
+  // "הכל" (15.12.26) — כל שורה לפי המקום שלה
+  assert.match(pay, /const vw = \(i\) => \(r\.view === 'all' \? i\.stage : r\.view\)/);
   assert.match(pay, /if \(i\.paidHow === 'guess'\) return `<span class="pill p-ok"/);
   assert.match(pay, /עוד בלי חשבונית ספק/);
   assert.match(pay, /<tr class="\$\{isPaid\(i\) \? 'pay-paid' : 'pay-unpaid'\}">/);
@@ -270,7 +272,8 @@ test('🎨 סבב עיצוב 02.12.26: אייקונים בכפתורים, פרי
   assert.match(js, /class="btn small icon-only" id="appr-refresh" aria-label="רענון" title="רענון">\$\{ui\('refresh'\)\}/);
   assert.match(js, /title="פתיחה בפריוריטי"' : ''\}>/);
   assert.match(js, /<span class="sr-only">\$\{compact \? 'פתיחה בפריוריטי' : ''\}/);
-  for (const k of ['invoice', 'transfer', 'cheque', 'undo']) assert.match(js, new RegExp(`\\$\\{ui\\('${k}'\\)\\}<span>`), k);
+  for (const k of ['invoice', 'undo']) assert.match(js, new RegExp(`\\$\\{ui\\('${k}'\\)\\}<span>`), k);
+  // העברה / המחאה בשורה — אייקון בלבד (10.12.26), ראו הבדיקה בסוף הקובץ
   assert.doesNotMatch(js, /שולם ✓/, 'סימן ✓ כתו — SVG');
   // החלפת הכיתוב בזמן טעינה — רק ב-span, האייקון נשאר
   assert.match(js, /goLabel\.textContent = 'רגע…'/);
@@ -302,7 +305,10 @@ test('🎨 מחירונים (02.12.26): שם הפריט הוא תווית לתי
 test('🎨 הגדרות (02.12.26): כותרת למסך, אייקון לכל אזור, אייקונים בכפתורים, הסרה באייקון עם שם, ויומן מתי · מי · מה', () => {
   const st = js.slice(js.indexOf('  async function settings() {'), js.indexOf('// ---------------------------------------------------------------- הרשאות'));
   assert.match(st, /<h1>הגדרות פריוריטי<\/h1>/);
-  assert.equal((st.match(/<h2 class="sec-h"><span class="sec-ic">\$\{ui\('/g) ?? []).length, 10, 'אייקון לכל אחד מעשרת האזורים (03.12.26 — נוספו 📎 תיבת החשבוניות ו"סגירת חשבוניות — תזכורות לספקים"; 07.12.26 — ✍️ מורשי חתימה)');
+  assert.equal((st.match(/<h2 class="sec-h"><span class="sec-ic">\$\{ui\('/g) ?? []).length, 11, 'אייקון לכל אחד מ-11 האזורים (03.12.26 — נוספו 📎 תיבת החשבוניות ו"סגירת חשבוניות — תזכורות לספקים"; 07.12.26 — ✍️ מורשי חתימה; 10.12.26 — 🧾 יומן פעולות כספיות, #376)');
+  assert.match(js, /\['finance-log', 'יומן פעולות כספיות', 'history'\]/, '🧾 בכרטסת, תחת "מעקב"');
+  assert.match(st, /data-set="finance-log"/);
+  assert.match(js, /api\('GET', '\/api\/priority\/finance-log'\)/);
   for (const k of ['chart', 'plug', 'building', 'cart', 'users', 'sliders', 'history', 'save']) assert.match(js, new RegExp(`^    ${k}: '`, 'm'), k);
   assert.match(st, /id="c-test">\$\{ui\('plug'\)\}<span>בדיקת חיבור<\/span>/);
   assert.match(st, /id="save">\$\{ui\('save'\)\}<span>שמירה<\/span>/);
@@ -387,4 +393,21 @@ test('✍️ מורשי חתימה (07.12.26): "מורשה חתימה נוסף (
   assert.match(st, /\{ ext: true, name: '', phone: '', email: '', title: '' \}/);
   assert.match(st, />כולם — במקביל<\/option>/);
   assert.doesNotMatch(st, /לפי הסדר/);
+});
+
+test('לוח התשלומים (10.12.26): העברה / המחאה / הוראת העברה — אייקונים בלבד; חשבונית ספק — P בעיגול, ירוק בלי תשלום מקושר, אדום אחרת', () => {
+  const go = js.slice(js.indexOf('const payGoCell'), js.indexOf('const payGoCell') + 900);
+  assert.match(go, /class="btn small icon-only prio pay-pay-go" data-kind="bt"[^>]*aria-label="העברה בנקאית \(BT\)">\$\{ui\('transfer'\)\}<\/button>/);
+  assert.match(go, /class="btn small icon-only prio pay-pay-go" data-kind="ch"[^>]*aria-label="המחאה \(CH\)">\$\{ui\('cheque'\)\}<\/button>/);
+  assert.match(js, /class="btn small icon-only pay-letter-go \$\{cls\}"[^`]*aria-label="\$\{t\}">\$\{ui\('page'\)\}<\/button>/);
+  assert.match(js, /const prioP = \(ok\) => `<span class="prio-p \$\{ok \? 'pp-ok' : 'pp-bad'\}"/);
+  assert.match(js, /const prioPaid = \(i\) => Boolean\(r\.toPayment\?\.made\?\.\[i\.ref\] \|\| i\.paymentRef\)/);
+  assert.match(js, /prioP\(!prioPaid\(i\)\)/, 'יש חשבונית: ירוק רק כשלא קושר תשלום');
+  assert.match(js, /pay-inv-go" title="[^"]*">\$\{prioP\(false\)\}<span class="sr-only">חשבונית ספק<\/span>/, 'אין חשבונית — אדום');
+  assert.match(js, /const PRIO_MARK = '<svg viewBox="18 -2 226 270"><path fill="#5BCEFB"[^']*fill="#3B35E3"[^']*fill="#A040FA"/, 'הסמל של פריוריטי בצבעיו, לא האות P (15.12.26)');
+  assert.match(js, /aria-hidden="true">\$\{PRIO_MARK\}<\/span>/);
+  assert.match(css, /\.prio-p\.pp-ok \{ border-color: var\(--ok\); \}/);
+  assert.match(css, /\.prio-p \{[^}]*background: #fff;/, 'רקע לבן');
+  assert.match(css, /\.prio-p \{[^}]*border: 7\.5px solid/, 'טבעת עבה — פי 3 מ-2.5px (15.12.26)');
+  assert.match(css, /\.prio-p\.pp-bad \{ border-color: var\(--bad\); \}/);
 });

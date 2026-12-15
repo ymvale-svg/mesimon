@@ -31,6 +31,7 @@ const SupplierIndex = require('./supplier-index');
 const SupplierPayments = require('./supplier-payments');
 const SupplierCards = require('./supplier-cards');
 const Closing = require('./invoice-closing');
+const FinanceAudit = require('./finance-audit');
 const Unbilled = require('./unbilled');
 const Ports = require('../core').Ports;
 
@@ -579,12 +580,17 @@ async function initiatorNames(items) {
 }
 
 const clean = (v) => String(v ?? '').trim();
+/**
+ * המפתח של פרויקט בסינון: חברה + קוד — אותו קוד יכול להיות בכמה חברות (‎PR26000001‎). בלי קוד — לפי השם.
+ * עד 15.12.26 — לפי הקוד לבד: פרויקט נעלם מהרשימה כשחברה אחרת השתמשה באותו קוד, ופרויקט בלי קוד לא נכנס בכלל
+ */
+const projectKey = (it) => (clean(it.project?.code) ? `${it.company}:${clean(it.project.code)}` : clean(it.project?.name) ? `~${clean(it.project.name)}` : '');
 /** הסינון של המסך (גם לייצוא) — כל מה שאינו מועד; המועד — בנפרד, כדי לספור לכל מועד */
 function filterItems(items, f = {}) {
   const sup = clean(f.supplier).toLowerCase();
   return items.filter((it) => (!f.type || it.type === f.type)
     && (!f.company || it.company === f.company)
-    && (!f.project || it.project.code === f.project)
+    && (!f.project || projectKey(it) === f.project || it.project?.code === f.project)   // קוד לבד — קישור ישן
     && (!sup || it.supplier.name.toLowerCase().includes(sup) || it.supplier.code.toLowerCase() === sup)
     && (!f.mine || it.mine));
 }
@@ -609,8 +615,13 @@ function totals(items) {
   };
 }
 
-/** התצוגות: ממתין לתשלום (הרשימה מפריוריטי) · בחשבונית (יצא מהרשימה, עוד לא שולם) · שולם (120 הימים האחרונים) */
-const VIEWS = ['pending', 'invoiced', 'paid', 'closing'];
+/**
+ * התצוגות: הכל · ממתין לתשלום (הרשימה מפריוריטי) · בחשבונית (יצא מהרשימה, עוד לא שולם) · שולם (120 הימים האחרונים).
+ * 🗂️ "הכל" (15.12.26, ישיבה על חשבון חלקי 7 של קידוחי מג'ד: "חיפשנו את זה שעות"): שלוש הראשונות ביחד, וליד כל שורה איפה
+ *   היא (‎stage‎). ברירת המחדל לכל מי שאינו כספים — מנהל פרויקט רואה במקום אחד את כל מה שבפרויקטים שלו; החלוקה — סינון.
+ */
+const VIEWS = ['all', 'pending', 'invoiced', 'paid', 'closing'];
+const ALL_STAGES = ['pending', 'invoiced', 'paid'];
 const PAID_DAYS = 120;
 const json = (s, fb) => { try { return JSON.parse(s); } catch { return fb; } };
 const stageInfo = (r) => {
@@ -667,7 +678,9 @@ async function report(actor, f = {}) {
   const proj = Projects.of(actor.id);
   const run = nextRun(f.today);
   const allowedCos = Access.paymentCompanies(actor, realCompanies());   // מחלקת כספים — כל החברות
-  let view = VIEWS.includes(f.view) ? f.view : 'pending';
+  // ברירת המחדל: כספים (מי שעובד מהלוח — חשבונית ספק, "שולם", תשלום) — ממתין לתשלום; כל השאר — הכל
+  const defView = ToInvoice.allowed(actor) ? 'pending' : 'all';
+  let view = VIEWS.includes(f.view) ? f.view : defView;
   // 🔗 סגירת חשבוניות — רק למי שרואה את הלוח המלא (כספים / הנהלת חשבונות, הנהלה, מנהל מערכת)
   const closer = Closing.allowed(actor);
   const moved = movedMap();
@@ -676,7 +689,8 @@ async function report(actor, f = {}) {
   const openGi = data.items.filter((i) => i.type === 'invoice');
   const openIvs = new Set(openGi.map((i) => `${i.company}:${i.docno}`));
   const openDocs = new Set(openGi.flatMap((i) => (i.docs ?? []).map((d) => `${i.company}:${d}`)));
-  const base = (v) => (v === 'pending' ? pending() : v === 'closing' ? (closer ? Closing.rows(allowedCos, f.today ?? todayIL()) : []) : fromStage(v, f.today ?? todayIL(), openIvs, openDocs));
+  const one = (v) => (v === 'pending' ? pending() : v === 'closing' ? (closer ? Closing.rows(allowedCos, f.today ?? todayIL()) : []) : fromStage(v, f.today ?? todayIL(), openIvs, openDocs));
+  const base = (v) => one(v).map((it) => ({ ...it, stage: v }));   // ‎stage‎ — איפה השורה (לתצוגה "הכל")
   const names = new Map();
   const nameOf = (id) => { if (!names.has(id)) names.set(id, D.get('SELECT full_name FROM users WHERE id = ?', id)?.full_name ?? ''); return names.get(id); };
   const visible = (list) => {
@@ -693,14 +707,16 @@ async function report(actor, f = {}) {
   };
   // כמה בכל תצוגה — לכפתורים "ממתין לתשלום / בחשבונית / שולם"
   const views = closer ? VIEWS : VIEWS.filter((v) => v !== 'closing');
-  const byView = Object.fromEntries(views.map((v) => [v, visible(base(v))]));
+  const byStage = Object.fromEntries(views.filter((v) => v !== 'all').map((v) => [v, visible(base(v))]));
+  const byView = { ...byStage, all: ALL_STAGES.flatMap((s) => byStage[s]) };
   const viewCounts = Object.fromEntries(views.map((v) => [v, filterItems(byView[v], f).length]));
-  if (!views.includes(view)) view = 'pending';
+  if (!views.includes(view)) view = defView;
   let items = byView[view];
 
   const facets = {
     companies: [...new Set(items.map((i) => i.company))],
-    projects: [...new Map(items.filter((i) => i.project.code).map((i) => [i.project.code, i.project])).values()].sort((a, b) => a.name.localeCompare(b.name, 'he'))
+    projects: [...new Map(items.filter(projectKey).map((i) => [projectKey(i), { key: projectKey(i), code: i.project.code ?? '', name: clean(i.project.name) || i.project.code, company: i.company }])).values()]
+      .sort((a, b) => a.name.localeCompare(b.name, 'he') || a.company.localeCompare(b.company))
   };
   const filtered = filterItems(items, f);
   // המועדים: באיחור, כל חודש שיש בו תשלום (ולפחות שלושת הקרובים), חסר תנאי תשלום
@@ -716,11 +732,13 @@ async function report(actor, f = {}) {
   // ‎next‎ — ה-15 הקרוב (ברירת המחדל של המסך)
   const bucket = view !== 'pending' ? '' : f.bucket === 'next' ? run : f.bucket || '';
   const shown = bucket === 'unpaid' ? filtered.filter(unpaid) : bucket ? filtered.filter((i) => i.bucket === bucket) : filtered;
-  if (view === 'closing') { /* מהתשלום הישן לחדש — כבר מסודר */ } else if (view === 'paid') shown.sort((a, b) => (b.paidAt || '').localeCompare(a.paidAt || '') || a.docno.localeCompare(b.docno));
+  const stageRank = (i) => ALL_STAGES.indexOf(i.stage);
+  if (view === 'closing') { /* מהתשלום הישן לחדש — כבר מסודר */ } else if (view === 'all') shown.sort((a, b) => stageRank(a) - stageRank(b) || (a.payDay || '9999').localeCompare(b.payDay || '9999') || a.supplier.name.localeCompare(b.supplier.name, 'he') || a.docno.localeCompare(b.docno));
+  else if (view === 'paid') shown.sort((a, b) => (b.paidAt || '').localeCompare(a.paidAt || '') || a.docno.localeCompare(b.docno));
   else shown.sort((a, b) => (a.payDay || '9999').localeCompare(b.payDay || '9999') || a.supplier.name.localeCompare(b.supplier.name, 'he') || a.docno.localeCompare(b.docno));
   return {
     scope: all ? 'all' : team.size || proj.size ? 'team' : 'mine', view, viewCounts, today: f.today ?? todayIL(), run, runs, bucket,
-    at: new Date(data.at).toISOString(), refreshing: refreshing(), types: TYPES, facets, byBucket, totals: totals(shown.filter(toPay)), paidOut: view === 'pending' ? totals(shown.filter((i) => !toPay(i))).all : null, items: shown,
+    at: new Date(data.at).toISOString(), refreshing: refreshing(), types: TYPES, defaultView: defView, facets, byBucket, totals: totals(shown.filter(toPay)), paidOut: view === 'pending' ? totals(shown.filter((i) => !toPay(i))).all : null, items: shown,
     errors: all ? data.errors : [],
     // 🧾 "לחשבונית ספק" — רק לכספים ולמנהל המערכת; ליד כל שורה שאפשר, והטיוטא שכבר נוצרה (‎to-invoice.js‎)
     toInvoice: ToInvoice.allowed(actor) && (view === 'pending' || view === 'closing')
@@ -745,6 +763,21 @@ async function report(actor, f = {}) {
  * מי: מי שרואה את הלוח המלא (כמו "חשבונית ספק").
  */
 async function confirmPaid(actor, ref, { undo = false } = {}) {
+  // 🧾 יומן הפעולות הכספיות (#376): "שולם" ביד והחזרה לממתין — גם כשנדחו
+  const row = D.get('SELECT ref, company, amount, payment_ref, data FROM payment_items WHERE org_id = ? AND ref = ?', ORG, String(ref ?? ''));
+  let supplier = '';
+  try { supplier = JSON.parse(row?.data ?? '{}')?.supplier?.code ?? ''; } catch { /* בלי ספק */ }
+  const base = { actor, action: undo ? 'unmark-paid' : 'mark-paid', company: row?.company ?? '', ref: String(ref ?? ''), doc: row?.payment_ref ?? '', amount: row?.amount ?? null, supplier };
+  try {
+    const r = await markPaid(actor, ref, { undo });
+    FinanceAudit.record(base);
+    return r;
+  } catch (err) {
+    FinanceAudit.record({ ...base, error: err });
+    throw err;
+  }
+}
+async function markPaid(actor, ref, { undo = false } = {}) {
   if (!ToInvoice.allowed(actor)) { const e = new Error('רק מחלקת כספים ומנהל המערכת'); e.status = 403; throw e; }
   const row = D.get('SELECT ref, stage, paid_at, payment_ref, paid_how FROM payment_items WHERE org_id = ? AND ref = ?', ORG, String(ref ?? ''));
   if (!row) { const e = new Error('השורה לא נמצאה — לרענן את הלוח'); e.status = 404; throw e; }

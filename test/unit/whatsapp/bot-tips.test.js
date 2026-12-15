@@ -119,3 +119,51 @@ test('🛒 "דרישת רכש — קודם הפריטים" (07.12.26): רק למ
   assert.ok(!all(demands).includes('pd_resource'), 'הטיפ הישן על שאלת המשאב — הוסר');
   D.setSetting('wa_actions', {});
 });
+
+// סקירה 13.12.26: "תפסיק לכתוב לי טיפים" נענה "אין לי אפשרות לכבות את הטיפים מכאן" — רק הכפתור עבד
+test('באג: ניסוח חופשי מכבה טיפים — "תפסיק לכתוב לי טיפים", "די עם הטיפים", "לא רוצה טיפים"…', async () => {
+  for (const s of ['תפסיק לכתוב לי טיפים', 'תפסיק לשלוח לי את הטיפים', 'די עם הטיפים', 'לא רוצה טיפים', 'אל תשלח לי טיפים', 'בלי טיפים יותר', 'מספיק עם הטיפים!']) {
+    const u = user({ role: 'employee' });
+    const r = Tips.command(u.id, s);
+    assert.ok(r, s);
+    assert.match(r.text, /לא אשלח/, s);
+    assert.equal((await run([u])).length, 0, s);
+  }
+  const u = user({ role: 'employee' });
+  for (const s of ['מה זה טיפים?', 'תשלח לי את הטיפ של אתמול', 'טיפים לבישול']) assert.equal(Tips.command(u.id, s), null, s);
+});
+
+// סקירה 13.12.26: "אל תשלח לי הודעות" נענה "אין לי אפשרות לכבות הודעות מכאן"
+test('באג: "אל תשלח לי הודעות" — מה הבוט שולח מעצמו, ואיך לכבות כל אחד; בלי לכבות כלום בעצמו', () => {
+  const u = user({ role: 'employee' });
+  for (const s of ['אל תשלח לי הודעות', 'תפסיק לשלוח לי הודעות', 'לא רוצה לקבל הודעות']) {
+    const r = Tips.command(u.id, s);
+    assert.ok(r, s);
+    assert.match(r.text, /מספיק טיפים/, s);
+    assert.match(r.text, /לא רוצה עדכון יומי/, s);
+    assert.match(r.text, /תפסיק להזכיר לי מהמייל/, s);
+    assert.doesNotMatch(r.text, /אין לי אפשרות/, s);
+  }
+  assert.notEqual(D.userPrefs(u.id)?.botPrefs?.tips, false, 'לא כיבה טיפים בלי שביקשו');
+  assert.equal(Tips.command(u.id, 'אל תשלח לי הודעות לגבי הפרויקט של גולן בבקשה כי הוא סגור'), null);
+});
+
+test('🪄 "הבוט יודע גם מעבר לעבודה" (15.12.26) — רק למי שבפיילוט של העוזר הכללי, ובלי לנקוב בשמו', () => {
+  const tip = Tips.catalog().find((x) => x.id === 'instinct_beyond_work');
+  assert.ok(tip);
+  assert.doesNotMatch(Tips.message(tip).text, /אינסט|instinct/i);
+  assert.match(Tips.message(tip).text, /לפנאי/);
+  assert.match(Tips.message(tip).text, /טיול עם הילדים בחופש/);
+  const ids = (u) => {
+    const out = [];
+    D.setUserPref(u.id, 'botPrefs', {});
+    for (let x = Tips.nextFor(actor(u)); x; x = Tips.nextFor(actor(u))) { out.push(x.id); D.setUserPref(u.id, 'botPrefs', { tipsSent: out }); }
+    return out;
+  };
+  const inPilot = user({ role: 'admin' });
+  const outside = user({ role: 'admin' });
+  D.setSetting('instinct_users', [inPilot.id]);
+  assert.ok(ids(inPilot).includes('instinct_beyond_work'));
+  assert.ok(!ids(outside).includes('instinct_beyond_work'));
+  D.setSetting('instinct_users', []);
+});

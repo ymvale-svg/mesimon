@@ -759,10 +759,10 @@ th[aria-sort="ascending"] .pay-sort span, th[aria-sort="descending"] .pay-sort s
 .pay-close-t tr.pay-match td { background: color-mix(in srgb, var(--prio) 12%, transparent) !important; }
 .pay-hit-pill { display: inline-block; margin-block-end: 4px; }
 .pay-close-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 12px; align-items: start; }
-.pay-inbox { position: sticky; top: 8px; border: 1px solid var(--line, #ddd); border-radius: 10px; padding: 10px; max-height: 80vh; overflow: auto; }
+.pay-inbox { position: sticky; top: 8px; border: 1px solid var(--border); border-radius: 10px; padding: 10px; max-height: 80vh; overflow: auto; }
 .pay-inbox h3 { margin: 0 0 4px; font-size: 1rem; }
 .pay-inbox-l { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
-.pay-inbox-i { display: grid; gap: 2px; padding: 8px; border: 1px solid var(--line, #ddd); border-radius: 8px; cursor: grab; background: var(--card, #fff); }
+.pay-inbox-i { display: grid; gap: 2px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; cursor: grab; background: var(--surface); }
 .pay-inbox-i.has { border-color: var(--prio); }
 .pay-inbox-i:focus-visible { outline: 2px solid var(--prio); }
 /* מסך שאינו רחב — האינבויס מעל הטבלה, כרטיסים בשורה (הטבלה צריכה את כל הרוחב) */
@@ -945,6 +945,8 @@ th[aria-sort="ascending"] .pay-sort span, th[aria-sort="descending"] .pay-sort s
 .co-pick:hover, .co-drop.over .co-pick { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-light); }
 .co-drop.over .co-pick { border-style: dashed; }
 .co-pick:focus-within { outline: 2px solid var(--brand); outline-offset: 2px; }
+.co-stamps-btn { position: relative; }
+.co-stamps-btn:focus-within { outline: 2px solid var(--brand); outline-offset: 2px; }
 .co-acts { position: absolute; top: -8px; inset-inline-end: -8px; display: flex; gap: 4px; opacity: 0; transition: opacity .15s; }
 .co-drop:hover .co-acts, .co-drop:focus-within .co-acts { opacity: 1; }
 .co-act { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--surface); color: var(--text); cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
@@ -955,7 +957,7 @@ th[aria-sort="ascending"] .pay-sort span, th[aria-sort="descending"] .pay-sort s
 /* תצוגה מקדימה בתיבה קבועה (07.12.26): תמונה צרה מאוד (חותמת) לא מתכווצת לאפס; לחיצה — בגודל מלא */
 
 /* ✍️ מורשי חתימה (הגדרות) והסבב בחלון הוראת העברה */
-.sg-co { border: 1px solid var(--line, #e2e8f0); border-radius: 10px; padding: 10px 14px; margin: 0 0 12px; }
+.sg-co { border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; margin: 0 0 12px; }
 .sg-co legend { font-weight: 700; padding: 0 6px; }
 .sg-rows { margin: 0 0 6px; padding-inline-start: 22px; }
 .sg-rows li { display: flex; gap: 6px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
@@ -984,3 +986,24 @@ td[data-pl-row] .row-actions { margin-top: 4px; }
 .pring-n { grid-area: 1 / 1; align-self: center; font-size: 18px; font-weight: 800; color: var(--text); }
 .pring-t { color: var(--mute); font-size: 14px; }
 @media (prefers-reduced-motion: reduce) { .pring-fg { transition: none; } }
+/* 🅿️ (10.12.26) חשבונית ספק בלוח התשלומים — הסמל של פריוריטי (בצבעיו, על לבן) בטבעת: ירוק — יש חשבונית ועוד לא קושר תשלום; אדום — כל השאר */
+.prio-p { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: #fff; border: 7.5px solid transparent; box-sizing: border-box; }
+.prio-p svg { width: 11px; height: 13px; display: block; }
+.prio-p.pp-ok { border-color: var(--ok); }
+.prio-p.pp-bad { border-color: var(--bad); }
+.btn.prio-go { background: var(--surface); }
+.btn.small.icon-only.prio-go { width: 38px; min-height: 38px; } /* הטבעת עבה (15.12.26: פי 3) — הכפתור גדל איתה */
+.btn.prio-go:hover:not(:disabled) { filter: brightness(1.05); }
+
+/* 🔽 סינון עמודות בכל הטבלאות (‎col-filter.js‎, 15.12.26) */
+.cf-hide { display: none !important; }
+.cf-btn { display: inline-flex; align-items: center; justify-content: center; margin-inline-start: 4px; width: 22px; height: 22px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--mute); cursor: pointer; vertical-align: middle; opacity: .55; }
+.cf-btn:hover, .cf-btn:focus-visible, .cf-btn[aria-expanded="true"] { opacity: 1; border-color: var(--border); color: var(--brand-ink); }
+.cf-btn.on { opacity: 1; background: var(--brand-light); color: var(--brand-ink); }
+.cf-pop { position: absolute; z-index: 60; width: min(280px, calc(100vw - 16px)); padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: 0 1px 2px rgba(0,0,0,.06), 0 16px 40px -12px rgba(15,23,42,.28); display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+.cf-pop .cf-q { border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; background: var(--surface); color: inherit; font: inherit; }
+.cf-pop label { display: flex; align-items: center; gap: 6px; padding: 3px 2px; cursor: pointer; }
+.cf-pop .cf-list { max-height: 260px; overflow: auto; border-top: 1px solid var(--border); padding-top: 4px; }
+.cf-pop .cf-list span:first-of-type { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-pop .cf-n, .cf-pop .cf-more { color: var(--mute); font-size: 12px; }
+.cf-pop .cf-acts { display: flex; gap: 6px; justify-content: flex-end; }

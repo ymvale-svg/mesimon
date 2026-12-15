@@ -125,6 +125,33 @@ test('התצוגות: ממתין (עם "נראה ששולם") · בחשבוני�
   assert.doesNotMatch(Payments.toXlsx(paid).toString('utf8'), /שולם 20\.11\.2026/, 'בלי עמודת "תשלום" באקסל (07.12.26)');
 });
 
+test('"הכל" (15.12.26, חשבון חלקי 7 של קידוחי מג\'ד): ממתין, בחשבונית ושולם ברשימה אחת, וליד כל שורה איפה היא; ברירת המחדל — לכל מי שאינו כספים', async (t) => {
+  D.run('DELETE FROM payment_items');
+  Payments._reset();
+  const admin = user({ role: 'admin' });
+  const pm = user({ role: 'employee' });
+  D.setSetting('priority_user_map', { GiladK: pm.id });
+  row('a160226:partial:PC7', { stage: 'invoiced', invoices: ['GI7'], owners: [pm.id] });
+  row('a160226:partial:PC6', { stage: 'paid', owners: [pm.id] });
+  D.run("UPDATE payment_items SET paid_at = '2026-11-20', payment_ref = 'CH6', paid_how = 'recon' WHERE ref = 'a160226:partial:PC6'");
+  row('a160226:partial:PC9', { stage: 'invoiced', invoices: ['GI9'] });   // של מישהו אחר — לא אצלו
+  const pc8 = { DOCNO: 'PC8', CURDATE: '2026-11-30T00:00:00Z', SUPNAME: '619035', CDES: 'קידוחי מאג\'ד', ORDNAME: 'CO34', BOOKNUM: '8',
+    PROJDOCNO: 'PR1', PROJDES: 'פרויקט', TOTPRICE: 5000, CODE: 'ש"ח', MED_PAYCODE: '04', USERLOGIN: 'GiladK', OWNERLOGIN: 'GiladK' };
+  Fakes.priority(t, { payReceipts: async () => [], payPartials: async (c) => (c === 'a160226' ? [pc8] : []), payDeals: async () => [], priorityUsers: async () => [] });
+
+  const r = await Payments.report(actor(pm), { today: TODAY, refresh: true });   // שורות במסד — בלי רענון הלוח נפתח מהן
+  assert.equal(r.view, 'all', 'מנהל פרויקט — ברירת המחדל "הכל"');
+  assert.deepEqual(r.items.map((i) => [i.docno, i.stage]), [['PC8', 'pending'], ['PC7', 'invoiced'], ['PC6', 'paid']]);
+  assert.deepEqual([r.viewCounts.all, r.viewCounts.pending, r.viewCounts.invoiced, r.viewCounts.paid], [3, 1, 1, 1]);
+  assert.equal(r.toPayment, null, 'בלי פעולות של כספים');
+  assert.deepEqual((await Payments.report(actor(pm), { today: TODAY, view: 'invoiced' })).items.map((i) => i.docno), ['PC7'], 'הלשוניות — סינון');
+
+  const fin = await Payments.report(actor(admin), { today: TODAY });
+  assert.equal(fin.view, 'pending', 'כספים / מנהל מערכת — ממתין לתשלום, כמו קודם');
+  assert.equal(fin.viewCounts.all, 4);
+  D.setSetting('priority_user_map', {});
+});
+
 // ---------------------------------------------------------------- הודעות
 test('"שולם": למי שהעביר, למנהל המחלקה שלו ולמי שבהגדרה למחלקה; פעם אחת; לא על תשלום מלפני ההפעלה', async (t) => {
   D.run('DELETE FROM payment_items');

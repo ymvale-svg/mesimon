@@ -64,6 +64,7 @@ const FEATURES = Object.freeze({
   'agents.health': '🩺 בדיקת חיבור',
   'priority.goods': '📦 קבלת סחורה',
   'priority.demand': '🛒 דרישת רכש',
+  'priority.converse': '🗣 בן שיח בזרימות (דרישה, קבלה)',
   'priority.rfq': '💬 בקשה להצעת מחיר',
   'priority.po': '🧾 התראות הזמנות רכש',
   'priority.invoice_scan': '🧾 קריאת חשבונית ספק (לוח התשלומים)',

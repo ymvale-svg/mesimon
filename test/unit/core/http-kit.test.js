@@ -310,3 +310,27 @@ test('readJson — גוף שאינו אובייקט או מערך (null, מספ�
   }
   assert.deepEqual(await H.readJson(fakeReq(['[1,2]'])), [1, 2], 'מערך עדיין מותר');
 });
+
+test('sendUntrustedFile — קובץ ממייל חיצוני: סוג שהשולח הצהיר (HTML/SVG) לא מוצג כדף באתר', () => {
+  for (const mime of ['text/html', 'image/svg+xml', 'application/xhtml+xml', 'text/xml', '', undefined]) {
+    const res = fakeRes();
+    H.sendUntrustedFile(res, { buf: Buffer.from('<script>alert(1)</script>'), mime, name: 'inv.pdf' });
+    assert.equal(res.headers['content-type'], 'application/octet-stream', String(mime));
+    assert.match(res.headers['content-disposition'], /^attachment;/, String(mime));
+    assert.equal(res.headers['x-content-type-options'], 'nosniff');
+    assert.match(res.headers['content-security-policy'], /sandbox/);
+  }
+});
+
+test('sendUntrustedFile — PDF ותמונה עדיין נפתחים בדפדפן (inline), עם nosniff', () => {
+  for (const mime of ['application/pdf', 'image/png', 'image/jpeg', 'IMAGE/JPEG; name="a.jpg"', 'image/webp', 'image/gif']) {
+    const res = fakeRes();
+    H.sendUntrustedFile(res, { buf: Buffer.from('x'), mime, name: 'חשבונית.pdf' });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers['content-type'], mime.split(';')[0].trim().toLowerCase(), mime);
+    assert.match(res.headers['content-disposition'], /^inline; filename\*=UTF-8''/, mime);
+    assert.equal(res.headers['x-content-type-options'], 'nosniff');
+    assert.match(res.headers['content-security-policy'], /frame-ancestors 'self'/);
+    assert.equal(res.headers['content-length'], 1);
+  }
+});

@@ -37,6 +37,8 @@ const Approvals = require('./priority-approvals');
 const Return = require('./pd-return');
 const Parts = require('./pd-parts');
 const Settings = require('./priority-settings');
+const Converse = require('./flow-converse');
+const FastMode = require('./fast-mode');
 const { BTN, YES, NO, CANCEL, normalize, label, labels, sameLabel } = require('../whatsapp').WaUi;
 
 const SKILL = Paths.skill('purchase-demand.md');
@@ -54,7 +56,8 @@ const RAKASH = 'ר\\s?כ[שס](?:ת(?=[\\s,.!:\\-–]|$))?(?!ים)';
 const TRIGGER = new RegExp(`(?:דרישת|דרישות|דרישה|דרשת|דריש)\\s*${RAKASH}`, 'u');
 const GR_TRIGGER = /קבלת\s*סחורה/;
 // רק כשזו כל ההודעה — "שלח גם 3 שקי מלט" הוא פריט, לא סיום
-const DONE = /^(סיום|סיימתי|ת?סיים(?:\s+(?:את\s+)?(?:הכל|הכול))?|זהו|זה הכל|זה הכול|תשלח|שלח|לשלוח|שלח לאישור|תשלח לאישור|לאישור)\s*[!.🏁]*$/u;
+// "שלח את ההזמנה לכאן" / "תשלח את הדרישה" (סקירה 14.12.26: הפך לשם הפריט בשאלה "התכוונת ל…") — גם סיום
+const DONE = /^(סיום|סיימתי|ת?סיים(?:\s+(?:את\s+)?(?:הכל|הכול))?|זהו|זה הכל|זה הכול|תשלח|שלח|לשלוח|שלח לאישור|תשלח לאישור|לאישור|(?:ת?שלח|תשלחי|לשלוח)\s+(?:את\s+)?ה?(?:הזמנה|דרישה)(?:\s+(?:לכאן|לאישור|עכשיו))?)\s*[!.🏁]*$/u;
 // לא תיאור של פריט (סקירה 24.11): פקודה ("סיים", "תסיים הכל"), "רכישת רכש" (במקום "דרישת רכש"), או שאלה
 const notDescription = (t) => DONE.test(t) || /\?\s*$/.test(t) || /^(?:ד?רכישת\s+רכש|דרישת\s+רכש|רכש|דרישה)$/.test(String(t).trim());
 // "תבטל ותבדוק לי גלגל …" / "תחפש לי …" — רק הפריט עצמו
@@ -78,8 +81,11 @@ const BTN_MAKER_NONE = 'אף אחד מאלה ❌';
 // 🆕 מק"טים לבנייה (‎pd-parts.js‎): ב"סיום", כשיש פריטים בלי מק"ט
 const BTN_ONLY = 'רק המזוהים ✅';
 const BTN_WAIT = 'לחכות לרכש ⏳';
+/** ⚡ דרישה מהירה (15.12.26): פריטים בלי מק"ט — בטיוטא לבדיקה, שני כפתורים */
+const BTN_SEND_BUILD = 'לשלוח לרכש לבנייה 📨';
+const BTN_CONTINUE = 'להמשיך בלי הפריטים';
 /** כפתור של שאלה אחרת ("שלח לבנייה לרכש 🆕" על הודעה ישנה) — לא תשובה לשאלת האזור או המשאב (06.12.26) */
-const otherBtn = (t) => [BTN_NONE, BTN_NONE_EDIT, BTN_DROP, BTN_MAKER_NONE, BTN_ONLY, BTN_WAIT].some((b) => sameLabel(t, b));
+const otherBtn = (t) => [BTN_NONE, BTN_NONE_EDIT, BTN_DROP, BTN_MAKER_NONE, BTN_ONLY, BTN_WAIT, BTN_SEND_BUILD, BTN_CONTINUE].some((b) => sameLabel(t, b));
 const OTHER_BTN_NOTE = ['↩️ הכפתור הזה שייך לשאלה קודמת, שכבר נענתה. עכשיו:', ''];
 
 /** הודעות טכניות — רק למנהלי המערכת; לעובד — רק מה שהוא יכול לפתור */
@@ -162,6 +168,12 @@ function abandon(user) {
   // פגה עם פריטים — לא נמחקת בשקט (באג 18.11.26: 5 פריטים ירדו כשהעובד ענה אחרי 20 דקות). נשמרת מושהית,
   // ו"דרישת רכש" ממשיך מאותה שאלה. ההודעה הבאה בנושא אחר — יורדת כמו כל דרישה מושהית
   const n = (s.items ?? []).length;
+  // ⚡ טיוטא שכבר נכתבה בפריוריטי — לא יורדת: נשמרת מושהית, ו"דרישת רכש" ממשיך בה
+  const draft = s.prdno || s.draftNo;
+  if (draft) {
+    save(user.id, { ...s, paused: true });
+    return `🛒 טיוטת דרישת הרכש ${draft} שמורה — כתבו *דרישת רכש* כדי להמשיך בה.`;
+  }
   if (expired && n) {
     save(user.id, { ...s, paused: true });
     return `🛒 דרישת הרכש שהתחלת (${n === 1 ? 'פריט אחד' : `${n} פריטים`}) שמורה — כתבו *דרישת רכש* כדי להמשיך בה.`;
@@ -692,7 +704,7 @@ function headerLines(s, { notes = [] } = {}) {
   return [
     companyLine(s.company),
     `📅 תאריך: *${ymdHe(s.date)}*${s.date === today() ? ' (היום)' : ''}`,
-    s.project ? `📁 פרויקט: *${s.project.des}* (${s.project.code})${s.projectFrom === 'pref' ? ' — הבחירה האחרונה שלך' : s.projectFrom === 'only' ? ' — הפרויקט היחיד בחברה' : ''}` : null,
+    s.project ? `📁 פרויקט: *${s.project.des}* (${s.project.code})${s.projectFrom === 'pref' ? ' — הבחירה האחרונה שלך (פרויקט אחר? כתבו "פרויקט …")' : s.projectFrom === 'only' ? ' — הפרויקט היחיד בחברה' : ''}` : null,
     s.warehouse ? `🏬 מחסן: *${s.warehouseName || s.warehouse}* (${s.warehouse})${s.warehouseFrom === 'pref' ? ' — הבחירה האחרונה שלך' : ''}` : null,
     s.building ? `📍 ${partLabel(s)}: *${buildingName(s.building)}* (${s.building.chapter})${s.buildingFrom === 'pref' ? ' — הבחירה האחרונה שלך' : s.buildingFrom === 'only' ? ' — היחיד בפרויקט' : s.buildingFrom === 'hint' ? ' — לפי הבקשה' : s.buildingFrom === 'project' ? ' — כמו בקבלות של הפרויקט' : ''}` : null,
     s.demandCode ? `📋 ${s.demandCode.des}${s.codeFrom === 'pref' ? ' — הבחירה האחרונה שלך' : ''}` : null,
@@ -713,8 +725,12 @@ function itemLine(it, edit = false) {
 function askItems(s, pre = []) {
   s.step = 'items';
   return reply(s, [...pre, '🛒 *דרישת רכש*', ...headerLines(s), CHANGE_HINT, '',
-    '📝 *מה צריך?* שלחו את רשימת הפריטים — צילום של רשימה (מודפסת עדיף, או בכתב יד), הקלטה, או הקלדה: פריט וכמות.'].join('\n'), [BTN.cancel]);
+    '📝 *מה צריך?* שלחו את רשימת הפריטים — צילום של רשימה (מודפסת עדיף, או בכתב יד), הקלטה, או הקלדה: פריט וכמות.'].join('\n'), [...otherProject(s), BTN.cancel]);
 }
+
+/** 📁 הפרויקט נבחר לבד (הבחירה האחרונה) — כפתור לשינוי בשלב הפריטים (‎PROJECT_CMD‎ מבין אותו) */
+const BTN_OTHER_PROJECT = 'פרויקט אחר';
+const otherProject = (s) => (s.projectFrom === 'pref' && !s.editOf ? [BTN_OTHER_PROJECT] : []);
 
 /** הפריט הבא שמחכה לבחירה — "התכוונת ל…" בכפתורים; אין — הסיכום */
 function nextQuestion(s, pre = []) {
@@ -786,7 +802,7 @@ async function onMaker(user, s, t, { reaction = false } = {}) {
     await resolveItems(s, [it]);
     return nextQuestion(s, [`✅ ${was} ← *${it.description}*`, '']);
   }
-  if (YES.test(t) || notDescription(t)) return reply(s, `קודם — *${it.description}*: בחרו מוצר מהכפתורים, כתבו את שמו, או *${BTN_MAKER_NONE}*.`, s.lastButtons ?? []);
+  if (YES.test(t) || notDescription(t)) return reply(s, `קודם — *${it.description}*: בחרו מוצר מהכפתורים, כתבו את שמו, או *${BTN_MAKER_NONE}*.`, s.lastButtons ?? [], { miss: true });
   if (t.split(/\s+/).length >= 7) return onText(user, s, t);
   // תיאור אחר — מחפשים מחדש: בקטלוג, ואם נזכר שוב יצרן — גם ברשת
   it.description = (t.trim().replace(ASK_PREFIX, '').trim() || t.trim()).slice(0, 120);
@@ -868,7 +884,7 @@ async function onResource(user, s, t) {
   if (!top) {
     if (t.split(/\s+/).length >= 6) return onText(user, s, t);
     if (hits.length > 1) return askResource(s, [hits.length > MANY_CHAPTERS ? '🧾 יש כמה משאבים כאלה — כתבו שם מדויק יותר:' : '🧾 לאיזה מהם?', ''], hits);
-    return askResource(s, [`🧾 לא מצאתי משאב כזה מתחת ל${buildingName(b)}.`, '']);
+    return { ...askResource(s, [`🧾 לא מצאתי משאב כזה מתחת ל${buildingName(b)}.`, '']), miss: true };
   }
   it.bcoding = { chapter: b.chapter, chapterDes: b.chapterDes, topic: top.topic, topicDes: top.topicDes };
   it.askTopic = false;
@@ -889,7 +905,7 @@ async function onDetail(user, s, t) {
     renumber(s);
     return nextQuestion(s, [`🗑️ הוסר: ${it.description}.`, '']);
   }
-  if (notDescription(t) || YES.test(t)) return reply(s, `קודם — תיאור מדויק ל*${it.description}*, או *להסיר את הפריט*.`, s.lastButtons ?? []);
+  if (notDescription(t) || YES.test(t)) return reply(s, `קודם — תיאור מדויק ל*${it.description}*, או *להסיר את הפריט*.`, s.lastButtons ?? [], { miss: true });
   if (t.split(/\s+/).length >= 12) return onText(user, s, t);
   // "5 ק"ג" — תוספת לתיאור; תיאור מלא — במקומו
   const words = wordsIn(t);
@@ -927,6 +943,7 @@ async function onDetailFile(user, s, file, t) {
 const missing = (s) => (s.items ?? []).filter((x) => x.status === 'general' && !(s.editOf && x.legacy));
 
 function showList(s, pre = []) {
+  if (s.fast && !s.editOf) return fastList(s, pre);
   s.step = 'review';
   const items = s.items ?? [];
   if (!items.length) return askItems(s, pre);
@@ -946,7 +963,7 @@ function showList(s, pre = []) {
       : allMissing ? `*${BTN_WAIT}* — הדרישה נשמרת ומחכה למק"טים מהרכש.`
         : '*סיום* 🏁 — הדרישה נפתחת בפריוריטי ועוברת *לאישור*.'
   ].filter((x) => x !== null).join('\n'),
-  [allMissing ? BTN_WAIT : BTN.done, BTN.cancel]);
+  [allMissing ? BTN_WAIT : BTN.done, ...otherProject(s), BTN.cancel]);
 }
 
 /** ב"סיום", כשיש פריטים בלי מק"ט: רק המזוהים / לחכות לבנייה (בלי מנהלת רכש — רק המזוהים) */
@@ -985,14 +1002,14 @@ function afterLastAnswer(from, out) {
   const s = out?.s;
   // אף פריט לא בקטלוג — הסיכום עצמו כבר שואל רק "לחכות לרכש"
   const miss = s?.step === 'review' && !s.editOf ? missing(s).length : 0;
-  if (!QUESTION_STEPS.includes(from) || !miss || miss === s.items.length || s.items.some((x) => x.makerPending)) return out;
+  if (s?.fast || !QUESTION_STEPS.includes(from) || !miss || miss === s.items.length || s.items.some((x) => x.makerPending)) return out;
   const pre = String(out.replies?.[0] ?? '').split('🛒 *')[0].trim();
   return { ...askMode(s, pre ? [pre, ''] : []), status: out.status };
 }
 
 async function sendMissingNow(user, out) {
   const s = out?.s;
-  if (!s || s.step !== 'review' || s.editOf || !unsent(s).length || !Parts.contact()) return out;
+  if (!s || s.fast || s.step !== 'review' || s.editOf || !unsent(s).length || !Parts.contact()) return out;
   const list = unsent(s);
   const r = await Parts.requestBuild(user, s, list, { mode: 'wait' }).catch((err) => ({ ok: false, error: err.message }));
   if (!r.ok) return out;
@@ -1034,6 +1051,13 @@ async function waitForParts(user, s) {
 
 /** "רק המזוהים" — החסרים לרכש (או, בלי מנהלת רכש, למנהלי המערכת), והדרישה יוצאת בלעדיהם */
 async function onlyKnown(user, s) {
+  const err = await sendHeld(user, s);
+  if (err) return err;
+  s.partsMode = 'partial';
+  return submit(user, s);
+}
+/** החסרים יוצאים לרכש לבנייה (בלי מנהלת רכש — למנהלי המערכת). ‎null‎ — יצא; אחרת — התשובה לעובד */
+async function sendHeld(user, s) {
   if (Parts.contact()) {
     const err = await sendMissing(user, s, 'partial');
     if (err) return err;
@@ -1041,8 +1065,7 @@ async function onlyKnown(user, s) {
     alertAdmins(user, s, 'פריטים בלי מק"ט — אין מנהלת רכש מוגדרת', ['הדרישה נשלחה בלעדיהם. כדי שיישלחו לבניית מק"ט — להגדיר מנהלת רכש במסך פריוריטי ← הגדרות.',
       ...missing(s).map((x) => `• ${x.description} — ${qtyText(x.qty)} ${x.unit}`)]);
   }
-  s.partsMode = 'partial';
-  return submit(user, s);
+  return null;
 }
 
 /** "המק"טים נבנו — לבנות מחדש?" ← כן: הדרישה נטענת מוכנה לסיכום, עם הכמויות שביקש העובד והמק"טים החדשים */
@@ -1112,12 +1135,16 @@ function pickCompany(s, t) {
 /** הכותרת אחרי שנקבעה סביבה: פרויקט (ברירת מחדל או שאלה), מחסן, ואז הפריטים */
 async function afterCompany(s, pre = []) {
   if (!s.project) {
-    // 📁 הסדר (הוחלט 26.11.26): חברה ← פרויקט (מגרש) ← תת פרק ← מק"ט ← משאב. הפרויקט — שאלה בכל דרישה (הבחירה
-    // האחרונה — הכפתור הראשון), חוץ מכשהבקשה כבר אמרה אותו ("דרישת רכש לנהריה") או כשיש פרויקט אחד
+    // 📁 הסדר (הוחלט 26.11.26): חברה ← פרויקט (מגרש) ← תת פרק ← מק"ט ← משאב. הפרויקט (שונה 13.12.26): הבקשה
+    // ("דרישת רכש לנהריה") ← פרויקט יחיד ← הבחירה האחרונה, בלי לעצור — מוצגת בשלב הפריטים עם "פרויקט …" לשינוי;
+    // אין אף אחד מהם — שאלה
     const all = await projectsOf(s.company);
     const hinted = s.partHint ? projectFromText(all, s.partHint) : null;
+    const lastCode = s.noPref ? null : Prefs.of(s.uid, s.company)?.project?.code;
+    const last = lastCode ? all.find((p) => p.code === lastCode) : null;
     if (hinted) { s.project = hinted; s.projectFrom = 'hint'; }
     else if (all.length === 1) { s.project = all[0]; s.projectFrom = 'only'; }
+    else if (last) { s.project = last; s.projectFrom = 'pref'; }
     else return askProject(s, all, pre);
   }
   await chooseWarehouse(s);
@@ -1317,6 +1344,10 @@ function projectFromText(all, text) {
  * "לאיזה פרויקט?" — בכפתורים: עד 3 פרויקטים בחברה — כולם; יותר — שני הפרויקטים הנפוצים בדרישות האחרונות של החברה,
  * וכתיבה חופשית ("אלעד 49"). ‎options‎ — תוצאות חיפוש להצגה.
  */
+// ברכה, או רק "?" — בשאלת הפרויקט אינה תשובה (‎case 'project'‎)
+const GREETING = /^(?:היי+|הי|שלום(?:\s+(?:לך|רב))?|אהלן|הלו|בוקר\s+טוב|ערב\s+טוב|צהריים\s+טובים|מה\s+נשמע|[?？!.…]+)[\s!?.…🙂👋]*$/;
+const GREET_REPEAT_MS = 10 * 60 * 1000;
+
 async function askProject(s, all, pre = [], options = null, head = '📁 *לאיזה פרויקט?*') {
   s.step = 'project';
   let opts = options ?? (all.length <= 3 ? all : []);
@@ -1424,9 +1455,26 @@ async function headerCommand(s, t) {
 
 /** חזרה לשלב שבו היינו (פריטים / בחירה / סיכום), עם שורת עדכון */
 function back(s, note) {
-  if (needBuilding(s) || (s.items ?? []).some((x) => x.status === 'ask' || topicOpen(x))) return nextQuestion(s, [note, '']);
-  if ((s.items ?? []).length) return showList(s, [note, '']);
-  return askItems(s, [note, '']);
+  const pre = note ? [note, ''] : [];
+  if (needBuilding(s) || (s.items ?? []).some((x) => x.status === 'ask' || topicOpen(x))) return nextQuestion(s, pre);
+  if ((s.items ?? []).length) return showList(s, pre);
+  return askItems(s, pre);
+}
+
+/*
+ * 📁 שם של פרויקט, לבד, באמצע הדרישה ("מבואות דרומיים מגרש 207") — לא פריט ולא תשובה לשאלה על פריט (באג 13.12.26:
+ * נקלט כתיאור של פריט). אותו פרויקט — "כבר", והשאלה שהייתה פתוחה חוזרת; פרויקט אחר — כמו "פרויקט …".
+ */
+const PROJECT_NAME_STEPS = ['items', 'review', 'pick', 'detail', 'maker', 'topic'];
+async function projectByName(s, t) {
+  if (!PROJECT_NAME_STEPS.includes(s.step) || !s.project) return null;
+  const n = normalize(t).toLowerCase();
+  if (!n || n.length < 3) return null;
+  const all = await projectsOf(s.company).catch(() => []);
+  const p = all.find((x) => x.des && normalize(x.des).toLowerCase() === n) ?? all.find((x) => x.code && x.code.toLowerCase() === n);
+  if (!p) return null;
+  if (p.code === s.project.code) return back(s, `📁 הפרויקט כבר *${p.des}* (${p.code}).`);
+  return headerCommand(s, `פרויקט ${p.des}`);
 }
 
 async function projectAnswer(s, t, all) {
@@ -1458,9 +1506,14 @@ async function projectAnswer(s, t, all) {
     } else if (found.list.length) {
       return askProject(s, all, [], found.list, found.list.length > 3 ? '📁 לאיזה מהם התכוונת? (או כתבו שם מדויק יותר)' : '📁 לאיזה מהם התכוונת?');
     } else {
-      return askProject(s, all, [], all.length <= 3 ? all : null, found.question || '📁 לא מצאתי פרויקט כזה. כתבו במילים אחרות (למשל "אלעד 49"), או קוד (PR…).');
+      return { ...await askProject(s, all, [], all.length <= 3 ? all : null, found.question || '📁 לא מצאתי פרויקט כזה. כתבו במילים אחרות (למשל "אלעד 49"), או קוד (PR…).'), miss: true };
     }
   }
+  return useProject(s, p);
+}
+
+/** 📁 הפרויקט נבחר (כפתור, שם, או בן השיח) — המחסן, תת הפרק והמק"ט שלו, ואז השלב שבו היינו */
+async function useProject(s, p) {
   const { btn, ...proj } = p;
   s.project = proj;
   s.projectFrom = 'user';
@@ -1562,7 +1615,7 @@ async function onText(user, s, t, exact = null, { stale = false } = {}) {
       return reply(s, out.question, [BTN.yes, BTN.no, BTN.cancel]);
     }
     s.asked = out.question || null;
-    return reply(s, out.question || 'לא הבנתי. שלחו פריטים (פריט וכמות), תיקון ("שורה 2 — 20"), או *סיום* 🏁.', s.lastButtons ?? [BTN.cancel]);
+    return reply(s, out.question || 'לא הבנתי. שלחו פריטים (פריט וכמות), תיקון ("שורה 2 — 20"), או *סיום* 🏁.', s.lastButtons ?? [BTN.cancel], out.question ? {} : { miss: true });
   }
   s.asked = null;
   return nextQuestion(s, [...notes, '']);
@@ -1663,8 +1716,8 @@ async function onPick(user, s, t, { reaction = false } = {}) {
     await checkDetail(s, [it]);
     return nextQuestion(s, [`🆕 ${it.description} ← לא בקטלוג, יישלח לרכש לבניית מק"ט`, '']);
   }
-  if (YES.test(t)) return reply(s, 'בחרו אחד מהכפתורים, *אף אחד* ❌, או כתבו תיאור אחר.', s.lastButtons ?? []);
-  if (notDescription(t)) return reply(s, `קודם — *${it.description}*: בחרו אחד מהכפתורים, או *${BTN_NONE}*.`, s.lastButtons ?? []);
+  if (YES.test(t)) return reply(s, 'בחרו אחד מהכפתורים, *אף אחד* ❌, או כתבו תיאור אחר.', s.lastButtons ?? [], { miss: true });
+  if (notDescription(t)) return reply(s, `קודם — *${it.description}*: בחרו אחד מהכפתורים, או *${BTN_NONE}*.`, s.lastButtons ?? [], { miss: true });
   // מק"ט מפורש
   const code = t.match(/[A-Za-z]*\d[\w]*(?:-[\w]+)+/)?.[0];
   if (code) {
@@ -1744,7 +1797,7 @@ const codingText = (part) => `${part.chapter ?? ''}${part.chapterDes ? ` ${part.
 async function addLine(c, prdno, it, s, problems) {
   const { line } = lineOf(it);
   try {
-    await Priority.addDemandLine(c, prdno, line);
+    it.kline = await Priority.addDemandLine(c, prdno, line);
     return true;
   } catch (err) {
     const budget = Priority.isCodingError(err);
@@ -1898,22 +1951,31 @@ async function submitEdit(user, s) {
 
 async function submit(user, s) {
   if (s.editOf) return submitEdit(user, s);
+  const o = await openDemand(user, s);
+  if (o.reply) return o.reply;
+  return toApproval(user, s, o.prdno, o.problems);
+}
 
+/**
+ * פתיחת הדרישה בפריוריטי כטיוטא: כותרת, שורות, נספחים ודו-שיח. ‎{ prdno, problems }‎ — נפתחה; ‎{ reply }‎ — עוד לא
+ * (שאלה פתוחה, סביבה סגורה, כותרת שנדחתה). ממנה — ‎toApproval‎ (הרגילה: מיד; המהירה: ב"סיום" על הטיוטא).
+ */
+async function openDemand(user, s) {
   const open = s.items.filter((x) => x.status === 'ask' || topicOpen(x));
-  if (open.length || needBuilding(s)) return nextQuestion(s, ['קודם צריך לבחור לפריטים שנשארו פתוחים:', '']);
+  if (open.length || needBuilding(s)) return { reply: nextQuestion(s, ['קודם צריך לבחור לפריטים שנשארו פתוחים:', '']) };
   const c = s.company;
-  if (!writable(user.id).includes(c)) return reply(s, 'הסביבה הזו אינה פתוחה לכתיבה מהבוט. כתבו *סביבה* לבחירת סביבה אחרת, או *ביטול*.', [BTN.cancel]);
+  if (!writable(user.id).includes(c)) return { reply: reply(s, 'הסביבה הזו אינה פתוחה לכתיבה מהבוט. כתבו *סביבה* לבחירת סביבה אחרת, או *ביטול*.', [BTN.cancel]) };
   // 🌐 "סיום" לפני שהחיפוש ברשת חזר — לא מחכים: הפריט יוצא כמו שנכתב
   for (const x of s.items.filter((y) => y.makerPending)) { x.makerPending = null; x.makerDone = true; }
-  if (s.items.some(makerOpen)) return askMaker(s, ['קודם — איזה מהמוצרים:', '']);
-  if (s.items.some((x) => x.status === 'general' && x.vague)) return askDetail(s, ['קודם — תיאור מדויק לפריט שיישלח לרכש:', '']);
+  if (s.items.some(makerOpen)) return { reply: askMaker(s, ['קודם — איזה מהמוצרים:', '']) };
+  if (s.items.some((x) => x.status === 'general' && x.vague)) return { reply: askDetail(s, ['קודם — תיאור מדויק לפריט שיישלח לרכש:', '']) };
   // 🆕 פריטים בלי מק"ט — לא יוצאים על 000: קודם "רק המזוהים" / "לחכות"
-  if (missing(s).length && s.partsMode !== 'partial') return askMode(s);
+  if (missing(s).length && s.partsMode !== 'partial') return { reply: s.fast ? showList(s) : askMode(s) };
   if (s.partsMode === 'partial' && !s.held) {
     s.held = missing(s);
     s.items = s.items.filter((x) => !s.held.includes(x));
   }
-  if (!s.items.length) return askMode(s);
+  if (!s.items.length) return { reply: s.fast ? showList(s) : askMode(s) };
   let prdno;
   // הבעלים בפריוריטי — העובד עצמו (לפי המייל / השם במסך המשתמשים); לא נמצא — משתמש ה-API, והשם בדו-שיח
   const owner = await Approvals.priorityLoginFor(user).catch(() => null);
@@ -1939,7 +2001,8 @@ async function submit(user, s) {
   }
   if (!prdno) {
     alertAdmins(user, s, 'הדרישה לא נפתחה בפריוריטי', errors);
-    return reply(s, 'לא הצלחתי לפתוח את הדרישה בפריוריטי. מנהל המערכת קיבל פירוט. הרשימה שמורה — נסו *סיום* שוב בעוד כמה דקות, או *ביטול*.', [BTN.done, BTN.cancel], { status: 'error', result: `פתיחה נכשלה: ${errors.join(' | ')}` });
+    const btn = s.fast ? FastMode.BTN_OPEN : BTN.done;
+    return { reply: reply(s, `לא הצלחתי לפתוח את הדרישה בפריוריטי. מנהל המערכת קיבל פירוט. הרשימה שמורה — נסו *${btn}* שוב בעוד כמה דקות, או *ביטול*.`, [btn, BTN.cancel], { status: 'error', result: `פתיחה נכשלה: ${errors.join(' | ')}` }) };
   }
   // הבעלים נדחה — מנהלי המערכת יודעים (פעם אחת לכל משתמש), כדי להפעיל אותו בפריוריטי
   if (owner && errors.length && /לא פעיל|inactive/i.test(errors[0])) {
@@ -1978,7 +2041,12 @@ async function submit(user, s) {
   ]).catch((err) => problems.push(`דו-שיח פנימי: ${err.message}`));
   Prefs.remember(user.id, { company: c, project: s.project, warehouse: s.warehouse });
   if (s.demandCode?.code) Prefs.set(user.id, c, 'demandCode', s.demandCode.code);
+  return { prdno, problems };
+}
 
+/** הדרישה שנפתחה — לאישור: שורה שלא נקלטה עוצרת (טיוטא, ולמי שצריך לטפל); אחרת — מחכה לאישור, והחותם הבא מקבל הודעה */
+async function toApproval(user, s, prdno, problems = []) {
+  const c = s.company;
   const failed = s.items.filter((x) => x.failed);
   if (failed.length) {
     // לא יוצאת עם שורה חסרה, ולא על 000 — טיוטא; אין תקציב ← מנהל הפרויקט, אחרת ← מנהלת הרכש (19–20.11.26)
@@ -2016,6 +2084,240 @@ async function submit(user, s) {
     `📁 ${s.project?.des ?? ''} · ${s.items.length} ${s.items.length === 1 ? 'פריט' : 'פריטים'} · 📅 ${ymdHe(s.date)}`, signerLine,
     held && s.sentTo ? `📧 ${held === 1 ? 'פריט אחד נשלח' : `${held} פריטים נשלחו`} ל*${s.sentTo}* לבניית מק"ט — כשייבנו תקבל הודעה כאן ובמייל, ואשאל אם לבנות מהם דרישה חדשה נוספת.` : null,
     held && !s.sentTo ? `🆕 ${held === 1 ? 'פריט אחד לא נשלח' : `${held} פריטים לא נשלחו`} (אין מק"ט) — מנהל המערכת קיבל את הרשימה.` : null].filter(Boolean).join('\n')], buttons: [], status: 'ok', result: `${prdno} — מחכה לאישור` };
+}
+
+// ---------------------------------------------------------------------------
+// ⚡ דרישת רכש מהירה ("תוכנית — קבלת סחורה ודרישת רכש מהירות.md", 15.12.26)
+// הבוט עונה לבד על מה שיש לו ברירת מחדל (האזור והמשאב האחרונים), מציג טיוטא אחת לבדיקה לפני שנכתב משהו
+// ("פתח טיוטה"), ואחריה את הטיוטא שנפתחה בפריוריטי, בלי PDF ("סיום" — לאישור). שינוי בשפה חופשית בשני השלבים.
+// ---------------------------------------------------------------------------
+
+/** הטיוטא לבדיקה — לפני הכתיבה לפריוריטי. פריטים בלי מק"ט: "לשלוח לרכש לבנייה" / "להמשיך בלי הפריטים" (בלי ברירת מחדל) */
+function fastList(s, pre = []) {
+  s.step = 'review';
+  const items = s.items ?? [];
+  if (!items.length) return askItems(s, pre);
+  const miss = missing(s);
+  const known = items.length - miss.length;
+  const to = Parts.contact();
+  const lines = [...pre,
+    `🛒 *דרישת רכש — טיוטא לבדיקה* (${s.draftNo ? `שינוי בטיוטא ${s.draftNo}` : 'עוד לא נכתב בפריוריטי'})`, ...headerLines(s), '',
+    ...items.map((it) => itemLine(it)), ''];
+  if (items.some((x) => x.makerPending)) lines.push(`🔎 מחפש ברשת את המוצרים של *${[...new Set(items.filter((x) => x.makerPending).map((x) => x.maker))].join(', ')}* — בינתיים אפשר להמשיך.`);
+  let btns;
+  if (miss.length) {
+    lines.push(`🆕 *ישנם פריטים בלי מק"ט — נא לבחור:*`,
+      to ? `• *${BTN_SEND_BUILD}* — ${miss.length === 1 ? 'הפריט נשלח' : 'הפריטים נשלחים'} ל${to.name} לבניית מק"ט, והדרישה מחכה ${miss.length === 1 ? 'לו' : 'להם'} (עוד לא נכתב דבר בפריוריטי).` : null,
+      known ? `• *${BTN_CONTINUE}* — הדרישה נפתחת עם ${known === 1 ? 'הפריט שזוהה' : `${known} הפריטים שזוהו`}, ו${miss.length === 1 ? 'הפריט החסר נשלח' : 'החסרים נשלחים'} במקביל ${to ? 'לרכש' : 'למנהל המערכת'} לבנייה.` : null,
+      'או לתקן / להסיר במילים שלכם.');
+    btns = [to ? BTN_SEND_BUILD : null, known ? BTN_CONTINUE : null, BTN.cancel].filter(Boolean);
+  } else {
+    lines.push('מה לשנות — כתבו במילים שלכם ("שורה 2 — 20", "בלי הבטון", "פרויקט …", "אזור …").',
+      `*${FastMode.BTN_OPEN}* — הדרישה נכתבת בפריוריטי כטיוטא${s.draftNo ? ' (מעדכן את הטיוטא שכבר נפתחה)' : ''}.`);
+    btns = [FastMode.BTN_OPEN, ...otherProject(s), BTN.cancel];
+  }
+  lines.push(FastMode.FOOTER);
+  return reply(s, lines.filter((x) => x !== null).join('\n'), btns);
+}
+
+/** הטיוטא כפי שנפתחה בפריוריטי — בלי PDF. "סיום" — לאישור */
+function showDraftPd(s, pre = []) {
+  s.step = 'draft';
+  const failed = s.items.filter((x) => x.failed);
+  const held = s.held ?? [];
+  return reply(s, [...pre,
+    `📝 *דרישת רכש ${s.prdno}* — נפתחה בפריוריטי כ*טיוטא*`, ...headerLines(s), '',
+    ...s.items.map((it) => `${itemLine(it)}${it.failed ? '\n   ⛔ לא נקלטה בפריוריטי' : ''}`), '',
+    failed.length ? `⚠️ ${failed.length === 1 ? 'שורה אחת לא נקלטה' : `${failed.length} שורות לא נקלטו`}:\n${failedText(failed)}\nתקנו או הסירו אותן — עם שורה שלא נקלטה הדרישה לא עוברת לאישור.` : null,
+    held.length ? `📨 ${held.length === 1 ? 'פריט אחד בלי מק"ט נשלח' : `${held.length} פריטים בלי מק"ט נשלחו`} ${s.sentTo ? `ל*${s.sentTo}* (רכש)` : 'למנהל המערכת'} לבנייה — לא בדרישה הזו.` : null,
+    'מה לשנות — כתבו במילים שלכם, והטיוטא תתעדכן. צילום — מצורף לדרישה.',
+    '*סיום* 🏁 — הדרישה עוברת *לאישור*.', FastMode.FOOTER].filter((x) => x !== null).join('\n'), [BTN.done, BTN.cancel]);
+}
+
+const linesKey = (s) => JSON.stringify((s.items ?? []).map((it) => lineOf(it).line));
+const headOf = (s) => ({ project: s.project?.code ?? null, warehouse: s.warehouse ?? null, code: s.demandCode?.code ?? null, date: s.date ?? null });
+function markDraft(s, prdno, problems) {
+  s.prdno = prdno;
+  s.draftNo = null;
+  s.draftProblems = problems;
+  s.draftHead = headOf(s);
+  // מה שבכותרת בפריוריטי — כדי לחזור אליו כשעדכון הכותרת נדחה (המסך לא מציג פרויקט שלא נקלט)
+  s.draftHeadState = JSON.stringify({ project: s.project, projectFrom: s.projectFrom, warehouse: s.warehouse, warehouseName: s.warehouseName, warehouseFrom: s.warehouseFrom, demandCode: s.demandCode, date: s.date });
+  s.draftLines = linesKey(s);
+  s.draftKlines = s.items.map((it) => it.kline).filter((k) => Number.isFinite(Number(k)) && k !== null && k !== '');
+}
+
+/** "פתח טיוטה" — נפתחת בפריוריטי; טיוטא שכבר נפתחה (שינוי) — מתעדכנת: כותרת, והשורות נכתבות מחדש */
+async function pdOpen(user, s, pre = []) {
+  if (missing(s).length) return showList(s, ['קודם — מה לעשות עם הפריטים בלי מק"ט:', '']);
+  if (!s.draftNo) {
+    const o = await openDemand(user, s);
+    if (o.reply) return o.reply;
+    markDraft(s, o.prdno, o.problems);
+    save(user.id, s);
+    return showDraftPd(s, pre);
+  }
+  const c = s.company;
+  const prdno = s.draftNo;
+  const problems = [];
+  const warn = [];
+  const was = s.draftHead ?? {};
+  const now = headOf(s);
+  const fields = {};
+  if (now.project && now.project !== was.project) fields.PROJDOCNO = now.project;
+  if (now.warehouse && now.warehouse !== was.warehouse) fields.WARHSNAME = now.warehouse;
+  if (now.code && now.code !== was.code) fields.CODENAME = now.code;
+  if (now.date && now.date !== was.date) fields.CURDATE = `${now.date}T00:00:00Z`;
+  // 📁 פריוריטי לא מחליף פרויקט בדרישה שיש בה שורות ("לא ניתן לרשום/לעדכן פרויקט לדרישה עם פירוט", test11 15.12.26):
+  // השורות נמחקות קודם, אחר כך הכותרת, ואז השורות נכתבות מחדש (גם תת הפרק תלוי בפרויקט)
+  const rewrite = linesKey(s) !== s.draftLines || Boolean(fields.PROJDOCNO);
+  if (rewrite) {
+    for (const k of s.draftKlines ?? []) {
+      try { await Priority.deleteDemandLine(c, prdno, k); } catch (err) { problems.push(`מחיקת שורה ${k}: ${err.message}`); }
+    }
+    s.draftKlines = [];
+  }
+  if (Object.keys(fields).length) {
+    try { await Priority.setDemand(c, prdno, fields); } catch (err) {
+      problems.push(`כותרת: ${err.message}`);
+      warn.push('⚠️ השינוי בכותרת (פרויקט / מחסן / תאריך) לא נקלט בפריוריטי — הטיוטא נשארה כמו שהייתה. מנהל המערכת קיבל פירוט.');
+      if (s.draftHeadState) Object.assign(s, JSON.parse(s.draftHeadState));
+    }
+  }
+  if (rewrite) {
+    for (const it of s.items) { it.failed = false; it.rejected = null; it.kline = null; await addLine(c, prdno, it, s, problems); }
+  }
+  if (problems.length) alertAdmins(user, s, `עדכון טיוטת הדרישה ${prdno}`, problems);
+  markDraft(s, prdno, problems.filter((x) => /^שורה/.test(x)));
+  save(user.id, s);
+  // ‎headFailed‎ — הנהג לא משאיר בראש ההודעה את "📁 פרויקט: …" של השינוי שלא נקלט
+  return { ...showDraftPd(s, [...pre, ...warn, ...(warn.length ? [''] : [])]), headFailed: warn.length > 0 };
+}
+
+/** "לשלוח לרכש לבנייה" — הפריטים לרכש, והדרישה מחכה להם (טיוטא שכבר נפתחה — מבוטלת: הכל ייצא יחד) */
+async function fastWait(user, s) {
+  if (s.draftNo) {
+    await Priority.cancelDemand(s.company, s.draftNo).catch((err) => alertAdmins(user, s, `ביטול הטיוטא ${s.draftNo} (מחכה לרכש)`, [err.message]));
+    s.draftNo = null;
+  }
+  return waitForParts(user, s);
+}
+
+/** "להמשיך בלי הפריטים" — החסרים לרכש לבנייה במקביל, והדרישה נפתחת בלעדיהם (הוחלט 15.12.26) */
+async function fastWithout(user, s) {
+  const w = missing(s);
+  if (!w.length || w.length === s.items.length) return showList(s);
+  const err = await sendHeld(user, s);
+  if (err) return showList(s, ['⚠️ לא הצלחתי לשלוח את הפריטים לרכש — מנהל המערכת קיבל פירוט. נסו שוב בעוד כמה דקות.', '']);
+  s.partsMode = 'partial';
+  s.held = [...(s.held ?? []), ...w];
+  s.items = s.items.filter((x) => !w.includes(x));
+  const note = `📨 ${w.length === 1 ? `"${w[0].description}" נשלח` : `${w.length} פריטים בלי מק"ט נשלחו`} ${s.sentTo ? `ל*${s.sentTo}* (רכש)` : 'למנהל המערכת'} לבנייה — הדרישה ממשיכה בלעדיהם.`;
+  return pdOpen(user, s, [note, '']);
+}
+
+/** בטיוטא לבדיקה: פתיחה / שליחה לרכש / המשך בלי. ‎null‎ — לא אלה (הלאה: שינוי ברשימה) */
+async function fastReview(user, s, t, stale) {
+  if (FastMode.OPEN.test(t) || sameLabel(t, FastMode.BTN_OPEN) || DONE.test(t) || sameLabel(t, BTN.done) || t === '👍' || /^(?:כן|מאשר|אישור|נכון|סבבה|יאללה)\s*[!.✅👍]*$/.test(t)) {
+    return stale ? staleAgain(s) : pdOpen(user, s);
+  }
+  if (!missing(s).length) return null;
+  if (Parts.contact() && (sameLabel(t, BTN_SEND_BUILD) || /^(?:ל?שלוח|תשלח|שלח)\s+(?:את\s+\S+\s+)?(?:ל)?רכש|^(?:לחכות|נחכה|חכה|תחכה)/.test(t))) return fastWait(user, s);
+  if (sameLabel(t, BTN_CONTINUE) || /^(?:ל?המשיך|תמשיך|נמשיך)\s+(?:\S+\s+)?(?:בלי|ללא)|^בלעדיהם|^רק\s*(?:ה)?מזוהים/.test(t)) return fastWithout(user, s);
+  return null;
+}
+
+/** תשובה לבד, במצב המהיר: האזור והמשאב האחרונים, ו"פתח טיוטה" על טיוטא ששונתה. ‎null‎ — לעצור ולשאול */
+function pdFastAnswer(s) {
+  if (s.step === 'building') {
+    const last = Prefs.of(s.uid, s.company)?.buildings?.[s.project?.code];
+    return (s.buildingOptions ?? []).find((o) => o.chapter === last)?.btn ?? null;
+  }
+  if (s.step === 'topic') {
+    const it = (s.items ?? []).find((x) => x.n === s.topicLine);
+    const sug = it?.bcoding?.topic;
+    return sug ? (s.topicOptions ?? []).find((o) => o.topic === sug)?.btn ?? null : null;
+  }
+  if (s.step === 'review' && s.draftNo && !missing(s).length) return FastMode.BTN_OPEN;
+  return null;
+}
+
+/** ⚡ ממשיך לבד כל עוד יש תשובה ברירת מחדל; מה שנאמר בדרך — נשאר בראש ההודעה */
+async function pdFastDrive(user, s0, out) {
+  const keep = [];
+  for (let i = 0; i < 12; i++) {
+    if (!out || !out.s || out.pass || out.goBack) break;
+    const s = out.s;
+    if (!s.fast || s.editOf) break;
+    const a = pdFastAnswer(s);
+    if (a === null) break;
+    const text = String(out.replies?.[0] ?? '');
+    const head = text.split(/\n?(?:🛒 \*דרישת רכש|📍 \*לאיזה|🧾 \*לאיזה)/)[0].trim();
+    if (head) keep.push(head);
+    const was = `${s.step}|${s.lastPrompt}`;
+    const next = a === FastMode.BTN_OPEN ? await pdOpen(user, s) : await stepCore(user, s, a, null, { reaction: false });
+    if (!next) break;
+    if (next.headFailed) keep.length = 0;
+    out = { ...next, files: [...(out.files ?? []), ...(next.files ?? [])] };
+    if (out.s && `${out.s.step}|${out.s.lastPrompt}` === was) break;
+  }
+  const extra = [...new Set(keep)].filter((k) => !String(out?.replies?.[0] ?? '').includes(k));
+  if (out && extra.length) out = { ...out, replies: [[...extra, out.replies?.[0] ?? ''].filter(Boolean).join('\n\n'), ...(out.replies ?? []).slice(1)] };
+  return out;
+}
+
+/** 🗑️ ביטול הטיוטא שנכתבה בפריוריטי (אחרי "כן, לבטל") */
+async function cancelDraft(user, s) {
+  const prdno = s.prdno;
+  let ok = true;
+  await Priority.cancelDemand(s.company, prdno).catch((err) => { ok = false; alertAdmins(user, s, `ביטול הטיוטא ${prdno}`, [err.message]); });
+  return { s: null, replies: [ok ? `🗑️ דרישת הרכש ${prdno} בוטלה בפריוריטי.` : `⚠️ לא הצלחתי לבטל את ${prdno} בפריוריטי — מנהל המערכת קיבל פירוט ויבטל אותה.`], buttons: [], status: ok ? 'ok' : 'error', result: `ביטול טיוטא ${prdno}` };
+}
+
+/**
+ * הודעה על הטיוטא שנפתחה: "סיום" — לאישור; ביטול — אחרי שאלה; צילום — נספח בלי לשאול; כל דבר אחר — שינוי
+ * (בשפה חופשית, דרך השלבים ובן השיח), והטיוטא מתעדכנת. ‎null‎ — לא לדרישה.
+ */
+async function onFastDraft(user, s, t, file, { reaction = false, stale = false } = {}) {
+  if (s.confirmCancel) {
+    s.confirmCancel = false;
+    if (!file && (sameLabel(t, BTN.confirmCancel) || YES.test(t) || t === '👍')) return cancelDraft(user, s);
+    if (!file && (sameLabel(t, BTN.backToDraft) || NO.test(t) || t === '👎')) return showDraftPd(s);
+  }
+  if (!file && (CANCEL.test(t) || sameLabel(t, BTN.cancel) || t === '👎')) {
+    s.confirmCancel = true;
+    return reply(s, `🗑️ לבטל את דרישת הרכש *${s.prdno}*? היא כבר נכתבה בפריוריטי כטיוטא.`, [BTN.confirmCancel, BTN.backToDraft]);
+  }
+  if (file) {
+    const f = await saveFile(user.id, file);
+    let note = `📎 צורף לדרישה ${s.prdno}.`;
+    try {
+      await Priority.attachDemand(s.company, s.prdno, { buf: fs.readFileSync(f.path), mime: f.mime, description: 'צורף מהבוט' });
+    } catch (err) {
+      note = '⚠️ לא הצלחתי לצרף את הקובץ — מנהל המערכת קיבל פירוט.';
+      alertAdmins(user, s, `נספח לדרישה ${s.prdno}`, [err.message]);
+    }
+    try { fs.unlinkSync(f.path); } catch { /* כבר נמחק */ }
+    return showDraftPd(s, [note, '']);
+  }
+  if (DONE.test(t) || sameLabel(t, BTN.done) || t === '👍') {
+    if (stale) return showDraftPd(s, ['⏳ עבר זמן מאז ההודעה האחרונה בדרישה, ולכן עוד לא שלחתי לאישור. הנה הטיוטא שוב — לבדוק ולאשר מחדש:', '']);
+    if (s.items.some((x) => x.failed)) return showDraftPd(s, ['קודם — לתקן או להסיר את השורות שלא נקלטו:', '']);
+    return toApproval(user, s, s.prdno, []);
+  }
+  if (!t) return showDraftPd(s);
+  // שינוי — חוזרים לטיוטא לבדיקה (בלי לכתוב), והנהג פותח שוב ומעדכן את הטיוטא בפריוריטי
+  const before = JSON.stringify(s);
+  s.draftNo = s.prdno;
+  s.prdno = null;
+  s.step = 'review';
+  const out = await step(user, s, t, null, { reaction, stale });
+  if (!out || out.miss || out.goBack || out.pass) {
+    Converse.restore(s, before);
+    if (!out || out.pass) return null;
+    return showDraftPd(s, ['לא הבנתי מה לשנות בטיוטא. כתבו למשל "שורה 2 — 20", "בלי הבטון", "פרויקט …", או *סיום*.', '']);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -2060,7 +2362,7 @@ async function withChatItems(user, s, out, heard) {
 }
 
 async function start(user, pre = [], hint = '') {
-  const s = { step: 'start', uid: user.id, startedAt: Date.now(), date: today(), items: [], files: [], partHint: hint || null };
+  const s = { step: 'start', uid: user.id, startedAt: Date.now(), date: today(), items: [], files: [], partHint: hint || null, fast: FastMode.on(user.id, 'pd') };
   const list = writable(user.id);
   const last = Prefs.lastCompany(user.id);
   if (last && list.includes(last)) s.company = last;
@@ -2076,12 +2378,37 @@ async function start(user, pre = [], hint = '') {
 async function handle({ user, text = '', file = null, reaction = false, voice = false }) {
   const t = normalize(text);
   let s = load(user.id);
-  if (s && !fresh(s)) { clear(user.id, s); s = null; }
+  if (s && !fresh(s)) {
+    // ⚡ טיוטא מהירה שנכתבה בפריוריטי ונזנחה — מבוטלת, כדי שלא תישאר יתומה
+    const draft = s.prdno && s.step === 'draft' ? s.prdno : s.draftNo;
+    if (draft && s.company) Priority.cancelDemand(s.company, draft).catch((err) => alertAdmins(user, s, `ביטול טיוטא שפגה ${draft}`, [err.message]));
+    clear(user.id, s); s = null;
+  }
   if (s) applyMaker(s);
   if (!Priority.isEnabled()) return { replies: ['החיבור לפריוריטי עוד לא הוגדר בשרת. פנו למנהל המערכת.'], status: 'error', result: 'פריוריטי לא מוגדר' };
   if (!writable().length) return { replies: ['אין סביבה שפתוחה לכתיבה מהבוט. פנו למנהל המערכת.'], status: 'error', result: `אין חברה פתוחה לכתיבה (${Priority.allowed().join(',') || '—'})` };
   if (!writable(user.id).length) return { replies: ['אינך משויך לאף חברה בפריוריטי. פנו למנהל המערכת.'], status: 'denied', result: 'אין חברות למשתמש (מטריצת ההרשאות)' };
   const heard = voice && t ? [`🎙 *שמעתי:* "${t}"`, ''] : [];
+
+  // ⚡ "מהירה / רגילה?" — התשובה, ואז הבקשה המקורית (עם הצילום, אם היה) כאילו נשלחה עכשיו
+  if (s?.step === 'fast_offer') {
+    const a = file ? null : FastMode.answer(t);
+    if (!a) {
+      if (file && !s.offerFile) { s.offerFile = await saveFile(user.id, file); save(user.id, s); }
+      if (file || isTrigger(t)) return { replies: [`בחרו קודם: *${FastMode.BTN_FAST}* או *${FastMode.BTN_REGULAR}*.`], buttons: [...FastMode.BUTTONS], status: 'ok', result: 'הצעה: מהירה / רגילה' };
+      clear(user.id, s);
+      if (CANCEL.test(t)) return { replies: ['דרישת הרכש בוטלה.'], status: 'ok', result: 'ביטול' };
+      return { pass: true, replies: [], status: 'ok', result: 'לא תשובה להצעה המהירה' };
+    }
+    FastMode.set(user.id, 'pd', a === 'fast');
+    clear(user.id, s);
+    let f = null;
+    if (s.offerFile?.path) {
+      try { f = { buf: fs.readFileSync(s.offerFile.path), mime: s.offerFile.mime }; fs.unlinkSync(s.offerFile.path); } catch { f = null; }
+    }
+    const r = await handle({ user, text: s.offerText || 'דרישת רכש', file: f, voice: false });
+    return { ...r, replies: [[FastMode.chosenText('pd', a), r.replies?.[0] ?? ''].filter(Boolean).join('\n\n'), ...(r.replies ?? []).slice(1)] };
+  }
 
   // 🔁 החזרה לבדיקה — המחזיר (רכש), או פותח הדרישה שעונה (לתקן ← עריכה; הכל נכון ← הסבר)
   if (!file && Return.owns(user.id, t)) {
@@ -2104,12 +2431,26 @@ async function handle({ user, text = '', file = null, reaction = false, voice = 
   // "דרישת רכש" — התחלה (או המשך של דרישה פתוחה)
   if (!s || (isTrigger(t) && !file && !s.items?.length && s.step !== 'code')) {
     if (isTrigger(t) && CANCEL.test(afterTrigger(t).trim())) { if (s) clear(user.id, s); return { replies: [s ? 'דרישת הרכש בוטלה.' : 'אין דרישת רכש פתוחה.'], status: 'ok', result: 'ביטול' }; }
+    // ⚡ "אני רוצה דרישת רכש רגילה" / "דרישת רכש מהירה" — נשמר, ומתחילים במצב הזה
+    const sw = file ? null : FastMode.switchCmd(t);
+    if (sw) FastMode.set(user.id, 'pd', sw === 'fast');
+    // ⚡ פעם ראשונה — "מהירה / רגילה?" (הבקשה נשמרת, וממשיכים בה אחרי התשובה)
+    if (!sw && FastMode.needsOffer(user.id, 'pd')) {
+      if (s) clear(user.id, s);
+      save(user.id, { step: 'fast_offer', uid: user.id, startedAt: Date.now(), offerText: t, offerFile: file ? await saveFile(user.id, file) : null });
+      return { replies: [[...heard, FastMode.offerText('pd')].join('\n')], buttons: [...FastMode.BUTTONS], status: 'ok', result: 'הצעה: דרישת רכש מהירה' };
+    }
+    if (sw) {
+      const r = await handle({ user, text: 'דרישת רכש', voice: false });
+      return { ...r, replies: [[...heard, FastMode.chosenText('pd', sw), '', r.replies?.[0] ?? ''].join('\n').trim(), ...(r.replies ?? []).slice(1)] };
+    }
+    const fastDrive = (o) => (o?.s?.fast ? pdFastDrive(user, o.s, o) : o);
     const out = await start(user, heard, afterTrigger(t));
     if (out.s) save(user.id, out.s);
     // תמונה או רשימה כבר בהודעה הראשונה ("דרישת רכש: 10 שקי מלט…")
     const rest = afterTrigger(t).replace(/^[\s:\-–,]+/, '').trim();
     if (out.s?.step === 'items' && (file || rest.split(/\s+/).length >= 2)) {
-      const r2 = await (file ? onFile(user, out.s, file) : onText(user, out.s, rest)) ?? out;
+      const r2 = await fastDrive(await (file ? onFile(user, out.s, file) : onText(user, out.s, rest)) ?? out);
       if (heard.length && r2 !== out && r2.replies?.length) r2.replies[0] = `${heard.join('\n')}\n${r2.replies[0]}`;
       return finish(user, out.s, r2);
     }
@@ -2125,7 +2466,7 @@ async function handle({ user, text = '', file = null, reaction = false, voice = 
       const earlier = chatItems(user.id);
       if (earlier.length) { out.s.chatPending = earlier; save(user.id, out.s); }
       const r2 = await withChatItems(user, out.s, out, heard);
-      if (r2 !== out) return finish(user, out.s, r2, 'התחלה עם הפריטים מהשיחה');
+      if (r2 !== out) return finish(user, out.s, await fastDrive(r2), 'התחלה עם הפריטים מהשיחה');
     }
     return finish(user, out.s, out, 'התחלה');
   }
@@ -2136,16 +2477,39 @@ async function handle({ user, text = '', file = null, reaction = false, voice = 
   // תשובה לשאלה שחיכתה, אחרי הפסקה — ממשיכים מאותה שאלה (נבדק לפני שההשהיה יורדת)
   const answered = !file && !resumed && !isTrigger(t) && answersQuestion(user.id, t);
   if (s.paused) s.paused = false;
+  // ⚡ "רגילה" / "מהירה" באמצע — מכאן והלאה (ונשמר לפעם הבאה). על טיוטא שכבר נפתחה — מהדרישה הבאה
+  const swNow = file ? null : FastMode.switchCmd(t);
+  if (swNow && !s.editOf) {
+    FastMode.set(user.id, 'pd', swNow === 'fast');
+    const note = FastMode.chosenText('pd', swNow);
+    if (s.step === 'draft' && s.prdno) return finish(user, s, showDraftPd(s, [note, swNow === 'fast' ? '' : '(הטיוטא הזו כבר בפריוריטי — ממשיכים בה עד *סיום*.)', '']));
+    s.fast = swNow === 'fast';
+    let out = s.step === 'review' ? showList(s, [note, '']) : reply(s, `${note}\n\n${s.lastPrompt ?? ''}`.trim(), s.lastButtons ?? []);
+    if (s.step !== 'review' && s.lastPrompt) s.lastPrompt = s.lastPrompt.replace(`${note}\n\n`, '');
+    out = await pdFastDrive(user, s, out);
+    return finish(user, s, out, `מצב ${swNow === 'fast' ? 'מהיר' : 'רגיל'}`);
+  }
+  // ⚡ הטיוטא המהירה שנכתבה בפריוריטי — "סיום", ביטול (בשאלה), נספח, או שינוי
+  if (s.step === 'draft' && s.prdno && !s.editOf && !isTrigger(t) && !GR_TRIGGER.test(t)) {
+    let d = await onFastDraft(user, s, t, file, { reaction, stale });
+    if (!d) { save(user.id, { ...s, paused: true }); return { pass: true, replies: [], status: 'ok', result: 'לא לדרישת רכש (טיוטא)' }; }
+    d = await pdFastDrive(user, s, d);
+    if (d.s && d.replies?.[0]) Converse.remember(d.s, 'bot', d.replies[0]);
+    return finish(user, s, d);
+  }
   if ((isTrigger(t) || resumed) && !file && s.step !== 'code') return finish(user, s, s.lastPrompt ? reply(s, `🛒 ממשיכים בדרישת הרכש:\n\n${s.lastPrompt}`, s.lastButtons ?? []) : showList(s), 'המשך');
   if (GR_TRIGGER.test(t)) { save(user.id, { ...s, paused: true }); return { pass: true, replies: [], status: 'ok', result: 'מעבר לקבלת סחורה' }; }
   if (!file && (CANCEL.test(t) || sameLabel(t, BTN.cancel))) { clear(user.id, s); return { replies: ['דרישת הרכש בוטלה. לא נכתב דבר בפריוריטי.'], status: 'ok', result: 'ביטול' }; }
 
   // 👎 כהודעה נפרדת — שלב אחד אחורה (לפני "סיום" — עוד לא נכתב כלום בפריוריטי)
   if (t === '👎' && !reaction && !file && s.prev) {
+    // 🏷️ הכינוי שנלמד / נוצל בתשובה האחרונה היה שגוי
+    if (s.lastAlias) Converse.forget(s.company, s.lastAlias.field, s.lastAlias.text);
     const backS = JSON.parse(s.prev);
     save(user.id, backS);
     return { replies: [`↩️ חזרתי שלב אחד אחורה.${backS.lastPrompt ? `\n\n${backS.lastPrompt}` : ''}`], buttons: backS.lastButtons ?? [], status: 'ok', result: 'שלב אחורה' };
   }
+  if (t && !file) Converse.remember(s, 'user', t);
   const snap = JSON.stringify({ ...s, prev: null });
   const from = s.step;
   let out;
@@ -2162,14 +2526,326 @@ async function handle({ user, text = '', file = null, reaction = false, voice = 
     save(user.id, { ...s, paused: true });
     return { pass: true, replies: [], status: 'ok', result: `לא לדרישת רכש (שלב ${s.step})` };
   }
+  // 🗣 "רגע, טעיתי" (בן השיח) — כמו 👎: שלב אחד אחורה
+  if (out.goBack) {
+    if (s.lastAlias) Converse.forget(s.company, s.lastAlias.field, s.lastAlias.text);
+    if (s.prev) {
+      const backS = JSON.parse(s.prev);
+      save(user.id, backS);
+      return { replies: [Converse.withSay(out.say, `↩️ חזרתי שלב אחד אחורה.${backS.lastPrompt ? `\n\n${backS.lastPrompt}` : ''}`)], buttons: backS.lastButtons ?? [], status: 'ok', result: out.result };
+    }
+    out = reply(s, Converse.withSay(out.say, `זה השלב הראשון בדרישה.\n\n${s.lastPrompt ?? ''}`.trim()), s.lastButtons ?? []);
+  }
   if (out.s) out.s.prev = snap;
   out = await sendMissingNow(user, out);
   out = afterLastAnswer(from, out);
   out = await withFirstItems(user, out.s, out);
   out = await withChatItems(user, out.s, out, []);
+  if (out.s?.fast) out = await pdFastDrive(user, out.s, out);
   if (answered && out.replies?.length) out.replies[0] = `🛒 ממשיכים בדרישת הרכש:\n\n${out.replies[0]}`;
   if (heard.length && out.replies?.length) out.replies[0] = `${heard.join('\n')}\n${out.replies[0]}`;
+  if (out.s && out.replies?.[0]) Converse.remember(out.s, 'bot', out.replies[0]);
   return finish(user, s, out);
+}
+
+// ---------------------------------------------------------------------------
+// 🗣 בן השיח (‎flow-converse.js‎, 14.12.26): כשהמזהה הקשיח של השלב לא הבין — ה-AI, עם כל הידע של הדרישה
+// ---------------------------------------------------------------------------
+
+/** הכללים של הדרישה — כדי שבן השיח יסביר נכון ("למה אתה שואל?") */
+const TALK_NOTES = [
+  'הסדר: חברה ← פרויקט (המחסן נקבע לבד לפי הפרויקט) ← רשימת מאשרים (code) ← פריטים ← אזור בפרויקט (building, תת פרק) ← סיכום ← סיום.',
+  'אזור בפרויקט נשאל רק כשיש בדרישה פריט עם מק"ט — בשביל התקציב. פריט בלי מק"ט נשלח לרכש לבנייה, בלי אזור.',
+  'רשימת המאשרים (code) קובעת מי מאשר את הדרישה.',
+  'בשלבים pick / detail / maker / topic הבוט שואל על פריט מסוים ברשימה (איזה מק"ט, פרטים חסרים, יצרן, משאב).',
+  'עד "סיום" שום דבר לא נכתב בפריוריטי. אחרי "סיום" הדרישה נפתחת ועוברת לאישור.'
+];
+const TALK_FIELDS = { option: '', company: '🏢 חברה', project: '📁 פרויקט', building: '📍 אזור', code: '📋 רשימת מאשרים', warehouse: '🏬 מחסן' };
+const safe = async (fn) => { try { return await fn(); } catch { return null; } };
+
+/** הקטלוגים לבן השיח: ‎{ cats, raw }‎ — ‎cats‎ לשליחה (‎{ id, name }‎), ‎raw‎ — האובייקטים עצמם לפי מזהה */
+async function talkCatalogs(s, buttons = s.lastButtons) {
+  const cats = {};
+  const raw = {};
+  const put = (field, list, id, name) => {
+    if (!list?.length) return;
+    cats[field] = list.map((x) => ({ id: String(id(x)), name: String(name(x) ?? '') }));
+    raw[field] = new Map(list.map((x) => [String(id(x)), x]));
+  };
+  // הכפתורים שעל השאלה הפתוחה — גם בתיקון דרישה
+  put('option', optionsOf(buttons), (b) => b, (b) => b);
+  if (s.editOf) return { cats, raw };
+  const comps = writable(s.uid);
+  if (comps.length > 1 || !s.company) put('company', comps, (c) => c, (c) => companyName(c).replace(/^🧪\s*/, ''));
+  if (!s.company) return { cats, raw };
+  put('project', (await safe(() => projectsOf(s.company))) ?? [], (p) => p.code, (p) => p.des);
+  put('building', s.buildings ?? [], (b) => b.chapter, buildingName);
+  const codes = (await safe(() => codesOf(s))) ?? [];
+  if (codes.length > 1) put('code', codes, (c) => c.code, (c) => c.des);
+  put('warehouse', (await safe(() => Priority.warehouses(s.company))) ?? [], (w) => w.code, (w) => w.name || w.code);
+  return { cats, raw };
+}
+
+function talkState(s) {
+  const pref = s.company ? Prefs.of(s.uid, s.company) : null;
+  const lastB = pref?.buildings?.[s.project?.code];
+  return {
+    company: s.company ? companyName(s.company) : null,
+    project: s.project ? `${s.project.des} (${s.project.code})` : null,
+    warehouse: s.warehouse ? `${s.warehouseName || s.warehouse} (${s.warehouse})` : null,
+    building: s.building ? buildingName(s.building) : null,
+    code: s.demandCode?.des ?? null,
+    items: (s.items ?? []).slice(0, 30).map((it) => `${it.n}. ${it.description} — ${qtyText(it.qty)} ${it.unit}`),
+    last_choices: {
+      project: pref?.project?.des ?? null,
+      building: lastB ? buildingName((s.buildings ?? []).find((b) => b.chapter === lastB) ?? { chapter: lastB }) : null
+    }
+  };
+}
+
+/** קביעת שדה מתוך בן השיח (המזהה כבר נבדק מול הקטלוג) ← שורת עדכון לעובד */
+function talkSet(s, field, x) {
+  switch (field) {
+    case 'company':
+      if (s.company === x) return `${companyLine(x)}`;
+      s.company = x; s.project = null; s.warehouse = null; s.warehouseName = null; s.demandCode = undefined;
+      s.building = undefined; s.buildings = undefined; s.noPref = false;
+      return companyLine(x);
+    case 'project': {
+      if (s.project?.code === x.code) return `📁 הפרויקט כבר *${x.des}* (${x.code}).`;
+      const { btn, ...proj } = x;
+      s.project = proj; s.projectFrom = 'user'; s.projectOptions = null; s.projectPending = null;
+      s.warehouse = null; s.building = undefined; s.buildings = undefined; s.noPref = true;
+      return `📁 פרויקט: *${x.des}* (${x.code})`;
+    }
+    case 'building':
+      setBuilding(s, x);
+      for (const it of s.items ?? []) codeForBuilding(s, it);
+      return `📍 ${partLabel(s)}: *${buildingName(x)}* (${x.chapter})`;
+    case 'code':
+      s.demandCode = x; s.codeFrom = 'user';
+      Prefs.set(s.uid, s.company, 'demandCode', x.code);
+      return `📋 *${x.des}*`;
+    case 'warehouse':
+      s.warehouse = x.code; s.warehouseName = x.name; s.warehouseFrom = 'user';
+      return `🏬 מחסן: *${x.name || x.code}* (${x.code})`;
+    default:
+      return '';
+  }
+}
+
+/** אחרי שינוי: מה שעוד חסר בכותרת (פרויקט, מחסן, אזור, רשימת מאשרים), ואז השלב שבו היינו */
+async function talkContinue(s, notes) {
+  const pre = notes.length ? [notes.join('\n'), ''] : [];
+  if (!s.company) return askCompany(s, pre);
+  if (!s.project) return afterCompany(s, pre);
+  await chooseWarehouse(s);
+  const askB = await chooseBuilding(s, pre);
+  if (askB) return askB;
+  const askC = await chooseCode(s, pre);
+  if (askC) return askC;
+  return back(s, notes.join('\n'));
+}
+
+// כפתורים שבן השיח לא לוחץ בשם העובד: "סיום" (נכתב לפריוריטי), ביטול, "לחכות לרכש" (פנייה לרכש)
+const NO_TALK_BUTTONS = () => [BTN.done, BTN.cancel, BTN_WAIT];
+/** הכפתורים שעל השאלה הפתוחה — "קטלוג" לבן השיח ("השני", "זה של טמבור" ← הכפתור) */
+const optionsOf = (buttons) => (buttons ?? []).filter((b) => b && !NO_TALK_BUTTONS().some((x) => sameLabel(b, x)));
+
+/** השדה ששאלת השלב עליו */
+const STEP_FIELD = { company: 'company', project: 'project', building: 'building', code: 'code', warehouse: 'warehouse' };
+/** הכינוי משנה משהו שכבר נקבע (ולא את מה שנשאל עכשיו) */
+function aliasChanges(s, from, alias) {
+  if (STEP_FIELD[from] === alias.field) return false;
+  const cur = { company: s.company, project: s.project?.code, building: s.building?.chapter, code: s.demandCode?.code, warehouse: s.warehouse }[alias.field];
+  return Boolean(cur) && cur !== alias.id;
+}
+
+/** שדה שנקבע: כפתור ← השלב עצמו מטפל בו, כאילו נלחץ; שדה אחר ← ‎talkSet‎ */
+async function applyTalkField(user, s, field, x, opts) {
+  if (field === 'option') return stepCore(user, s, x, null, opts);
+  return talkContinue(s, [talkSet(s, field, x)]);
+}
+const nameOf = (field, x) => (field === 'option' ? x : field === 'project' ? x.des : field === 'building' ? buildingName(x) : field === 'code' ? x.des : field === 'warehouse' ? x.name : '');
+const idOf = (field, x) => (field === 'option' ? x : field === 'project' ? x.code : field === 'building' ? x.chapter : x.code ?? x);
+
+/** תשובה לשאלה של בן השיח ("להעביר לנהריה?" / "לאיזה מהם?") — ‎null‎: לא תשובה לה, והזרימה ממשיכה כרגיל */
+async function onTalk(user, s, t, opts) {
+  const tk = s.talk;
+  if (!tk) return null;
+  s.talk = null;
+  const { raw } = await talkCatalogs(s, tk.buttons);
+  const pick = (id) => raw[tk.field]?.get(String(id));
+  let x = null;
+  if (tk.kind === 'confirm') {
+    if (YES.test(t) || sameLabel(t, BTN.yes)) x = pick(tk.id);
+    else if (NO.test(t) || sameLabel(t, BTN.no)) {
+      // 🏷️ ההצעה באה מכינוי, והעובד אמר לא — הכינוי שגוי
+      if (tk.alias && tk.heard) Converse.forget(s.company, tk.field, tk.heard);
+      const r = reply(s, `בסדר, לא שיניתי. 👍\n\n${tk.asked ?? ''}`.trim(), tk.buttons ?? []);
+      s.lastPrompt = tk.asked; s.lastButtons = tk.buttons ?? [];
+      return r;
+    }
+  } else {
+    const o = (tk.options ?? []).find((y) => sameLabel(t, y.btn));
+    if (o) x = pick(o.id);
+  }
+  // לא ענה על השאלה — השאלה שהייתה לפניה חוזרת להיות הפתוחה, וההודעה מטופלת כרגיל
+  s.lastPrompt = tk.asked; s.lastButtons = tk.buttons ?? [];
+  if (!x) return null;
+  // 🏷️ העובד אישר — מה שכתב הוא כינוי לבחירה הזו
+  if (tk.heard && Converse.learn(s.company, tk.field, tk.heard, idOf(tk.field, x), nameOf(tk.field, x))) s.lastAlias = { field: tk.field, text: tk.heard };
+  return applyTalkField(user, s, tk.field, x, opts);
+}
+
+/**
+ * בן השיח: ההודעה, השאלה שנשאלה וכל הידע ← פעולות שמתבצעות כאן. כינוי שנלמד — בלי AI. ‎null‎ — אין AI / לא הבין /
+ * "לא לדרישה": הזרימה ממשיכה כמו קודם.
+ */
+async function understand(user, s, t, { asked, askedButtons, from, opts }) {
+  const { cats, raw } = await talkCatalogs(s, askedButtons);
+  const alias = Converse.aliasHit(s.company, t, cats, Object.keys(cats).filter((f) => f !== 'option'));
+  if (!alias && !Claude.isEnabled()) return null;
+  // כינוי לשדה שהשאלה עליו, או שעוד לא נקבע — נקבע; שינוי של מה שכבר נקבע — שואלים קודם
+  const res = alias ? { say: '', actions: [{ type: aliasChanges(s, from, alias) ? 'confirm' : 'set', field: alias.field, id: alias.id, text: '' }] } : await Converse.turn({
+    flow: 'purchase_demand', step: from, asked, text: t, state: talkState(s), catalogs: cats, fields: Object.keys(cats),
+    log: s.talkLog ?? [], notes: TALK_NOTES, userId: s.uid, company: s.company
+  });
+  if (!res) return null;
+  if (alias) s.lastAlias = { field: alias.field, text: t };
+  const { say, actions } = res;
+  const has = (ty) => actions.some((a) => a.type === ty);
+  const tag = (r, what) => (r ? { ...r, result: `בן שיח: ${alias ? 'כינוי — ' : ''}${what}` } : r);
+  if (has('cancel')) return { s: null, replies: [Converse.withSay(say, 'דרישת הרכש בוטלה. לא נכתב דבר בפריוריטי.')], buttons: [], result: 'בן שיח: ביטול' };
+  if (has('pause')) {
+    s.paused = true; s.lastPrompt = asked; s.lastButtons = askedButtons ?? [];
+    return { s, replies: [say || 'בסדר, הדרישה שמורה. כתבו *דרישת רכש* כשתרצו להמשיך.'], buttons: [], result: 'בן שיח: השהיה' };
+  }
+  if (has('back')) return { s, goBack: true, say, result: 'בן שיח: שלב אחורה' };
+  const sets = actions.filter((a) => a.type === 'set');
+  const items = actions.filter((a) => a.type === 'items').map((a) => a.text).join('\n');
+  const ask = actions.find((a) => a.type === 'confirm' || a.type === 'candidates');
+  if (!sets.length && !items && !ask && has('other_topic')) return null;
+
+  let out = null;
+  const fieldSets = sets.filter((a) => a.field !== 'option');
+  if (fieldSets.length) {
+    const notes = [];
+    for (const f of Object.keys(TALK_FIELDS)) {
+      const a = fieldSets.find((y) => y.field === f);
+      const x = a && raw[f]?.get(a.id);
+      if (!x) continue;
+      notes.push(talkSet(s, f, x));
+      // 🏷️ תשובה קצרה שבן השיח הבין בוודאות — כינוי לפעם הבאה
+      if (!alias && t.split(/\s+/).length <= 4 && Converse.learn(s.company, f, t, a.id, nameOf(f, x))) s.lastAlias = { field: f, text: t };
+    }
+    out = await talkContinue(s, notes);
+  } else if (sets.length && !items) {
+    // כפתור: השלב מטפל בו כאילו נלחץ
+    out = await stepCore(user, s, raw.option.get(sets[0].id), null, opts);
+  }
+  if (items) {
+    if (s.project && s.demandCode !== undefined && ['items', 'review'].includes(s.step)) {
+      const r = await onText(user, s, items);
+      if (r) out = r;
+    } else {
+      // הפריטים מחכים לשלב הפריטים (‎withFirstItems‎), והשאלה של עכשיו נשארת
+      s.firstText = [s.firstText, items].filter(Boolean).join('\n');
+    }
+  }
+  if (ask) {
+    const base = out ? { text: out.replies?.[0] ?? asked, buttons: out.buttons ?? [] } : { text: asked, buttons: askedButtons ?? [] };
+    const name = (id) => cats[ask.field]?.find((c) => c.id === id)?.name ?? id;
+    const label0 = ask.field === 'option' ? '' : `${TALK_FIELDS[ask.field]}: `;
+    if (ask.type === 'confirm') {
+      s.talk = { kind: 'confirm', field: ask.field, id: ask.id, asked: base.text, buttons: base.buttons, heard: t, alias: Boolean(alias) };
+      return tag(reply(s, Converse.withSay(say, ask.text || `${label0}*${name(ask.id)}*?`), [BTN.yes, BTN.no]), `לאשר ${ask.field} ${ask.id}`);
+    }
+    const btns = labels(ask.ids.map(name));
+    s.talk = { kind: 'candidates', field: ask.field, options: ask.ids.map((id, i) => ({ id, btn: btns[i] })), asked: base.text, buttons: base.buttons, heard: t };
+    return tag(reply(s, Converse.withSay(say, ask.text || `${TALK_FIELDS[ask.field] ?? ''} — לאיזה מהם?`.trim()), btns), `אפשרויות ${ask.field}`);
+  }
+  if (out) {
+    if (out.replies?.length) out.replies = [Converse.withSay(say, out.replies[0]), ...out.replies.slice(1)];
+    return tag(out, [...sets.map((a) => `${a.field}=${a.id}`), items ? 'פריטים' : null].filter(Boolean).join(', '));
+  }
+  // "זהו, תשלח" — לא שולחים מכאן: הסיכום עם כפתור "סיום", והעובד מאשר
+  if (has('done') && (s.items ?? []).length && s.step === 'review') return tag(showList(s, say ? [say, ''] : []), 'סיום ← הסיכום');
+  if (!say) return null;
+  // רק תשובה: מה שבן השיח אמר, והשאלה שהייתה פתוחה — לא אותה הודעה שוב
+  const r = reply(s, Converse.withSay(say, asked ?? ''), askedButtons ?? []);
+  s.lastPrompt = asked; s.lastButtons = askedButtons ?? [];
+  return tag(r, 'תשובה');
+}
+
+// הודעה קצרה בשלב הפריטים שהיא שם מקטלוג אחר ("נהריה", "חניון") — קודם בן השיח, לפני שנקלטת כפריט
+const TALK_FIRST_STEPS = ['items', 'review'];
+const HEADER_CMDS = [DATE_CMD, PROJECT_CMD, BUILDING_CMD, WAREHOUSE_CMD, COMPANY_CMD];
+async function namesOtherCatalog(s, t) {
+  if (!TALK_FIRST_STEPS.includes(s.step) || s.guess || s.editOf) return false;
+  if (t.split(/\s+/).length > 4 || /\d/.test(t) || HEADER_CMDS.some((re) => re.test(t)) || LineCmd.parse(t) || DONE.test(t) || YES.test(t) || NO.test(t)) return false;
+  const { cats } = await talkCatalogs(s);
+  delete cats.code;
+  if (Converse.aliasHit(s.company, t, cats)) return true;
+  if (!Claude.isEnabled()) return false;
+  const hits = Converse.entityHits(t, cats);
+  // שם מלא של פרויקט — ‎projectByName‎ מטפל בו בלי AI
+  return hits.length > 0 && !hits.some((h) => h.field === 'project' && h.score === 3);
+}
+
+/*
+ * 🛟 רשת הביטחון (15.12.26): הבוט לא התקדם באותו שלב 3 פעמים ברצף (המזהה לא הבין ובן השיח לא עזר, או רק הסביר) —
+ * לא שואלים שוב: מציעים לצאת (שלב אחורה / ביטול), ומנהלי המערכת מקבלים את ההודעות שלא הובנו.
+ */
+const STUCK_MAX = 3;
+const BACK_BTN = '↩️ שלב אחורה';
+const BACK_TEXT = /^(?:↩️\s*)?(?:שלב\s+אחורה|אחורה|חזור|תחזור)(?:\s*↩️)?$/;
+function stuckGuard(user, s, t, out, stuck, { asked, askedButtons, from }) {
+  if (!out || (out.s && out.s !== s)) return out;
+  if (!stuck) { s.stuck = null; return out; }
+  const st = s.stuck?.step === from ? s.stuck : { step: from, n: 0, texts: [] };
+  st.n += 1;
+  st.texts = [...st.texts, t].slice(-STUCK_MAX);
+  s.stuck = st;
+  if (st.n < STUCK_MAX) return out;
+  s.stuck = null;
+  s.escape = true;
+  alertAdmins(user, s, `הבוט לא הבין ${STUCK_MAX} פעמים ברצף`, [`שלב: ${from}`, `השאלה: ${String(asked ?? '').replace(/\s+/g, ' ').slice(0, 200)}`, ...st.texts.map((x) => `• ${x}`)]);
+  const r = reply(s, ['🤔 אני לא מצליח להבין, ולא רוצה לשאול אותך שוב ושוב. מנהל המערכת קיבל את ההודעות, כדי שאלמד.', '',
+    asked, '', 'אפשר לכתוב אחרת, לחזור שלב (↩️) או לבטל את הדרישה.'].filter((x, i, a) => x || a[i - 1]).join('\n'), [BACK_BTN, BTN.cancel]);
+  s.lastPrompt = asked; s.lastButtons = askedButtons ?? [];
+  return { ...r, result: `לא הבין ${STUCK_MAX} פעמים (שלב ${from}) — הצעה לצאת` };
+}
+
+async function step(user, s, t, file, opts) {
+  // ↩️ מהצעת היציאה — שלב אחורה
+  const escaped = s.escape;
+  s.escape = false;
+  s.lastAlias = null;
+  if (escaped && !file && (sameLabel(t, BACK_BTN) || BACK_TEXT.test(t))) return { s, goBack: true, say: '', result: 'יציאה: שלב אחורה' };
+  if (!file && t) {
+    const answered = await onTalk(user, s, t, opts);
+    if (answered) { s.stuck = null; return answered; }
+  }
+  const asked = s.lastPrompt ?? '';
+  const askedButtons = s.lastButtons ?? [];
+  const from = s.step;
+  const ctx = { asked, askedButtons, from, opts };
+  const before = JSON.stringify(s);
+  if (!file && t && await namesOtherCatalog(s, t)) {
+    const u = await understand(user, s, t, ctx);
+    if (u) return stuckGuard(user, s, t, u, /תשובה$/.test(u.result ?? ''), ctx);
+    Converse.restore(s, before);
+  }
+  const out = await stepCore(user, s, t, file, opts);
+  if (file || !t || (out && !out.miss)) return stuckGuard(user, s, t, out, false, ctx);
+  // המזהה לא הבין (שאל שוב, או "לא לדרישה") — בן השיח, על המצב שלפני
+  const after = JSON.stringify(s);
+  Converse.restore(s, before);
+  const u = await understand(user, s, t, ctx);
+  if (u) return stuckGuard(user, s, t, u, /תשובה$/.test(u.result ?? ''), ctx);
+  Converse.restore(s, after);
+  return stuckGuard(user, s, t, out, Boolean(out?.miss), ctx);
 }
 
 function finish(user, s, out, result = null) {
@@ -2178,11 +2854,13 @@ function finish(user, s, out, result = null) {
   return { replies: out.replies ?? [], files: out.files ?? [], buttons: out.s === null ? [] : out.buttons ?? [], status: out.status ?? 'ok', result: out.result ?? result ?? `שלב ${out.s?.step ?? 'סיום'}`, prdno: out.s?.prdno ?? s?.prdno ?? null };
 }
 
-async function step(user, s, t, file, { reaction, stale = false }) {
+async function stepCore(user, s, t, file, { reaction, stale = false }) {
   // שינוי כותרת — בכל שלב (חוץ מבחירת סביבה)
   if (!file && s.company && s.step !== 'company' && !s.editOf) {
     const h = await headerCommand(s, t);
     if (h) return h;
+    const pn = await projectByName(s, t);
+    if (pn) return pn;
   }
   // 📋 "שורה 2 מק"ט …" / "שורה 2 לבנייה" — הרשימה הנפתחת במסך, או מוקלד
   const lc = !file && !s.prdno && LINE_STEPS.includes(s.step) ? lineChoice(t) : null;
@@ -2191,12 +2869,18 @@ async function step(user, s, t, file, { reaction, stale = false }) {
     case 'company': {
       const hit = pickCompany(s, t);
       if (hit?.many) return askCompany(s, [], hit.many, `🏢 יש כמה חברות בשם הזה${hit.many.length > 3 ? ' (כתבו שם מדויק יותר)' : ''}:`);
-      if (!hit) return t.split(/\s+/).length >= 6 ? null : askCompany(s, [], null, '🏢 לא מצאתי חברה בשם הזה. באיזו חברה?');
+      if (!hit) return t.split(/\s+/).length >= 6 ? null : { ...await askCompany(s, [], null, '🏢 לא מצאתי חברה בשם הזה. באיזו חברה?'), miss: true };
       s.company = hit.code;
       return afterCompany(s);
     }
     case 'project': {
       if (file) return reply(s, 'קודם הפרויקט — ואז הרשימה.', s.lastButtons ?? []);
+      // 👋 ברכה / "?" איננה שם פרויקט (סקירה 13.12.26: "היי" חיפש פרויקט, ו"שלום" ×5 חזר על אותה הודעה ארוכה)
+      if (GREETING.test(t)) {
+        const again = s.greetedAt && Date.now() - s.greetedAt < GREET_REPEAT_MS;
+        s.greetedAt = Date.now();
+        return reply(s, again ? 'אני כאן 🙂 מחכה לפרויקט.' : '⏳ מחכה לפרויקט — בחרו בכפתור, או כתבו את שם הפרויקט.', s.lastButtons ?? []);
+      }
       const all = await projectsOf(s.company);
       return projectAnswer(s, t, all);
     }
@@ -2208,7 +2892,7 @@ async function step(user, s, t, file, { reaction, stale = false }) {
         s.project = null; s.projectFrom = null; s.warehouse = null; s.demandCode = undefined;
         return askProject(s, await projectsOf(s.company), [], null, '📁 לאיזה פרויקט, אם כך?');
       }
-      if (!c) return t.split(/\s+/).length >= 6 ? null : askCode(s, codes);
+      if (!c) return t.split(/\s+/).length >= 6 ? null : { ...askCode(s, codes), miss: true };
       s.demandCode = c; s.codeFrom = 'user';
       Prefs.set(s.uid, s.company, 'demandCode', c.code);
       return back(s, `📋 *${c.des}* — אזכור לפעם הבאה.`);
@@ -2229,7 +2913,7 @@ async function step(user, s, t, file, { reaction, stale = false }) {
           return askBuilding(s, [], hits.length > 3 ? `📍 יש כמה כאלה${hits.length > MANY_CHAPTERS ? ' — כתבו שם מדויק יותר' : ''}:` : '📍 לאיזה מהם?', hits.slice(0, MANY_CHAPTERS));
         }
       }
-      if (!b) return t.split(/\s+/).length >= 6 ? null : askBuilding(s, [], ['coding', 'excel'].includes(s.chaptersFrom) ? '📍 לא מצאתי אזור כזה. לאיזה אזור בפרויקט?' : '📍 לא מצאתי חלק כזה בפרויקט. לאיזה חלק?');
+      if (!b) return t.split(/\s+/).length >= 6 ? null : { ...askBuilding(s, [], ['coding', 'excel'].includes(s.chaptersFrom) ? '📍 לא מצאתי אזור כזה. לאיזה אזור בפרויקט?' : '📍 לא מצאתי חלק כזה בפרויקט. לאיזה חלק?'), miss: true };
       const had = (s.items ?? []).length;
       setBuilding(s, b);
       if (had) for (const it of s.items) codeForBuilding(s, it);
@@ -2240,7 +2924,7 @@ async function step(user, s, t, file, { reaction, stale = false }) {
     case 'warehouse': {
       const opts = s.warehouseOptions ?? [];
       const w = opts.find((x) => x.code === t.trim() || (t.trim().length >= 2 && (x.name ?? '').includes(t.trim())));
-      if (!w) return t.split(/\s+/).length >= 6 ? null : reply(s, 'כתבו את שם המחסן או הקוד מהרשימה, או *ביטול*.', [BTN.cancel]);
+      if (!w) return t.split(/\s+/).length >= 6 ? null : reply(s, 'כתבו את שם המחסן או הקוד מהרשימה, או *ביטול*.', [BTN.cancel], { miss: true });
       s.warehouse = w.code; s.warehouseName = w.name; s.warehouseFrom = 'user';
       return back(s, `🏬 המחסן עודכן ל-*${w.name || w.code}* (${w.code}).`);
     }
@@ -2278,6 +2962,7 @@ async function step(user, s, t, file, { reaction, stale = false }) {
       if (file) { s.guess = null; return onFile(user, s, file); }
       if (!t) return reply(s, s.lastPrompt ?? 'שלחו את רשימת הפריטים.', s.lastButtons ?? []);
       if (s.guess) { const g = await onGuess(user, s, t); if (g) return g; }
+      if (s.step === 'review' && s.fast && !s.editOf) { const f = await fastReview(user, s, t, stale); if (f) return f; }
       if (s.step === 'review' && (DONE.test(t) || sameLabel(t, BTN.done) || t === '👍')) return stale ? staleAgain(s) : submit(user, s);
       // "לחכות לרכש" מהסיכום — כשאף פריט לא בקטלוג
       if (s.step === 'review' && !s.editOf && Parts.contact() && missing(s).length && (sameLabel(t, BTN_WAIT) || /^(לחכות|נחכה|חכה|תחכה|אחכה)/.test(t))) return waitForParts(user, s);
@@ -2307,7 +2992,7 @@ async function step(user, s, t, file, { reaction, stale = false }) {
 /**
  * 🗂 תצוגה למסך של משימון פריוריטי (‎priority-desk.js‎) — הדרישה כפי שהיא עכשיו, כנתונים. קריאה בלבד.
  */
-const VIEW_STEP = { start: 'פתיחה', company: 'חברה', project: 'פרויקט', warehouse: 'מחסן', code: 'סוג דרישה', items: 'רשימת הפריטים', pick: 'בחירת פריט', review: 'לפני שליחה לאישור', parts_mode: 'מק"טים מהרכש', detail: 'תיאור מדויק לרכש', maker: 'מוצר של היצרן', building: 'חלק בפרויקט', topic: 'בחירת משאב' };
+const VIEW_STEP = { start: 'פתיחה', company: 'חברה', project: 'פרויקט', warehouse: 'מחסן', code: 'סוג דרישה', items: 'רשימת הפריטים', pick: 'בחירת פריט', review: 'לפני שליחה לאישור', parts_mode: 'מק"טים מהרכש', detail: 'תיאור מדויק לרכש', maker: 'מוצר של היצרן', building: 'חלק בפרויקט', topic: 'בחירת משאב', fast_offer: 'מהירה / רגילה', draft: 'טיוטא בפריוריטי' };
 function view(userId) {
   const s = load(userId);
   if (!s || !fresh(s)) return null;

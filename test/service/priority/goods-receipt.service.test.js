@@ -1177,7 +1177,8 @@ test('פער 6 (25.11.26): מק"ט שהרכש בנה לפריט מספק — ה�
   ai(t, doc());
   buyer(t);
   // הרכש בנה בעבר את B-31 ל"בטון ב30" מהספק S100 (בכתיב קצת אחר)
-  Parts._remember({ company: 'test11', header: { supcode: 'S100' } }, { description: 'בטון ב30', built: { code: 'B-31' } });
+  // (מהסבב — המק"ט נמצא בקטלוג: חל אוטומטית, גם אחרי #312)
+  Parts._remember({ company: 'test11', header: { supcode: 'S100' } }, { description: 'בטון ב30', built: { code: 'B-31' } }, { source: 'tick' });
   assert.equal(Parts.aliasOf('test11', 'S100', 'בטון ב-30'), 'B-31');
   assert.equal(Parts.aliasOf('test11', 'S999', 'בטון ב-30'), null, 'ספק אחר — לא');
   const { say } = H.chat(t, u);
@@ -1188,6 +1189,70 @@ test('פער 6 (25.11.26): מק"ט שהרכש בנה לפריט מספק — ה�
   assert.match(r.text, /B-31/);
   assert.match(r.text, /המק"ט שהרכש בנה לפריט הזה/);
   assert.doesNotMatch(r.text, /← 000/);
+});
+
+// 🔒 סריקת אבטחה 10.12.26 (#312): הקישור לרכש פתוח בלי התחברות. מק"ט שנקבע משם נשמר כ"ספק + תיאור ← מק"ט" ונקלט לבד בכל
+// קבלה הבאה — מי שמחזיק בקישור קבע את הקידוד של קבלות עתידיות. עכשיו: הבוט מציע אותו לעובד, ורק אחרי "כן" הוא קבוע.
+const B31 = { PARTNAME: 'B-31', PARTDES: 'בטון ב-30 מובא', STATDES: 'פעיל', BUD_SUBCHAPTERNAME: '20', BUD_SUBCHAPTERDES: 'שלד', BUD_SUBTOPICNAME: '20-10', BUD_SUBTOPICDES: 'בטון' };
+async function linkAlias(t) {
+  H.at(t);
+  H.companies(t, 'test11');
+  H.D.run('DELETE FROM part_aliases');
+  const u = grWorker();
+  const pr = priority(t, { reads: { findPartExact: async () => null, searchParts: async () => [], partByCode: async (c, code) => (code === 'B-31' ? B31 : null) } });
+  ai(t, doc());
+  buyer(t);
+  // תשובה בקישור לרכש (‎POST /api/priority/parts/:token‎) — "המק"ט כבר קיים: B-31"
+  const token = require('node:crypto').randomBytes(18).toString('hex');
+  H.D.run('INSERT INTO pd_part_requests (user_id, company, header, items, missing, mode, sent_to, token, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    u.id, 'test11', JSON.stringify({ supcode: 'S100' }), '[]', JSON.stringify([{ n: 1, description: 'בטון ב30', qty: 5, unit: 'קוב' }]), 'receipt', 'ruti@example.com', token, H.D.nowIso());
+  await Parts.buyerAnswer(token, { n: 1, code: 'B-31' });
+  const row = H.D.get('SELECT partname, source, saved_by, confirmed_at FROM part_aliases');
+  assert.deepEqual({ ...row }, { partname: 'B-31', source: 'link', saved_by: 'ruti@example.com', confirmed_at: null });
+  assert.equal(Parts.aliasOf('test11', 'S100', 'בטון ב-30'), null, 'מהקישור — לא חל לבד');
+  const { say } = H.chat(t, u);
+  await say('קבלת סחורה', { file: H.photo() });
+  await say('👍');
+  await say('בלי הזמנה ❌');
+  const r = await say(BTN.yes);
+  assert.match(r.text, /בפעם הקודמת הרכש קבע מק"ט \*B-31/);
+  H.assertButtons(r.buttons, [BTN.yes, BTN.no]);
+  return { u, pr, say };
+}
+
+test('🔒 #312: מק"ט מתשובת הרכש בקישור — לא נקלט לבד; "לא" — ממשיכים כאילו אין', async (t) => {
+  const { say } = await linkAlias(t);
+  const r = await say(BTN.no);
+  assert.match(r.text, /מק"ט, תת פרק ומשאב/);
+  assert.doesNotMatch(r.text, /B-31/);
+  assert.equal(Parts.aliasOf('test11', 'S100', 'בטון ב-30'), null, 'עדיין לא קבוע');
+});
+
+test('🔒 #312: מק"ט מתשובת הרכש בקישור — "כן" 👍: נקלט עליו, ומעכשיו קבוע (בלי שאלה)', async (t) => {
+  const { u, say } = await linkAlias(t);
+  let r = await say('👍');
+  assert.match(r.text, /B-31/);
+  assert.match(r.text, /המק"ט שהרכש קבע — אישרת/);
+  const row = H.D.get('SELECT confirmed_by, confirmed_at FROM part_aliases');
+  assert.equal(row.confirmed_by, u.id);
+  assert.ok(row.confirmed_at);
+  assert.equal(Parts.aliasOf('test11', 'S100', 'בטון ב-30'), 'B-31');
+  await say(BTN.cancel);
+  // קבלה הבאה — ישר על B-31
+  await say('קבלת סחורה', { file: H.photo('b.jpg') });
+  await say('👍');
+  await say('בלי הזמנה ❌');
+  r = await say(BTN.yes);
+  assert.doesNotMatch(r.text, /בפעם הקודמת הרכש קבע/);
+  assert.match(r.text, /המק"ט שהרכש בנה לפריט הזה/);
+});
+
+test('🔒 #312: כינוי מלפני השינוי (‎legacy‎) — כמו קישור, דורש אישור', () => {
+  H.D.run('DELETE FROM part_aliases');
+  H.D.run("INSERT INTO part_aliases (company, supname, des_key, partname, created_at) VALUES ('test11', 'S100', ?, 'B-31', ?)", Parts.desKey('בטון ב30'), H.D.nowIso());
+  assert.equal(H.D.get('SELECT source FROM part_aliases').source, 'legacy');
+  assert.equal(Parts.aliasOf('test11', 'S100', 'בטון ב30'), null);
+  assert.equal(Parts.aliasToConfirm('test11', 'S100', 'בטון ב30'), 'B-31');
 });
 
 // סקירה לילית 25.11: במסמך "חברת החשמל לישראל", בפריוריטי "חברת חשמל לישראל" — בכל אחד מ-12 המסמכים הבוט לא
@@ -1213,6 +1278,38 @@ test('ספק שנבחר ידנית לשם שבמסמך — בפעם הבאה, ב
   r = await say('קבלת סחורה', { file: H.photo('b.jpg') });
   assert.doesNotMatch(r.text, /לא מצאתי בפריוריטי ספק/);
   assert.match(r.text, /ספק: \*חברת חשמל לישראל\* \(S100\) — כמו בפעם הקודמת/);
+});
+
+// סקירה לילית 14.12: בשאלת הספק העובדת לחצה "קבלת סחורה" (כיתוב מהודעה קודמת) — הבוט חיפש ספק בשם "קבלת סחורה"
+// ("לא מצאתי ספק בשם 'קבלת סחורה'… ספק חדש — לרכש"). כיתוב של כפתור או שם הזרימה אינו שם ספק: הבוט חוזר על השאלה.
+test('שאלת הספק: "קבלת סחורה" / כפתור של הבוט — לא חיפוש ספק; הבוט מחכה לשם הספק', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const asked = [];
+  priority(t, { reads: {
+    findSuppliers: async (c, { name }) => {
+      asked.push(name);
+      return name === 'מעבדות הצפון בעמ'
+        ? { list: [{ SUPNAME: 'S9', SUPDES: 'אן.טי.אס.איי' }], by: 'name', weak: true }
+        : { list: [{ SUPNAME: 'S100', SUPDES: 'מעבדות הצפון' }], by: 'name' };
+    }
+  } });
+  ai(t, doc({ supplier_name: 'מעבדות הצפון בעמ' }));
+  const { say } = H.chat(t, u);
+
+  let r = await say('קבלת סחורה', { file: H.photo('label.jpg') });
+  assert.match(r.text, /לא מצאתי בפריוריטי ספק/);
+  asked.length = 0;
+  // ("דרישת רכש" באמצע — בקשה חדשה ולגיטימית, לא כאן)
+  for (const label of ['קבלת סחורה', '📦 קבלת סחורה', '☀️ מה יש לי היום']) {
+    r = await say(label);
+    assert.doesNotMatch(r.text, /לא מצאתי ספק בשם/, label);
+    assert.match(r.text, /מחכה לשם הספק/, label);
+  }
+  assert.deepEqual(asked, [], 'לא חיפש ספק בשם של כפתור');
+  // שם ספק אמיתי — עדיין עובד
+  r = await say('מעבדות הצפון');
+  assert.match(r.text, /ספק: \*מעבדות הצפון\* \(S100\) — נבחר ע"י המקבל/);
 });
 
 // רעיון מסקירה 25.11 (נבנה 26.11): "כן, לסגור ✅" על שאלה מאתמול (GR שעוד טיוטא) — "השאלה כבר לא פתוחה", ו"לסגור תעודת
@@ -1343,4 +1440,105 @@ test('⚙️ ברירות המחדל לקליטה מהמסך (07.12.26): תנא�
   await GR.sweep(async (id, text) => { sent.push(text); }, { force: true });
   assert.deepEqual(pr.wrote('cancelReceipt').map((w) => w.args), [['test11', 'GR26000123']]);
   assert.match(sent.join('\n'), /יותר מ-2 שעות, ובוטלה/);
+});
+
+// ---------------------------------------------------------------------------
+// סקירה 14.12.26 (טנגיז): באמצע שיחה עם העוזר הכללי על צילום מסך של פריוריטי — צילום עם הכיתוב "איך מוסיפים שורה בקבלת
+// סחורה בפריוריטי" פתח קבלת סחורה ("לקלוט אותו בכל זאת?"), וצילום נוסף עם "איך עושים את זה?" נקלט כנספח ועדכן את
+// שורות הקבלה לפי המסך. שאלה בכיתוב — לא קבלת סחורה; צילום מסך של מערכת — לא מציעים לקלוט.
+
+test('📷 צילום עם כיתוב שאלה ("איך מוסיפים שורה בקבלת סחורה…") באמצע שיחה עם העוזר הכללי — לעוזר, לא לקבלת סחורה', async (t) => {
+  H.companies(t, 'test11');
+  const Instinct = require('../../../server/whatsapp/instinct');
+  const asked = [];
+  t.mock.method(Instinct, 'allowed', () => true);
+  t.mock.method(Instinct, 'inConversation', () => true);
+  t.mock.method(Instinct, 'openQuestion', () => null);
+  t.mock.method(Instinct, 'request', (user, text, opts) => { asked.push({ text, file: opts?.file }); return { done: Promise.resolve() }; });
+  const u = H.worker();
+  priority(t);
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  const r = await say('איך מוסיפים שורה בקבלת סחורה בפריוריטי', { file: H.photo('מסך.jpg') });
+  assert.doesNotMatch(r.text, /קבלת סחורה\*|לקלוט אותו/);
+  assert.equal(asked.length, 1, 'השאלה והצילום הגיעו לעוזר הכללי');
+  assert.ok(asked[0].file);
+  assert.equal(GR.active(u.id, true), false, 'לא נפתחה קבלת סחורה');
+});
+
+test('📱 המסווג אומר "מסך … בפריוריטי" (צילום מסך של מערכת) — לא "לקלוט בכל זאת?": אומרים שזה צילום מסך, והקליטה נסגרת', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  priority(t);
+  ai(t, doc({ doc_type: 'other', doc_label: 'מסך קבלת סחורה מספק בפריוריטי', supplier_name: '', doc_number: '', lines: [] }));
+  const { say } = H.chat(t, u);
+  const r = await say('קבלת סחורה', { file: H.photo() });
+  assert.doesNotMatch(r.text, /לקלוט אותו בכל זאת/);
+  assert.match(r.text, /צילום מסך/);
+  assert.equal(GR.active(u.id, true), false, 'הקליטה לא ממתינה ל"כן"');
+});
+
+test('❓ באמצע קבלת סחורה — צילום עם כיתוב שאלה לא נקלט כנספח ולא מעדכן שורות: שואלים מה לעשות', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  priority(t);
+  let classified = 0;
+  H.claude(t, {
+    extract: () => doc(),
+    project: () => ({ codes: [], question: '', unrelated: false }),
+    classify: () => { classified += 1; return { kind: 'attachment' }; }
+  });
+  const { say } = H.chat(t, u);
+  await say('קבלת סחורה', { file: H.photo() });
+  await say(BTN.yes);                                  // ← "יש מספר הזמנה?"
+  const r = await say('רוצה להוסיף שורה במקום המסומן — איך עושים את זה?', { file: H.photo('מסך.jpg') });
+  assert.equal(classified, 0, 'לא סווג כנספח');
+  assert.doesNotMatch(r.text, /בנספח יש רשימה|צורף/);
+  assert.match(r.text, /שאלה/);
+  H.assertButtons(r.buttons, ['צרף כנספח', 'קבלה נפרדת ⏭️', 'להתעלם ❌']);
+});
+
+test('📎 באג (סקירה 6.12.26, GR26000412): פריוריטי דוחה שורה כשאין עדיין תעודה בנספחים — המסמך מצורף לפני השורות, וכל השורות נקלטות', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  t.mock.method(console, 'error', () => {});
+  let attached = false;
+  const rule = 'חובה לצרף תעודת משלוח חתומה על ידך, אחרתהחשבונית לא תשולם.';
+  const pr = priority(t, { writes: {
+    attach: async () => { attached = true; return {}; },
+    addFreeLine: async () => { if (!attached) throw new Error(rule); return {}; }
+  } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  await say('נהריה מגרש 12');
+  const r = await say(BTN.done);
+  assert.doesNotMatch(r.text, /לא נקלטה/);
+  const names = pr.writes.map((w) => w.name);
+  assert.ok(names.indexOf('attach') < names.indexOf('addFreeLine'), `הנספח לפני השורות: ${names.join(', ')}`);
+});
+
+test('⚠️ כל השורות נדחו מאותה סיבה בפריוריטי — משפט אחד לעובד עם הסיבה, ולא "שורה N לא נקלטה" לכל שורה', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  t.mock.method(console, 'error', () => {});
+  const rule = 'חובה לצרף תעודת משלוח חתומה על ידך, אחרתהחשבונית לא תשולם.';
+  const two = doc({ lines: [doc().lines[0], { ...doc().lines[0], description: 'בטון ב-40' }],
+    totals: { subtotal: 2000, doc_discount_pct: 0, doc_discount: 0, before_vat: 2000, vat: 360, total: 2360 } });
+  // מק"ט משלו — שלא ייזכר מבדיקה קודמת כמק"ט שנדחה בפרויקט (‎rejectedPart‎)
+  priority(t, { reads: { findPartExact: async (c, des) => ({ PARTNAME: 'B-77', PARTDES: des, BUD_SUBCHAPTERNAME: '20', BUD_SUBCHAPTERDES: 'שלד', BUD_SUBTOPICNAME: '20-10', BUD_SUBTOPICDES: 'בטון' }) },
+    writes: { addFreeLine: async () => { throw new Error(rule); } } });
+  ai(t, two);
+  const { say } = H.chat(t, u);
+  let r = await say('קבלת סחורה', { file: H.photo() });
+  r = await say('👍');
+  r = await say('בלי הזמנה ❌');
+  r = await say(BTN.yes);
+  assert.match(r.text, /B-77/);
+  r = await say(BTN.yes);
+  await say('נהריה מגרש 12');
+  r = await say(BTN.done);
+  assert.doesNotMatch(r.text, /שורה \d .*לא נקלטה/);
+  assert.match(r.text, /2 השורות לא נקלטו/);
+  assert.match(r.text, /חובה לצרף תעודת משלוח חתומה/);
 });
