@@ -200,9 +200,17 @@ const remove = (userId) => D.run("DELETE FROM user_channels WHERE user_id = ? AN
  * שליחת קובץ (PDF, תמונה) — ‎sendFileByUpload‎. Green API מקבל קבצים בשרת
  * ה-media שלו: ‎1103.api.green-api.com‎ ← ‎1103.media.green-api.com‎.
  */
+/**
+ * 🌐 שרת ה-media של ה-Instance — שתי צורות הכתובת של Green API (סקירה 15.12.26: מאז 9.12 כל קובץ נתקע על זמן קצוב;
+ * השערה — ה-Instance בצורה החדשה ‎NNNN.api.greenapi.com‎, והקובץ עלה לשרת ה-API). כתובת אחרת — כמו שהיא.
+ */
+function mediaUrl(apiUrl) {
+  const base = String(apiUrl || DEFAULT_API_URL).replace(/\/+$/, '');
+  return base.replace(/^(https?:\/\/(?:[\w-]+\.)?)api\.(green-?api\.com)$/i, '$1media.$2');
+}
+
 async function sendFileOnce(channel, chatId, { buf, fileName, mime = 'application/pdf', caption = '' }) {
-  const base = String(channel.api_url || DEFAULT_API_URL).replace(/\/+$/, '');
-  const media = base.replace(/\.api\.green-api\.com$/, '.media.green-api.com').replace(/^https:\/\/api\.green-api\.com$/, 'https://media.green-api.com');
+  const media = mediaUrl(channel.api_url);
   const form = new FormData();
   form.append('chatId', chatId);
   form.append('fileName', fileName);
@@ -228,7 +236,8 @@ async function sendFile(channel, chatId, file) {
     try {
       return await sendFileOnce(channel, chatId, file);
     } catch (err) {
-      if (i >= _retry.delays.length || !transient(err)) throw err;
+      // 🩺 לאיזה שרת עלה הקובץ — להתראה למנהלי המערכת (רק השרת: בלי מזהה ה-Instance ובלי המפתח)
+      if (i >= _retry.delays.length || !transient(err)) throw Object.assign(err, { host: new URL(mediaUrl(channel.api_url)).host });
       console.error(`[משימון] שליחת קובץ בוואטסאפ — ניסיון ${i + 2}:`, err.message);
       await new Promise((r) => setTimeout(r, _retry.delays[i]));
     }
@@ -243,5 +252,5 @@ module.exports = {
   send, receive, download, checkState, isReady, save, remove, publicChannel, connectedUsers, enableOutgoingNotifications,
   normalizePhone, chatIdOf, DEFAULT_API_URL,
   // לבוט הארגוני (‎server/ai/wa-bot.js‎), שמחזיק חיבור משלו ולא של משתמש
-  call, sendFile, _retry
+  call, sendFile, mediaUrl, _retry
 };
