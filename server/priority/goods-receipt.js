@@ -1579,9 +1579,11 @@ async function chooseWarehouse(s, note = '') {
     return go(`🏬 מחסן: ${s.warehouse} — מההזמנה`);
   }
   const opts = await Priority.projectWarehouses(s.company, s.project?.code).catch(() => []);
-  // המחסן שהמשתמש בחר בפעם האחרונה — לפרויקט הזה; אחרת האחרון בכלל, אם הוא מחסן של הפרויקט (או שלפרויקט אין מחסנים)
+  // המחסן שהמשתמש בחר בפעם האחרונה — לפרויקט הזה; אחרת האחרון בכלל, רק אם הוא מחסן של הפרויקט. לפרויקט בלי מחסנים ידועים —
+  // לא המחסן האחרון (באג 15.12.26, GR26000464 ב-a160226: פרויקט 36 קיבל את מחסן 126 של עכו, ופריוריטי העביר את הקבלה
+  // לפרויקט של המחסן — 24). אז — ‎warehouseOf‎ (המחסן הנפוץ בקבלות הפרויקט / הראשי)
   const pref = prefsOf(s.uid, s.company);
-  const lastW = pref?.byProject?.[s.project?.code] ?? (pref?.warehouse && (!opts.length || opts.some((w) => w.code === pref.warehouse)) ? pref.warehouse : null);
+  const lastW = pref?.byProject?.[s.project?.code] ?? (pref?.warehouse && opts.some((w) => w.code === pref.warehouse) ? pref.warehouse : null);
   if (lastW && await Priority.warehouseExists(s.company, lastW).catch(() => false)) {
     s.warehouse = lastW;
     const name = opts.find((w) => w.code === lastW)?.name || ((await Priority.warehouses(s.company).catch(() => null)) ?? []).find((w) => w.code === lastW)?.name;
@@ -2111,6 +2113,20 @@ async function draftAndShow(user, s) {
 
 async function showDraft(s, problems = [], user = null) {
   const gr = await Priority.readReceipt(s.company, s.docno);
+  /*
+   * 📁 פריוריטי משייך את הקבלה לפרויקט של המחסן — מחסן של פרויקט אחר מעביר אותה לפרויקט ההוא (נבדק ב-test11 15.12.26:
+   * PR26000001 + מחסן 102 ← PR26000004). מה שבפריוריטי גובר: מוצג לעובד, והוא יודע שזה לא מה שבחר
+   */
+  if (gr.PROJDOCNO && s.project?.code && gr.PROJDOCNO !== s.project.code) {
+    const wanted = s.project;
+    problems = [...problems, {
+      what: `פריוריטי שייך את הקבלה לפרויקט *${gr.PROJDES || gr.PROJDOCNO}* (${gr.PROJDOCNO}) — לפי המחסן ${gr.TOWARHSDES || gr.TOWARHSNAME || ''} — ולא ל*${wanted.des}* (${wanted.code}). לתקן — כתבו "פרויקט ${wanted.des}"`,
+      err: `הפרויקט בפריוריטי ${gr.PROJDOCNO} שונה מהפרויקט שנבחר ${wanted.code} (מחסן ${gr.TOWARHSNAME})`
+    }];
+    s.project = { code: gr.PROJDOCNO, des: gr.PROJDES || gr.PROJDOCNO };
+    s.projectFrom = 'priority';
+    s.warehouse = gr.TOWARHSNAME || s.warehouse;
+  }
   s.step = 'review';
   s.reviewLines = gr.lines.map((l, i) => ({ n: i + 1, kline: l.KLINE, description: l.PDES, qty: l.TQUANT }));
   const shown = problems.filter((p) => p.what).map((p) => p.what);
