@@ -991,3 +991,16 @@ td[data-pl-row] .row-actions { margin-top: 4px; }
 .btn.prio-go { background: var(--surface); }
 .btn.small.icon-only.prio-go { width: 38px; min-height: 38px; } /* הטבעת עבה (15.12.26: פי 3) — הכפתור גדל איתה */
 .btn.prio-go:hover:not(:disabled) { filter: brightness(1.05); }
+
+/* 🔽 סינון עמודות בכל הטבלאות (‎col-filter.js‎, 15.12.26) */
+.cf-hide { display: none !important; }
+.cf-btn { display: inline-flex; align-items: center; justify-content: center; margin-inline-start: 4px; width: 22px; height: 22px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--mute); cursor: pointer; vertical-align: middle; opacity: .55; }
+.cf-btn:hover, .cf-btn:focus-visible, .cf-btn[aria-expanded="true"] { opacity: 1; border-color: var(--border); color: var(--brand-ink); }
+.cf-btn.on { opacity: 1; background: var(--brand-light); color: var(--brand-ink); }
+.cf-pop { position: absolute; z-index: 60; width: min(280px, calc(100vw - 16px)); padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: 0 1px 2px rgba(0,0,0,.06), 0 16px 40px -12px rgba(15,23,42,.28); display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+.cf-pop .cf-q { border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; background: var(--surface); color: inherit; font: inherit; }
+.cf-pop label { display: flex; align-items: center; gap: 6px; padding: 3px 2px; cursor: pointer; }
+.cf-pop .cf-list { max-height: 260px; overflow: auto; border-top: 1px solid var(--border); padding-top: 4px; }
+.cf-pop .cf-list span:first-of-type { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-pop .cf-n, .cf-pop .cf-more { color: var(--mute); font-size: 12px; }
+.cf-pop .cf-acts { display: flex; gap: 6px; justify-content: flex-end; }

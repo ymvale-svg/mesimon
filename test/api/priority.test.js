@@ -160,7 +160,8 @@ test('💰 תשלומים ל-15: עובד — רק שלו ובלי פרטים ט
   assert.equal(w.status, 200, w.text);
   assert.equal(w.json.scope, 'mine');
   assert.deepEqual(w.json.errors, []);
-  assert.ok(w.json.runs.length >= 3, 'לפחות שלושת ה-15 הקרובים');
+  assert.equal(w.json.view, 'all', 'עובד / מנהל פרויקט — ברירת המחדל "הכל" (15.12.26)');
+  assert.ok((await as(emp)('GET', '/api/priority/payments?view=pending')).json.runs.length >= 3, 'לפחות שלושת ה-15 הקרובים');
   const a = await as(admin)('GET', '/api/priority/payments?bucket=next&type=receipt');
   assert.equal(a.json.scope, 'all');
   assert.ok(a.json.errors.length > 0, 'בבדיקות אין חיבור לפריוריטי — המנהל רואה את התקלה');

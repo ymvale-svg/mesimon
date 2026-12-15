@@ -11,7 +11,12 @@ const D = require('../../server/core/db');
 
 let booted = false;
 function boot() {
-  if (!booted) { D.bootstrap(); booted = true; }
+  if (!booted) {
+    D.bootstrap();
+    // ⚡ הבדיקות הקיימות — התהליך הרגיל של קבלת סחורה ודרישת רכש (בלי "מהירה / רגילה?"). המצב המהיר נבדק ב-*-fast.service.test.js
+    D.setSetting('priority_fast_mode', false);
+    booted = true;
+  }
   return D;
 }
 

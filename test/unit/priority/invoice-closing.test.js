@@ -307,7 +307,7 @@ test('report — "סגירת חשבוניות" רק לכספים, בלי כפי�
   const pend = await Payments.report(actor(admin), { view: 'pending', bucket: '', today: '2026-12-03' });
   assert.equal(pend.items.some((i) => i.docno === 'GR1'), false, 'לכספים — רק בסגירת חשבוניות');
   const p = await Payments.report(actor(plain), { view: 'closing', today: '2026-12-03' });
-  assert.equal(p.view, 'pending');
+  assert.equal(p.view, 'all', 'ברירת המחדל שלו — "הכל" (15.12.26)');
   assert.equal('closing' in p.viewCounts, false);
 });
 
