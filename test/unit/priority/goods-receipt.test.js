@@ -219,8 +219,18 @@ test('codeLines — כמה מק"טים: הקרוב ביותר בתיאור', asy
   const s = grState('test11', [{ n: 1, description: 'דבק אפוקסי' }, { n: 2, description: 'פטיש' }]);
   await GR._codeLines(s);
   assert.equal(s.lines[0].part.code, 'B-2');
-  // אין דמיון — הנפוץ
-  assert.equal(s.lines[1].part.code, 'A-1');
+  // אין דמיון — לא המק"ט של הספק (16.12.26), אלא מק"ט כללי
+  assert.equal(s.lines[1].part.code, '000');
+});
+
+test('codeLines — לספק מק"ט אחד בעבר, ושורה בלי שום דמיון ("חול מחצבה" מול מלט, test11 16.12.26): לא המק"ט הזה — 000 בקידוד של הספק', async (t) => {
+  mockPriority(t, { history: () => [part('02-80-0088', 'מלט אפור 25 ק"ג'), part('000', 'חול מחצבה', '98', '90-00')] });
+  const s = grState('test11', [{ n: 1, description: 'חול מחצבה' }, { n: 2, description: 'מלט אפור' }]);
+  await GR._codeLines(s);
+  assert.equal(s.lines[0].part.code, '000');
+  assert.equal(s.lines[0].part.chapter, '98');
+  assert.equal(s.lines[0].part.topic, '90-00');
+  assert.equal(s.lines[1].part.code, '02-80-0088', 'מילה משותפת — המק"ט של הספק');
 });
 
 test('codeLines — ספק בלי היסטוריה: 000 בקידוד שהספק נקלט בו', async (t) => {

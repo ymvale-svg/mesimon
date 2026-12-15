@@ -102,6 +102,7 @@ const FORM = {
   ai_scan_model: { tab: 'models', label: "📧 סריקת מיילים: מודל המיון", hint: "מחליט לכל מייל אם יש בו משימה או בקשה לתשובה — קריאה לכל מייל. ברירת המחדל claude-haiku-5-5 (זול). ריק = המודל הראשי. התשובה למייל — תמיד במודל הראשי" },
   mail_memory_model: { tab: 'models', label: "🧠 זיכרון העבודה: מודל", hint: "ברירת המחדל claude-haiku-5-5 — זול, ומספיק לסיכום שרשורים" },
   // 🏢 הארגון
+  priority_fast_mode: { tab: 'org', label: "⚡ פריוריטי בבוט: קבלת סחורה ודרישת רכש מהירות", hint: "דלוק: כל עובד בוחר בפעם הראשונה מהירה / רגילה (טיוטא אחת לפני הכתיבה, ובלי שאלות באמצע). כבוי — רק התהליך הרגיל" },
   max_upload_mb: { tab: 'org', label: "גודל מרבי לקובץ (MB)", hint: "נאכף בכל העלאת קובץ — הן במשימות והן בפורטל הספקים" },
   allowed_extensions: { tab: 'org', label: "סוגי קבצים מותרים (מופרדים בפסיק)", hint: "קובץ מסוג שאינו ברשימה יידחה בהעלאה" },
   org_name: { tab: 'org', label: "שם הארגון", hint: "מופיע בכותרות המערכת ובהזמנות שנשלחות במייל" },
@@ -232,6 +233,7 @@ const PERSONAL = {
   mailClient: { tab: 'view', label: 'פתיחת מייל מהאלפון — Gmail / Outlook' },
   mailDose: { label: '📉 מינון המייל — מתי השתמש לאחרונה, מדרגה (‎mail-dose.js‎)', ui: false },
   priorityPrefs: { label: 'פריוריטי — הבחירה האחרונה (סביבה, פרויקט, מחסן)', ui: false },
+  priorityFast: { label: '⚡ קבלת סחורה / דרישת רכש — מהירה או רגילה (‎fast-mode.js‎)', ui: false },
   paymentPrefs: { label: '💸 תשלום מלוח התשלומים — חשבון הבנק האחרון לכל חברה (‎to-payment.js‎)', ui: false },
   boardFilters: { ui: false }, boardView: { ui: false }, projectScope: { ui: false }, sidebar: { ui: false }, mobileFilter: { ui: false },
   projectOrder: { ui: false }, trackerProject: { ui: false }, trackerScope: { ui: false }, trackerColumns: { ui: false },
