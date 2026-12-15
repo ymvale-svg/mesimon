@@ -153,6 +153,7 @@ test('🪄 "הבוט יודע גם מעבר לעבודה" (15.12.26) — רק ל
   assert.ok(tip);
   assert.doesNotMatch(Tips.message(tip).text, /אינסט|instinct/i);
   assert.match(Tips.message(tip).text, /לפנאי/);
+  assert.match(Tips.message(tip).text, /טיול עם הילדים בחופש/);
   const ids = (u) => {
     const out = [];
     D.setUserPref(u.id, 'botPrefs', {});
