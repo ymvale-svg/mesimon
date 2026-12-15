@@ -23,7 +23,7 @@ function fakeLib({ needPassword = false, authorized = true } = {}) {
     async connect() { state.connects += 1; this.connected = true; }
     async getMe() { state.getMe += 1; return { id: 1 }; }
     async catchUp() { state.catchUp += 1; }
-    async disconnect() {}
+    async disconnect() { this.disconnected = true; }
     async checkAuthorization() { return authorized; }
     // כמו הספרייה: קוד שגוי ← ‎onError‎; ‎false‎ — שואלים שוב, ‎true‎ — עוצרים. קוד שפג — שגיאה
     async start(p) {
@@ -268,4 +268,41 @@ test('חיבור חי — טלגרם חסם את העדכונים: הסיבה ב
   await Telegram.submitCode('12345');
   await tick();
   assert.equal(Telegram.status().live.error, 'AUTH_KEY_DUPLICATED');
+});
+
+test('🔒 האזנה שבוטלה לפני שהיעד נמצא (getEntity) — לא נרשמת, והודעות ממנו לא עוברות', async (t) => {
+  const fake = setup(t);
+  Telegram._internal.cfg.SETTLE_MS = 0;
+  await Telegram.beginLogin('+972501234567');
+  await Telegram.submitCode('12345');
+  let release;
+  fake.lib.TelegramClient.prototype.getEntity = () => new Promise((r) => { release = () => r({ id: 777 }); });
+  const got = [];
+  const unlisten = Telegram.listen('@old', async (m) => got.push(m));
+  await tick();
+  unlisten();
+  release();
+  await tick();
+  fake.fire('new', msg(20, 'מהיעד הקודם'));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(got.length, 0);
+  assert.equal(fake.state.handlers.length, 0, 'לא נרשמו handlers');
+});
+
+test('🔒 התחברות מחדש — החיבור הקודם מנותק, והודעה עוברת פעם אחת', async (t) => {
+  const fake = setup(t);
+  Telegram._internal.cfg.SETTLE_MS = 0;
+  await Telegram.beginLogin('+972501234567');
+  await Telegram.submitCode('12345');
+  const got = [];
+  Telegram.listen('@instinct', async (m) => got.push(m));
+  await tick();
+  const first = fake.state.clients.at(-1);
+  await Telegram.beginLogin('+972501234567');
+  await Telegram.submitCode('12345');
+  await tick();
+  assert.equal(first.disconnected, true);
+  fake.fire('new', msg(21, 'פעם אחת'));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(got.length, 1);
 });

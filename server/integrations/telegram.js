@@ -173,6 +173,8 @@ async function beginLogin(phone) {
     }
   }).then(() => {
     D.setSetting(SESSION_KEY, Secrets.encrypt(c.session.save()));
+    // 🔒 חיבור קודם — מנותק, כדי שלא יישאר פתוח לצד החדש (‎appsec:stale-telegram-listener‎)
+    if (client && client !== c) void client.disconnect().catch(() => {});
     client = c;
     void goLive(c);
     for (const l of listeners) attach(l);
@@ -301,6 +303,8 @@ function attach(l) {
   };
   (async () => {
     const entity = await c.getEntity(l.peer);
+    // 🔒 בוטלה (‎unlisten‎) או הוחלף החיבור בזמן ש-‎getEntity‎ רץ — לא נרשמים (‎appsec:stale-telegram-listener‎)
+    if (l.attached !== c) return;
     id = String(entity.id);
     l.entityId = id;
     l.error = '';
