@@ -4,6 +4,7 @@
  * "אין לי אפשרות… אפשר לפתוח את המשימה (השב *כן*)". העובד ענה "כן" — וקיבל שוב את הטיוטה עם "לפתוח? השיבו כן",
  * בלי שנפתחה משימה: התשובה בלי הפעולה הורידה את "מחכה ל'כן'".
  * עכשיו: תשובה בלי פעולה שמזמינה "כן" — הטיוטה נשארת מחכה, ו"כן" פותח אותה.
+ * ("תתאם ביומן" עצמו כבר פעולה — היומן מצטרף לטיוטה, ‎wa-task-calendar.test.js‎; כאן — בקשה אחרת בלי פעולה.)
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -26,8 +27,8 @@ function setup(t, aside) {
 }
 
 test('תשובה בלי פעולה שאומרת "השב כן" — הטיוטה עדיין מחכה, ו"כן" פותח אותה', async (t) => {
-  const { u, actor, state, calls } = setup(t, 'אין לי אפשרות לקבוע ישירות ביומן. אפשר לפתוח את המשימה (השב *כן*).');
-  const aside = await Bot._internal.converse(u, actor, 'תתאם ביומן', state, { dry: true });
+  const { u, actor, state, calls } = setup(t, 'אין לי אפשרות להזמין מונית. אפשר לפתוח את המשימה (השב *כן*).');
+  const aside = await Bot._internal.converse(u, actor, 'תזמין לי מונית ללקוח', state, { dry: true });
   assert.match(aside.reply, /השב \*כן\*/);
   assert.equal(aside.next.draft?.title, draft.title);
   assert.equal(aside.next.awaiting, true, 'הטיוטה צריכה להמשיך לחכות ל"כן"');

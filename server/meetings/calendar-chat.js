@@ -409,4 +409,52 @@ async function reply(actor, d, text, { dry = false, searchContacts = null } = {}
   return prepareCreate(actor, p, merged, { searchContacts });
 }
 
-module.exports = { isAbout, hasExplicitTime, answer, reply, KINDS, _internal: { dayOf, understand, find, prepareCreate, prepareCancel, confirmCancel, confirmCreate, resolvePeople, matcher, rangeOf } };
+// ---------------------------------------------------------------------------
+// 📝📅 "משימה וגם ליומן" (סקירה 8.12.26: הבוט שאל למתי ביומן, הכין טיוטת משימה — והיומן נשכח)
+// ---------------------------------------------------------------------------
+
+/** הבקשה ליומן שנשמרת עם המשימה — בלי משתתפים: זה זמן ביומן שלך למשימה, לא הזמנה */
+const taskAsk = (title, date) => `תקבע לי ביומן "${cleanTitle(title)}"${date ? ` ב-${date}` : ''}, בלי משתתפים`;
+
+/**
+ * האירוע ביומן שנלווה לטיוטת משימה. ‎text‎ — מה שהעובד כתב (המועד, אם נאמר); בלי יום — יום היעד של המשימה.
+ * @returns {Promise<{line, event?, ask?, date?}>} ‎event‎ — טיוטת ‎calendar_new‎ מוכנה (ב"כן" על המשימה — נקבע);
+ *   ‎ask‎ — חסרה שעה: אחרי "כן" הבוט שואל; בלי שניהם — היומן לא מחובר (רק ‎line‎ עם ההסבר).
+ */
+async function forTask(actor, { text, title, dueDate = '' }) {
+  if (!Calendar.isConnected(actor.id) || !Gmail.has(actor.id, 'calendar')) {
+    return { line: '⚠️ היומן של Google לא מחובר — אפתח רק את המשימה ("החשבון שלי ← חיבור Google").' };
+  }
+  const p = (await understand(text).catch(() => null)) ?? {};
+  const date = isDate(p.from_date) ? p.from_date : isDate(dueDate) ? dueDate : '';
+  const ask = taskAsk(title, date);
+  const later = { ask, date, line: `📅 וגם ביומן${date ? ` — ${fmtDay(date)}` : ''}: אחרי האישור אשאל באיזו שעה.` };
+  if (!date || !isTime(p.time)) return later;
+  const r = await prepareCreate(actor, {
+    ...p, intent: 'create', from_date: date, title, people: [],
+    location_type: p.location_type === 'zoom' ? 'zoom' : 'none', location: p.location_type === 'place' ? p.location : ''
+  }, ask);
+  if (r.draft?.step !== 'confirm') return later;
+  const d = r.draft;
+  return { event: d, line: `📅 וגם ביומן: ${fmtWhen(d.start)} · ${d.minutes} דק'${d.clash.length ? ` (⚠️ באותה שעה כבר יש: ${d.clash.join(', ')})` : ''}` };
+}
+
+/** אחרי שהמשימה נפתחה: קובעים את האירוע שהוכן, או שואלים את השעה (ואז ‎reply‎ הרגיל של היומן ממשיך) */
+async function afterTask(actor, cal) {
+  if (cal?.event) {
+    try {
+      return { text: await confirmCreate(actor, cal.event), draft: null, result: `נקבע ביומן: ${cal.event.title}` };
+    } catch (err) {
+      return { text: forWorker('לא הצלחתי לקבוע ביומן', err), draft: null, result: err.message.slice(0, 200), error: true };
+    }
+  }
+  if (cal?.ask) {
+    return {
+      text: `📅 באיזו שעה לשים ביומן${cal.date ? ` ב${fmtDay(cal.date)}` : ''}? (למשל "ב-10")`,
+      draft: { kind: 'calendar_new', step: 'when', text: cal.ask }, awaiting: true, result: 'יומן למשימה — שאלה על השעה'
+    };
+  }
+  return null;
+}
+
+module.exports = { isAbout, hasExplicitTime, answer, reply, forTask, afterTask, KINDS, _internal: { dayOf, understand, find, prepareCreate, prepareCancel, confirmCancel, confirmCreate, resolvePeople, matcher, rangeOf } };
