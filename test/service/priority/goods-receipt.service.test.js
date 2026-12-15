@@ -1497,3 +1497,48 @@ test('❓ באמצע קבלת סחורה — צילום עם כיתוב שאלה
   assert.match(r.text, /שאלה/);
   H.assertButtons(r.buttons, ['צרף כנספח', 'קבלה נפרדת ⏭️', 'להתעלם ❌']);
 });
+
+test('📎 באג (סקירה 6.12.26, GR26000412): פריוריטי דוחה שורה כשאין עדיין תעודה בנספחים — המסמך מצורף לפני השורות, וכל השורות נקלטות', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  t.mock.method(console, 'error', () => {});
+  let attached = false;
+  const rule = 'חובה לצרף תעודת משלוח חתומה על ידך, אחרתהחשבונית לא תשולם.';
+  const pr = priority(t, { writes: {
+    attach: async () => { attached = true; return {}; },
+    addFreeLine: async () => { if (!attached) throw new Error(rule); return {}; }
+  } });
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  await say('נהריה מגרש 12');
+  const r = await say(BTN.done);
+  assert.doesNotMatch(r.text, /לא נקלטה/);
+  const names = pr.writes.map((w) => w.name);
+  assert.ok(names.indexOf('attach') < names.indexOf('addFreeLine'), `הנספח לפני השורות: ${names.join(', ')}`);
+});
+
+test('⚠️ כל השורות נדחו מאותה סיבה בפריוריטי — משפט אחד לעובד עם הסיבה, ולא "שורה N לא נקלטה" לכל שורה', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  t.mock.method(console, 'error', () => {});
+  const rule = 'חובה לצרף תעודת משלוח חתומה על ידך, אחרתהחשבונית לא תשולם.';
+  const two = doc({ lines: [doc().lines[0], { ...doc().lines[0], description: 'בטון ב-40' }],
+    totals: { subtotal: 2000, doc_discount_pct: 0, doc_discount: 0, before_vat: 2000, vat: 360, total: 2360 } });
+  // מק"ט משלו — שלא ייזכר מבדיקה קודמת כמק"ט שנדחה בפרויקט (‎rejectedPart‎)
+  priority(t, { reads: { findPartExact: async (c, des) => ({ PARTNAME: 'B-77', PARTDES: des, BUD_SUBCHAPTERNAME: '20', BUD_SUBCHAPTERDES: 'שלד', BUD_SUBTOPICNAME: '20-10', BUD_SUBTOPICDES: 'בטון' }) },
+    writes: { addFreeLine: async () => { throw new Error(rule); } } });
+  ai(t, two);
+  const { say } = H.chat(t, u);
+  let r = await say('קבלת סחורה', { file: H.photo() });
+  r = await say('👍');
+  r = await say('בלי הזמנה ❌');
+  r = await say(BTN.yes);
+  assert.match(r.text, /B-77/);
+  r = await say(BTN.yes);
+  await say('נהריה מגרש 12');
+  r = await say(BTN.done);
+  assert.doesNotMatch(r.text, /שורה \d .*לא נקלטה/);
+  assert.match(r.text, /2 השורות לא נקלטו/);
+  assert.match(r.text, /חובה לצרף תעודת משלוח חתומה/);
+});
