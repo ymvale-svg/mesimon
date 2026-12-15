@@ -1286,7 +1286,13 @@ function tgStatusText() {
     `🤖 *אינסטינקט:* ${on ? `בטלגרם${peer ? ` (${peer})` : ' — חסר שם המשתמש שלו'}` : 'בוואטסאפ'}`
   ].join('\n');
 }
-async function flowTelegramSetup({ actor, dry, out, t }) {
+/**
+ * וואטסאפ מוסיף לפעמים סימני כיוון בלתי נראים סביב מספר שנכתב בתוך טקסט בעברית (‎U+2066…U+2069‎, ‎U+200E‎), והדגשה
+ * (*…*) — באג 15.12.26: "טלגרם התחבר 055…" לא זוהה, עבר ל-AI, וזה ענה "קיבלתי" בלי לעשות כלום.
+ */
+const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff*_~]/g;
+async function flowTelegramSetup({ actor, dry, out, t: raw }) {
+  const t = String(raw ?? '').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim();
   const step = Telegram.loginStep();
   const login = TG_LOGIN.exec(t);
   const code = step === 'code' ? TG_CODE.exec(t) : null;
