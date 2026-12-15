@@ -81,7 +81,7 @@ const Briefing = require('../meetings').Briefing;
 const Calendar = require('../meetings').Calendar;
 const Meetings = require('../meetings').Meetings;
 const Instinct = require('./instinct');
-const { appRoot, isLinked, refreshState, staleIncoming, buttonReplyText, candidatesOf, chains, channel, checkState: checkStateRaw, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, HISTORY_TURNS, hooks, inHours, isConfigured, localDate, log, mailAlertUsers, markDone, unmarkDone, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, userByPhone, WALK, workHours } = require('./wa-base');
+const { stripInvisible, appRoot, isLinked, refreshState, staleIncoming, buttonReplyText, candidatesOf, chains, channel, checkState: checkStateRaw, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, HISTORY_TURNS, hooks, inHours, isConfigured, localDate, log, mailAlertUsers, markDone, unmarkDone, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, userByPhone, WALK, workHours } = require('./wa-base');
 const { analyzeGroup, bindGroup, listGroups, notifyAdmins, processGroup, processGroups, prune, recipientOf, sanitizeGroup } = require('./wa-groups');
 const { batchDraft, batchText, CANCEL, FORWARD_MAX, LIST_SHOWN, PLAIN_FEATURES, PLAIN_GREETING, PLAIN_HELP, PLAIN_INSIGHTS, PLAIN_LIST, PLAIN_TODAY, RANGES, READ_ALOUD, READ_ALOUD_DOWN, YES, actionOf, addForward, chatOf, checkDraft, clearForwards, draftText, emptyChat, featuresText, findContactCards, formatList, forwardsOf, helpText, localDay, readAloudAllowed, readAloudFile, readAloudText, saveChat, shortDate, sourceOf, understand, unknownReplied, withForwards } = require('./wa-private');
 const { askUser, deliver, flushOutbox, messageUser, messageUserNow, notifyAssignment, sendFilesToUser } = require('./wa-tasks');
@@ -389,7 +389,7 @@ function botCommand(userId, text) {
 }
 
 async function converse(user, actor, text, state, { dry = false } = {}) {
-  let t = text.trim();
+  let t = stripInvisible(text).trim();
   const keep = { draft: state.draft, awaiting: false, lastList: state.lastList, greetedOn: state.greetedOn ?? '', insights: state.insights ?? [], suggestions: state.suggestions ?? [], queue: state.queue ?? [], walk: state.walk ?? null, calWish: state.calWish ?? null };
   // ‎notice‎ — שורה לפני התשובה: הטיוטה הקודמת ירדה כי עברנו לנושא אחר
   let notice = '';
@@ -1207,6 +1207,8 @@ function handleDirect(msg) {
 async function handleDirectAs(msg) {
   // 🤖 אינסטינקט לעולם לא מגיע לניתוב (גם אם המספר נרשם בטעות אצל עובד) — ‎instinct.js‎
   if (Instinct.isInstinct(msg.phone)) return Instinct.receive(msg);
+  // 🫥 סימני כיוון בלתי נראים — יורדים לפני הכל (פקודות, כפתורים, יומן)
+  if (typeof msg.text === 'string') msg = { ...msg, text: stripInvisible(msg.text) };
   const user = userByPhone(msg.phone);
   if (!user) {
     log({ channel: 'private', chatId: msg.chatId, who: msg.phone, text: msg.text, action: 'unknown', status: 'denied', result: 'מספר לא מוכר' });

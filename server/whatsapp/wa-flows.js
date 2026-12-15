@@ -1304,6 +1304,9 @@ async function flowInstinctPilot({ actor, dry, out, t }) {
  */
 const TG_LOGIN = /^טלגרם\s+(?:התחבר|תתחבר|חבר|התחברות)\s+(\+?[\d][\d\s-]{6,})$/;
 const TG_CODE = /^(?:קוד|code)\s*:?\s*([\d][\d\s-]{3,12})$/i;
+// התחברות מחכה לקוד — ספרות לבד הן הקוד ("39516"), ו"קוד" לבד — בקשה לשלוח את הספרות (סקירה 15.12.26)
+const TG_BARE_CODE = /^(\d{4,8})$/;
+const TG_CODE_WORD = /^(?:קוד|code)\s*:?$/i;
 const TG_PEER = /^(?:ה)?(?:אינסט[א-ת]*|instinct)\s+(?:ב)?טלגרם\s+(@?[A-Za-z][\w]{3,})$/i;
 const TG_BACK = /^(?:ה)?(?:אינסט[א-ת]*|instinct)\s+(?:ב)?וואטסאפ$/i;
 const TG_STATUS = /^טלגרם\s+(?:מצב|סטטוס)\??$/;
@@ -1348,12 +1351,16 @@ async function flowTelegramSetup({ actor, dry, out, t: raw }) {
   const t = String(raw ?? '').replace(INVISIBLE, '').replace(FORMAT, '').replace(/\s+/g, ' ').trim();
   const step = Telegram.loginStep();
   const login = TG_LOGIN.exec(t);
-  const code = step === 'code' ? TG_CODE.exec(t) : null;
+  // ספרות לבד / "קוד" לבד — רק ממנהל מערכת (עובד ששולח מספר באמצע התחברות ממשיך לשאר הזרימות)
+  const admin = step === 'code' && WaActions.inPilot(actor);
+  const code = step === 'code' ? TG_CODE.exec(t) || (admin ? TG_BARE_CODE.exec(t) : null) : null;
+  const codeWord = admin && TG_CODE_WORD.test(t);
   const peer = TG_PEER.exec(t);
   const back = TG_BACK.test(t);
   const status = TG_STATUS.test(t);
-  if (!login && !code && !peer && !back && !status) return NEXT;
+  if (!login && !code && !codeWord && !peer && !back && !status) return NEXT;
   const meta = (result, st = 'ok') => ({ action: 'telegram', status: st, result });
+  if (codeWord) return out('שלחו את הקוד שקיבלתם בטלגרם (אפשר רק את הספרות, למשל 12345).', {}, meta('טלגרם — "קוד" בלי הספרות', 'unclear'));
   if (!WaActions.inPilot(actor)) return out('רק מנהל מערכת יכול לשנות את זה.', {}, meta('טלגרם — אין הרשאה', 'denied'));
   if (status) return out(tgStatusText(), {}, meta('מצב טלגרם'));
   if (dry) return out('(בדיקה) פקודת טלגרם — לא בוצעה', {}, meta('פקודת טלגרם (בדיקה)'));

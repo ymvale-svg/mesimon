@@ -331,3 +331,43 @@ test('עובד — לא יכול לחבר טלגרם; "קוד …" בלי התח
   await say(admin.phone, 'קוד 12345');
   assert.equal(submit.mock.callCount(), 0);
 });
+
+// סקירה 15.12.26: הבוט ביקש "קוד" ואחריו הקוד; נשלח "קוד" לבד ואחר כך "39516" לבד — והבוט ביקש לשלוח שוב עם המילה "קוד"
+test('התחברות מחכה לקוד — ספרות לבד ("39516") הן הקוד; בלי התחברות שמחכה — ספרות לבד אינן קוד', async (t) => {
+  const { wa } = setup(t);
+  Fakes.claude(t, () => ({ intent: 'other', ready: true, reply: 'כתוב קוד ואחריו הקוד' }));
+  const calls = [];
+  let step = 'code';
+  t.mock.method(Telegram, 'loginStep', () => step);
+  t.mock.method(Telegram, 'submitCode', async (c) => { calls.push(c); return { step: 'done' }; });
+  const admin = person('superadmin');
+  await say(admin.phone, '39516');
+  assert.deepEqual(calls, ['39516']);
+  assert.match(toUser(wa, admin).at(-1).body.message, /מחובר/);
+  step = null;
+  await say(admin.phone, '12345');
+  assert.deepEqual(calls, ['39516'], 'בלי התחברות שמחכה — לא נשלח קוד');
+});
+
+test('"קוד" לבד כשהתחברות מחכה — הבוט מבקש את הספרות (ואז ספרות לבד מחברות)', async (t) => {
+  const { wa } = setup(t);
+  Fakes.claude(t, () => ({ intent: 'other', ready: true, reply: 'לא הבנתי' }));
+  const calls = [];
+  t.mock.method(Telegram, 'loginStep', () => 'code');
+  t.mock.method(Telegram, 'submitCode', async (c) => { calls.push(c); return { step: 'done' }; });
+  const admin = person('superadmin');
+  await say(admin.phone, 'קוד');
+  assert.match(toUser(wa, admin).at(-1).body.message, /שלחו את הקוד/);
+  assert.deepEqual(calls, []);
+});
+
+test('התחברות מחכה לקוד — ספרות לבד מעובד שאינו מנהל ממשיכות לשאר הזרימות', async (t) => {
+  setup(t);
+  const calls = [];
+  t.mock.method(Telegram, 'loginStep', () => 'code');
+  t.mock.method(Telegram, 'submitCode', async (c) => { calls.push(c); return { step: 'done' }; });
+  const emp = person('employee');
+  await say(emp.phone, '39516');
+  assert.deepEqual(calls, []);
+  assert.doesNotMatch(D.get("SELECT result FROM wa_log WHERE user_id = ? ORDER BY id DESC LIMIT 1", emp.id)?.result ?? '', /טלגרם/);
+});
