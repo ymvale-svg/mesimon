@@ -2037,7 +2037,10 @@ async function todayMeetings(userId) {
  */
 function linkNote(state) {
   if (!D.getSetting('wa_bot_enabled', true)) return;
-  WaLink.deliver(WaLink.note(state)).catch((err) => console.error('[משימון] התראה על חיבור הבוט:', err.message));
+  // 🔁 לפני שהתראה על תקלה יוצאת — שואלים את Green API שוב (בלי לחזור לכאן)
+  WaLink.confirm(WaLink.note(state), async () => (await checkStateRaw({ configure: false })).state)
+    .then((alert) => WaLink.deliver(alert))
+    .catch((err) => console.error('[משימון] התראה על חיבור הבוט:', err.message));
 }
 
 async function checkState(opts) {
