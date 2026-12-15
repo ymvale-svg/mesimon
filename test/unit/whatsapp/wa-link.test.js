@@ -106,10 +106,11 @@ test('הסבב: בודק את Green API פעם ב-5 דקות ושולח מייל
   const now = Date.now() + 24 * 60 * MIN;
   await Bot._internal.linkTick(now);
   await new Promise((r) => setImmediate(r));
-  assert.deepEqual(calls, ['getStateInstance'], 'בדיקה בלבד — בלי setSettings');
+  assert.deepEqual([...new Set(calls)], ['getStateInstance'], 'בדיקה בלבד — בלי setSettings');
+  assert.equal(calls.length, 2, 'בדיקה, ובדיקה חוזרת לפני שהמייל יוצא');
   assert.ok(mails.some((m) => m.to === admin.email && /לא מחובר/.test(m.subject)));
   await Bot._internal.linkTick(now + MIN);
-  assert.equal(calls.length, 1, 'לא לפני 5 דקות');
+  assert.equal(calls.length, 2, 'לא לפני 5 דקות');
 });
 
 test('הבוט כבוי בהגדרות — לא בודקים ולא מתריעים', async (t) => {
@@ -120,5 +121,60 @@ test('הבוט כבוי בהגדרות — לא בודקים ולא מתריעי
   t.mock.method(WhatsApp, 'call', async (ch, method) => { calls.push(method); return { stateInstance: 'notAuthorized' }; });
   await Bot._internal.linkTick(Date.now() + 100 * 24 * 60 * MIN);
   assert.equal(calls.length, 0);
+  assert.equal(L.isDown(), false);
+});
+
+// 🔁 בודקים שוב רגע לפני ששולחים (סקירה 33: ניתוק של כמה דקות ← מייל "לא מחובר" שעה וחצי אחר כך, כשהבוט כבר היה מחובר)
+test('לפני התראה ראשונה — בודקים שוב; הבוט כבר מחובר — בלי מייל, ובלי "חזר לפעול" אחר כך', async () => {
+  reset();
+  const a = L.note('notAuthorized', T0);
+  assert.ok(a);
+  assert.equal(await L.confirm(a, async () => 'authorized', T0 + MIN), null);
+  assert.equal(L.isDown(), false, 'לא נשלחה התראה — אין תקלה פתוחה');
+  assert.equal(L.note('authorized', T0 + 2 * MIN), null, 'בלי "חזר לפעול" על משהו שלא דווח');
+});
+
+test('לפני תזכורת — בודקים שוב; הבוט כבר מחובר — במקום התזכורת: "חזר לפעול"', async () => {
+  reset();
+  L.note('notAuthorized', T0);
+  const again = L.note('notAuthorized', T0 + 6 * 60 * MIN);
+  const r = await L.confirm(again, async () => 'authorized', T0 + 6 * 60 * MIN);
+  assert.match(r.subject, /חזר לפעול/);
+  assert.equal(L.isDown(), false);
+});
+
+test('הבדיקה החוזרת עדיין מראה תקלה (או נכשלה) — ההתראה יוצאת כמו שהיא', async () => {
+  reset();
+  const a = L.note('notAuthorized', T0);
+  assert.equal(await L.confirm(a, async () => 'notAuthorized', T0), a);
+  reset();
+  const b = L.note('notAuthorized', T0);
+  assert.equal(await L.confirm(b, async () => { throw new Error('timeout'); }, T0), b);
+  assert.equal(L.isDown(), true);
+});
+
+test('תקלה שלא נראתה שוב זמן רב — הספירה של 10 הדקות מתחילה מחדש', () => {
+  reset();
+  assert.equal(L.note('error', T0), null);
+  // שעה וחצי בלי תצפית (לא "מחובר" ולא תקלה) — רגע תקלה אחד לא מספיק להתראה
+  assert.equal(L.note('error', T0 + 90 * MIN), null);
+  assert.equal(L.isDown(), false);
+  assert.ok(L.note('error', T0 + 100 * MIN), 'נמשכת 10 דקות מהתצפית החדשה — התראה');
+});
+
+test('הסבב: ניתוק רגעי שכבר חלף בבדיקה החוזרת — בלי מייל', async (t) => {
+  reset();
+  t.mock.method(console, 'error', () => {});
+  Bot.save({ apiUrl: 'http://localhost:9', instanceId: '1', apiToken: 'tok', phone: '0509999999' });
+  D.setSetting('wa_bot_enabled', true);
+  user({ role: 'superadmin', status: 'active' });
+  const states = ['notAuthorized', 'authorized'];
+  t.mock.method(WhatsApp, 'call', async () => ({ stateInstance: states.shift() ?? 'authorized' }));
+  const mails = [];
+  t.mock.method(Mailer, 'isEnabled', () => true);
+  t.mock.method(Mailer, 'send', async (m) => { mails.push(m); });
+  await Bot._internal.linkTick(Date.now() + 200 * 24 * 60 * MIN);
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(mails.length, 0);
   assert.equal(L.isDown(), false);
 });

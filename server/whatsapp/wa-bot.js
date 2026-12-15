@@ -1522,15 +1522,7 @@ async function handleDirectAs(msg) {
     if (!grPassed) {
       await notice;
       // קובץ (ה-PDF לבדיקה) — לפני הטקסט, כדי שהשאלה "מאשר?" תהיה ההודעה האחרונה
-      for (const f of r.files ?? []) {
-        try {
-          const ch = channel();
-          if (ch) await WhatsApp.sendFile(ch, msg.chatId, f);
-        } catch (err) {
-          console.error('[משימון] שליחת ה-PDF של קבלת הסחורה נכשלה:', err.message);
-          log({ ...base, text: `[📄 ${f.fileName}]`, action: 'goods_receipt', status: 'error', result: err.message });
-        }
-      }
+      await sendFiles(msg.chatId, r.files, { user, base, action: 'goods_receipt' });
       // כפתורי תשובה — על ההודעה האחרונה בלבד
       const parts = r.replies.flatMap((reply) => splitMessage(reply));
       for (let i = 0; i < parts.length; i++) {
@@ -1683,17 +1675,7 @@ async function handleDirectAs(msg) {
   void react(ref, r.status === 'error' ? '⚠️' : r.react ?? (/^\s*✅/.test(String(r.reply ?? '')) ? '✅' : okNo ? '👌' : ''));
   const quiet = okNo || !String(r.reply ?? '').trim();
   // קובץ (מודעה, מכתב) — לפני הטקסט, כדי שהשאלה "מאשר?" תהיה ההודעה האחרונה
-  for (const f of r.files ?? []) {
-    try {
-      const ch = channel();
-      if (ch) await WhatsApp.sendFile(ch, msg.chatId, f);
-    } catch (err) {
-      console.error('[משימון] שליחת קובץ מהבוט נכשלה:', err.message);
-      log({ ...base, text: `[📄 ${f.fileName}]`, action: r.action, status: 'error', result: err.message });
-      // ההקראה לא נשלחה — הודעה קצרה, כדי שהעובד לא יישאר בלי תשובה
-      if (r.fallback) await sendText(msg.chatId, r.fallback);
-    }
-  }
+  await sendFiles(msg.chatId, r.files, { user, base, action: r.action, fallback: r.fallback });
   // אין מה לכתוב (רק אימוג'י) — בהודעה קולית עדיין "🎙 שמעתי", כדי שיראו מה הובן
   // הקראה (קובץ קולי בלבד) — בלי "שמעתי": ההודעה הקולית היא התשובה
   const replyParts = quiet ? (voice && !r.files?.length ? [`🎙 *שמעתי:* "${said}"`] : []) : splitMessage(reply);
@@ -1985,6 +1967,27 @@ function deniedToAdmins(user, text, kind = 'pd') {
 }
 
 /** 🩺 התראה למנהלי המערכת בוואטסאפ — מיד, גם מחוץ לשעות (זו תקלה, לא עדכון) */
+/**
+ * 📄 קבצים מהבוט לעובד (PDF של קבלת סחורה, מודעה, הקראה). ‎WhatsApp.sendFile‎ כבר מנסה שוב בתקלה רגעית; נכשל גם
+ * אז (סקירה 14.12.26) — העובד מקבל משפט אחד (או ההודעה החלופית של הזרימה, ‎fallback‎), והפרטים הטכניים — ליומן
+ * ולהתראה למנהלי המערכת.
+ */
+async function sendFiles(chatId, files, { user = null, base = {}, action = '', fallback = '' } = {}) {
+  for (const f of files ?? []) {
+    try {
+      const ch = channel();
+      if (ch) await WhatsApp.sendFile(ch, chatId, f);
+    } catch (err) {
+      console.error('[משימון] שליחת קובץ מהבוט נכשלה:', err.message);
+      log({ ...base, text: `[📄 ${f.fileName}]`, action, status: 'error', result: err.message });
+      await sendText(chatId, fallback || `📄 הקובץ "${f.fileName}" לא עבר בוואטסאפ — תקלה זמנית. ההמשך כאן לא נפגע; אפשר לבקש אותו שוב בעוד כמה דקות.`).catch(() => {});
+      try {
+        notifyAdmins('📄 קובץ לא נשלח בוואטסאפ', [`עובד: ${user?.full_name ?? ''}`, `קובץ: ${f.fileName}`, `זרימה: ${action}`, `שגיאה (אחרי 3 ניסיונות): ${err.message}`].join('\n'));
+      } catch (e) { console.error('[משימון] התראה על קובץ שלא נשלח:', e.message); }
+    }
+  }
+}
+
 function alertAdminsAi(text) {
   if (!text || !D.getSetting('wa_bot_enabled', true) || !isConfigured()) return;
   for (const a of D.all("SELECT id, full_name, phone FROM users WHERE status = 'active' AND role IN ('superadmin','admin') AND COALESCE(phone, '') <> ''")) {
@@ -2037,7 +2040,10 @@ async function todayMeetings(userId) {
  */
 function linkNote(state) {
   if (!D.getSetting('wa_bot_enabled', true)) return;
-  WaLink.deliver(WaLink.note(state)).catch((err) => console.error('[משימון] התראה על חיבור הבוט:', err.message));
+  // 🔁 לפני שהתראה על תקלה יוצאת — שואלים את Green API שוב (בלי לחזור לכאן)
+  WaLink.confirm(WaLink.note(state), async () => (await checkStateRaw({ configure: false })).state)
+    .then((alert) => WaLink.deliver(alert))
+    .catch((err) => console.error('[משימון] התראה על חיבור הבוט:', err.message));
 }
 
 async function checkState(opts) {
@@ -2167,6 +2173,7 @@ module.exports = {
   // לשליחה ממודולים אחרים — התראה לפני פגישה (‎meetings.js‎), עם רישום ביומן הבוט
   sendText, sendButtons, log, notifyAssignment, assistant, deliver, sendFilesToUser, mailAlertUsers, handOver,
   _internal: {
+    sendFiles,
     locationOf, receiveOne,
     featuresText, PLAIN_FEATURES, parseThreadAdd, threadAddText, dayItems, walkText, walkButtons, walkAction, WALK,
     storeGroupMessage, processGroup, handleDirect, sanitizeGroup, resolveMentions, candidatesOf, converse, turn, withFollowUps, sendSummaries, YES,

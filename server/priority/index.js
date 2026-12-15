@@ -11,6 +11,7 @@ module.exports = {
   get GrPdf() { return require('./gr-pdf'); },
   get PurchaseDemand() { return require('./purchase-demand'); },
   get FlowConverse() { return require('./flow-converse'); },
+  get FastMode() { return require('./fast-mode'); },
   get PdReturn() { return require('./pd-return'); },
   get PdParts() { return require('./pd-parts'); },
   get BuyerNotices() { return require('./buyer-notices'); },

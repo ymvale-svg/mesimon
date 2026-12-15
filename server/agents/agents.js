@@ -672,6 +672,14 @@ async function ask(user, actor, question, opts = {}) {
 const PERSON_MAIL = /^(?:ו?מה|מתי|האם|תגיד\s+לי\s+מה|מה\s+עם\s+מה)\s+(?:\S+\s+){0,4}?(?:כתב|כתבה|כתבו|שלח|שלחה|שלחו|ענה|ענתה|ענו|השיב|השיבה|אמר|אמרה|ביקש|ביקשה|רצה|רצתה)\s+(?:לי|אליי|אלי)(?:\s|$|[?.!,])/;
 const isPersonMail = (q) => PERSON_MAIL.test(String(q ?? '').trim()) || /^(?:ו?מה|מתי|האם)\s+(?:\S+\s+){0,2}?(?:כתב|כתבה|שלח|שלחה|ענה|ענתה)\s+\S+\s+(?:לי|אליי)(?:\s|$|[?.!,])/.test(String(q ?? '').trim());
 
+/*
+ * ✍️ "תנסח לי…" — בקשת ניסוח: הסוכן מנסח ישר, בלי חיפוש במיילים (סקירת הבוט 09.12.26: "תנסח בבקשה לחוזה משפט
+ * כזה…" עבר דרך זיכרון המייל). המיילים נבדקים רק כשהעובד מפנה למייל מסוים ("למייל של…", "לפי מה שכתב").
+ */
+const DRAFT_VERB = /(?:^|[\s,.!?])(?:ו?ת?נסח(?:י|ו)?|לנסח|ניסוח|נוסח|ת?כתוב\s+(?:לי\s+)?(?:נוסח|טקסט|משפט|סעיף|פסקה))(?=$|[\s,.:!?])/;
+const MAIL_REF = /מייל|אימייל|במייל|הודע(?:ה|ות)\s+ש(?:הוא|היא|הם)?\s*(?:כתב|שלח)|תענה\s+ל|תשובה\s+ל(?!ה?עובדים)|(?:מה\s+ש|ש)(?:הוא|היא|הם|\S+)\s+(?:כתב|כתבה|כתבו|שלח|שלחה|שלחו)|בהתכתבות|בשרשור/;
+const isDraftRequest = (q) => { const s = String(q ?? '').trim(); return DRAFT_VERB.test(s) && !MAIL_REF.test(s); };
+
 async function askInner(user, actor, question, opts = {}) {
   const q = String(question ?? '').trim().slice(0, 1000);
   if (!q) throw new Error('מה לשאול?');
@@ -697,6 +705,7 @@ async function askInner(user, actor, question, opts = {}) {
   // "מה X כתב לי?" — המיילים בלבד (כשיש מיילים); בלי סוכנים ובלי ידע ארגוני
   const personMail = isPersonMail(q) && MailAsk.available(user.id);
   if (personMail) routed = { ...routed, mail: true, agent: null, agents: [], simple: true };
+  else if (isDraftRequest(q)) routed = { ...routed, mail: false };
   const mailOn = routed.mail && MailAsk.available(user.id);
   const keys = routed.agents?.length ? routed.agents : routed.agent ? [routed.agent] : [];
   /*
@@ -883,5 +892,5 @@ function recentLog({ limit = 100 } = {}) {
 
 module.exports = {
   init, catalog, allowedFor, setConfig, ask, asText, asMessages, runAgent, route, adviseRoute, advise, recentLog,
-  _internal: { isPersonMail, combine, splitDraft, systemFor, toolsFor, skillText, referenceFiles, proposeTasks, projectContext, manifest, runAgent, WEB_RULE }
+  _internal: { isPersonMail, isDraftRequest, combine, splitDraft, systemFor, toolsFor, skillText, referenceFiles, proposeTasks, projectContext, manifest, runAgent, WEB_RULE }
 };
