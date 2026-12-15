@@ -1313,7 +1313,7 @@ const where = (s, company) => (company && company !== s.company ? ` (ב${Priorit
 /**
  * לכל שורה בלי הזמנה — תמיד יש מק"ט, תת פרק ומשאב:
  *   1. פריט שתיאורו זהה בקטלוג;
- *   2. המק"ט שהספק נקלט בו — בכל החברות (החברה הזו קודם), הקרוב ביותר בתיאור או הנפוץ;
+ *   2. המק"ט שהספק נקלט בו — בכל החברות (החברה הזו קודם), הקרוב ביותר בתיאור (לפחות מילה משותפת; אין — הלאה);
  *   3. שורות דומות בתיאור מכל ספק ומכל חברה (אינדקס);
  *   4. ‎000‎ בקידוד שבו הספק נקלט; 5. ‎000‎ בקידוד הכללי של החברה.
  */
@@ -1361,10 +1361,13 @@ async function codeLines(s) {
   const supGen = [...gen.values()].sort((a, b) => b.n - a.n)[0]?.h;
   const general = await GrLines.generalCoding(s.company).catch(() => null);
   for (const l of todo) {
-    if (valid.length) {
-      const best = valid.length === 1 ? valid[0]
-        : valid.map((e) => ({ e, sc: Math.max(...e.des.map((d) => similarity(l.description, d)), similarity(l.description, e.p.PARTDES)) }))
-          .sort((a, b) => b.sc - a.sc || b.e.n - a.e.n)[0].e;
+    // 🔤 רק מק"ט שיש לו לפחות מילה משותפת עם השורה (16.12.26, test11: "חול מחצבה" קיבל את מק"ט המלט — המק"ט היחיד של
+    // הספק). אין דמיון — לא "הנפוץ" של הספק, אלא השלבים הבאים: שורה דומה, ‎000‎ בקידוד של הספק, ‎000‎ הכללי
+    const scored = valid.map((e) => ({ e, sc: Math.max(...e.des.map((d) => similarity(l.description, d)), similarity(l.description, e.p.PARTDES)) }))
+      .filter((x) => x.sc > 0)
+      .sort((a, b) => b.sc - a.sc || b.e.n - a.e.n);
+    if (scored.length) {
+      const best = scored[0].e;
       l.part = partOf(best.p, `כמו בקליטות קודמות של הספק${best.own ? '' : where(s, best.h.company)}`);
       continue;
     }
