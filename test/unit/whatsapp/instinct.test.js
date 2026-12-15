@@ -352,6 +352,26 @@ test('הודעה יזומה — שאלת המשך על הבקשה ("לשריין
   assert.doesNotMatch(system, /פרטים אישיים, או לבצע פעולה\./, 'לא "כל פעולה" — רק פעולה במערכות שלנו');
 });
 
+test('הודעה יזומה שסווגה "מבקשת מידע" אבל שייכת לבקשה של עובד — עוברת אליו (הוא מחליט מה לענות), ולא נבלעת', async (t) => {
+  // באג 15.12.26: "הטיסה ליפן מחר עדיין רלוונטית? אם כן, מספיק לכתוב לי מאיזה שדה אתה יוצא" — נחסם, והעובד לא ידע שנשאל
+  const wa = setup(t);
+  const u = person();
+  let reqId = 0;
+  const claude = ai(t, { related: () => ({ request_id: reqId, asks_for_info: true, reason: 'שואל מאיזה שדה' }) });
+  await say(u.phone, 'אינסטינקט, תמצא לי טיסה ליפן מחר');
+  await settle();
+  reqId = D.get('SELECT id FROM instinct_requests WHERE user_id = ?', u.id).id;
+  await fromInstinct('מצאתי שתי אפשרויות', outIdOf(u));
+  wa.clear();
+  t.mock.method(Date, 'now', () => Date.prototype.valueOf.call(new Date()) + 3 * 60 * 60 * 1000);
+  await fromInstinct('הטיסה ליפן מחר עדיין רלוונטית? אם כן, מספיק לכתוב לי מאיזה שדה אתה יוצא.');
+  Date.now.mock.restore();
+  await settle();
+  assert.deepEqual(toUser(wa, u).map((c) => c.body.message), ['הטיסה ליפן מחר עדיין רלוונטית? אם כן, מספיק לכתוב לי מאיזה שדה אתה יוצא.']);
+  assert.equal(D.get("SELECT status FROM instinct_requests WHERE user_id = ? AND kind = 'question'", u.id)?.status, 'open', 'התשובה של העובד תחזור לאינסטינקט');
+  assert.match(claude.calls.at(-1).opts.system, /מאיזה שדה הוא יוצא/, 'ה-AI מקבל את הכלל: פרט שהעובד עצמו מוסר — אינו בקשת מידע');
+});
+
 /*
  * באג 22.11.26: הרשימה יצאה לאינסטינקט כתשובה לשאלה שלו (kind ‎answer‎), והוא שלח מעצמו, שעתיים אחר כך, "תזכורת
  * ל-10:30: …" וקישור. ה-AI ראה רק בקשות (‎request‎), לא תשובות — ולא מצא למה זה שייך: שתי התראות "לא קשורה לבקשה".
