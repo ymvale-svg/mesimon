@@ -1961,6 +1961,16 @@ async function createDraft(user, s) {
     await Priority.setHeader(c, docno, { TAXCODE: noVat() })
       .catch((err) => problems.push({ what: 'הקבלה נקלטה עם מע"מ — שנו בפריוריטי ל"ללא מע"מ"', err: `קוד מס ${noVat()}: ${err.message}` }));
   }
+  // 📎 הנספחים — לפני השורות: בחברה שבה פריוריטי דוחה שורה כשאין עדיין תעודה בנספחים ("חובה לצרף תעודת משלוח
+  // חתומה…") כל השורות נפלו, גם על 000 (סקירה 6.12.26, GR26000412)
+  for (const f of s.files.filter((x) => !x.attached)) {
+    try {
+      f.attached = true;
+      await Priority.attach(c, docno, { buf: fs.readFileSync(f.path), mime: f.mime, description: f.label === 'מסמך ראשי' ? `${docName(s.doc)} ${s.doc.doc_number}`.slice(0, 32) : f.label });   // התיאור בפריוריטי נחתך אחרי ~32 תווים
+    } catch (err) {
+      problems.push({ what: `${f.label === 'מסמך ראשי' ? 'צילום המסמך' : f.label} לא צורף לנספחים`, err: `נספח ${f.label}: ${err.message}` });
+    }
+  }
   // כמות 0 — לא התקבל; כמות במינוס — שורת הנחה / זיכוי מהמסמך, נקלטת כמו שהיא
   for (const l of s.lines.filter((x) => Number(x.qty) !== 0 && Number.isFinite(Number(x.qty)))) {
     l.skipped = false;
@@ -2024,7 +2034,7 @@ async function createDraft(user, s) {
         (s.notes ??= []).push(`שורה ${l.n} (${l.description}) נקלטה על מק"ט כללי 000, ${used.chapter} ${used.chapterDes} / ${used.topic} ${used.topicDes}${l.part?.code && l.part.code !== '000' ? ` — ${l.part.code} נדחה בפריוריטי` : ''}`);
         problems.push({ what: null, err: `שורה ${l.n}: ${l.part?.code ?? ''} נדחה (${err.message}), נקלטה על 000 ${used.chapter}/${used.topic}` });
       } else {
-        problems.push({ what: `שורה ${l.n} (${l.description}) לא נקלטה`, err: `שורה ${l.n}: ${err.message} / 000: ${last?.message}` });
+        problems.push({ what: `שורה ${l.n} (${l.description}) לא נקלטה`, err: `שורה ${l.n}: ${err.message} / 000: ${last?.message}`, lineFail: err.message });
       }
     }
   }
@@ -2035,17 +2045,25 @@ async function createDraft(user, s) {
   // פרטים (‎DETAILS‎, עד 24 תווים) — שם המקבל ומספר התעודה; מוצג ברשימת התעודות בחשבונית הספק
   await Priority.setHeader(c, docno, { DETAILS: receiverDetails(user, s.doc.doc_number) }).catch(() => {});
   s.rebuild = false;
-  for (const f of s.files.filter((x) => !x.attached)) {
-    try {
-      f.attached = true;
-      await Priority.attach(c, docno, { buf: fs.readFileSync(f.path), mime: f.mime, description: f.label === 'מסמך ראשי' ? `${docName(s.doc)} ${s.doc.doc_number}`.slice(0, 32) : f.label });   // התיאור בפריוריטי נחתך אחרי ~32 תווים
-    } catch (err) {
-      problems.push({ what: `${f.label === 'מסמך ראשי' ? 'צילום המסמך' : f.label} לא צורף לנספחים`, err: `נספח ${f.label}: ${err.message}` });
-    }
-  }
   // דו-שיח פנימי שנכשל — לא משהו שהעובד יכול לתקן; רק למנהל
   await writeDialog(user, s).catch((err) => problems.push({ what: null, err: `דו-שיח פנימי: ${err.message}` }));
-  return problems;
+  return sameLineFailures(problems, s.lines.filter((x) => Number(x.qty) !== 0 && Number.isFinite(Number(x.qty)) && !x.skipped).length);
+}
+
+/**
+ * ⚠️ כמה שורות שנדחו מאותה סיבה בפריוריטי — משפט אחד לעובד, עם הסיבה (ולא "שורה N לא נקלטה" לכל שורה; סקירה 6.12.26:
+ * 8 משפטים זהים). הפירוט לכל שורה נשאר למנהלי המערכת (‎err‎).
+ */
+function sameLineFailures(problems, total) {
+  const by = new Map();
+  for (const p of problems.filter((x) => x.lineFail)) by.set(p.lineFail, [...(by.get(p.lineFail) ?? []), p]);
+  return problems.flatMap((p) => {
+    const same = p.lineFail ? by.get(p.lineFail) : null;
+    if (!same || same.length < 2) return [p];
+    const reason = String(p.lineFail).trim().replace(/[.\s]+$/, '');
+    const head = same.length === total ? `${same.length} השורות` : `${same.length} שורות`;
+    return [{ ...p, what: p === same[0] ? `${head} לא נקלטו — פריוריטי: "${reason}"` : null }];
+  });
 }
 
 /** "ישראל כהן 643340" — השם מתקצר כך שהמספר תמיד נכנס ב-24 התווים */
