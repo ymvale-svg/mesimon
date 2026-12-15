@@ -1284,7 +1284,9 @@ const tgAgo = (at) => {
 /** אבחון: האם מאזינים לאינסטינקט, ומה הגיע לאחרונה */
 function tgListenLines(st) {
   const l = (st.listening || []).at(-1);
-  const lines = [`👂 *האזנה:* ${!l ? 'לא פעילה' : l.ok ? 'פעילה ✅' : l.error ? `נכשלה — ${l.error.slice(0, 150)}` : 'מתחילה…'}`];
+  const lines = [];
+  if (st.connected) lines.push(`🔌 *חיבור חי:* ${st.live?.error ? `תקלה — ${st.live.error.slice(0, 150)}` : st.live?.at ? `פעיל ✅ (נבדק ${tgAgo(st.live.at)})` : 'עולה…'}${st.live?.reconnects ? ` · התחבר מחדש ${st.live.reconnects} פעמים` : ''}`);
+  lines.push(`👂 *האזנה:* ${!l ? 'לא פעילה' : l.ok ? 'פעילה ✅' : l.error ? `נכשלה — ${l.error.slice(0, 150)}` : 'מתחילה…'}`);
   if (l?.lastIn) lines.push(`📥 *תשובה אחרונה מאינסטינקט:* ${tgAgo(l.lastIn)}`);
   else if (st.lastIncoming) lines.push(`📥 *הודעה אחרונה בטלגרם:* ${tgAgo(st.lastIncoming.at)}${st.lastIncoming.mine ? '' : ' (לא מאינסטינקט)'}`);
   else lines.push('📥 עוד לא הגיעה הודעה מטלגרם מאז שהשרת עלה');

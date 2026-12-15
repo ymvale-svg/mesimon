@@ -12,7 +12,7 @@ boot();
 
 /** ספרייה מזויפת: לקוח שמקליט מה נשלח, ומאפשר לירות אירועים (‎fire‎) */
 function fakeLib({ needPassword = false, authorized = true } = {}) {
-  const state = { sent: [], files: [], handlers: [], started: null, clients: [], history: [], polls: 0 };
+  const state = { sent: [], files: [], handlers: [], started: null, clients: [], history: [], polls: 0, getMe: 0, catchUp: 0, connects: 0 };
   class StringSession { constructor(s) { this.s = s; } save() { return this.s || 'SESSION-STRING'; } }
   class NewMessage { constructor(o) { this.kind = 'new'; this.o = o; } }
   class EditedMessage { constructor(o) { this.kind = 'edit'; this.o = o; } }
@@ -20,7 +20,9 @@ function fakeLib({ needPassword = false, authorized = true } = {}) {
   class TelegramClient {
     constructor(session) { this.session = session; state.clients.push(this); }
     setLogLevel() {}
-    async connect() {}
+    async connect() { state.connects += 1; this.connected = true; }
+    async getMe() { state.getMe += 1; return { id: 1 }; }
+    async catchUp() { state.catchUp += 1; }
     async disconnect() {}
     async checkAuthorization() { return authorized; }
     // כמו הספרייה: קוד שגוי ← ‎onError‎; ‎false‎ — שואלים שוב, ‎true‎ — עוצרים. קוד שפג — שגיאה
@@ -64,7 +66,8 @@ function setup(t, opts) {
     delete process.env.TELEGRAM_API_ID;
     delete process.env.TELEGRAM_API_HASH;
     Telegram._internal.cfg.SETTLE_MS = 4000;
-    Telegram._internal.cfg.POLL_MS = 5000;
+    Telegram._internal.cfg.POLL_MS = 30000;
+    Telegram._internal.cfg.KEEP_MS = 60000;
   });
   return fake;
 }
@@ -230,4 +233,39 @@ test('לא הצלחתי למצוא את אינסטינקט בטלגרם — הס
   const l = Telegram.status().listening[0];
   assert.equal(l.ok, false);
   assert.match(l.error, /instinctaibot/);
+});
+
+// באג 15.12.26: הבוט שולח לטלגרם, וטלגרם לא שולח חזרה — אחרי התחברות ראשונה (בקוד) אף אחד לא ביקש מטלגרם להתחיל לדחוף עדכונים
+test('חיבור חי וקבוע — מיד אחרי ההתחברות מבקשים מטלגרם את העדכונים, ושומר מחבר מחדש כשהחיבור נופל', async (t) => {
+  const fake = setup(t);
+  Telegram._internal.cfg.KEEP_MS = 15;
+  await Telegram.beginLogin('+972501234567');
+  await Telegram.submitCode('12345');
+  await tick();
+  assert.equal(fake.state.getMe, 1);
+  assert.ok(fake.state.catchUp >= 1, 'מיד אחרי ההתחברות — מבקשים את מצב העדכונים');
+  assert.ok(Telegram.status().live.at);
+  const c = fake.state.clients.at(-1);
+  c.connected = false; // החיבור נפל
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(c.connected, true);
+  assert.ok(Telegram.status().live.reconnects >= 1);
+  assert.equal(Telegram.status().connected, true);
+});
+
+test('חיבור חי — גם כשהשרת עולה עם התחברות שמורה', async (t) => {
+  const fake = setup(t);
+  D.setSetting(Telegram.SESSION_KEY, require('../../../server/core').Secrets.encrypt('SAVED'));
+  await Telegram.connect();
+  assert.equal(fake.state.getMe, 1);
+  assert.ok(fake.state.catchUp >= 1);
+});
+
+test('חיבור חי — טלגרם חסם את העדכונים: הסיבה ב"מצב"', async (t) => {
+  const fake = setup(t);
+  fake.lib.TelegramClient.prototype.catchUp = async function () { this.updates = { authorizationError: { errorMessage: 'AUTH_KEY_DUPLICATED' } }; };
+  await Telegram.beginLogin('+972501234567');
+  await Telegram.submitCode('12345');
+  await tick();
+  assert.equal(Telegram.status().live.error, 'AUTH_KEY_DUPLICATED');
 });

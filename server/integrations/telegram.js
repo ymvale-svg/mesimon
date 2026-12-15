@@ -20,7 +20,7 @@ const SESSION_KEY = 'telegram_session';
  * בוטים בטלגרם כותבים תשובה בהדרגה — עורכים את אותה הודעה עד שהיא גמורה. הודעה עוברת הלאה רק אחרי ‎SETTLE_MS‎ בלי
  * עריכה, בגרסה האחרונה שלה — כדי שהעובד לא יקבל חצי תשובה.
  */
-const cfg = { SETTLE_MS: 4000, STEP_MS: 90 * 1000, POLL_MS: 5000 }; // ‎STEP_MS‎ — שלב בהתחברות שלא מתקדם: שגיאה ברורה, לא המתנה בלי סוף
+const cfg = { SETTLE_MS: 4000, STEP_MS: 90 * 1000, POLL_MS: 30 * 1000, KEEP_MS: 60 * 1000 }; // ‎STEP_MS‎ — שלב בהתחברות שלא מתקדם: שגיאה ברורה, לא המתנה בלי סוף
 
 /** הבטחה עם תקרת זמן — טלגרם לא נגיש מהשרת לא תוקע את הבוט (15.12.26: "לוקח לו זמן לענות") */
 function within(promise, ms, what) {
@@ -35,6 +35,7 @@ let client = null; // החיבור הפעיל (אחרי התחברות)
 let connecting = null;
 let login = null;  // התחברות שבאמצע: { client, phone, step, code, password, done }
 const listeners = []; // { peer, handler, active, entityId, error, lastIn }
+const live = { timer: null, at: 0, error: '', reconnects: 0 }; // השומר של החיבור החי
 let seen = null;       // ההודעה הנכנסת האחרונה (מכל שולח) — לאבחון ב"טלגרם מצב"
 
 function load() {
@@ -83,10 +84,36 @@ async function connect() {
       throw new Error('ההתחברות לטלגרם פגה — צריך להתחבר מחדש ("טלגרם התחבר")');
     }
     client = c;
+    await goLive(c);
     for (const l of listeners) attach(l);
     return c;
   })();
   try { return await connecting; } finally { connecting = null; }
+}
+
+/**
+ * 🔌 חיבור חי וקבוע (15.12.26: "הבוט שולח לטלגרם, וטלגרם לא שולח חזרה"). טלגרם דוחף הודעות נכנסות רק לחיבור שביקש
+ * את מצב העדכונים — אחרי התחברות ראשונה (בקוד) זה לא קרה מעצמו. כאן: מבקשים (‎getMe‎ + ‎catchUp‎) מיד כשהחיבור עולה,
+ * ושומר שבודק כל ‎KEEP_MS‎ שהחיבור פתוח — מתחבר מחדש אם נפל, ומשלים עדכונים שפוספסו בזמן הניתוק.
+ */
+async function goLive(c) {
+  const check = async () => {
+    if (client !== c) { clearInterval(live.timer); return; }
+    try {
+      if (c.connected === false) { await within(c.connect(), cfg.STEP_MS, 'חיבור מחדש'); live.reconnects += 1; }
+      await c.catchUp?.();
+      const blocked = c.updates?.authorizationError;
+      live.error = blocked ? String(blocked.errorMessage || blocked.message || blocked) : '';
+      live.at = Date.now();
+    } catch (err) {
+      live.error = err.message;
+    }
+  };
+  clearInterval(live.timer);
+  try { await c.getMe?.(); } catch (err) { live.error = err.message; }
+  await check();
+  live.timer = setInterval(() => { void check(); }, cfg.KEEP_MS);
+  live.timer.unref?.();
 }
 
 // ---------------------------------------------------------------------------
@@ -147,6 +174,7 @@ async function beginLogin(phone) {
   }).then(() => {
     D.setSetting(SESSION_KEY, Secrets.encrypt(c.session.save()));
     client = c;
+    void goLive(c);
     for (const l of listeners) attach(l);
     mine.step = 'done';
     mine.seq += 1;
@@ -319,13 +347,15 @@ function listen(peer, handler, { active = null } = {}) {
 /** מצב — לתצוגה ולבוט */
 function status() {
   return {
-    available: available(), configured: configured(), connected: Boolean(client), login: loginStep(),
+    available: available(), configured: configured(), connected: Boolean(client) && client.connected !== false, login: loginStep(),
+    live: { at: live.at || null, error: live.error, reconnects: live.reconnects },
     listening: listeners.map((l) => ({ peer: l.peer, ok: Boolean(l.attached && l.entityId), error: l.error || l.pollError || '', lastIn: l.lastIn?.at ?? null })),
     lastIncoming: seen
   };
 }
 
 async function logout() {
+  clearInterval(live.timer);
   if (client) await client.disconnect().catch(() => {});
   client = null;
   D.setSetting(SESSION_KEY, '');
@@ -333,5 +363,5 @@ async function logout() {
 
 module.exports = {
   SESSION_KEY, available, configured, connect, beginLogin, submitCode, submitPassword, cancelLogin, loginStep, sendText, sendFile, listen, status, logout,
-  _internal: { cfg, attach, normalize, setClient: (c) => { client = c; }, setLib: (x) => { lib = x; }, reset: () => { reset(); for (const l of listeners) l.detach?.(); client = null; listeners.length = 0; lib = undefined; seen = null; } }
+  _internal: { cfg, attach, normalize, setClient: (c) => { client = c; }, setLib: (x) => { lib = x; }, reset: () => { reset(); clearInterval(live.timer); Object.assign(live, { timer: null, at: 0, error: '', reconnects: 0 }); for (const l of listeners) l.detach?.(); client = null; listeners.length = 0; lib = undefined; seen = null; } }
 };

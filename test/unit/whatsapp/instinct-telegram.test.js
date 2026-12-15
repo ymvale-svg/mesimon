@@ -241,11 +241,12 @@ test('הבדיקה התקופתית של השיחה בטלגרם — רק כשי
 
 test('"טלגרם מצב" — מראה אם מאזינים לאינסטינקט ומתי הגיעה ממנו תשובה', async (t) => {
   const { wa } = setup(t);
-  t.mock.method(Telegram, 'status', () => ({ available: true, configured: true, connected: true, login: null,
+  t.mock.method(Telegram, 'status', () => ({ available: true, configured: true, connected: true, login: null, live: { at: Date.now() - 30 * 1000, error: '', reconnects: 0 },
     listening: [{ peer: '@instinct_ai', ok: true, error: '', lastIn: Date.now() - 120 * 1000 }], lastIncoming: null }));
   const admin = person('superadmin');
   await say(admin.phone, 'טלגרם מצב');
   const text = toUser(wa, admin).at(-1).body.message;
+  assert.match(text, /חיבור חי:\* פעיל ✅ \(נבדק לפני 30 שניות\)/);
   assert.match(text, /האזנה:\* פעילה/);
   assert.match(text, /תשובה אחרונה מאינסטינקט:\* לפני 2 דקות/);
   t.mock.method(Telegram, 'status', () => ({ available: true, configured: true, connected: true, login: null,
