@@ -2378,3 +2378,41 @@ test('שאלת הפרויקט: "היי" / "שלום" — לא חיפוש פרו�
   r = await say('אלעד 49 צפון');
   assert.match(r.text, /איזו דרישה\?/);
 });
+
+// סקירה לילית 14.12.26 (שזר): בשאלה "התכוונת ל…" — "שלח את ההזמנה לכאן" הפך לשם הפריט; ושעה אחר כך, כשהדרישה חיכתה לתיאור,
+// "תפסיק לכתוב לי טיפים" נבלע בתיאור (#422 — תשובה קצרה אחרי הפסקה). פקודות של הבוט ו"שלח את ההזמנה" — לא תיאור של פריט.
+test('"התכוונת ל…": "שלח את ההזמנה לכאן" / "שלח את הדרישה" — כמו "סיום", לא שם הפריט', async (t) => {
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  priority(t);
+  ai(t);
+  const { say } = H.chat(t, u);
+  await toItems(say);
+  let r = await say('10 שקי מלט, 5 קוב בטון לתקרה');
+  assert.match(r.text, /התכוונת ל/);
+  for (const cmd of ['שלח את ההזמנה לכאן', 'שלח הזמנה', 'תשלח את הדרישה']) {
+    r = await say(cmd);
+    assert.match(r.text, /קודם — \*בטון\*/, cmd);
+    assert.doesNotMatch(r.text, /✏️|🆕 \*(?:שלח|תשלח)/, cmd);
+  }
+});
+
+test('דרישה שמחכה לתשובה על פריט: "תפסיק לכתוב לי טיפים" — מכבה טיפים, לא נבלע בתיאור הפריט', async (t) => {
+  H.companies(t, 'test11');
+  const PD = require('../../../server/priority/purchase-demand');
+  const D = require('../../../server/core').Db;
+  for (const how of ['active', 'paused']) {
+    const u = buyerWorker();
+    priority(t);
+    ai(t);
+    const { say } = H.chat(t, u);
+    await toItems(say);
+    let r = await say('10 שקי מלט, 5 קוב בטון לתקרה');
+    assert.match(r.text, /התכוונת ל/);
+    if (how === 'paused') PD._pause(u.id);
+    r = await say('תפסיק לכתוב לי טיפים');
+    assert.match(r.text, /לא אשלח יותר טיפים/, how);
+    assert.doesNotMatch(r.text, /✏️|טיפים\*/, how);
+    assert.equal(D.userPrefs(u.id)?.botPrefs?.tips, false, how);
+  }
+});

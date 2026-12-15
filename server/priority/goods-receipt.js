@@ -32,7 +32,8 @@ const path = require('node:path');
 
 const D = require('../core').Db;
 const Claude = require('../integrations').Claude;
-const { BTN, labels, sameLabel } = require('../whatsapp').WaUi;
+const WaUi = require('../whatsapp').WaUi;
+const { BTN, labels, sameLabel } = WaUi;
 const Prefs = require('./priority-prefs');
 const FastMode = require('./fast-mode');
 const Lists = require('./priority-lists');
@@ -122,6 +123,7 @@ function buttonsFor(s) {
   if (s.confirmCancel) return [BTN.confirmCancel, BTN.backToDraft];
   if (s.confirmFinal) return [BTN.confirmFinal, BTN.backToDraft];
   if (s.talk) return s.talk.kind === 'confirm' ? [BTN.yes, BTN.no] : (s.talk.options ?? []).map((o) => o.btn);
+  if (s.escape) return [GR_BACK_BTN, BTN.cancel];
   if (s.pendingNew) return ['צרף כנספח', LATER_BTN, 'להתעלם ❌'];
   if (s.pendingList) return [BTN.yes, BTN.no];
   if (s.step === 'supplier') return supplierButtons(s);
@@ -261,6 +263,9 @@ const isTrigger = (text) => TRIGGER.test(String(text ?? ''));
 const isPriority = (text) => PRIORITY.test(String(text ?? ''));
 /** תשובה לשאלה של קבלת הסחורה קצרה. משפט ארוך שלא התאים לשלב — כנראה בקשה אחרת (משימה) */
 const looksUnrelated = (t) => String(t ?? '').trim().split(/\s+/).filter(Boolean).length >= 6;
+// כיתוב של כפתור של הבוט (תפריט, ‎BTN‎…) או שם של זרימה — לא תשובה בשפה חופשית לשאלה שמחכה לשם (ספק וכו')
+const FLOW_NAME = /^(?:📦\s*|🛒\s*)?(?:קבלת\s+סחורה|דרישת\s+רכש)(?:\s*[📦🛒])?$/u;
+const isFlowLabel = (t) => FLOW_NAME.test(String(t ?? '').trim()) || WaUi.isBotLabel(t);
 
 /** ההודעה אינה לקבלת הסחורה — משהים אותה, והבוט הרגיל מטפל בהודעה */
 function pass(s, why) {
@@ -2654,6 +2659,8 @@ async function handle({ user, text = '', file = null, reaction = false, allow = 
     return { replies: [ok ? `↩️ הנספח האחרון הוסר${s.docno && undo.num ? ` מ-${s.docno}` : ''}.` : '⚠️ לא הצלחתי להסיר את הנספח. מנהל המערכת קיבל הודעה.'], status: ok ? 'ok' : 'error', result: 'ביטול נספח' };
   }
   if (t === '👎' && !reaction && !file && prev && !s.docno) {
+    // 🏷️ הכינוי שנלמד / נוצל בתשובה האחרונה היה שגוי
+    if (s.lastAlias) Converse.forget(s.company, s.lastAlias.field, s.lastAlias.text);
     // שלב אחד אחורה — המצב שלפני התשובה האחרונה (רק לפני שנפתחה טיוטא; שינוי בפריוריטי לא מתבטל כך)
     const back = JSON.parse(prev.snap);
     const keep = new Set((back.files ?? []).map((f) => f.path));
@@ -2718,6 +2725,9 @@ async function handle({ user, text = '', file = null, reaction = false, allow = 
     }
   }
 
+  // הכפתורים שהעובד ראה — לבן השיח ("השני" ← הכפתור), לפני שהבחירות יורדות
+  s.shownButtons = buttonsFor(s);
+  s.shownChoices = s.choices ?? null;
   // כפתור מרשימה ← מספר האפשרות. הבחירות תקפות לתשובה אחת בלבד (שלב שמציג רשימה — קובע אותן מחדש)
   if (!file && s.choices?.step === s.step) {
     const i = (s.choices.list ?? []).findIndex((b) => sameLabel(t, b));
@@ -2757,6 +2767,7 @@ async function handle({ user, text = '', file = null, reaction = false, allow = 
   }
   // 🗣 "רגע, טעיתי" (בן השיח) — כמו 👎: שלב אחורה (רק לפני הטיוטא)
   if (out.goBack) {
+    if (s.lastAlias) Converse.forget(s.company, s.lastAlias.field, s.lastAlias.text);
     if (prev && !s.docno) {
       const back = JSON.parse(prev.snap);
       save(user.id, back);
@@ -2813,13 +2824,19 @@ const GR_TALK_NOTES = [
   'פרויקט נקבע רק משלב הפרויקט והלאה. שם של פרויקט בשלב מוקדם יותר — chat ("אקבע אותו כשנגיע לפרויקט").',
   'עד הטיוטא שום דבר לא נכתב בפריוריטי. "סיום" בשלב הנספחים פותח את הטיוטא — העובד לוחץ עליו בעצמו.'
 ];
-const GR_TALK_LABELS = { company: '🏢 חברה', supplier: '🚚 ספק', pay: '💳 תנאי תשלום', vat: 'מע"מ', order: '🧾 הזמנה', project: '📁 פרויקט', warehouse: '🏬 מחסן', area: '📍 אזור' };
+const GR_TALK_LABELS = { option: '', company: '🏢 חברה', supplier: '🚚 ספק', pay: '💳 תנאי תשלום', vat: 'מע"מ', order: '🧾 הזמנה', project: '📁 פרויקט', warehouse: '🏬 מחסן', area: '📍 אזור' };
 /** מה מותר לקבוע בכל שלב (שלב שלא כאן — בלי בן שיח) */
 const GR_TALK_FIELDS = {
   doctype: [], company: ['company'], supplier: ['supplier', 'pay', 'vat'], header: ['supplier', 'pay', 'vat'], order: ['order', 'supplier', 'pay'],
   lines: ['pay'], parts: ['pay'], parts_build: ['pay'], chapter: ['pay'], project: ['project', 'pay'], warehouse: ['warehouse', 'project', 'pay'],
-  area: ['area', 'warehouse', 'project', 'pay'], files: ['area', 'warehouse', 'project', 'pay'], supplier_docs: []
+  area: ['area', 'warehouse', 'project', 'pay'], files: ['area', 'warehouse', 'project', 'pay'], supplier_docs: [],
+  // אחרי שנפתחה טיוטא — רק הסבר, וביטול דרך שאלת האישור ("כן, לבטל 🗑️")
+  review: [], shortage: []
 };
+/** שלבים שאחרי הטיוטא — בן השיח רק מסביר, ולא לוחץ על כפתורים (מאשר / שליחת מייל חוסר לספק) */
+const GR_AFTER_DRAFT = ['review', 'shortage'];
+// כפתורים שבן השיח לא לוחץ בשם העובד: ביטול, "סיום" (פותח טיוטא), אישור סופי, "ספק חדש — לרכש" (פנייה לרכש)
+const GR_NO_TALK_BUTTONS = () => [BTN.cancel, BTN.done, BTN.approve, BTN.confirmFinal, BTN.confirmCancel, SEND_SUP_BTN];
 const grSafe = async (fn) => { try { return await fn(); } catch { return null; } };
 
 async function grCatalogs(s, t, fields) {
@@ -2830,6 +2847,11 @@ async function grCatalogs(s, t, fields) {
     cats[field] = list.map((x) => ({ id: String(id(x)), name: String(name(x) ?? '') }));
     raw[field] = new Map(list.map((x) => [String(id(x)), x]));
   };
+  // הכפתורים שעל השאלה הפתוחה ("השני", "זה של אבי" ← הכפתור)
+  if (!GR_AFTER_DRAFT.includes(s.step)) {
+    const btns = (s.shownButtons ?? []).filter((b) => b && !GR_NO_TALK_BUTTONS().some((x) => sameLabel(b, x)));
+    if (btns.length) { cats.option = btns.map((b) => ({ id: b, name: b })); raw.option = new Map(btns.map((b) => [b, b])); }
+  }
   put('company', s.companyOptions ?? [], (c) => c, (c) => Priority.companyOf(c).name);
   if (fields.includes('supplier') && s.company) {
     const seen = new Map();
@@ -2876,6 +2898,11 @@ function grState(s) {
 /** קביעת שדה מבן השיח ← ‎{ out }‎ (השלב הבא) או ‎{ note }‎ (עדכון, והשאלה הפתוחה נשארת) */
 async function grSet(user, s, field, x) {
   switch (field) {
+    case 'option': {
+      // כפתור מרשימה — השלב מבין אותו כמספר האפשרות (‎s.choices‎, כמו בלחיצה)
+      const i = s.shownChoices?.step === s.step ? (s.shownChoices.list ?? []).findIndex((b) => sameLabel(x, b)) : -1;
+      return { out: await stepCore(user, s, i >= 0 ? String(i + 1) : x, null) };
+    }
     case 'company':
       s.company = x; s.via = 'direct';
       return { out: await resolveSupplier(s) };
@@ -2912,6 +2939,16 @@ async function grSet(user, s, field, x) {
 }
 
 /** תשובה לשאלה של בן השיח (כפתורים) — ‎null‎: לא תשובה לה, וההודעה מטופלת כרגיל */
+const grId = (f, x) => (f === 'area' ? x.chapter : x.code ?? x);
+const grName = (f, x) => (f === 'area' ? areaName(x) : f === 'project' ? x.des : x.name ?? '');
+const GR_STEP_FIELD = { company: 'company', supplier: 'supplier', order: 'order', project: 'project', warehouse: 'warehouse', area: 'area' };
+/** הכינוי משנה משהו שכבר נקבע (ולא את מה שנשאל עכשיו) — שואלים קודם */
+function grAliasChanges(s, from, alias) {
+  if (GR_STEP_FIELD[from] === alias.field) return false;
+  const cur = { supplier: s.supplier?.code, project: s.project?.code, warehouse: s.warehouse, area: s.area?.chapter }[alias.field];
+  return Boolean(cur) && cur !== alias.id;
+}
+
 async function grOnTalk(user, s, t) {
   const tk = s.talk;
   s.talk = null;
@@ -2921,6 +2958,7 @@ async function grOnTalk(user, s, t) {
   if (tk.kind === 'confirm') {
     if (YES.test(t) || sameLabel(t, BTN.yes)) x = pick(tk.id);
     else if (/^(לא|אל|no|👎|❌)([\s,.!]|$)/i.test(t) || sameLabel(t, BTN.no)) {
+      if (tk.alias && tk.heard) Converse.forget(s.company, tk.field, tk.heard);
       const r = reply(s, `בסדר, לא שיניתי. 👍\n\n${tk.asked ?? ''}`.trim());
       s.lastPrompt = tk.asked;
       return r;
@@ -2931,23 +2969,29 @@ async function grOnTalk(user, s, t) {
   }
   s.lastPrompt = tk.asked;
   if (!x) return null;
+  if (tk.heard && Converse.learn(s.company, tk.field, tk.heard, grId(tk.field, x), grName(tk.field, x))) s.lastAlias = { field: tk.field, text: tk.heard };
   const r = await grSet(user, s, tk.field, x);
   return r.out ?? reply(s, `${r.note}\n\n${tk.asked ?? ''}`.trim());
 }
 
 async function grUnderstand(user, s, t, { asked, from }) {
-  if (!Claude.isEnabled()) return null;
   // ⚡ בטיוטא של המצב המהיר — כל השדות
   const fields = s.fast && from === 'files' ? ['supplier', 'vat', 'area', 'warehouse', 'project', 'pay'] : GR_TALK_FIELDS[from] ?? [];
   const { cats, raw } = await grCatalogs(s, t, fields);
-  const res = await Converse.turn({
+  // 🏷️ כינוי שנלמד — בלי AI (לשדה שנשאל / שעוד לא נקבע; שינוי — שאלה)
+  const alias = Converse.aliasHit(s.company, t, cats, Object.keys(cats).filter((f) => f !== 'option'));
+  if (!alias && !Claude.isEnabled()) return null;
+  const res = alias ? { say: '', actions: [{ type: grAliasChanges(s, from, alias) ? 'confirm' : 'set', field: alias.field, id: alias.id, text: '' }] } : await Converse.turn({
     flow: 'goods_receipt', step: from, asked, text: t, state: grState(s), catalogs: cats, fields: Object.keys(cats),
-    log: s.talkLog ?? [], notes: GR_TALK_NOTES, userId: s.uid
+    log: s.talkLog ?? [], notes: GR_TALK_NOTES, userId: s.uid, company: s.company
   });
   if (!res) return null;
+  if (alias) s.lastAlias = { field: alias.field, text: t };
   const { say, actions } = res;
   const has = (ty) => actions.some((a) => a.type === ty);
-  const tag = (r, what) => (r ? { ...r, result: `בן שיח: ${what}` } : r);
+  const tag = (r, what) => (r ? { ...r, result: `בן שיח: ${alias ? 'כינוי — ' : ''}${what}` } : r);
+  // אחרי הטיוטא: ביטול — רק דרך שאלת האישור; אין שלב אחורה
+  if (s.docno && has('cancel')) return tag(askCancel(user, s, { mark: say ? `${say}\n\n🗑️` : '🗑️', result: 'בן שיח: שאלת ביטול' }), 'שאלת ביטול');
   // השאלה הפתוחה, אחרי מה שבן השיח אמר — לא אותה הודעה שוב
   const again = (pre) => {
     if (s.fast && s.step === 'files') return fastAgain(s, pre);
@@ -2973,6 +3017,7 @@ async function grUnderstand(user, s, t, { asked, from }) {
     const r = await grSet(user, s, f, x);
     if (r.out) out = r.out;
     else if (r.note) notes.push(r.note);
+    if (!alias && f !== 'option' && t.split(/\s+/).length <= 4 && Converse.learn(s.company, f, t, a.id, grName(f, x))) s.lastAlias = { field: f, text: t };
   }
   if (lines && s.step === 'lines') out = (await stepCore(user, s, lines, null)) ?? out;
   else if (lines && s.fast && s.step === 'files') out = (await fastLineEdit(user, s, lines)) ?? out;
@@ -2983,12 +3028,12 @@ async function grUnderstand(user, s, t, { asked, from }) {
     const name = (id) => cats[ask.field]?.find((c) => c.id === id)?.name ?? id;
     s.choices = null;
     if (ask.type === 'confirm') {
-      s.talk = { kind: 'confirm', field: ask.field, id: ask.id, asked: base, items: { [ask.id]: raw[ask.field]?.get(ask.id) } };
-      return tag(reply(s, Converse.withSay(pre, ask.text || `${GR_TALK_LABELS[ask.field]}: *${name(ask.id)}*?`)), `לאשר ${ask.field} ${ask.id}`);
+      s.talk = { kind: 'confirm', field: ask.field, id: ask.id, asked: base, items: { [ask.id]: raw[ask.field]?.get(ask.id) }, heard: t, alias: Boolean(alias) };
+      return tag(reply(s, Converse.withSay(pre, ask.text || `${GR_TALK_LABELS[ask.field] ? `${GR_TALK_LABELS[ask.field]}: ` : ''}*${name(ask.id)}*?`)), `לאשר ${ask.field} ${ask.id}`);
     }
     const btns = labels(ask.ids.map(name));
-    s.talk = { kind: 'candidates', field: ask.field, options: ask.ids.map((id, i) => ({ id, btn: btns[i] })), asked: base, items: Object.fromEntries(ask.ids.map((id) => [id, raw[ask.field]?.get(id)])) };
-    return tag(reply(s, Converse.withSay(pre, ask.text || `${GR_TALK_LABELS[ask.field]} — איזה מהם?`)), `אפשרויות ${ask.field}`);
+    s.talk = { kind: 'candidates', field: ask.field, options: ask.ids.map((id, i) => ({ id, btn: btns[i] })), asked: base, items: Object.fromEntries(ask.ids.map((id) => [id, raw[ask.field]?.get(id)])), heard: t };
+    return tag(reply(s, Converse.withSay(pre, ask.text || `${GR_TALK_LABELS[ask.field] ?? ''} — איזה מהם?`.trim())), `אפשרויות ${ask.field}`);
   }
   if (out) {
     if (out.replies?.length) out.replies = [Converse.withSay(pre, out.replies[0]), ...out.replies.slice(1)];
@@ -3003,27 +3048,59 @@ async function grUnderstand(user, s, t, { asked, from }) {
   return tag(again(pre), notes.length ? 'עדכון' : 'תשובה');
 }
 
+/*
+ * 🛟 רשת הביטחון (15.12.26): הבוט לא התקדם באותו שלב 3 פעמים ברצף — לא שואלים שוב: מציעים לצאת (שלב אחורה / ביטול),
+ * ומנהלי המערכת מקבלים את ההודעות שלא הובנו.
+ */
+const GR_STUCK_MAX = 3;
+const GR_BACK_BTN = '↩️ שלב אחורה';
+const GR_BACK_TEXT = /^(?:↩️\s*)?(?:שלב\s+אחורה|אחורה|חזור|תחזור)(?:\s*↩️)?$/;
+function grStuckGuard(user, s, t, out, stuck, { asked, from }) {
+  if (!out || (out.s && out.s !== s)) return out;
+  if (!stuck) { s.stuck = null; return out; }
+  const st = s.stuck?.step === from ? s.stuck : { step: from, n: 0, texts: [] };
+  st.n += 1;
+  st.texts = [...st.texts, t].slice(-GR_STUCK_MAX);
+  s.stuck = st;
+  if (st.n < GR_STUCK_MAX) return out;
+  s.stuck = null;
+  s.escape = true;
+  s.choices = null;
+  alertAdmins(user, s, `הבוט לא הבין ${GR_STUCK_MAX} פעמים ברצף`, [`שלב: ${from}`, `השאלה: ${String(asked ?? '').replace(/\s+/g, ' ').slice(0, 200)}`, ...st.texts.map((x) => `• ${x}`)]);
+  const r = reply(s, ['🤔 אני לא מצליח להבין, ולא רוצה לשאול אותך שוב ושוב. מנהל המערכת קיבל את ההודעות, כדי שאלמד.', '',
+    asked, '', s.docno ? 'אפשר לכתוב אחרת, או לבטל את הקליטה.' : 'אפשר לכתוב אחרת, לחזור שלב (↩️) או לבטל את הקליטה.'].filter((x, i, a) => x || a[i - 1]).join('\n'));
+  s.lastPrompt = asked;
+  return { ...r, result: `לא הבין ${GR_STUCK_MAX} פעמים (שלב ${from}) — הצעה לצאת` };
+}
+
 /**
  * שלב בקבלה: קודם המזהה של השלב (‎stepCore‎). לא הבין ("לא מצאתי…", או "לא לקבלה") — בן השיח, על המצב שלפני.
+ * לא התקדם 3 פעמים — רשת הביטחון.
  */
 async function step(user, s, t, file, allow = { gr: true, pd: false }) {
-  if (!file && t && s.talk && !s.docno) {
+  const escaped = s.escape;
+  s.escape = false;
+  s.lastAlias = null;
+  if (escaped && !file && (sameLabel(t, GR_BACK_BTN) || GR_BACK_TEXT.test(t))) return { s, goBack: true, say: '', result: 'יציאה: שלב אחורה' };
+  if (!file && t && s.talk) {
     const a = await grOnTalk(user, s, t);
-    if (a) return a;
+    if (a) { s.stuck = null; return a; }
   }
   if (s.talk) s.talk = null;
   const asked = s.lastPrompt ?? '';
   const from = s.step;
+  const ctx = { asked, from };
   const before = JSON.stringify(s);
   const out = await stepCore(user, s, t, file, allow);
-  if (file || !t || s.docno || !(from in GR_TALK_FIELDS) || !Claude.isEnabled()) return out;
-  if (out && !out.miss && !(out.pass && !out.offerFiles)) return out;
+  const talkable = !file && t && (from in GR_TALK_FIELDS) && (!s.docno || GR_AFTER_DRAFT.includes(from));
+  if (!talkable) return grStuckGuard(user, s, t, out, false, ctx);
+  if (out && !out.miss && !(out.pass && !out.offerFiles)) return grStuckGuard(user, s, t, out, false, ctx);
   const after = JSON.stringify(s);
   Converse.restore(s, before);
-  const u = await grUnderstand(user, s, t, { asked, from });
-  if (u) return u;
+  const u = await grUnderstand(user, s, t, ctx);
+  if (u) return grStuckGuard(user, s, t, u, /תשובה$/.test(u.result ?? ''), ctx);
   Converse.restore(s, after);
-  return out;
+  return grStuckGuard(user, s, t, out, Boolean(out?.miss), ctx);
 }
 
 async function stepCore(user, s, t, file, allow = { gr: true, pd: false }) {
@@ -3121,6 +3198,10 @@ async function stepCore(user, s, t, file, allow = { gr: true, pd: false }) {
     case 'supplier': {
       // 🆕 "ספק חדש — לרכש" — בקשה לרכש לפתוח את הספק
       if (!file && isNewSupplier(t)) return askSupplierDocs(user, s);
+      // כיתוב של כפתור מהודעה קודמת, או שם הזרימה ("קבלת סחורה") — לא שם ספק לחיפוש (סקירה 14.12.26: "לא מצאתי ספק בשם 'קבלת סחורה'")
+      if (!file && isFlowLabel(t)) {
+        return reply(s, '⏳ מחכה לשם הספק — בחרו בכפתור, או כתבו שם / מספר ספק בפריוריטי. אין ספק כזה — *ספק חדש — לרכש* 🆕, או *ביטול*.');
+      }
       // "ספק …" / "שם ספק: …" גם כאן — רק השם
       t = supplierAnswer(t);
       const n = numberIn(t);
@@ -3631,6 +3712,7 @@ async function stepCore(user, s, t, file, allow = { gr: true, pd: false }) {
         }
         return showDraft(s);
       }
+      if (!out.question) return reply(s, '*מאשר* 👍, תיקון (מספר שורה וכמות, או תיאור חדש), שורה שחסרה (תיאור, כמות ומחיר), צילום של טבלת השורות, או *ביטול*.', { miss: true });
       return reply(s, out.question || '*מאשר* 👍, תיקון (מספר שורה וכמות, או תיאור חדש), שורה שחסרה (תיאור, כמות ומחיר), צילום של טבלת השורות, או *ביטול*.');
     }
     default:

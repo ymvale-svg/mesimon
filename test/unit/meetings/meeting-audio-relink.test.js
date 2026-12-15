@@ -9,7 +9,7 @@
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { boot, user, D } = require('../../helpers/db');
+const { boot, user, uniqueEmail, D } = require('../../helpers/db');
 const Auth = require('../../../server/core/auth');
 const MeetingAudio = require('../../../server/meetings/meeting-audio');
 const Store = require('../../../server/meetings/timeless-store');
@@ -92,9 +92,9 @@ test('relink — הפגישה, שם משימת הפגישה והנושא ב"סי
 
 test('relink — רק מי ששלח את ההקלטה, או מנהל מערכת', () => {
   const { audioId } = setup();
-  const other = Auth.loadActor('user', user({ role: 'employee', full_name: 'אחר רלינק', email: `other-rl${Date.now()}@corp.test` }).id);
+  const other = Auth.loadActor('user', user({ role: 'employee', full_name: 'אחר רלינק', email: uniqueEmail('other-rl', 'corp.test') }).id);
   assert.equal(MeetingAudio.relink(other, audioId, MeetingAudio.freeMeeting('רכש')), null);
-  const admin = Auth.loadActor('user', user({ role: 'admin', full_name: 'מנהל רלינק', email: `admin-rl${Date.now()}@corp.test` }).id);
+  const admin = Auth.loadActor('user', user({ role: 'admin', full_name: 'מנהל רלינק', email: uniqueEmail('admin-rl', 'corp.test') }).id);
   assert.equal(MeetingAudio.relink(admin, audioId, MeetingAudio.freeMeeting('רכש')).title, 'פגישה: רכש');
 });
 

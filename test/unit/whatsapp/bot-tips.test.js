@@ -147,3 +147,23 @@ test('באג: "אל תשלח לי הודעות" — מה הבוט שולח מע�
   assert.notEqual(D.userPrefs(u.id)?.botPrefs?.tips, false, 'לא כיבה טיפים בלי שביקשו');
   assert.equal(Tips.command(u.id, 'אל תשלח לי הודעות לגבי הפרויקט של גולן בבקשה כי הוא סגור'), null);
 });
+
+test('🪄 "הבוט יודע גם מעבר לעבודה" (15.12.26) — רק למי שבפיילוט של העוזר הכללי, ובלי לנקוב בשמו', () => {
+  const tip = Tips.catalog().find((x) => x.id === 'instinct_beyond_work');
+  assert.ok(tip);
+  assert.doesNotMatch(Tips.message(tip).text, /אינסט|instinct/i);
+  assert.match(Tips.message(tip).text, /לפנאי/);
+  assert.match(Tips.message(tip).text, /טיול עם הילדים בחופש/);
+  const ids = (u) => {
+    const out = [];
+    D.setUserPref(u.id, 'botPrefs', {});
+    for (let x = Tips.nextFor(actor(u)); x; x = Tips.nextFor(actor(u))) { out.push(x.id); D.setUserPref(u.id, 'botPrefs', { tipsSent: out }); }
+    return out;
+  };
+  const inPilot = user({ role: 'admin' });
+  const outside = user({ role: 'admin' });
+  D.setSetting('instinct_users', [inPilot.id]);
+  assert.ok(ids(inPilot).includes('instinct_beyond_work'));
+  assert.ok(!ids(outside).includes('instinct_beyond_work'));
+  D.setSetting('instinct_users', []);
+});

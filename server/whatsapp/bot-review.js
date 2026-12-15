@@ -206,7 +206,8 @@ function exportSince(since) {
       status: r.status,
       result: mask(r.result),
       taskId: r.task_id,
-      forwarded: Boolean(r.forwarded)
+      forwarded: Boolean(r.forwarded),
+      ...(flowSignal(r.action, r.result) ? { flow: flowSignal(r.action, r.result) } : {})
     });
   }
   conversations.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
@@ -217,9 +218,74 @@ function exportSince(since) {
     usage: { readAloud: readAloudUsage(from.toISOString(), until) },
     feedback: feedback(),
     mailTasks: mailTasks(from.toISOString()),
+    flows: flows(rows),
     conversations: conversations.map(({ lastAt, ...c }) => ({ ...c, endedAt: new Date(lastAt).toISOString() }))
   };
 }
+
+/*
+ * 🗣 בן השיח בזרימות (דרישת רכש / קבלת סחורה, 15.12.26) — הסוקר רואה איפה הבוט לא הבין בשפה חופשית.
+ * מהיומן (‎result‎ שהזרימה כותבת): "בן שיח: …" (הבין ופעל), "בן שיח: כינוי — …" (מכינוי שנלמד),
+ * "לא הבין 3 פעמים (שלב X)" (רשת הביטחון — הצעה לצאת), "יציאה: שלב אחורה". ועוד — הכינויים שנלמדו,
+ * כדי להציע למחוק כינוי שגוי (תיקון מסוג ‎alias‎, נמחק כשמנהל מסמן "טופל").
+ */
+const FLOW_ACTIONS = ['purchase_demand', 'goods_receipt'];
+const FLOW_ALIASES = 'flow_aliases';
+function flowSignal(action, result) {
+  if (!FLOW_ACTIONS.includes(action)) return null;
+  const r = String(result ?? '');
+  let m;
+  if ((m = r.match(/^בן שיח: כינוי — (.+)$/))) return { kind: 'alias', what: m[1].trim() };
+  if ((m = r.match(/^בן שיח: (.+)$/))) return { kind: 'converse', what: m[1].trim() };
+  if ((m = r.match(/^לא הבין \d+ פעמים \(שלב ([^)\s]+)\)/))) return { kind: 'stuck', step: m[1] };
+  if (/^יציאה: שלב אחורה/.test(r)) return { kind: 'escape_back' };
+  return null;
+}
+
+/** סיכום לכל זרימה: כמה הודעות, כמה בן השיח הבין, מכינוי, איפה נתקע — ואת הכינויים שנלמדו */
+function flows(rows) {
+  const by = {};
+  for (const r of rows) {
+    if (!FLOW_ACTIONS.includes(r.action)) continue;
+    const f = (by[r.action] ??= { turns: 0, converse: 0, alias: 0, stuck: 0, escapeBack: 0, stuckSteps: {}, actions: {} });
+    f.turns += 1;
+    const sig = flowSignal(r.action, r.result);
+    if (!sig) continue;
+    if (sig.kind === 'stuck') { f.stuck += 1; f.stuckSteps[sig.step] = (f.stuckSteps[sig.step] ?? 0) + 1; continue; }
+    if (sig.kind === 'escape_back') { f.escapeBack += 1; continue; }
+    f[sig.kind] += 1;
+    f.actions[sig.what] = (f.actions[sig.what] ?? 0) + 1;
+  }
+  return {
+    note: 'stuck = הבוט לא הבין 3 פעמים ברצף באותו שלב (רשת הביטחון). תיקון: דוגמה ב-server/ai/skills/flow-converse.md, או כלל בזרימה. כינוי שגוי — תיקון מסוג alias עם { company, field, text }; נמחק כשמנהל מסמן "טופל".',
+    byFlow: by,
+    aliases: flowAliases()
+  };
+}
+
+function flowAliases() {
+  const all = D.getSetting(FLOW_ALIASES, {}) ?? {};
+  const out = [];
+  for (const [company, fields] of Object.entries(all)) {
+    for (const [field, list] of Object.entries(fields ?? {})) {
+      for (const [text, a] of Object.entries(list ?? {})) {
+        out.push({ company, field, text: mask(text), id: mask(a?.id ?? ''), n: a?.n ?? 1, at: a?.at ? new Date(a.at).toISOString() : null });
+      }
+    }
+  }
+  return out.sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 300);
+}
+
+/** ✕ כינוי שגוי — נמחק (מנהל סימן "טופל" על תיקון מסוג ‎alias‎) */
+function forgetFlowAlias(a) {
+  const all = D.getSetting(FLOW_ALIASES, {}) ?? {};
+  if (!a?.company || !a?.field || !all[a.company]?.[a.field]?.[a.text]) return false;
+  delete all[a.company][a.field][a.text];
+  D.setSetting(FLOW_ALIASES, all);
+  return true;
+}
+const aliasOf = (a) => (a && typeof a === 'object' && a.company && a.field && a.text
+  ? { company: clean(a.company, 40), field: clean(a.field, 20), text: clean(a.text, 40) } : null);
 
 /**
  * 🔎 משימות שנפתחו מהצעות מייל מאז ‎since‎ — ואיך (‎how‎: ‎trusted‎ / ‎auto_all‎ = לבד; ‎manual‎ / ‎approve_all‎ / ‎bot‎).
@@ -250,7 +316,7 @@ function feedback() {
     for (const f of parse(r.fixes)) {
       out.push({
         reviewId: r.id, n: out.filter((x) => x.reviewId === r.id).length + 1, date: r.created_at.slice(0, 10), title: f.title, url: f.url, kind: f.kind ?? '',
-        status: f.status ?? 'new', note: f.note ?? '',
+        status: f.status ?? 'new', note: f.note ?? '', ...(f.alias ? { alias: f.alias } : {}),
         // ✉️ מי העיר (משתמש במשימון) — כדי להציע לו תשובה כשזה טופל; ‎replyProposedAt‎ — כבר הוצעה, לא שוב
         requester: f.requester ?? '', threadHint: f.threadHint ?? '', replyProposedAt: f.replyProposedAt ?? null,
         // 🔁 העובדים שניסו ולא הצליחו — ומתי נשלח להם "אפשר לנסות שוב" (‎invitedAt‎; ריק — עוד לא)
@@ -292,7 +358,9 @@ async function sendReport(body) {
     requester: clean(f.requester, 120),
     threadHint: clean(f.threadHint, 120),
     // 🔁 מי ניסה ולא הצליח — לשלוח לו "אפשר לנסות שוב" כשהתיקון נכנס (הוחלט 20.11.26)
-    retry: retryOf(f.retry)
+    retry: retryOf(f.retry),
+    // 🗣 כינוי שגוי בזרימה — נמחק כשמנהל מסמן "טופל"
+    alias: aliasOf(f.alias)
   })).filter((f) => f.title).map((f, i) => ({ ...f, n: i + 1 }));
   const reportUrl = isHttps(clean(body.reportUrl, 500)) ? clean(body.reportUrl, 500) : '';
   if (!summary && !fixes.length) throw badRequest('הדו"ח ריק');
@@ -315,7 +383,8 @@ async function sendReport(body) {
     JSON.stringify(patterns),
     JSON.stringify(fixes.map((f) => ({ title: mask(f.title), problem: mask(f.problem), example: mask(f.example), kind: f.kind, url: f.url, status: 'new', note: '',
       ...(f.requester ? { requester: f.requester, threadHint: mask(f.threadHint) } : {}),
-      ...(f.retry.length ? { retry: f.retry } : {}) })))
+      ...(f.retry.length ? { retry: f.retry } : {}),
+      ...(f.alias ? { alias: f.alias } : {}) })))
   ).lastInsertRowid;
 
   const para = (t) => escape(t).replace(/\n/g, '<br>');
@@ -390,6 +459,8 @@ function setFixStatus(reviewId, n, { status, note = '' }, actor) {
   D.run('UPDATE bot_reviews SET fixes = ? WHERE id = ?', JSON.stringify(fixes), Number(reviewId));
   // ✅ "טופל" — מי שניסה ולא הצליח מקבל "אפשר לנסות שוב"
   if (status === 'done') retryInvite([{ reviewId: Number(reviewId), n: Number(n) }]);
+  // 🗣 כינוי שגוי בזרימה — נמחק רק כשמנהל אישר
+  if (status === 'done' && f.alias) forgetFlowAlias(f.alias);
 }
 
 /*
@@ -563,4 +634,4 @@ function register(router) {
   });
 }
 
-module.exports = { register, mask, exportSince, sendReport, listReviews, setFixStatus, retryInvite, feedback, isConfigured, readAloudUsage, mailFeedback, mailForApproval };
+module.exports = { register, mask, exportSince, flowSignal, sendReport, listReviews, setFixStatus, retryInvite, feedback, isConfigured, readAloudUsage, mailFeedback, mailForApproval };

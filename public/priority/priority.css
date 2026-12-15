@@ -984,9 +984,10 @@ td[data-pl-row] .row-actions { margin-top: 4px; }
 .pring-t { color: var(--mute); font-size: 14px; }
 @media (prefers-reduced-motion: reduce) { .pring-fg { transition: none; } }
 /* 🅿️ (10.12.26) חשבונית ספק בלוח התשלומים — הסמל של פריוריטי (בצבעיו, על לבן) בטבעת: ירוק — יש חשבונית ועוד לא קושר תשלום; אדום — כל השאר */
-.prio-p { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: #fff; border: 2.5px solid transparent; box-sizing: border-box; }
+.prio-p { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: #fff; border: 7.5px solid transparent; box-sizing: border-box; }
 .prio-p svg { width: 11px; height: 13px; display: block; }
 .prio-p.pp-ok { border-color: var(--ok); }
 .prio-p.pp-bad { border-color: var(--bad); }
 .btn.prio-go { background: var(--surface); }
+.btn.small.icon-only.prio-go { width: 38px; min-height: 38px; } /* הטבעת עבה (15.12.26: פי 3) — הכפתור גדל איתה */
 .btn.prio-go:hover:not(:disabled) { filter: brightness(1.05); }

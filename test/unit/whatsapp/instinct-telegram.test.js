@@ -35,7 +35,7 @@ function telegram(t, { configured = true } = {}) {
   t.mock.method(Telegram, 'configured', () => configured);
   t.mock.method(Telegram, 'sendText', async (peer, text, o = {}) => { tg.sent.push({ peer, text, replyTo: o.replyTo ?? null }); return String(++tg.next); });
   t.mock.method(Telegram, 'sendFile', async (peer, o) => { tg.files.push({ peer, ...o }); return String(++tg.next); });
-  t.mock.method(Telegram, 'listen', (peer, handler) => { tg.peer = peer; tg.handler = handler; return () => { tg.handler = null; }; });
+  t.mock.method(Telegram, 'listen', (peer, handler, o = {}) => { tg.peer = peer; tg.handler = handler; tg.active = o.active; return () => { tg.handler = null; }; });
   tg.reply = (text, replyTo = '', file = null) => tg.handler({ id: String(++tg.next), text, replyTo: { id: replyTo, button: false }, file });
   return tg;
 }
@@ -158,6 +158,30 @@ test('"טלגרם התחבר 050…" ← "קוד 12345" — מנהל מערכת 
   assert.match(toUser(wa, admin).at(-1).body.message, /מחובר/);
 });
 
+// באג 15.12.26: וואטסאפ הוסיף סימני כיוון בלתי נראים סביב המספר — הפקודה לא זוהתה, ו-AI ענה "קיבלתי" בלי לעשות כלום
+for (const [name, text, code] of [
+  ['סימני כיוון סביב המספר (U+2066…U+2069)', 'טלגרם התחבר \u20660559798987\u2069', 'קוד \u206612345\u2069'],
+  ['סימן כיוון לפני המספר (U+200E)', 'טלגרם התחבר \u200e0559798987', 'קוד \u200e12345'],
+  ['מספר מודגש', 'טלגרם התחבר *0559798987*', 'קוד *12345*']
+]) {
+  test(`"טלגרם התחבר" ו"קוד" מזוהים גם עם ${name}`, async (t) => {
+    const { wa } = setup(t);
+    Fakes.claude(t, () => ({ intent: 'other', ready: true, reply: 'קיבלתי. כדי לבדוק אם החיבור הצליח, כתוב "טלגרם מצב".' }));
+    const calls = [];
+    let step = null;
+    t.mock.method(Telegram, 'beginLogin', async (phone) => { calls.push(phone); step = 'code'; return { step: 'code', viaApp: true }; });
+    t.mock.method(Telegram, 'loginStep', () => step);
+    t.mock.method(Telegram, 'submitCode', async (c) => { calls.push(c); return { step: 'done' }; });
+    const admin = person('superadmin');
+    await say(admin.phone, text);
+    assert.deepEqual(calls, ['+972559798987']);
+    assert.match(toUser(wa, admin).at(-1).body.message, /שלח קוד/);
+    await say(admin.phone, code);
+    assert.deepEqual(calls, ['+972559798987', '12345']);
+    assert.match(toUser(wa, admin).at(-1).body.message, /מחובר/);
+  });
+}
+
 test('קוד שגוי — "הקוד שגוי, כתבו שוב"', async (t) => {
   const { wa } = setup(t);
   t.mock.method(Telegram, 'loginStep', () => 'code');
@@ -191,6 +215,44 @@ test('"אינסטינקט בטלגרם @name" — הבקשות עוברות לט
   assert.match(toUser(wa, admin).at(-1).body.message, /יוצאות בטלגרם, ל-@InstinctAgent/);
   await say(admin.phone, 'אינסטינקט בוואטסאפ');
   assert.equal(D.getSetting('instinct_provider'), 'instinct');
+});
+
+// באג 15.12.26: הניקוי של סימני ההדגשה מחק גם את ה-_ שבתוך שם המשתמש — "@instinct_ai_bot" נשמר "@instinctaibot"
+test('"אינסטינקט בטלגרם @name_with_underscores" — הקו התחתון נשאר; הדגשה סביב השם — יורדת', async (t) => {
+  setup(t);
+  const admin = person('superadmin');
+  await say(admin.phone, 'אינסטינקט בטלגרם @instinct_ai_bot');
+  assert.equal(D.getSetting('instinct_telegram_user'), '@instinct_ai_bot');
+  await say(admin.phone, 'אינסטינקט בטלגרם _@Instinct_Agent_');
+  assert.equal(D.getSetting('instinct_telegram_user'), '@Instinct_Agent');
+});
+
+test('הבדיקה התקופתית של השיחה בטלגרם — רק כשיש בקשה מהרבע שעה האחרונה', async (t) => {
+  const { tg } = setup(t);
+  assert.equal(typeof tg.active, 'function');
+  assert.equal(tg.active(), false);
+  const u = person();
+  await say(u.phone, 'מה הבירה של צרפת?');
+  await settle();
+  assert.equal(tg.active(), true);
+  D.run('UPDATE instinct_requests SET sent_at = ?', new Date(Date.now() - 20 * 60 * 1000).toISOString());
+  assert.equal(tg.active(), false);
+});
+
+test('"טלגרם מצב" — מראה אם מאזינים לאינסטינקט ומתי הגיעה ממנו תשובה', async (t) => {
+  const { wa } = setup(t);
+  t.mock.method(Telegram, 'status', () => ({ available: true, configured: true, connected: true, login: null, live: { at: Date.now() - 30 * 1000, error: '', reconnects: 0 },
+    listening: [{ peer: '@instinct_ai', ok: true, error: '', lastIn: Date.now() - 120 * 1000 }], lastIncoming: null }));
+  const admin = person('superadmin');
+  await say(admin.phone, 'טלגרם מצב');
+  const text = toUser(wa, admin).at(-1).body.message;
+  assert.match(text, /חיבור חי:\* פעיל ✅ \(נבדק לפני 30 שניות\)/);
+  assert.match(text, /האזנה:\* פעילה/);
+  assert.match(text, /תשובה אחרונה מאינסטינקט:\* לפני 2 דקות/);
+  t.mock.method(Telegram, 'status', () => ({ available: true, configured: true, connected: true, login: null,
+    listening: [{ peer: '@instinct_ai', ok: false, error: 'USERNAME_NOT_OCCUPIED', lastIn: null }], lastIncoming: null }));
+  await say(admin.phone, 'טלגרם מצב');
+  assert.match(toUser(wa, admin).at(-1).body.message, /האזנה:\* נכשלה — USERNAME_NOT_OCCUPIED/);
 });
 
 test('עובד — לא יכול לחבר טלגרם; "קוד …" בלי התחברות שמחכה — לא נתפס כפקודה', async (t) => {
