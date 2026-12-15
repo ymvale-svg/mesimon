@@ -27,7 +27,7 @@ const Notice = require('./notice');
 const SentFollowup = require('../mail').SentFollowup;
 const MailThread = require('../mail').MailThread;
 const MailFiles = require('../mail').MailFiles;
-const { Gmail, Whatsapp } = require('../integrations');
+const { Gmail, Whatsapp, Telegram } = require('../integrations');
 const Agents = require('../agents').Agents;
 const Claude = require('../integrations').Claude;
 const Reminders = require('./reminders');
@@ -1228,11 +1228,13 @@ async function flowIntentOther({ actor, out, state, u }) {
  * הבוט לא מחכה, והעובד ממשיך בשיחה. ‎explicit‎ — "אינסטינקט, …" (לפני ה-AI). שאלה של אינסטינקט שהועברה לעובד
  * ועוד פתוחה — הבקשה הכללית הבאה (‎instinct‎) היא התשובה עליה, ויוצאת בציטוט שלה.
  */
-function instinctSend({ user, actor, dry, out, text, explicit = false }) {
+function instinctSend({ user, actor, dry, out, text, explicit = false, only = null }) {
   const question = explicit ? null : Instinct.openQuestion(user.id);
-  const list = question || dry ? [] : Instinct.takeFiles(user.id);
+  // 🔒 ‎only‎ — רק הקבצים האלה יוצאים (אבטחה 10.12.26); השאר שממתינים יורדים, לא נשלחים בלי שאלה
+  const taken = question || dry ? [] : Instinct.takeFiles(user.id);
+  const list = only ? taken.filter((f) => only.some((o) => o.url === f.url)) : taken;
   const what = question ? 'תשובה לשאלה של אינסטינקט' : `בקשה לאינסטינקט${list.length > 1 ? ` + ${list.length} קבצים` : list.length ? ' + קובץ' : ''}`;
-  if (dry) return out(`🤖 (בדיקה) ${what}: "${Instinct.redact(text)}"`, {}, { action: 'instinct', status: 'ok', result: `${what} (בדיקה — לא נשלח)` });
+  if (dry) return out(`🤖 (בדיקה) ${what}: "${Instinct.clean(text)}"`, {}, { action: 'instinct', status: 'ok', result: `${what} (בדיקה — לא נשלח)` });
   Instinct.requestFiles(user, text, list, { question, ref: currentMsg.get(actor.id) });
   return out('', {}, { action: 'instinct', status: 'ok', result: `${what} — ברקע`, react: question ? '📤' : '⏳' });
 }
@@ -1256,6 +1258,78 @@ async function flowInstinctPilot({ actor, dry, out, t }) {
   }
   const reply = only ? '✅ אינסטינקט פתוח עכשיו רק לך.' : open ? '✅ אינסטינקט פתוח עכשיו לכל העובדים.' : '✅ אינסטינקט חזר לפיילוט — רק למי שבו.';
   return out(reply, {}, { action: 'instinct', status: 'ok', result: `פיילוט אינסטינקט: ${only ? 'רק ל' + actor.name : open ? 'לכולם' : 'חזר לפיילוט'}` });
+}
+
+/**
+ * ✈️ אינסטינקט בטלגרם (13.12.26) — פקודות של מנהל מערכת, בלי AI:
+ *   "טלגרם התחבר 0501234567" — התחברות של חשבון הטלגרם של הבוט; טלגרם שולח קוד ← "קוד 12345". "אינסטינקט בטלגרם @שם" —
+ *   הבקשות יוצאות אליו בטלגרם. "אינסטינקט בוואטסאפ" — חזרה. "טלגרם מצב".
+ * הקוד — רק כשהתחברות מחכה לו; אחרת "קוד …" ממשיך לשאר הזרימות. 🔒 סיסמה של אימות דו-שלבי לא נכתבת בצ'אט: היא הייתה
+ * נשמרת ביומן הבוט ובהיסטוריה שה-AI קורא. במקום — מכבים את האימות הדו-שלבי בטלגרם לרגע, מתחברים, ומדליקים שוב.
+ */
+const TG_LOGIN = /^טלגרם\s+(?:התחבר|תתחבר|חבר|התחברות)\s+(\+?[\d][\d\s-]{6,})$/;
+const TG_CODE = /^(?:קוד|code)\s*:?\s*([\d][\d\s-]{3,12})$/i;
+const TG_PEER = /^(?:ה)?(?:אינסט[א-ת]*|instinct)\s+(?:ב)?טלגרם\s+(@?[A-Za-z][\w]{3,})$/i;
+const TG_BACK = /^(?:ה)?(?:אינסט[א-ת]*|instinct)\s+(?:ב)?וואטסאפ$/i;
+const TG_STATUS = /^טלגרם\s+(?:מצב|סטטוס)\??$/;
+/** מספר ישראלי מקומי ← בינלאומי (‎+972…‎), כמו שטלגרם מצפה */
+const intlPhone = (raw) => {
+  const d = String(raw).replace(/\D/g, '');
+  return `+${d.startsWith('0') ? `972${d.slice(1)}` : d}`;
+};
+function tgStatusText() {
+  const st = Telegram.status();
+  const peer = Instinct.telegramPeer();
+  const on = D.getSetting('instinct_provider', 'instinct') === 'instinct_telegram';
+  return [
+    `✈️ *טלגרם:* ${!st.available ? 'לא מוגדר (חסרים TELEGRAM_API_ID / TELEGRAM_API_HASH בשרת)' : st.configured ? (st.connected ? 'מחובר ✅' : 'יש התחברות שמורה') : 'עוד לא התחברנו'}`,
+    `🤖 *אינסטינקט:* ${on ? `בטלגרם${peer ? ` (${peer})` : ' — חסר שם המשתמש שלו'}` : 'בוואטסאפ'}`
+  ].join('\n');
+}
+async function flowTelegramSetup({ actor, dry, out, t }) {
+  const step = Telegram.loginStep();
+  const login = TG_LOGIN.exec(t);
+  const code = step === 'code' ? TG_CODE.exec(t) : null;
+  const peer = TG_PEER.exec(t);
+  const back = TG_BACK.test(t);
+  const status = TG_STATUS.test(t);
+  if (!login && !code && !peer && !back && !status) return NEXT;
+  const meta = (result, st = 'ok') => ({ action: 'telegram', status: st, result });
+  if (!WaActions.inPilot(actor)) return out('רק מנהל מערכת יכול לשנות את זה.', {}, meta('טלגרם — אין הרשאה', 'denied'));
+  if (status) return out(tgStatusText(), {}, meta('מצב טלגרם'));
+  if (dry) return out('(בדיקה) פקודת טלגרם — לא בוצעה', {}, meta('פקודת טלגרם (בדיקה)'));
+  try {
+    if (login) {
+      const r = await Telegram.beginLogin(intlPhone(login[1]));
+      if (r.step === 'done') return out(`✅ חשבון הטלגרם של הבוט מחובר.\n\n${tgStatusText()}`, {}, meta('טלגרם — מחובר'));
+      return out(`📲 טלגרם שלח קוד ${r.viaApp ? 'לאפליקציית טלגרם' : 'ב-SMS'} של המספר.\nכתבו לי: *קוד* ואחריו הקוד (למשל "קוד 12345"). הקוד תקף לכמה דקות.`,
+        {}, meta('טלגרם — נשלח קוד התחברות'));
+    }
+    if (code) {
+      const r = await Telegram.submitCode(code[1]);
+      if (r.invalid) return out('❌ הקוד שגוי. כתבו שוב: *קוד* ואחריו הקוד.', {}, meta('טלגרם — קוד שגוי', 'unclear'));
+      if (r.step === 'password') {
+        await Telegram.cancelLogin();
+        return out('🔐 לחשבון הטלגרם יש אימות דו-שלבי (סיסמה). כדי שהסיסמה לא תיכתב כאן:\n1. בטלגרם: הגדרות ← פרטיות ואבטחה ← אימות דו-שלבי ← כיבוי.\n2. כתבו לי שוב "טלגרם התחבר" ואחריו המספר.\n3. אחרי שהתחברנו — אפשר להדליק אותו שוב, וההתחברות נשארת.',
+          {}, meta('טלגרם — אימות דו-שלבי: בוטל, צריך לכבות ולהתחבר שוב'));
+      }
+      Instinct.start();
+      return out(`✅ חשבון הטלגרם של הבוט מחובר.\n\n${tgStatusText()}`, {}, meta('טלגרם — מחובר'));
+    }
+    if (peer) {
+      const user = peer[1].startsWith('@') ? peer[1] : `@${peer[1]}`;
+      D.setSetting('instinct_telegram_user', user);
+      D.setSetting('instinct_provider', 'instinct_telegram');
+      Instinct.start();
+      const warn = Telegram.configured() ? '' : '\n\n⚠️ חשבון הטלגרם של הבוט עוד לא מחובר — כתבו "טלגרם התחבר" ואחריו המספר של הבוט. עד אז בקשות לאינסטינקט ייכשלו.';
+      return out(`✅ מעכשיו הבקשות לאינסטינקט יוצאות בטלגרם, ל-${user}.${warn}`, {}, meta(`אינסטינקט בטלגרם (${user})`));
+    }
+    D.setSetting('instinct_provider', 'instinct');
+    Instinct.start();
+    return out('✅ אינסטינקט חזר לוואטסאפ.', {}, meta('אינסטינקט בוואטסאפ'));
+  } catch (err) {
+    return out(`⚠️ טלגרם: ${String(err.message || err).slice(0, 300)}`, {}, meta(`טלגרם נכשל: ${err.message}`.slice(0, 300), 'error'));
+  }
 }
 
 /**
@@ -1304,9 +1378,9 @@ async function flowInstinctReply({ user, actor, dry, out, state, t }) {
   const quoted = Instinct.isReplyTo(asked, incoming.get(actor.id)?.replyTo);
   const words = t.replace(QUOTE_TAIL, '').trim().split(/\s+/).filter(Boolean).length;
   if (!quoted && words > SHORT_REPLY_WORDS) return NEXT;
-  if (dry) return out(`🤖 (בדיקה) תשובה לאינסטינקט: "${Instinct.redact(t)}"`, {}, { action: 'instinct', status: 'ok', result: 'תשובה לשאלה (בדיקה — לא נשלח)' });
+  if (dry) return out(`🤖 (בדיקה) תשובה לאינסטינקט: "${Instinct.clean(t)}"`, {}, { action: 'instinct', status: 'ok', result: 'תשובה לשאלה (בדיקה — לא נשלח)' });
   Instinct.request(user, t, { question: asked, ref: currentMsg.get(actor.id) });
-  return out('📤 נשלח לאינסטינקט', {}, { action: 'instinct', status: 'ok', result: `תשובה לשאלה שבסוף התשובה של אינסטינקט (${quoted ? 'בציטוט' : 'קצרה'}) — ברקע` });
+  return out(`📤 נשלח ל${Instinct.name()}`, {}, { action: 'instinct', status: 'ok', result: `תשובה לשאלה שבסוף התשובה של אינסטינקט (${quoted ? 'בציטוט' : 'קצרה'}) — ברקע` });
 }
 
 /**
@@ -1315,6 +1389,8 @@ async function flowInstinctReply({ user, actor, dry, out, state, t }) {
  */
 const FILE_REF = /מסמך|קובץ|תמונ|pdf|צילום|סריקה/i;
 const FILE_ASK = 'לשלוח את הקובץ לאינסטינקט?';
+// 🔒 תשובה ל"מה לעשות עם התמונה?" שאומרת שהתמונה לא בשבילנו — לא הוראה לשלוח אותה
+const NOT_FOR_FILE = /^(?:טעות|סתם|בטעות|לא משנה|עזוב|תתעלם|שלחתי בטעות)(?:[\s,.!]|$)/;
 
 async function flowInstinct({ user, actor, dry, out, t, u }) {
   if (!Instinct.allowed(actor)) return NEXT;
@@ -1324,13 +1400,22 @@ async function flowInstinct({ user, actor, dry, out, t, u }) {
   // 📷 הבוט שאל "מה לעשות עם התמונה?" — התשובה (גם שאלה, גם בקול) היא ההוראה לתמונה, גם כשה-AI סיווג "אחר"
   // (סקירה 8.12.26: "איך אני רושם שם שלי במקום יוזר?" נענה בלי התמונה). העובד שלח את התמונה ונשאל עליה — זה האישור.
   // בקשה אחרת ברורה (משימה, מייל…) — לא כאן: היא לא "אחר"
-  if (u.intent === 'other' && Instinct.askedFile(user.id)) return instinctSend({ user, actor, dry, out, text: u.request || t });
+  // 🔒 (סריקת אבטחה 10.12.26) רק התמונה שהבוט שאל עליה יוצאת — לא קבצים אחרים שממתינים (למשל מסמך מהצעת קבלת סחורה
+  // שירדה), שעליהם צריך לשאול כן/לא (#238). ו"לא" / "טעות" / ביטול — התמונה לא יוצאת
+  const asked = u.intent === 'other' ? Instinct.askedFile(user.id) : null;
+  if (asked) {
+    if (WaUi.NO.test(WaUi.normalize(t)) || CANCEL.test(t) || NOT_FOR_FILE.test(t.trim())) {
+      if (!dry) Instinct.takeFiles(user.id);
+      return out('בסדר, התמונה לא נשלחה 👍', {}, { action: 'instinct', status: 'ok', result: 'לא: תמונה לאינסטינקט' });
+    }
+    return instinctSend({ user, actor, dry, out, text: u.request || t, only: [asked] });
+  }
   if (u.intent !== 'instinct' && !file) return NEXT;
   // 🔒 ה-AI לא סיווג כבקשה לאינסטינקט — הקובץ לא יוצא החוצה בלי שהעובד אישר (אבטחה #238)
   if (u.intent !== 'instinct') {
     const count = Instinct.fileCount(user.id);
     const ask = count > 1 ? `לשלוח את ${count} הקבצים לאינסטינקט?` : FILE_ASK;
-    return out(`📎 ${ask}`, { draft: { kind: 'instinct_file', text: u.request || t, file }, awaiting: true },
+    return out(`📎 ${ask}`, { draft: { kind: 'instinct_file', text: u.request || t, file, urls: Instinct.pendingFiles(user.id).map((f) => f.url) }, awaiting: true },
       { action: 'instinct', status: 'ok', result: `בקשה על קובץ (${file.name || 'קובץ'}) — נשאל אם לשלוח לאינסטינקט`, buttons: WaUi.yesNo() });
   }
   return instinctSend({ user, actor, dry, out, text: u.request || t });
@@ -1343,12 +1428,14 @@ async function flowOnInstinctFile(ctx) {
     const n = WaUi.normalize(t);
     if (WaUi.YES.test(n) && user && Instinct.allowed(actor)) {
       const { text, file } = state.draft;
-      if (dry) return out(`🤖 (בדיקה) בקשה לאינסטינקט + קובץ: "${Instinct.redact(text)}"`, { draft: null }, { action: 'instinct', status: 'ok', result: 'בקשה + קובץ (בדיקה — לא נשלח)' });
+      if (dry) return out(`🤖 (בדיקה) בקשה לאינסטינקט + קובץ: "${Instinct.clean(text)}"`, { draft: null }, { action: 'instinct', status: 'ok', result: 'בקשה + קובץ (בדיקה — לא נשלח)' });
       // כמה קבצים ששלח לפני הבקשה (גם מהצעת קבלת סחורה שירדה) — כולם; אחרת הקובץ שבטיוטה
-      const taken = Instinct.takeFiles(user.id);
+      // 🔒 (סריקת אבטחה 10.12.26) רק הקבצים שנספרו בשאלה — קובץ שהגיע אחריה לא יוצא בלי שאלה משלו
+      const urls = state.draft.urls;
+      const taken = Instinct.takeFiles(user.id).filter((f) => !Array.isArray(urls) || urls.includes(f.url));
       const list = taken.length ? taken : [file].filter(Boolean);
       Instinct.requestFiles(user, text, list, { ref: currentMsg.get(actor.id) });
-      return out('📤 נשלח לאינסטינקט', { draft: null }, { action: 'instinct', status: 'ok', result: `בקשה לאינסטינקט + ${list.length > 1 ? `${list.length} קבצים` : `קובץ (${file?.name || 'קובץ'})`} — אושר, ברקע` });
+      return out(`📤 נשלח ל${Instinct.name()}`, { draft: null }, { action: 'instinct', status: 'ok', result: `בקשה לאינסטינקט + ${list.length > 1 ? `${list.length} קבצים` : `קובץ (${file?.name || 'קובץ'})`} — אושר, ברקע` });
     }
     if (WaUi.NO.test(n) || CANCEL.test(t)) {
       return out('בסדר, הקובץ לא נשלח 👍', { draft: null }, { action: 'instinct', status: 'ok', result: 'לא: קובץ לאינסטינקט' });
@@ -1380,5 +1467,5 @@ const switchCancels = () => Boolean(D.getSetting('wa_topic_switch_cancels', true
 const DRAFT_ONLY = /(?:(?:בלי|לא\s+משנה|אין\s+לי\s+(?:את\s+)?|עזוב(?:\s+את)?)\s*ה?(?:כתובת|מייל|נמען)|רק\s+ת?(?:נסח|כתוב)|ת?נסח\s+(?:לי\s+)?(?:רק\s+)?(?:את\s+)?ה?(?:מלל|טקסט|נוסח))/;
 
 module.exports = {
-  SEND_NOW, DRAFT_ONLY, BOQ_REQUEST, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels
+  SEND_NOW, DRAFT_ONLY, BOQ_REQUEST, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowTelegramSetup, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels
 };

@@ -89,7 +89,7 @@ const { answerLike, busyFor, meetCoordRun, meetCoordTick, pushToUser, questionTt
 const { businessCommand, closeAlerted, closureDecision, confirmPending, contactOf, createFromDraft, draftEmail, findRecipients, splitNames, mailActionAlerts, mailAlertFor, mailAlerts, parseThreadAdd, resolveCc, solveText, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON } = require('./wa-mail');
 const { MENU, MENU_FREE_HINT, MENU_MORE, PLAIN_AGENTS, agentsText, cut, dayItems, isMenuButton, menuButtonOf, menuButtons, menuOptions, menuPick, menuText, moreMenuGroups, pairsOf, parseClosureCommand, parseSuggestionCommand, recordingReply, todayMessage, walkAction, walkButtons, walkText } = require('./wa-menu');
 const { flowReply, logoIntent, meetingAudioAllowed, meetingAudioTurn, meetingFollowups, processMeetingAudio, receiveMeetingAudio, timelessAudioTick, TRANSLATE } = require('./wa-meeting');
-const { DRAFT_ONLY, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels } = require('./wa-flows');
+const { DRAFT_ONLY, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowTelegramSetup, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels } = require('./wa-flows');
 
 const RECENT_FILE_MS = 15 * 60 * 1000;
 // הכפתור הוא בדיוק הבקשה ש-flowBoqFile מבין
@@ -220,14 +220,16 @@ async function receiveOne(ch, timeout = LISTEN_TIMEOUT) {
       log({ channel: 'private', chatId, userId: staleUser?.id ?? null, who: b.senderData?.senderName ?? '', text: textOf(b.messageData ?? {}).slice(0, 300), action: 'stale', status: 'skipped', result: 'הודעה ישנה (נכתבה כשהבוט היה מנותק) — לא נענתה' });
       // … אבל העובד יודע: הודעה אחת, לא אחת לכל הודעה (סקירה 6.12.26)
       noteStaleMissed(staleUser, chatId, b.timestamp);
-    } else if (b.typeWebhook === 'incomingMessageReceived' && chatId.endsWith('@c.us')) {
+    } else if (b.typeWebhook === 'incomingMessageReceived' && (chatId.endsWith('@c.us') || Instinct.isAssistantChat(chatId))) {
       const m = b.messageData ?? {};
+      // 🤖 העוזר הכללי (Meta AI) — גם מצ'אט של בוט (‎@bot‎): מזוהה לפי המספר שלו, ומשם רק ל-‎Instinct.receive‎
+      const assistant = Instinct.isAssistantChat(chatId);
       // מסמך (PDF) מגיע עם שם הקובץ בכיתוב — זה לא טקסט שהעובד כתב
       const fname = String(m.fileMessageData?.fileName ?? '').trim();
       const raw = (buttonReplyText(m) || textOf(m)).trim();
       direct = {
         chatId,
-        phone: chatId.replace(/@c\.us$/, ''),
+        phone: assistant ? Instinct.phone() : chatId.replace(/@c\.us$/, ''),
         // תגובה (Reaction) על הודעה — רק האימוג'י, בלי ציטוט ההודעה
         text: m.typeMessage === 'reactionMessage' ? String(m.extendedTextMessageData?.text ?? '').trim()
           : m.typeMessage === 'documentMessage' && fname && raw === fname ? '' : raw,
@@ -858,6 +860,8 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
   // "סוכנים" — הרשימה, בלי AI
   { const r = await flowAgentsList({ actor, out, t }); if (r !== NEXT) return r; }
 
+  // ✈️ "טלגרם התחבר …" / "קוד …" / "אינסטינקט בטלגרם @…" — מנהל מערכת מחבר את אינסטינקט בטלגרם
+  { const r = await flowTelegramSetup({ actor, dry, out, t }); if (r !== NEXT) return r; }
   // 🤖 "אינסטינקט רק לי" / "תפתח את אינסטינקט לכולם" — מנהל מערכת קובע מי בפיילוט
   { const r = await flowInstinctPilot({ actor, dry, out, t }); if (r !== NEXT) return r; }
   // 🤖 "אינסטינקט, …" — ישר לעוזר הכללי, בלי AI
@@ -1317,9 +1321,9 @@ async function handleDirectAs(msg) {
   // דרישת רכש — "דרישת רכש" (כתוב, בהקלטה, או הכפתור בתפריט פריוריטי), ובאמצע דרישה — התשובות לשאלות שלה.
   // לא לדרישה (קבלת סחורה, בקשה אחרת) — ממשיכים לקבלת הסחורה / לבוט הרגיל
   // 🤖 קובץ באמצע שיחה עם אינסטינקט ("צרף את התמונה כאן") — אליו, עם ההקשר; לא "לקלוט כקבלת סחורה?" (באג 15.11.26).
-  // "קבלת סחורה" בכיתוב — קבלת סחורה, כרגיל
+  // "קבלת סחורה" בכיתוב — קבלת סחורה, כרגיל; אבל שאלה ("איך מוסיפים שורה בקבלת סחורה?") — לאינסטינקט (סקירה 14.12.26)
   // באמצע קבלת סחורה / דרישת רכש (נספחים, צילום רשימה) — הקובץ שלהן
-  if (msg.file && !msg.forwarded && Instinct.allowed(actor) && !GoodsReceipt.isTrigger(text) && !GoodsReceipt.active(user.id, true)
+  if (msg.file && !msg.forwarded && Instinct.allowed(actor) && !GoodsReceipt.opens(text) && !GoodsReceipt.active(user.id, true)
     && !PurchaseDemand.active(user.id, true) && Instinct.inConversation(user.id)) {
     const question = Instinct.openQuestion(user.id);
     Instinct.request(user, text ?? '', { file: msg.file, question, ref });
@@ -1460,7 +1464,7 @@ async function handleDirectAs(msg) {
     await notice;
     log({ ...base, text, action: 'purchase_demand', status: 'denied', result: 'דרישת רכש — אין הרשאה', reply: PD_DENIED });
     await sendText(msg.chatId, PD_DENIED);
-    pdDeniedToAdmins(user, text);
+    deniedToAdmins(user, text, 'pd');
     return;
   }
   // 🔐 פריוריטי לא פתוח לעובד (אין לו אף מסמך במטריצה) — "פריוריטי" / "קבלת סחורה" / "דרישת רכש" (גם כפתור מהודעה ישנה):
@@ -1472,6 +1476,15 @@ async function handleDirectAs(msg) {
     await notice;
     log({ ...base, text, action: 'goods_receipt', status: 'denied', result: 'פריוריטי — לא מורשה', reply: PriorityAccess.NO_ACCESS });
     await sendText(msg.chatId, PriorityAccess.NO_ACCESS);
+    return;
+  }
+  // 🔐 "קבלת סחורה" ממי שמורשה לדרישת רכש אבל לא לקבלת סחורה (סקירה 13.12.26): הבקשה נפלה ל-AI הכללי, שהמציא הוראות
+  // ("כתבו קבלת סחורה עם פרטי הספק…") שלוש פעמים. עכשיו — תשובה ברורה, והבקשה עוברת למנהל המערכת (כמו דרישת רכש)
+  if (!forceChat && !forceFlow && !grAllowed && !msg.file && GoodsReceipt.isTrigger(text) && GoodsReceipt.opens(text) && !PurchaseDemand.opens(text)) {
+    await notice;
+    log({ ...base, text, action: 'goods_receipt', status: 'denied', result: 'קבלת סחורה — אין הרשאה', reply: GR_DENIED });
+    await sendText(msg.chatId, GR_DENIED);
+    deniedToAdmins(user, text, 'gr');
     return;
   }
   const prioMenuOnly = !grAllowed && pdAllowed && !msg.file && (GoodsReceipt.isPriority(text) || GoodsReceipt.inMenu(user.id));
@@ -1932,18 +1945,27 @@ async function personalHousekeeping() {
 
 const PD_DENIED = '🛒 דרישת רכש — אין לך הרשאה ליצור דרישת רכש. העברתי את הבקשה למנהל המערכת.';
 
-/** 🔐 בקשת דרישת רכש בלי הרשאה — למנהלי המערכת בוואטסאפ, בשם העובד. פעם ביום לכל עובד */
-function pdDeniedToAdmins(user, text) {
+const GR_DENIED = '📦 קבלת סחורה מהבוט לא פתוחה אצלך. העברתי את הבקשה למנהל המערכת — הוא יכול לפתוח לך גישה.';
+
+/** סוגי בקשה בלי הרשאה — מה המנהל מקבל, ואיפה נזכר שכבר דיווחנו היום */
+const DENIED = {
+  pd: { what: 'דרישת רכש', pref: 'pdDeniedNoticeOn', action: 'purchase_demand' },
+  gr: { what: 'קבלת סחורה', pref: 'grDeniedNoticeOn', action: 'goods_receipt' }
+};
+
+/** 🔐 בקשת דרישת רכש / קבלת סחורה בלי הרשאה — למנהלי המערכת בוואטסאפ, בשם העובד. פעם ביום לכל עובד ולכל סוג */
+function deniedToAdmins(user, text, kind = 'pd') {
+  const k = DENIED[kind] ?? DENIED.pd;
   // נתון של עובד אחד — ב-‎user_prefs‎ (CLAUDE.md), לא בטבלת ההגדרות
   const day = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' });
-  if (D.userPrefs(user.id).pdDeniedNoticeOn === day || !isConfigured()) return;
-  D.setUserPref(user.id, 'pdDeniedNoticeOn', day);
-  const body = `🔐 *${user.full_name}* ביקש/ה בבוט לפתוח דרישת רכש, ואין הרשאה לדרישת רכש (מטריצת ההרשאות של פריוריטי).\n💬 "${String(text ?? '').trim().slice(0, 200)}"\nלפתוח — במסך ההרשאות של פריוריטי.`;
+  if (D.userPrefs(user.id)[k.pref] === day || !isConfigured()) return;
+  D.setUserPref(user.id, k.pref, day);
+  const body = `🔐 *${user.full_name}* ביקש/ה בבוט ${k.what}, ואין הרשאה ל${k.what} (מטריצת ההרשאות של פריוריטי).\n💬 "${String(text ?? '').trim().slice(0, 200)}"\nלפתוח — במסך ההרשאות של פריוריטי.`;
   for (const a of D.all("SELECT id, full_name, phone FROM users WHERE status = 'active' AND role IN ('superadmin','admin') AND COALESCE(phone, '') <> '' AND id <> ?", user.id)) {
     const chatId = `${a.phone}@c.us`;
     sendText(chatId, body)
-      .then(() => log({ channel: 'summary', chatId, userId: a.id, who: a.full_name, action: 'purchase_demand', status: 'ok', result: `בקשת הרשאה לדרישת רכש: ${user.full_name}` }))
-      .catch((err) => console.error('[משימון] הודעה למנהל על בקשת דרישת רכש נכשלה:', err.message));
+      .then(() => log({ channel: 'summary', chatId, userId: a.id, who: a.full_name, action: k.action, status: 'ok', result: `בקשת הרשאה ל${k.what}: ${user.full_name}` }))
+      .catch((err) => console.error(`[משימון] הודעה למנהל על בקשת ${k.what} נכשלה:`, err.message));
   }
 }
 
@@ -2105,6 +2127,8 @@ function start() {
   timer.unref?.();
   stopped = false;
   void listen();
+  // ✈️ אינסטינקט בטלגרם — האזנה לתשובות שלו (כשהספק הוא ‎instinct_telegram‎)
+  try { Instinct.start(); } catch (err) { console.error('[משימון] אינסטינקט בטלגרם — ההאזנה לא התחילה:', err.message); }
 }
 
 

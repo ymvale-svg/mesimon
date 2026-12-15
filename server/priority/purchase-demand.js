@@ -1326,6 +1326,10 @@ function projectFromText(all, text) {
  * "לאיזה פרויקט?" — בכפתורים: עד 3 פרויקטים בחברה — כולם; יותר — שני הפרויקטים הנפוצים בדרישות האחרונות של החברה,
  * וכתיבה חופשית ("אלעד 49"). ‎options‎ — תוצאות חיפוש להצגה.
  */
+// ברכה, או רק "?" — בשאלת הפרויקט אינה תשובה (‎case 'project'‎)
+const GREETING = /^(?:היי+|הי|שלום(?:\s+(?:לך|רב))?|אהלן|הלו|בוקר\s+טוב|ערב\s+טוב|צהריים\s+טובים|מה\s+נשמע|[?？!.…]+)[\s!?.…🙂👋]*$/;
+const GREET_REPEAT_MS = 10 * 60 * 1000;
+
 async function askProject(s, all, pre = [], options = null, head = '📁 *לאיזה פרויקט?*') {
   s.step = 'project';
   let opts = options ?? (all.length <= 3 ? all : []);
@@ -2470,6 +2474,12 @@ async function stepCore(user, s, t, file, { reaction, stale = false }) {
     }
     case 'project': {
       if (file) return reply(s, 'קודם הפרויקט — ואז הרשימה.', s.lastButtons ?? []);
+      // 👋 ברכה / "?" איננה שם פרויקט (סקירה 13.12.26: "היי" חיפש פרויקט, ו"שלום" ×5 חזר על אותה הודעה ארוכה)
+      if (GREETING.test(t)) {
+        const again = s.greetedAt && Date.now() - s.greetedAt < GREET_REPEAT_MS;
+        s.greetedAt = Date.now();
+        return reply(s, again ? 'אני כאן 🙂 מחכה לפרויקט.' : '⏳ מחכה לפרויקט — בחרו בכפתור, או כתבו את שם הפרויקט.', s.lastButtons ?? []);
+      }
       const all = await projectsOf(s.company);
       return projectAnswer(s, t, all);
     }

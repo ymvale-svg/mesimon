@@ -24,7 +24,7 @@
  * מצב השיחה נשמר בהגדרה ‎goods_receipt:<userId>‎, והקבצים — בתיקיית ההעלאות
  * עד סוף הקליטה.
  */
-const { notOpening } = require('./opens-guard');
+const { notOpening, isQuestion } = require('./opens-guard');
 const MyDocs = require('./my-docs');
 const fs = require('node:fs');
 const Paths = require('../core').Paths;
@@ -136,6 +136,7 @@ function buttonsFor(s) {
     case 'lines': return [BTN.yes, BTN.cancel];
     case 'parts': return [BTN.yes, 'כללי'];
     case 'parts_build': return [BTN.yes, BTN.no];
+    case 'part_alias': return [BTN.yes, BTN.no];
     case 'shortage': return [BTN.yes, BTN.no];
     case 'files': return [BTN.done];
     case 'supplier_docs': return [SEND_SUP_BTN, BTN.cancel];
@@ -751,6 +752,9 @@ function withList(main, d) {
 /** "חשבון לתשלום 2011796" / "רשימת הפריטים שבנספח" */
 const detailName = (x) => x.label || `${x.doc_type === 'invoice' ? 'חשבונית' : 'חשבון לתשלום'} ${x.doc_number}`;
 
+/** סוג המסמך לפי ה-AI הוא מסך של מערכת ("מסך קבלת סחורה בפריוריטי", "צילום מסך") */
+const SCREEN_LABEL = /(?:^|[\s"'(])(?:צילום\s+)?מסך(?=[\s"',.)]|$)|screen/i;
+
 async function onMainDoc(user, s, file, pre = null) {
   s.files = [file.path ? { ...file, label: 'מסמך ראשי' } : await saveFile(user.id, file, 'מסמך ראשי')];
   let doc;
@@ -774,6 +778,11 @@ async function onMainDoc(user, s, file, pre = null) {
     .slice(0, 3);
   s.doc = doc;
   // כמעט מכל מסמך ספק אפשר לקלוט קבלת סחורה (גם אגרה או שובר תשלום). רק כשלא ברור שזה מסמך ספק — שואלים
+  // צילום מסך של מערכת (פריוריטי, אתר) — לא מסמך ספק: לא מציעים "לקלוט בכל זאת" (סקירה 14.12.26 — נקלט, ו"לא מצאתי שורות")
+  if (doc.doc_type === 'other' && SCREEN_LABEL.test(doc.doc_label ?? '')) {
+    return reply(null, `📱 זה נראה כמו צילום מסך${doc.doc_label ? ` (${doc.doc_label})` : ''}, לא תעודת משלוח או חשבונית — לא קלטתי אותו.\nיש שאלה על המסך? כתבו אותה. לקליטת סחורה — שלחו צילום של התעודה או החשבונית.`,
+      { status: 'unclear', result: `צילום מסך: ${doc.doc_label}` });
+  }
   if (doc.doc_type === 'other') {
     s.step = 'doctype';
     return reply(s, [`🤔 זה נראה כמו *${docName(doc)}*${doc.doc_number ? ` ${doc.doc_number}` : ''}${doc.supplier_name ? ` של ${doc.supplier_name}` : ''}, לא תעודת משלוח או חשבונית.`,
@@ -1311,6 +1320,11 @@ async function codeLines(s) {
     const alias = Parts.aliasOf(s.company, s.supplier?.code, l.description);
     const a = alias ? await Priority.partByCode(s.company, alias).catch(() => null) : null;
     if (a && (a.STATDES ?? 'פעיל') === 'פעיל') { l.part = partOf(a, 'המק"ט שהרכש בנה לפריט הזה'); continue; }
+    // 🔒 מק"ט מתשובת הרכש בקישור (בלי התחברות, #312) — לא חל לבד: נשמר כהצעה, והעובד מאשר אותו (‎askAlias‎). עד אז — כאילו אין
+    l.aliasOffer = null;
+    const offered = alias ? null : Parts.aliasToConfirm(s.company, s.supplier?.code, l.description);
+    const o = offered ? await Priority.partByCode(s.company, offered).catch(() => null) : null;
+    if (o && (o.STATDES ?? 'פעיל') === 'פעיל') l.aliasOffer = o;
     const p = await Priority.findPartExact(s.company, l.description).catch(() => null);
     l.part = p ? partOf(p, 'תיאור זהה בקטלוג') : null;
   }
@@ -1364,7 +1378,34 @@ async function codeLines(s) {
 
 const codeText = (p) => `*${p.code} ${p.des}*${p.chapter ? ` · ${p.chapterDes || p.chapter} / ${p.topicDes || p.topic || '—'}` : ''}`;
 
+/*
+ * 🔒 "בפעם הקודמת הרכש קבע מק"ט X" (#312, 10.12.26): מק"ט שנשמר מתשובה בקישור לרכש (בלי התחברות) לא נקלט לבד — שואלים
+ * את העובד, שורה אחר שורה. *כן* 👍 — השורה עליו, והכינוי קבוע מעכשיו; *לא* 👎 — ממשיכים כאילו אין כינוי.
+ */
+function askAlias(s, l) {
+  s.step = 'part_alias';
+  s.aliasLine = l.n;
+  const p = partOf(l.aliasOffer, 'לפי הרכש');
+  return reply(s, [`🔗 *${l.n}.* ${l.description}`, `בפעם הקודמת הרכש קבע מק"ט ${codeText(p)}`, '',
+    'לקלוט עליו? *כן* 👍 — ומעכשיו גם בפעם הבאה · *לא* 👎 — להמשיך בלי (לפי הקטלוג וההיסטוריה).'].join('\n'));
+}
+
+function answerAlias(user, s, yes) {
+  const l = s.lines.find((x) => x.n === s.aliasLine && x.aliasOffer);
+  s.aliasLine = null;
+  if (l) {
+    if (yes) {
+      l.part = partOf(l.aliasOffer, 'המק"ט שהרכש קבע — אישרת');
+      Parts.confirmAlias(s.company, s.supplier?.code, l.description, l.aliasOffer.PARTNAME, user.id);
+    }
+    l.aliasOffer = null;
+  }
+  return askParts(s);
+}
+
 function askParts(s) {
+  const pendingAlias = s.lines.find((l) => !l.order && l.aliasOffer);
+  if (pendingAlias) return askAlias(s, pendingAlias);
   s.step = 'parts';
   const free = s.lines.filter((l) => !l.order && l.part);
   if (!free.length) return askProject(s);
@@ -1863,6 +1904,14 @@ const LATER_WORD = /נפרד|אחר\s*כך|אחרי\s*זה|בתור|לתור|⏭
  */
 async function routeFile(user, s, file, t) {
   const saved = await saveFile(user.id, file, `נספח ${s.files.length}`);
+  // כיתוב שהוא שאלה ("איך עושים את זה?") — לא מסווגים ולא מאמצים שורות מהתמונה: שואלים מה לעשות בה (סקירה 14.12.26)
+  if (isQuestion(t)) {
+    s.pendingNew = { file: saved, label: '' };
+    return { s, replies: [['❓ זו נראית כמו שאלה על התמונה, לא מסמך לקבלת הסחורה — לא צירפתי אותה ולא שיניתי שורות.',
+      'לשאלות על פריוריטי — סיימו או בטלו את הקליטה, ושאלו שוב.',
+      `*צרף כנספח* — ${s.docno ? `ל-${s.docno}` : 'לקבלת הסחורה הנוכחית'}`, '*קבלה נפרדת* ⏭️ — אקלוט אותה אחרי הנוכחית',
+      `*להתעלם* ❌ — וחוזרים ל: ${waitingQuestion(s)}`].join('\n')] };
+  }
   if (ATTACH_WORD.test(t)) return attachNow(user, s, saved);
   if (isTrigger(t)) return queueNew(user, s, saved, null);
   let cls = null;
@@ -2382,7 +2431,7 @@ async function handle({ user, text = '', file = null, reaction = false, allow = 
   if (t === '👍' && !file && s.step === 'order') return { replies: ['כתבו את מספר ההזמנה (PO…), או *בלי הזמנה* 👎.'], status: 'ok', result: '👍 בשאלת ההזמנה' };
   // 👎 — "לא": בשאלת כן/לא — לא; על סיכום — לא ממשיכים ושואלים מה לתקן; על הטיוטא — מבקשים אישור לביטול
   if (t === '👎' && !file) {
-    if (s.pendingList || s.pendingNew || ['offer', 'doctype', 'shortage'].includes(s.step)) t = 'לא';
+    if (s.pendingList || s.pendingNew || ['offer', 'doctype', 'shortage', 'part_alias'].includes(s.step)) t = 'לא';
     else if (s.step === 'order') t = 'בלי הזמנה';      // "יש מספר הזמנה?" — 👎 = אין, בלי הזמנה
     else if (s.step === 'files') t = 'סיום';           // "יש עוד נספחים?" — 👎 = אין
     else if (s.step === 'review') return askCancel(user, s, { mark: '👎', result: '👎 בבדיקת הטיוטא' });
@@ -2994,6 +3043,12 @@ async function stepCore(user, s, t, file, allow = { gr: true, pd: false }) {
       if (queueOf(s).length) return startQueued(user, s, [note]);
       return { s: null, replies: [note], status: 'ok', result: `חוסר ${s.docno}: ${yes ? 'נשלח' : 'לא'}` };
     }
+    case 'part_alias': {
+      if (YES.test(t) || sameLabel(t, BTN.yes)) return answerAlias(user, s, true);
+      if (NO_WORD.test(t) || sameLabel(t, BTN.no)) return answerAlias(user, s, false);
+      if (looksUnrelated(t)) return pass(s, 'לא תשובה למק"ט מהרכש');
+      return reply(s, `${s.lastPrompt ?? ''}`.trim());
+    }
     case 'parts_build': {
       if (YES.test(t)) return answerBuild(user, s, true);
       if (NO_WORD.test(t)) return answerBuild(user, s, false);
@@ -3271,7 +3326,7 @@ function dropMenu(userId) { const s = load(userId); if (s?.step === 'menu') clea
  */
 const VIEW_STEP = {
   offer: 'מסמך מהמייל', doc: 'קריאת המסמך', doctype: 'סוג המסמך', company: 'חברה', supplier: 'ספק', order: 'הזמנה',
-  lines: 'השוואת שורות', parts: 'פריטים בלי הזמנה', parts_build: 'מק"טים לבנייה', shortage: 'חוסר / פגם — לשלוח לספק?', project: 'פרויקט', warehouse: 'מחסן', area: 'אזור בפרויקט', header: 'פרטי הכותרת',
+  lines: 'השוואת שורות', parts: 'פריטים בלי הזמנה', parts_build: 'מק"טים לבנייה', part_alias: 'מק"ט שהרכש קבע', shortage: 'חוסר / פגם — לשלוח לספק?', project: 'פרויקט', warehouse: 'מחסן', area: 'אזור בפרויקט', header: 'פרטי הכותרת',
   files: 'נספחים', review: 'טיוטא בפריוריטי — מחכה ל"מאשר"'
 };
 function view(userId) {

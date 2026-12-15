@@ -25,7 +25,7 @@ const SECRET_VARS = [
   'PRIORITY_USER', 'PRIORITY_PASSWORD', 'PO_NOTIFY_COMPANIES', 'TIMELESS_ACCESS_TOKEN',
   'ZOOM_ACCOUNT_ID', 'ZOOM_CLIENT_ID', 'ZOOM_CLIENT_SECRET', 'ZOOM2_ACCOUNT_ID', 'ZOOM2_CLIENT_ID', 'ZOOM2_CLIENT_SECRET',
   'TIFUL360_INBOUND_KEY', 'TIFUL360_API_URL', 'TIFUL360_API_KEY', 'BOT_REVIEW_KEY', 'RENDER',
-  'ADMIN_EMAIL', 'ADMIN_PASSWORD', 'ADMIN_NAME', 'PUBLIC_URL'
+  'ADMIN_EMAIL', 'ADMIN_PASSWORD', 'ADMIN_NAME', 'PUBLIC_URL', 'TELEGRAM_API_ID', 'TELEGRAM_API_HASH'
 ];
 for (const k of SECRET_VARS) delete process.env[k];
 // אף חברה אמיתית של פריוריטי לא פתוחה לכתיבה — גם לא test11. ערך ריק לא מספיק: ‎priority.allowed()‎ נופל אז ל-test11.
@@ -35,6 +35,8 @@ process.env.MAIL_MEMORY_OFF = '1';
 // הדוחות מפריוריטי (‎integrations/priority-reports.js‎) — בלי הספרייה האמיתית: היא נתקעת על הרשת החסומה עד תקרת הזמן.
 // בדיקה של הדוחות מזריקה ספרייה מזויפת (‎_setSdk‎)
 process.env.MESIMON_WEB_SDK_OFF = '1';
+// טלגרם (‎integrations/telegram.js‎) — בלי הספרייה האמיתית. בדיקה מזריקה ספרייה מזויפת (‎_internal.setLib‎)
+process.env.MESIMON_TELEGRAM_OFF = '1';
 
 const LOCAL = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 const blocked = (host) => new Error(`בדיקה ניסתה לפנות לרשת (${host}). השתמשו בזיוף מ-test/fakes.`);
