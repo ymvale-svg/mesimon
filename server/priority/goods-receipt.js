@@ -1953,6 +1953,7 @@ async function createDraft(user, s) {
   Chain.progress(user.id, 'receipt', { stage: 'draft', docno, company: c, supplier: s.supplier?.name ?? '', note: MyDocs.itemsNote(s.lines) });
   // פריוריטי מציב בפתיחה את מחסן הפרויקט, גם כשנשלח מחסן אחר — מעדכנים למחסן שנבחר (לפני השורות, שיורשות אותו)
   if (s.warehouse) await Priority.setHeader(c, docno, { TOWARHSNAME: s.warehouse }).catch((err) => console.error(`[משימון] מחסן ${s.warehouse} ל-${docno}:`, err.message));
+  await keepProject(c, docno, s);
   rememberPrefs(user.id, s);
   save(user.id, s);
   const problems = [];
@@ -2111,16 +2112,35 @@ async function draftAndShow(user, s) {
     ...s.warehouseOptions.map((w) => bullet(`${w.name || w.code} (${w.code})`)), '', 'בחרו בכפתור, או כתבו את שם המחסן.'].join('\n'), { result: `מחסן נדחה: ${r.failed.message}` });
 }
 
+/*
+ * 📁 הפרויקט קובע, לא המחסן (הוחלט 15.12.26, אחרי GR26000464 ב-a160226). מחסן של פרויקט אחר מעביר בפריוריטי את הקבלה
+ * לפרויקט של המחסן (test11: PR26000001 + מחסן 102 ← PR26000004). אחרי עדכון המחסן, לפני השורות (בלי שורות פריוריטי
+ * מקבל פרויקט), מחזירים את הפרויקט שנבחר; המחסן נשאר (test11, GR26000090: PR26000001 עם מחסן 102). בדרישת רכש המחסן
+ * לא מזיז את הפרויקט (PD26000025) — אין צורך.
+ */
+async function keepProject(c, docno, s) {
+  const want = s.project?.code;
+  if (!want) return;
+  try {
+    const got = (await Priority.readReceipt(c, docno))?.PROJDOCNO;
+    if (!got || got === want) return;
+    await Priority.setHeader(c, docno, { PROJDOCNO: want });
+    console.error(`[משימון] ${docno}: פריוריטי העביר את הקבלה לפרויקט ${got} לפי המחסן ${s.warehouse} — הוחזר ל-${want}`);
+  } catch (err) {
+    console.error(`[משימון] ${docno}: החזרת הפרויקט ${want}:`, err.message);
+  }
+}
+
 async function showDraft(s, problems = [], user = null) {
   const gr = await Priority.readReceipt(s.company, s.docno);
   /*
-   * 📁 פריוריטי משייך את הקבלה לפרויקט של המחסן — מחסן של פרויקט אחר מעביר אותה לפרויקט ההוא (נבדק ב-test11 15.12.26:
-   * PR26000001 + מחסן 102 ← PR26000004). מה שבפריוריטי גובר: מוצג לעובד, והוא יודע שזה לא מה שבחר
+   * 📁 הפרויקט בפריוריטי שונה מזה שנבחר גם אחרי ‎keepProject‎ — לא מסתירים: מוצג מה שבפריוריטי, עם אזהרה, ומנהלי
+   * המערכת מקבלים פירוט. "פרויקט …" מתקן (מחיקת השורות ← הפרויקט ← השורות מחדש)
    */
   if (gr.PROJDOCNO && s.project?.code && gr.PROJDOCNO !== s.project.code) {
     const wanted = s.project;
     problems = [...problems, {
-      what: `פריוריטי שייך את הקבלה לפרויקט *${gr.PROJDES || gr.PROJDOCNO}* (${gr.PROJDOCNO}) — לפי המחסן ${gr.TOWARHSDES || gr.TOWARHSNAME || ''} — ולא ל*${wanted.des}* (${wanted.code}). לתקן — כתבו "פרויקט ${wanted.des}"`,
+      what: `הקבלה נרשמה בפריוריטי על פרויקט *${gr.PROJDES || gr.PROJDOCNO}* (${gr.PROJDOCNO}) ולא על *${wanted.des}* (${wanted.code}), ולא הצלחתי לתקן. לתקן — כתבו "פרויקט ${wanted.des}"`,
       err: `הפרויקט בפריוריטי ${gr.PROJDOCNO} שונה מהפרויקט שנבחר ${wanted.code} (מחסן ${gr.TOWARHSNAME})`
     }];
     s.project = { code: gr.PROJDOCNO, des: gr.PROJDES || gr.PROJDOCNO };
