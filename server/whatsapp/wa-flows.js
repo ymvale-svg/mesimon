@@ -1277,22 +1277,40 @@ const intlPhone = (raw) => {
   const d = String(raw).replace(/\D/g, '');
   return `+${d.startsWith('0') ? `972${d.slice(1)}` : d}`;
 };
+const tgAgo = (at) => {
+  const s = Math.round((Date.now() - at) / 1000);
+  return s < 90 ? `לפני ${s} שניות` : s < 5400 ? `לפני ${Math.round(s / 60)} דקות` : `לפני ${Math.round(s / 3600)} שעות`;
+};
+/** אבחון: האם מאזינים לאינסטינקט, ומה הגיע לאחרונה */
+function tgListenLines(st) {
+  const l = (st.listening || []).at(-1);
+  const lines = [];
+  if (st.connected) lines.push(`🔌 *חיבור חי:* ${st.live?.error ? `תקלה — ${st.live.error.slice(0, 150)}` : st.live?.at ? `פעיל ✅ (נבדק ${tgAgo(st.live.at)})` : 'עולה…'}${st.live?.reconnects ? ` · התחבר מחדש ${st.live.reconnects} פעמים` : ''}`);
+  lines.push(`👂 *האזנה:* ${!l ? 'לא פעילה' : l.ok ? 'פעילה ✅' : l.error ? `נכשלה — ${l.error.slice(0, 150)}` : 'מתחילה…'}`);
+  if (l?.lastIn) lines.push(`📥 *תשובה אחרונה מאינסטינקט:* ${tgAgo(l.lastIn)}`);
+  else if (st.lastIncoming) lines.push(`📥 *הודעה אחרונה בטלגרם:* ${tgAgo(st.lastIncoming.at)}${st.lastIncoming.mine ? '' : ' (לא מאינסטינקט)'}`);
+  else lines.push('📥 עוד לא הגיעה הודעה מטלגרם מאז שהשרת עלה');
+  return lines;
+}
 function tgStatusText() {
   const st = Telegram.status();
   const peer = Instinct.telegramPeer();
   const on = D.getSetting('instinct_provider', 'instinct') === 'instinct_telegram';
   return [
     `✈️ *טלגרם:* ${!st.available ? 'לא מוגדר (חסרים TELEGRAM_API_ID / TELEGRAM_API_HASH בשרת)' : st.configured ? (st.connected ? 'מחובר ✅' : 'יש התחברות שמורה') : 'עוד לא התחברנו'}`,
-    `🤖 *אינסטינקט:* ${on ? `בטלגרם${peer ? ` (${peer})` : ' — חסר שם המשתמש שלו'}` : 'בוואטסאפ'}`
+    `🤖 *אינסטינקט:* ${on ? `בטלגרם${peer ? ` (${peer})` : ' — חסר שם המשתמש שלו'}` : 'בוואטסאפ'}`,
+    ...(on ? tgListenLines(st) : [])
   ].join('\n');
 }
 /**
  * וואטסאפ מוסיף לפעמים סימני כיוון בלתי נראים סביב מספר שנכתב בתוך טקסט בעברית (‎U+2066…U+2069‎, ‎U+200E‎), והדגשה
  * (*…*) — באג 15.12.26: "טלגרם התחבר 055…" לא זוהה, עבר ל-AI, וזה ענה "קיבלתי" בלי לעשות כלום.
  */
-const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff*_~]/g;
+const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+// סימני הדגשה (‎*‎ ‎~‎, ו-‎_‎ בקצה מילה) — לא ‎_‎ באמצע מילה: הוא חלק משם המשתמש בטלגרם (‎@instinct_ai_bot‎)
+const FORMAT = /[*~]|(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/gu;
 async function flowTelegramSetup({ actor, dry, out, t: raw }) {
-  const t = String(raw ?? '').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim();
+  const t = String(raw ?? '').replace(INVISIBLE, '').replace(FORMAT, '').replace(/\s+/g, ' ').trim();
   const step = Telegram.loginStep();
   const login = TG_LOGIN.exec(t);
   const code = step === 'code' ? TG_CODE.exec(t) : null;

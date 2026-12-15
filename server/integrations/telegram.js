@@ -20,14 +20,23 @@ const SESSION_KEY = 'telegram_session';
  * בוטים בטלגרם כותבים תשובה בהדרגה — עורכים את אותה הודעה עד שהיא גמורה. הודעה עוברת הלאה רק אחרי ‎SETTLE_MS‎ בלי
  * עריכה, בגרסה האחרונה שלה — כדי שהעובד לא יקבל חצי תשובה.
  */
-const cfg = { SETTLE_MS: 4000 };
+const cfg = { SETTLE_MS: 4000, STEP_MS: 90 * 1000, POLL_MS: 30 * 1000, KEEP_MS: 60 * 1000 }; // ‎STEP_MS‎ — שלב בהתחברות שלא מתקדם: שגיאה ברורה, לא המתנה בלי סוף
+
+/** הבטחה עם תקרת זמן — טלגרם לא נגיש מהשרת לא תוקע את הבוט (15.12.26: "לוקח לו זמן לענות") */
+function within(promise, ms, what) {
+  let timer;
+  const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`טלגרם לא ענה תוך ${Math.round(ms / 1000)} שניות (${what}) — נסו שוב בעוד כמה דקות`)), ms); });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
+}
 const LOGIN_TIMEOUT_MS = 10 * 60 * 1000;
 
 let lib;          // הספרייה — נטענת בשימוש הראשון
 let client = null; // החיבור הפעיל (אחרי התחברות)
 let connecting = null;
 let login = null;  // התחברות שבאמצע: { client, phone, step, code, password, done }
-const listeners = []; // { peer, handler, entityId }
+const listeners = []; // { peer, handler, active, entityId, error, lastIn }
+const live = { timer: null, at: 0, error: '', reconnects: 0 }; // השומר של החיבור החי
+let seen = null;       // ההודעה הנכנסת האחרונה (מכל שולח) — לאבחון ב"טלגרם מצב"
 
 function load() {
   if (lib !== undefined) return lib;
@@ -69,16 +78,42 @@ async function connect() {
   if (connecting) return connecting;
   connecting = (async () => {
     const c = newClient(savedSession());
-    await c.connect();
+    await within(c.connect(), cfg.STEP_MS, 'התחברות');
     if (!(await c.checkAuthorization())) {
       await c.disconnect().catch(() => {});
       throw new Error('ההתחברות לטלגרם פגה — צריך להתחבר מחדש ("טלגרם התחבר")');
     }
     client = c;
+    await goLive(c);
     for (const l of listeners) attach(l);
     return c;
   })();
   try { return await connecting; } finally { connecting = null; }
+}
+
+/**
+ * 🔌 חיבור חי וקבוע (15.12.26: "הבוט שולח לטלגרם, וטלגרם לא שולח חזרה"). טלגרם דוחף הודעות נכנסות רק לחיבור שביקש
+ * את מצב העדכונים — אחרי התחברות ראשונה (בקוד) זה לא קרה מעצמו. כאן: מבקשים (‎getMe‎ + ‎catchUp‎) מיד כשהחיבור עולה,
+ * ושומר שבודק כל ‎KEEP_MS‎ שהחיבור פתוח — מתחבר מחדש אם נפל, ומשלים עדכונים שפוספסו בזמן הניתוק.
+ */
+async function goLive(c) {
+  const check = async () => {
+    if (client !== c) { clearInterval(live.timer); return; }
+    try {
+      if (c.connected === false) { await within(c.connect(), cfg.STEP_MS, 'חיבור מחדש'); live.reconnects += 1; }
+      await c.catchUp?.();
+      const blocked = c.updates?.authorizationError;
+      live.error = blocked ? String(blocked.errorMessage || blocked.message || blocked) : '';
+      live.at = Date.now();
+    } catch (err) {
+      live.error = err.message;
+    }
+  };
+  clearInterval(live.timer);
+  try { await c.getMe?.(); } catch (err) { live.error = err.message; }
+  await check();
+  live.timer = setInterval(() => { void check(); }, cfg.KEEP_MS);
+  live.timer.unref?.();
 }
 
 // ---------------------------------------------------------------------------
@@ -139,12 +174,19 @@ async function beginLogin(phone) {
   }).then(() => {
     D.setSetting(SESSION_KEY, Secrets.encrypt(c.session.save()));
     client = c;
+    void goLive(c);
     for (const l of listeners) attach(l);
     mine.step = 'done';
     mine.seq += 1;
     mine.notify?.();
   }).catch((err) => { mine.error = err; mine.notify?.(); });
-  const step = await nextStep();
+  let step;
+  try {
+    step = await within(nextStep(), cfg.STEP_MS, 'שליחת הקוד');
+  } catch (err) {
+    if (login === mine) { reset(); await c.disconnect().catch(() => {}); }
+    throw err;
+  }
   return { step, viaApp: mine.viaApp };
 }
 
@@ -153,7 +195,7 @@ async function submit(step, value) {
   if (!login || login.step !== step) throw new Error(step === 'code' ? 'אין קוד שמחכה — התחילו מחדש ("טלגרם התחבר …")' : 'אין סיסמה שמחכה');
   login.invalid = '';
   login[step].resolve(String(value).trim());
-  const next = await nextStep();
+  const next = await within(nextStep(), cfg.STEP_MS, step === 'code' ? 'בדיקת הקוד' : 'בדיקת הסיסמה');
   const invalid = Boolean(login?.invalid);
   if (next === 'done') reset();
   return invalid ? { step: next, invalid } : { step: next };
@@ -213,50 +255,107 @@ async function normalize(c, m) {
 
 function attach(l) {
   if (!client || l.attached === client) return;
+  l.detach?.();
   l.attached = client;
   const c = client;
   const L = load();
   const pending = new Map(); // מזהה הודעה ← { m, timer } — מחכה שהעריכות ייגמרו
+  const done = new Set();    // הודעות שכבר הועברו — לא שוב (גם כשהאירוע והבדיקה התקופתית רואים את אותה הודעה)
+  let lastId = 0;
   const flush = async (key) => {
     const p = pending.get(key);
     pending.delete(key);
-    if (!p) return;
+    if (!p || done.has(key)) return;
+    done.add(key);
+    if (done.size > 500) done.delete(done.values().next().value);
+    l.lastIn = { at: Date.now(), id: key };
     try { await l.handler(await normalize(c, p.m)); } catch (err) { console.error('[משימון] הודעה מטלגרם לא טופלה:', err.message); }
+  };
+  let id = '';
+  const onMessage = ({ message: m }) => {
+    if (!m || m.out) return;
+    seen = { at: Date.now(), sender: String(m.senderId ?? ''), mine: String(m.senderId ?? '') === id };
+    if (!id || !seen.mine) return;
+    const key = String(m.id);
+    if (done.has(key)) return; // עריכה מאוחרת של הודעה שכבר עברה — לא שולחים שוב
+    lastId = Math.max(lastId, Number(m.id) || 0);
+    const p = pending.get(key);
+    if (p && p.m.message === m.message && Boolean(p.m.media) === Boolean(m.media)) return; // אותה גרסה (מהבדיקה התקופתית)
+    if (p) clearTimeout(p.timer);
+    const timer = setTimeout(() => { void flush(key); }, cfg.SETTLE_MS);
+    timer.unref?.();
+    pending.set(key, { m, timer });
+  };
+  const onNew = (e) => onMessage({ message: e.message, edited: false });
+  const onEdit = (e) => onMessage({ message: e.message, edited: true });
+  const evNew = new L.NewMessage({ incoming: true });
+  const evEdit = new L.EditedMessage({ incoming: true });
+  let poller = null;
+  l.detach = () => {
+    clearInterval(poller);
+    for (const p of pending.values()) clearTimeout(p.timer);
+    pending.clear();
+    try { c.removeEventHandler?.(onNew, evNew); c.removeEventHandler?.(onEdit, evEdit); } catch { /* כבר מנותק */ }
+    l.attached = null;
+    l.detach = null;
   };
   (async () => {
     const entity = await c.getEntity(l.peer);
-    const id = String(entity.id);
-    const onMessage = (event) => {
-      const m = event.message;
-      if (!m || m.out || String(m.senderId ?? '') !== id) return;
-      const key = String(m.id);
-      const p = pending.get(key);
-      if (!p && event.edited) return; // עריכה של הודעה שכבר הועברה — לא שולחים שוב
-      if (p) clearTimeout(p.timer);
-      const timer = setTimeout(() => { void flush(key); }, cfg.SETTLE_MS);
-      timer.unref?.();
-      pending.set(key, { m, timer });
-    };
-    c.addEventHandler((e) => onMessage({ message: e.message, edited: false }), new L.NewMessage({ incoming: true }));
-    c.addEventHandler((e) => onMessage({ message: e.message, edited: true }), new L.EditedMessage({ incoming: true }));
-  })().catch((err) => console.error(`[משימון] טלגרם — לא הצלחתי להאזין ל-${l.peer}:`, err.message));
+    id = String(entity.id);
+    l.entityId = id;
+    l.error = '';
+    c.addEventHandler(onNew, evNew);
+    c.addEventHandler(onEdit, evEdit);
+    // 🛟 גיבוי לאירועים (15.12.26: אינסטינקט ענה בטלגרם, והתשובה לא הגיעה לבוט) — כל עוד מחכים לתשובה, בודקים את
+    // השיחה עצמה כל ‎POLL_MS‎. מתחילים מההודעה האחרונה שכבר יש — לא מעבירים היסטוריה.
+    if (typeof c.getMessages !== 'function') return;
+    const [last] = await c.getMessages(entity, { limit: 1 }).catch(() => []);
+    lastId = Math.max(lastId, Number(last?.id) || 0);
+    let busy = false;
+    poller = setInterval(async () => {
+      if (busy || client !== c || !(l.active?.() ?? true)) return;
+      busy = true;
+      try {
+        const list = await c.getMessages(entity, { limit: 10, minId: lastId });
+        l.pollError = '';
+        for (const m of [...list].reverse()) onMessage({ message: m, edited: false });
+      } catch (err) {
+        l.pollError = err.message;
+      } finally {
+        busy = false;
+      }
+    }, cfg.POLL_MS);
+    poller.unref?.();
+  })().catch((err) => {
+    l.error = err.message;
+    console.error(`[משימון] טלגרם — לא הצלחתי להאזין ל-${l.peer}:`, err.message);
+  });
 }
 
-/** כל הודעה נכנסת מ-‎peer‎ — ל-‎handler‎. נרשם עכשיו, ומתחבר כשאפשר (גם אחרי התחברות מאוחרת) */
-function listen(peer, handler) {
-  const l = { peer, handler, attached: null };
+/**
+ * כל הודעה נכנסת מ-‎peer‎ — ל-‎handler‎. נרשם עכשיו, ומתחבר כשאפשר (גם אחרי התחברות מאוחרת).
+ * ‎active()‎ — האם מחכים עכשיו לתשובה (רק אז הבדיקה התקופתית של השיחה רצה).
+ */
+function listen(peer, handler, { active = null } = {}) {
+  const l = { peer, handler, active, attached: null, entityId: '', error: '', lastIn: null };
   listeners.push(l);
   if (client) attach(l);
-  else if (configured()) connect().catch((err) => console.error('[משימון] טלגרם — החיבור נכשל:', err.message));
-  return () => { const i = listeners.indexOf(l); if (i >= 0) listeners.splice(i, 1); };
+  else if (configured()) connect().catch((err) => { l.error = err.message; console.error('[משימון] טלגרם — החיבור נכשל:', err.message); });
+  return () => { l.detach?.(); const i = listeners.indexOf(l); if (i >= 0) listeners.splice(i, 1); };
 }
 
 /** מצב — לתצוגה ולבוט */
 function status() {
-  return { available: available(), configured: configured(), connected: Boolean(client), login: loginStep() };
+  return {
+    available: available(), configured: configured(), connected: Boolean(client) && client.connected !== false, login: loginStep(),
+    live: { at: live.at || null, error: live.error, reconnects: live.reconnects },
+    listening: listeners.map((l) => ({ peer: l.peer, ok: Boolean(l.attached && l.entityId), error: l.error || l.pollError || '', lastIn: l.lastIn?.at ?? null })),
+    lastIncoming: seen
+  };
 }
 
 async function logout() {
+  clearInterval(live.timer);
   if (client) await client.disconnect().catch(() => {});
   client = null;
   D.setSetting(SESSION_KEY, '');
@@ -264,5 +363,5 @@ async function logout() {
 
 module.exports = {
   SESSION_KEY, available, configured, connect, beginLogin, submitCode, submitPassword, cancelLogin, loginStep, sendText, sendFile, listen, status, logout,
-  _internal: { cfg, attach, normalize, setClient: (c) => { client = c; }, setLib: (x) => { lib = x; }, reset: () => { reset(); client = null; listeners.length = 0; lib = undefined; } }
+  _internal: { cfg, attach, normalize, setClient: (c) => { client = c; }, setLib: (x) => { lib = x; }, reset: () => { reset(); clearInterval(live.timer); Object.assign(live, { timer: null, at: 0, error: '', reconnects: 0 }); for (const l of listeners) l.detach?.(); client = null; listeners.length = 0; lib = undefined; seen = null; } }
 };
