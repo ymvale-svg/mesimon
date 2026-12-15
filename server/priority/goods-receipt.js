@@ -49,6 +49,7 @@ const GrStamp = require('./gr-stamp');
 const Priority = require('../integrations').Priority;
 const Settings = require('./priority-settings');
 const WhatsApp = require('../integrations').Whatsapp;
+const Mailer = require('../integrations').Mailer;
 const { receiptPdf } = require('./gr-pdf');
 const Auth = require('../core').Auth;
 const P = require('../core').Permissions;
@@ -123,6 +124,7 @@ function buttonsFor(s) {
   if (s.confirmFinal) return [BTN.confirmFinal, BTN.backToDraft];
   if (s.talk) return s.talk.kind === 'confirm' ? [BTN.yes, BTN.no] : (s.talk.options ?? []).map((o) => o.btn);
   if (s.escape) return [GR_BACK_BTN, BTN.cancel];
+  if (s.creditAsk) return [BTN.yes, BTN.no];
   if (s.pendingNew) return ['צרף כנספח', LATER_BTN, 'להתעלם ❌'];
   if (s.pendingList) return [BTN.yes, BTN.no];
   if (s.step === 'supplier') return supplierButtons(s);
@@ -592,6 +594,96 @@ async function findProjects(all, text, { strict = true } = {}) {
 const isCredit = (l) => Number(l.qty) < 0 || Number(l.price ?? l.unit_price) < 0;
 /** קבלה מול הזמנה: שורות בתעודה שאין להן שורה בהזמנה (בלי שורות הנחה) — נקלטות ומסומנות לרכש (‎buyer-notices.js‎) */
 /** 📧 חוסר / פגם: שורות שבהן המקבל תיקן את הכמות כלפי מטה מול התעודה (‎buyer-notices.js‎, ב2) */
+// ---------------------------------------------------------------------------
+// 🧾 חשבונית זיכוי של ספק (סקירה 3.12.26) — לא נקלטת כקבלת סחורה: עוברת לכספים
+// ---------------------------------------------------------------------------
+
+/** "חשבון זיכוי", "זו חשבונית זיכוי", "זיכוי" — הודעה קצרה על המסמך (לא "שורה 3 זיכוי", לא משפט ארוך) */
+const CREDIT_WORD = /^(?:זה|זו|זאת|הוא|היא|המסמך|המסמך הבא|הבא|הבאה|האחרון|האחרונה)?\s*(?:(?:ה)?(?:חשבו(?:ן|נית)(?:\s*מס)?|תעוד(?:ה|ת)|מסמך)\s+)?(?:של\s+)?(?:ה)?זיכוי[\s,.!?]*$/;
+const isCreditWord = (t) => CREDIT_WORD.test(String(t ?? '').trim());
+/** המסמך שנקרא הוא חשבונית זיכוי: כתוב עליו "זיכוי" / credit, או שהסכום הכולל במינוס */
+function isCreditDoc(doc) {
+  if (!doc) return false;
+  if (/זיכוי|credit/i.test(`${doc.doc_label ?? ''}`)) return true;
+  const total = Number(doc.totals?.total ?? doc.totals?.before_vat);
+  if (Number.isFinite(total) && total < 0) return true;
+  const lines = doc.lines ?? [];
+  return lines.length > 0 && lines.every((l) => Number(l.line_total ?? Number(l.qty) * Number(l.unit_price)) < 0);
+}
+function creditQuestion(s) {
+  const what = s.doc?.doc_number ? ` (${docName(s.doc, true)} ${s.doc.doc_number}${s.doc.supplier_name ? ` של ${s.doc.supplier_name}` : ''})` : '';
+  return [`🧾 *חשבונית זיכוי?*${what}`,
+    `*כן* 👍 — לא אקלוט אותה כקבלת סחורה, ואעביר אותה לכספים${s.docno ? ` (הטיוטא ${s.docno} תבוטל)` : ''}.`,
+    '*לא* 👎 — ממשיכים כקבלה רגילה.'].join('\n');
+}
+
+/**
+ * מעביר חשבונית זיכוי לכספים: מייל לתיבת החשבוניות (הגדרות פריוריטי ← תזכורת חשבוניות), עם המסמך; התראה במשימון
+ * לעובדי מחלקת הכספים. אין לאן — התראה למנהלי המערכת. מחזיר למי עבר, במילים לעובד.
+ */
+async function forwardCredit(user, s, file, doc) {
+  const sup = doc?.supplier_name || s.supplier?.name || '';
+  const no = doc?.doc_number ?? '';
+  const title = `🧾 חשבונית זיכוי מהשטח${sup ? ` — ${sup}` : ''}${no ? ` ${no}` : ''}`;
+  const body = [`${user?.full_name ?? 'עובד'} שלח בבוט חשבונית זיכוי של ספק. היא לא נקלטה כקבלת סחורה בפריוריטי — לטיפול בכספים.`,
+    sup ? `ספק: ${sup}` : null, no ? `מספר: ${no}` : null, doc?.doc_date || doc?.date ? `תאריך: ${doc.doc_date || doc.date}` : null].filter(Boolean).join('\n');
+  let mailed = false;
+  const box = String(Defs().invoiceNag?.mailbox ?? '').trim();
+  if (box && file?.path && Mailer.isEnabled()) {
+    try {
+      const ext = String(file.mime ?? '').includes('pdf') ? 'pdf' : String(file.mime ?? '').includes('png') ? 'png' : 'jpg';
+      await Mailer.send({ to: box, subject: title.replace(/^🧾\s*/, ''), text: body, attachments: [{ buf: fs.readFileSync(file.path), fileName: `זיכוי${no ? ` ${no}` : ''}.${ext}`, mime: file.mime || 'image/jpeg' }] });
+      mailed = true;
+    } catch (err) {
+      console.error('[משימון] חשבונית זיכוי — מייל לכספים:', err.message);
+    }
+  }
+  let notified = 0;
+  try {
+    for (const u of D.all("SELECT id FROM users WHERE status = 'active' AND role <> 'vendor'")) {
+      if (!Access.isFinance(u.id)) continue;
+      D.notify({ targetType: 'user', targetId: u.id, kind: 'ai', title, body: mailed ? `${body}\nהמסמך נשלח לתיבת החשבוניות.` : body });
+      notified += 1;
+    }
+  } catch (err) {
+    console.error('[משימון] חשבונית זיכוי — התראה לכספים:', err.message);
+  }
+  if (!mailed && !notified) {
+    alertAdmins(user, s, 'חשבונית זיכוי — אין למי להעביר', [body, 'אין תיבת חשבוניות בהגדרות פריוריטי ואין עובדים במחלקת הכספים — להעביר ידנית.']);
+    return { to: 'מנהל המערכת, שיעביר אותה לכספים', how: 'מנהלי מערכת' };
+  }
+  return { to: 'הכספים', how: [mailed ? 'תיבת החשבוניות' : null, notified ? `${notified} בכספים` : null].filter(Boolean).join(' + ') };
+}
+
+/** "כן" לשאלת הזיכוי — המסמך הנוכחי לא נקלט (טיוטא, אם נפתחה — מבוטלת), ועובר לכספים; ואז המסמך הבא בתור */
+async function creditCurrent(user, s) {
+  const fwd = await forwardCredit(user, s, s.files?.[0], s.doc);
+  const r = await cancel(user, s, 'לא נקלטה');
+  const note = r.replies[0].replace(/^קבלת הסחורה לא נקלטה\.\s*/, '');
+  const text = `🧾 חשבונית זיכוי לא נקלטת כקבלת סחורה — העברתי אותה ל${fwd.to}.${note ? ` ${note}` : ''}`;
+  if (queueOf(s).length) {
+    const next = await startQueued(user, s, [text]);
+    return { ...next, result: `חשבונית זיכוי ← ${fwd.how}; מעבר למסמך הבא` };
+  }
+  return { s: null, replies: [text], status: 'ok', result: `חשבונית זיכוי ← ${fwd.how}` };
+}
+
+/** "חשבון זיכוי" באמצע קליטה: על מסמך שמחכה ("נספח או חדש?") או שבתור — עובר לכספים מיד; אחרת — שואלים על הנוכחי */
+async function onCreditWord(user, s) {
+  const back = s.lastPrompt ? `\n\n${s.lastPrompt}` : '';
+  let f = null;
+  if (s.pendingNew) { f = s.pendingNew.file; s.pendingNew = null; }
+  else if (queueOf(s).length) { const q = queueOf(s); f = q.at(-1); s.queued = q.slice(0, -1); }
+  if (f) {
+    const d = f.cls ?? null;
+    const fwd = await forwardCredit(user, s, f, d);
+    try { fs.unlinkSync(f.path); } catch { /* כבר נמחק */ }
+    return { s, replies: [`🧾 המסמך ששלחת${d?.doc_number ? ` (${d.doc_number})` : ''} — חשבונית זיכוי: לא נקלט כקבלת סחורה, והעברתי אותו ל${fwd.to}.${back}`], result: `חשבונית זיכוי מהתור ← ${fwd.how}` };
+  }
+  s.creditAsk = { resume: 'prompt' };
+  return { s, replies: [creditQuestion(s)], result: 'שאלה: חשבונית זיכוי?' };
+}
+
 const shortLines = (s) => (s.lines ?? []).filter((l) => !isCredit(l) && l.docQty != null && Number(l.qty) < Number(l.docQty));
 const extraLines = (s) => (s.order ? (s.lines ?? []).filter((l) => !l.order && !isCredit(l)) : []);
 /**
@@ -782,6 +874,11 @@ async function onMainDoc(user, s, file, pre = null) {
     .filter((w) => !((doc.lines ?? []).some((l) => l.qty < 0 || l.unit_price < 0 || l.line_total < 0) && /שליל|במינוס|מינוס|הנחת לקוח|זיכוי/.test(w)))
     .slice(0, 3);
   s.doc = doc;
+  // 🧾 חשבונית זיכוי — לא קבלת סחורה: שואלים לפני שממשיכים
+  if (isCreditDoc(doc) && !s.notCredit) {
+    s.creditAsk = { resume: 'doc' };
+    return { s, replies: [creditQuestion(s)], status: 'unclear', result: `חשבונית זיכוי? ${doc.doc_label || ''}`.trim() };
+  }
   // כמעט מכל מסמך ספק אפשר לקלוט קבלת סחורה (גם אגרה או שובר תשלום). רק כשלא ברור שזה מסמך ספק — שואלים
   // צילום מסך של מערכת (פריוריטי, אתר) — לא מסמך ספק: לא מציעים "לקלוט בכל זאת" (סקירה 14.12.26 — נקלט, ו"לא מצאתי שורות")
   if (doc.doc_type === 'other' && SCREEN_LABEL.test(doc.doc_label ?? '')) {
@@ -1932,7 +2029,7 @@ async function routeFile(user, s, file, t) {
     const r = await maybeAdoptDetail(user, s, saved, cls) ?? await maybeAdoptList(user, s, saved);
     return r ?? attachNow(user, s, saved);
   }
-  s.pendingNew = { file: saved, label: cls?.doc_number ? `${docName(cls)} ${cls.doc_number}${cls.supplier_name ? ` של ${cls.supplier_name}` : ''}` : '' };
+  s.pendingNew = { file: { ...saved, cls: cls ? { doc_number: cls.doc_number ?? '', supplier_name: cls.supplier_name ?? '' } : null }, label: cls?.doc_number ? `${docName(cls)} ${cls.doc_number}${cls.supplier_name ? ` של ${cls.supplier_name}` : ''}` : '' };
   const cur = s.docno ? `ל-${s.docno}` : 'לקבלת הסחורה הנוכחית';
   // לא ‎reply()‎: השאלה הזו אינה "השאלה של השלב", ואחרי התשובה חוזרים לזו שחיכתה
   return { s, replies: [[cls ? `📄 זה נראה כמו מסמך חדש${s.pendingNew.label ? `: ${s.pendingNew.label}` : ''}.` : '📄 קיבלתי מסמך נוסף.',
@@ -2438,7 +2535,7 @@ async function handle({ user, text = '', file = null, reaction = false, allow = 
   if (t === '👍' && !file && s.step === 'order') return { replies: ['כתבו את מספר ההזמנה (PO…), או *בלי הזמנה* 👎.'], status: 'ok', result: '👍 בשאלת ההזמנה' };
   // 👎 — "לא": בשאלת כן/לא — לא; על סיכום — לא ממשיכים ושואלים מה לתקן; על הטיוטא — מבקשים אישור לביטול
   if (t === '👎' && !file) {
-    if (s.pendingList || s.pendingNew || ['offer', 'doctype', 'shortage', 'part_alias'].includes(s.step)) t = 'לא';
+    if (s.creditAsk || s.pendingList || s.pendingNew || ['offer', 'doctype', 'shortage', 'part_alias'].includes(s.step)) t = 'לא';
     else if (s.step === 'order') t = 'בלי הזמנה';      // "יש מספר הזמנה?" — 👎 = אין, בלי הזמנה
     else if (s.step === 'files') t = 'סיום';           // "יש עוד נספחים?" — 👎 = אין
     else if (s.step === 'review') return askCancel(user, s, { mark: '👎', result: '👎 בבדיקת הטיוטא' });
@@ -2476,6 +2573,19 @@ async function handle({ user, text = '', file = null, reaction = false, allow = 
       else if (/^(לא|אל|בלי|no)([\s,.!]|$)/i.test(t)) { s.pendingList = null; out = { s, replies: [`👍 הרשימה נשארת כנספח בלבד.${s.lastPrompt ? `\n\n${s.lastPrompt}` : ''}`] }; }
       else out = { s, replies: [listQuestion(s.doc, s.pendingList.doc)] };
     }
+    if (!out && s.creditAsk && !file) {
+      const ask = s.creditAsk;
+      if (YES.test(t) || isCreditWord(t)) out = await creditCurrent(user, s);
+      else if (/^(לא|אל|ממש לא|no)([\s,.!❌]|$)/i.test(t)) {
+        s.creditAsk = null;
+        s.notCredit = true;
+        if (ask.resume === 'doc') {
+          // ממשיכים בדיוק כמו אחרי קריאת המסמך
+          out = s.doc.doc_type === 'other' ? await onMainDoc(user, s, s.files[0], s.doc) : await afterDocType(s);
+        } else out = { s, replies: [`👍 ממשיכים כקבלה רגילה.${s.lastPrompt ? `\n\n${s.lastPrompt}` : ''}`], result: 'לא זיכוי — ממשיכים' };
+      } else out = { s, replies: [creditQuestion(s)], result: 'חשבונית זיכוי? — בלי תשובה', miss: true };
+    }
+    if (!out && !file && isCreditWord(t) && s.step !== 'menu' && s.step !== 'offer' && s.step !== 'doc') out = await onCreditWord(user, s);
     if (!out && early && s.pendingNew && !file) out = await answerPendingNew(user, s, t);
     if (!out && early && file) out = await routeFile(user, s, file, t);
     if (!out && t && !file) Converse.remember(s, 'user', t);

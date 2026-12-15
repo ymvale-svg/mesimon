@@ -1497,3 +1497,64 @@ test('❓ באמצע קבלת סחורה — צילום עם כיתוב שאלה
   assert.match(r.text, /שאלה/);
   H.assertButtons(r.buttons, ['צרף כנספח', 'קבלה נפרדת ⏭️', 'להתעלם ❌']);
 });
+
+// 🧾 חשבונית זיכוי של ספק (סקירה 3.12.26): העובד כתב "חשבון זיכוי", הבוט שאל "מה הכוונה?", והזיכוי נקלט כקבלה רגילה
+const financeNotes = (f) => require('../../../server/core').Db.all("SELECT * FROM notifications WHERE target_type = 'user' AND target_id = ? AND title LIKE '%זיכוי%'", f.id);
+
+test('🧾 "חשבון זיכוי" על המסמך הנוכחי — "חשבונית זיכוי?" בכפתורים; "כן ✅" — לא נקלט בפריוריטי, עובר לכספים', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const fin = H.worker({ department: 'כספים' });
+  const pr = priority(t);
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await say('קבלת סחורה', { file: H.photo() });
+  let r = await say('חשבון זיכוי');
+  assert.match(r.text, /חשבונית זיכוי\?/);
+  assert.doesNotMatch(r.text, /מה הכוונה/);
+  H.assertButtons(r.buttons, [BTN.yes, BTN.no]);
+  r = await say(BTN.yes);
+  assert.match(r.text, /לא נקלטת כקבלת סחורה/);
+  assert.match(r.text, /כספים/);
+  assert.equal(pr.writes.length, 0, 'שום דבר לא נכתב בפריוריטי');
+  assert.equal(financeNotes(fin).length, 1, 'מחלקת הכספים קיבלה התראה');
+});
+
+test('🧾 מסמך שנקרא כחשבונית זיכוי (סכום במינוס) — שואלים; "לא ❌" — ממשיכים כקבלה רגילה', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  priority(t);
+  ai(t, doc({ doc_type: 'invoice', doc_label: 'חשבונית מס זיכוי', lines: [{ description: 'בטון ב-30', supplier_code: '', qty: -5, unit: 'קוב', unit_price: 200, discount_pct: 0, line_total: -1000, handwritten: '', unclear: false, options: [] }],
+    totals: { subtotal: -1000, doc_discount_pct: 0, doc_discount: 0, before_vat: -1000, vat: -180, total: -1180 } }));
+  const { say } = H.chat(t, u);
+  let r = await say('קבלת סחורה', { file: H.photo() });
+  assert.match(r.text, /חשבונית זיכוי\?/);
+  H.assertButtons(r.buttons, [BTN.yes, BTN.no]);
+  r = await say(BTN.no);
+  assert.match(r.text, /קבלת סחורה\* — חשבונית 5501/);
+});
+
+test('🧾 "חשבון זיכוי" אחרי "קבלה נפרדת ⏭️" — המסמך שבתור עובר לכספים מיד, והנוכחית ממשיכה מאותה שאלה', async (t) => {
+  H.at(t);
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const fin = H.worker({ department: 'כספים' });
+  const pr = priority(t);
+  let extracted = 0;
+  H.claude(t, {
+    extract: () => (++extracted === 1 ? doc() : doc({ doc_number: '7702' })),
+    project: () => ({ codes: [], question: '', unrelated: false }),
+    classify: () => ({ kind: 'new', doc_type: 'invoice', doc_number: '7702', supplier_name: 'בטון הצפון' })
+  });
+  const { say } = H.chat(t, u);
+  await say('קבלת סחורה', { file: H.photo() });
+  await say(BTN.yes);                                  // ← "יש מספר הזמנה?"
+  await say('', { file: H.photo() });
+  await say('קבלה נפרדת ⏭️');
+  const r = await say('חשבון זיכוי');
+  assert.match(r.text, /זיכוי/);
+  assert.match(r.text, /כספים/);
+  assert.match(r.text, /אין הזמנות פתוחות/, 'חוזרים לשאלה שחיכתה');
+  assert.equal(financeNotes(fin).length, 1);
+  assert.equal(pr.writes.length, 0);
+});
