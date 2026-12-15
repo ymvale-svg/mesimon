@@ -400,5 +400,6 @@ test('לוח התשלומים (10.12.26): העברה / המחאה / הוראת �
   assert.match(js, /aria-hidden="true">\$\{PRIO_MARK\}<\/span>/);
   assert.match(css, /\.prio-p\.pp-ok \{ border-color: var\(--ok\); \}/);
   assert.match(css, /\.prio-p \{[^}]*background: #fff;/, 'רקע לבן');
+  assert.match(css, /\.prio-p \{[^}]*border: 7\.5px solid/, 'טבעת עבה — פי 3 מ-2.5px (15.12.26)');
   assert.match(css, /\.prio-p\.pp-bad \{ border-color: var\(--bad\); \}/);
 });
