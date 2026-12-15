@@ -99,7 +99,7 @@ test('כפתור שהוא קישור (ייצוא לאקסל) נראה ככפתו
 
 test('תשלומים בטלפון: הטבלה הופכת לכרטיסים, והאריחים בשתי עמודות', () => {
   assert.match(js, /<table class="t pay-t"><thead>/);
-  for (const l of ['מועד', 'סוג', 'ספק', 'סכום', 'פרויקט', 'יוזם']) assert.match(js, new RegExp(`data-label="${l}"`));
+  for (const l of ['ישולם ב-', 'סוג', 'ספק', 'סכום', 'פרויקט', 'יוזם']) assert.match(js, new RegExp(`data-label="${l}"`));
   // 💰 שלב 2: ממתין לתשלום · בחשבונית · שולם — והעמודה הראשונה מתחלפת לפי התצוגה
   assert.match(js, /pending: 'ממתין לתשלום', invoiced: 'בחשבונית', paid: 'שולם'/);
   assert.match(js, /נראה ששולם/);
