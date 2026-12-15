@@ -103,3 +103,29 @@ test('remember: יומן קצר של השיחה, עד 8 שורות', () => {
   assert.equal(Converse.withSay('', 'שאלה'), 'שאלה');
   assert.equal(Converse.withSay('הסבר', 'שאלה'), 'הסבר\n\nשאלה');
 });
+
+test('🏷️ כינויים: נלמד, מזוהה רק למזהה שעוד בקטלוג ולשדה מותר, ונמחק', () => {
+  const D = require('../../../server/core').Db;
+  D.setSetting(Converse.ALIAS_KEY, {});
+  assert.equal(Converse.learn('c1', 'project', 'הבניין של משה', 'PR2', 'נהריה מגרש 12'), true);
+  assert.deepEqual(Converse.aliasHit('c1', '  הבניין של משה! ', CATS), { field: 'project', id: 'PR2' });
+  assert.equal(Converse.aliasHit('c2', 'הבניין של משה', CATS), null, 'לכל חברה כינויים משלה');
+  assert.equal(Converse.aliasHit('c1', 'הבניין של משה', CATS, ['building']), null, 'רק לשדות המותרים');
+  assert.equal(Converse.aliasHit('c1', 'הבניין של משה', { project: [{ id: 'PR1', name: 'x' }] }), null, 'המזהה כבר לא בקטלוג');
+  assert.equal(Converse.learn('c1', 'project', 'נהריה מגרש 12', 'PR2', 'נהריה מגרש 12'), false, 'השם עצמו — לא כינוי');
+  assert.equal(Converse.learn('c1', 'option', 'השני', 'בדק'), false, 'כפתור — לא כינוי');
+  assert.equal(Converse.learn('c1', 'project', 'משפט ארוך מאוד שאינו כינוי של שום דבר', 'PR1'), false);
+  assert.equal(Converse.forget('c1', 'project', 'הבניין של משה'), true);
+  assert.equal(Converse.aliasHit('c1', 'הבניין של משה', CATS), null);
+});
+
+test('🏷️ כינוי בתוך משפט — התאמה חזקה, והוא נשלח ל-AI עם הפריט', async (t) => {
+  const D = require('../../../server/core').Db;
+  D.setSetting(Converse.ALIAS_KEY, {});
+  Converse.learn('c1', 'project', 'האתר של משה', 'PR3', 'מבואות דרומיים מגרש 207');
+  const fake = Fakes.claude(t, () => ({ say: 'x', actions: [] }));
+  await Converse.turn({ text: 'זה בשביל האתר של משה דחוף', catalogs: CATS, company: 'c1' });
+  const input = JSON.parse(fake.calls[0].opts.content[0].text);
+  assert.deepEqual(input.hits.map((h) => [h.field, h.id, h.strength])[0], ['project', 'PR3', 3]);
+  assert.deepEqual(input.catalogs.project.find((p) => p.id === 'PR3').aliases, ['האתר של משה']);
+});

@@ -225,3 +225,121 @@ test('בן השיח לא זמין (תקלה) — הבוט עונה כמו קוד
   const r = await say('חיפה');
   assert.match(r.text, /לא מצאתי פרויקט כזה/);
 });
+
+// ---------------------------------------------------------------------------
+// 🛟 רשת הביטחון · 🔘 כפתורים · 🏷️ כינויים (15.12.26)
+// ---------------------------------------------------------------------------
+
+test('🛟 שלוש פעמים בלי התקדמות באותו שלב — לא שואלים שוב: הצעה לצאת, ו"↩️ שלב אחורה" חוזר', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  priority(t);
+  ai(t, () => { throw new Error('שירות לא זמין'); });
+  const { say } = H.chat(t, u);
+  await say('דרישת רכש');
+  await say('אלעד 49 צפון');
+  let r = await say('קקקק');
+  assert.match(r.text, /איזו דרישה\?/);
+  r = await say('ללל');
+  assert.match(r.text, /איזו דרישה\?/);
+  r = await say('ממממ');
+  assert.match(r.text, /לא מצליח להבין, ולא רוצה לשאול אותך שוב ושוב/);
+  assert.match(r.text, /איזו דרישה\?/, 'השאלה עצמה — כדי שאפשר לענות');
+  H.assertButtons(r.buttons, ['↩️ שלב אחורה', BTN.cancel]);
+  r = await say('↩️ שלב אחורה');
+  assert.match(r.text, /חזרתי שלב אחד אחורה/);
+});
+
+test('🛟 התקדמות מאפסת את הספירה; גם הסבר של בן השיח (בלי פעולה) נספר', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  priority(t);
+  ai(t, () => ({ say: 'רשימת המאשרים קובעת מי מאשר.', actions: [act('chat')] }));
+  const { say } = H.chat(t, u);
+  await say('דרישת רכש');
+  await say('אלעד 49 צפון');
+  await say('מה זה בכלל');
+  await say('לא הבנתי אותך');
+  let r = await say('אתרי');                   // התקדמות
+  assert.match(r.text, /מה צריך\?/);
+  await say('דרישת רכש');
+  r = await say('מה זה');
+  assert.doesNotMatch(r.text, /לא מצליח להבין/);
+  r = await say('עוד פעם מה');
+  assert.doesNotMatch(r.text, /לא מצליח להבין/);
+  r = await say('ומה עכשיו');
+  assert.match(r.text, /לא מצליח להבין/);
+});
+
+test('🔘 "תבחר את השני" — בן השיח לוחץ על כפתור של השאלה, והשלב ממשיך כאילו נלחץ', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  priority(t);
+  ai(t, (input) => {
+    assert.deepEqual(input.catalogs.option.map((o) => o.id), ['אתרי', 'בדק'], 'הכפתורים של השאלה — קטלוג');
+    return { say: '', actions: [act('set', { field: 'option', id: 'בדק' })] };
+  });
+  const { say } = H.chat(t, u);
+  await say('דרישת רכש');
+  await say('אלעד 49 צפון');
+  const r = await say('תבחר את השני');
+  assert.match(r.text, /מה צריך\?/);
+  assert.match(r.text, /דרישות רכש בדק/);
+});
+
+test('🔘 בן השיח לא לוחץ "סיום" — הכפתור לא בקטלוג, ומזהה כזה נזרק', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const pr = priority(t);
+  let seen = null;
+  ai(t, (input) => { seen = input; return { say: '', actions: [act('set', { field: 'option', id: BTN.done })] }; });
+  const { say } = H.chat(t, u);
+  await toItems(say);
+  await say('10 שקי מלט');
+  t.mock.method(require('../../../server/integrations').Claude, 'json', async (opts) => {
+    const { task, input } = H.taskOf(opts);
+    if (task === 'converse') { seen = input; return { say: '', actions: [act('set', { field: 'option', id: BTN.done })] }; }
+    return { action: 'unclear', adds: [], updates: [], removes: [], question: '', guess: { description: '', qty: 0, unit: '', note: '' } };
+  });
+  await say('נו תסגור את זה כבר');
+  assert.ok(!(seen.catalogs.option ?? []).some((o) => o.id === BTN.done));
+  assert.equal(pr.wrote('createDemand').length, 0);
+});
+
+test('🏷️ כינוי: "הבניין של משה" אושר פעם אחת — בפעם הבאה הפרויקט נבחר בלי AI', async (t) => {
+  H.companies(t, 'test11');
+  const priorityFake = priority(t);
+  const { asked } = ai(t, () => ({ say: '', actions: [act('confirm', { field: 'project', id: 'PR2', text: 'נהריה מגרש 12?' })] }));
+  const a = H.chat(t, H.worker());
+  await a.say('דרישת רכש');
+  let r = await a.say('הבניין של משה');
+  assert.match(r.text, /נהריה מגרש 12\?/);
+  r = await a.say(BTN.yes);
+  assert.match(r.text, /פרויקט: \*נהריה מגרש 12\*/);
+  assert.equal(asked.length, 1);
+
+  // עובד אחר, אותה חברה — בלי קריאה ל-AI
+  const b = H.chat(t, H.worker());
+  await b.say('דרישת רכש');
+  r = await b.say('הבניין של משה');
+  assert.equal(asked.length, 1, 'הכינוי זוהה בלי AI');
+  assert.match(r.text, /פרויקט: \*נהריה מגרש 12\* \(PR2\)/);
+  assert.ok(priorityFake);
+});
+
+test('🏷️ כינוי שמשנה פרויקט שכבר נקבע — שאלה קודם; "לא" מוחק אותו', async (t) => {
+  H.companies(t, 'test11');
+  priority(t);
+  const Converse = require('../../../server/priority/flow-converse');
+  Converse.learn('test11', 'project', 'המגדל של דוד', 'PR2', 'נהריה מגרש 12');
+  const { asked } = ai(t, () => ({ say: '', actions: [] }));
+  const { say } = H.chat(t, H.worker());
+  await toItems(say);
+  let r = await say('המגדל של דוד');
+  assert.equal(asked.length, 0);
+  assert.match(r.text, /📁 פרויקט: \*נהריה מגרש 12\*\?/);
+  H.assertButtons(r.buttons, [BTN.yes, BTN.no]);
+  r = await say(BTN.no);
+  assert.match(r.text, /לא שיניתי/);
+  assert.equal(Converse.aliasesOf('test11').project?.['המגדל של דוד'], undefined, 'הכינוי נמחק');
+});

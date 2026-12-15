@@ -792,7 +792,7 @@ async function onMaker(user, s, t, { reaction = false } = {}) {
     await resolveItems(s, [it]);
     return nextQuestion(s, [`✅ ${was} ← *${it.description}*`, '']);
   }
-  if (YES.test(t) || notDescription(t)) return reply(s, `קודם — *${it.description}*: בחרו מוצר מהכפתורים, כתבו את שמו, או *${BTN_MAKER_NONE}*.`, s.lastButtons ?? []);
+  if (YES.test(t) || notDescription(t)) return reply(s, `קודם — *${it.description}*: בחרו מוצר מהכפתורים, כתבו את שמו, או *${BTN_MAKER_NONE}*.`, s.lastButtons ?? [], { miss: true });
   if (t.split(/\s+/).length >= 7) return onText(user, s, t);
   // תיאור אחר — מחפשים מחדש: בקטלוג, ואם נזכר שוב יצרן — גם ברשת
   it.description = (t.trim().replace(ASK_PREFIX, '').trim() || t.trim()).slice(0, 120);
@@ -874,7 +874,7 @@ async function onResource(user, s, t) {
   if (!top) {
     if (t.split(/\s+/).length >= 6) return onText(user, s, t);
     if (hits.length > 1) return askResource(s, [hits.length > MANY_CHAPTERS ? '🧾 יש כמה משאבים כאלה — כתבו שם מדויק יותר:' : '🧾 לאיזה מהם?', ''], hits);
-    return askResource(s, [`🧾 לא מצאתי משאב כזה מתחת ל${buildingName(b)}.`, '']);
+    return { ...askResource(s, [`🧾 לא מצאתי משאב כזה מתחת ל${buildingName(b)}.`, '']), miss: true };
   }
   it.bcoding = { chapter: b.chapter, chapterDes: b.chapterDes, topic: top.topic, topicDes: top.topicDes };
   it.askTopic = false;
@@ -895,7 +895,7 @@ async function onDetail(user, s, t) {
     renumber(s);
     return nextQuestion(s, [`🗑️ הוסר: ${it.description}.`, '']);
   }
-  if (notDescription(t) || YES.test(t)) return reply(s, `קודם — תיאור מדויק ל*${it.description}*, או *להסיר את הפריט*.`, s.lastButtons ?? []);
+  if (notDescription(t) || YES.test(t)) return reply(s, `קודם — תיאור מדויק ל*${it.description}*, או *להסיר את הפריט*.`, s.lastButtons ?? [], { miss: true });
   if (t.split(/\s+/).length >= 12) return onText(user, s, t);
   // "5 ק"ג" — תוספת לתיאור; תיאור מלא — במקומו
   const words = wordsIn(t);
@@ -1699,8 +1699,8 @@ async function onPick(user, s, t, { reaction = false } = {}) {
     await checkDetail(s, [it]);
     return nextQuestion(s, [`🆕 ${it.description} ← לא בקטלוג, יישלח לרכש לבניית מק"ט`, '']);
   }
-  if (YES.test(t)) return reply(s, 'בחרו אחד מהכפתורים, *אף אחד* ❌, או כתבו תיאור אחר.', s.lastButtons ?? []);
-  if (notDescription(t)) return reply(s, `קודם — *${it.description}*: בחרו אחד מהכפתורים, או *${BTN_NONE}*.`, s.lastButtons ?? []);
+  if (YES.test(t)) return reply(s, 'בחרו אחד מהכפתורים, *אף אחד* ❌, או כתבו תיאור אחר.', s.lastButtons ?? [], { miss: true });
+  if (notDescription(t)) return reply(s, `קודם — *${it.description}*: בחרו אחד מהכפתורים, או *${BTN_NONE}*.`, s.lastButtons ?? [], { miss: true });
   // מק"ט מפורש
   const code = t.match(/[A-Za-z]*\d[\w]*(?:-[\w]+)+/)?.[0];
   if (code) {
@@ -2178,6 +2178,8 @@ async function handle({ user, text = '', file = null, reaction = false, voice = 
 
   // 👎 כהודעה נפרדת — שלב אחד אחורה (לפני "סיום" — עוד לא נכתב כלום בפריוריטי)
   if (t === '👎' && !reaction && !file && s.prev) {
+    // 🏷️ הכינוי שנלמד / נוצל בתשובה האחרונה היה שגוי
+    if (s.lastAlias) Converse.forget(s.company, s.lastAlias.field, s.lastAlias.text);
     const backS = JSON.parse(s.prev);
     save(user.id, backS);
     return { replies: [`↩️ חזרתי שלב אחד אחורה.${backS.lastPrompt ? `\n\n${backS.lastPrompt}` : ''}`], buttons: backS.lastButtons ?? [], status: 'ok', result: 'שלב אחורה' };
@@ -2201,6 +2203,7 @@ async function handle({ user, text = '', file = null, reaction = false, voice = 
   }
   // 🗣 "רגע, טעיתי" (בן השיח) — כמו 👎: שלב אחד אחורה
   if (out.goBack) {
+    if (s.lastAlias) Converse.forget(s.company, s.lastAlias.field, s.lastAlias.text);
     if (s.prev) {
       const backS = JSON.parse(s.prev);
       save(user.id, backS);
@@ -2231,11 +2234,11 @@ const TALK_NOTES = [
   'בשלבים pick / detail / maker / topic הבוט שואל על פריט מסוים ברשימה (איזה מק"ט, פרטים חסרים, יצרן, משאב).',
   'עד "סיום" שום דבר לא נכתב בפריוריטי. אחרי "סיום" הדרישה נפתחת ועוברת לאישור.'
 ];
-const TALK_FIELDS = { company: '🏢 חברה', project: '📁 פרויקט', building: '📍 אזור', code: '📋 רשימת מאשרים', warehouse: '🏬 מחסן' };
+const TALK_FIELDS = { option: '', company: '🏢 חברה', project: '📁 פרויקט', building: '📍 אזור', code: '📋 רשימת מאשרים', warehouse: '🏬 מחסן' };
 const safe = async (fn) => { try { return await fn(); } catch { return null; } };
 
 /** הקטלוגים לבן השיח: ‎{ cats, raw }‎ — ‎cats‎ לשליחה (‎{ id, name }‎), ‎raw‎ — האובייקטים עצמם לפי מזהה */
-async function talkCatalogs(s) {
+async function talkCatalogs(s, buttons = s.lastButtons) {
   const cats = {};
   const raw = {};
   const put = (field, list, id, name) => {
@@ -2243,6 +2246,8 @@ async function talkCatalogs(s) {
     cats[field] = list.map((x) => ({ id: String(id(x)), name: String(name(x) ?? '') }));
     raw[field] = new Map(list.map((x) => [String(id(x)), x]));
   };
+  // הכפתורים שעל השאלה הפתוחה — גם בתיקון דרישה
+  put('option', optionsOf(buttons), (b) => b, (b) => b);
   if (s.editOf) return { cats, raw };
   const comps = writable(s.uid);
   if (comps.length > 1 || !s.company) put('company', comps, (c) => c, (c) => companyName(c).replace(/^🧪\s*/, ''));
@@ -2316,17 +2321,41 @@ async function talkContinue(s, notes) {
   return back(s, notes.join('\n'));
 }
 
+// כפתורים שבן השיח לא לוחץ בשם העובד: "סיום" (נכתב לפריוריטי), ביטול, "לחכות לרכש" (פנייה לרכש)
+const NO_TALK_BUTTONS = () => [BTN.done, BTN.cancel, BTN_WAIT];
+/** הכפתורים שעל השאלה הפתוחה — "קטלוג" לבן השיח ("השני", "זה של טמבור" ← הכפתור) */
+const optionsOf = (buttons) => (buttons ?? []).filter((b) => b && !NO_TALK_BUTTONS().some((x) => sameLabel(b, x)));
+
+/** השדה ששאלת השלב עליו */
+const STEP_FIELD = { company: 'company', project: 'project', building: 'building', code: 'code', warehouse: 'warehouse' };
+/** הכינוי משנה משהו שכבר נקבע (ולא את מה שנשאל עכשיו) */
+function aliasChanges(s, from, alias) {
+  if (STEP_FIELD[from] === alias.field) return false;
+  const cur = { company: s.company, project: s.project?.code, building: s.building?.chapter, code: s.demandCode?.code, warehouse: s.warehouse }[alias.field];
+  return Boolean(cur) && cur !== alias.id;
+}
+
+/** שדה שנקבע: כפתור ← השלב עצמו מטפל בו, כאילו נלחץ; שדה אחר ← ‎talkSet‎ */
+async function applyTalkField(user, s, field, x, opts) {
+  if (field === 'option') return stepCore(user, s, x, null, opts);
+  return talkContinue(s, [talkSet(s, field, x)]);
+}
+const nameOf = (field, x) => (field === 'option' ? x : field === 'project' ? x.des : field === 'building' ? buildingName(x) : field === 'code' ? x.des : field === 'warehouse' ? x.name : '');
+const idOf = (field, x) => (field === 'option' ? x : field === 'project' ? x.code : field === 'building' ? x.chapter : x.code ?? x);
+
 /** תשובה לשאלה של בן השיח ("להעביר לנהריה?" / "לאיזה מהם?") — ‎null‎: לא תשובה לה, והזרימה ממשיכה כרגיל */
-async function onTalk(user, s, t) {
+async function onTalk(user, s, t, opts) {
   const tk = s.talk;
   if (!tk) return null;
   s.talk = null;
-  const { raw } = await talkCatalogs(s);
+  const { raw } = await talkCatalogs(s, tk.buttons);
   const pick = (id) => raw[tk.field]?.get(String(id));
   let x = null;
   if (tk.kind === 'confirm') {
     if (YES.test(t) || sameLabel(t, BTN.yes)) x = pick(tk.id);
     else if (NO.test(t) || sameLabel(t, BTN.no)) {
+      // 🏷️ ההצעה באה מכינוי, והעובד אמר לא — הכינוי שגוי
+      if (tk.alias && tk.heard) Converse.forget(s.company, tk.field, tk.heard);
       const r = reply(s, `בסדר, לא שיניתי. 👍\n\n${tk.asked ?? ''}`.trim(), tk.buttons ?? []);
       s.lastPrompt = tk.asked; s.lastButtons = tk.buttons ?? [];
       return r;
@@ -2338,24 +2367,29 @@ async function onTalk(user, s, t) {
   // לא ענה על השאלה — השאלה שהייתה לפניה חוזרת להיות הפתוחה, וההודעה מטופלת כרגיל
   s.lastPrompt = tk.asked; s.lastButtons = tk.buttons ?? [];
   if (!x) return null;
-  return talkContinue(s, [talkSet(s, tk.field, x)]);
+  // 🏷️ העובד אישר — מה שכתב הוא כינוי לבחירה הזו
+  if (tk.heard && Converse.learn(s.company, tk.field, tk.heard, idOf(tk.field, x), nameOf(tk.field, x))) s.lastAlias = { field: tk.field, text: tk.heard };
+  return applyTalkField(user, s, tk.field, x, opts);
 }
 
 /**
- * בן השיח: ההודעה, השאלה שנשאלה וכל הידע ← פעולות שמתבצעות כאן. ‎null‎ — אין AI / לא הבין / "לא לדרישה":
- * הזרימה ממשיכה כמו קודם.
+ * בן השיח: ההודעה, השאלה שנשאלה וכל הידע ← פעולות שמתבצעות כאן. כינוי שנלמד — בלי AI. ‎null‎ — אין AI / לא הבין /
+ * "לא לדרישה": הזרימה ממשיכה כמו קודם.
  */
-async function understand(user, s, t, { asked, askedButtons, from }) {
-  if (!Claude.isEnabled()) return null;
-  const { cats, raw } = await talkCatalogs(s);
-  const res = await Converse.turn({
+async function understand(user, s, t, { asked, askedButtons, from, opts }) {
+  const { cats, raw } = await talkCatalogs(s, askedButtons);
+  const alias = Converse.aliasHit(s.company, t, cats, Object.keys(cats).filter((f) => f !== 'option'));
+  if (!alias && !Claude.isEnabled()) return null;
+  // כינוי לשדה שהשאלה עליו, או שעוד לא נקבע — נקבע; שינוי של מה שכבר נקבע — שואלים קודם
+  const res = alias ? { say: '', actions: [{ type: aliasChanges(s, from, alias) ? 'confirm' : 'set', field: alias.field, id: alias.id, text: '' }] } : await Converse.turn({
     flow: 'purchase_demand', step: from, asked, text: t, state: talkState(s), catalogs: cats, fields: Object.keys(cats),
-    log: s.talkLog ?? [], notes: TALK_NOTES, userId: s.uid
+    log: s.talkLog ?? [], notes: TALK_NOTES, userId: s.uid, company: s.company
   });
   if (!res) return null;
+  if (alias) s.lastAlias = { field: alias.field, text: t };
   const { say, actions } = res;
   const has = (ty) => actions.some((a) => a.type === ty);
-  const tag = (r, what) => (r ? { ...r, result: `בן שיח: ${what}` } : r);
+  const tag = (r, what) => (r ? { ...r, result: `בן שיח: ${alias ? 'כינוי — ' : ''}${what}` } : r);
   if (has('cancel')) return { s: null, replies: [Converse.withSay(say, 'דרישת הרכש בוטלה. לא נכתב דבר בפריוריטי.')], buttons: [], result: 'בן שיח: ביטול' };
   if (has('pause')) {
     s.paused = true; s.lastPrompt = asked; s.lastButtons = askedButtons ?? [];
@@ -2368,14 +2402,21 @@ async function understand(user, s, t, { asked, askedButtons, from }) {
   if (!sets.length && !items && !ask && has('other_topic')) return null;
 
   let out = null;
-  if (sets.length) {
+  const fieldSets = sets.filter((a) => a.field !== 'option');
+  if (fieldSets.length) {
     const notes = [];
     for (const f of Object.keys(TALK_FIELDS)) {
-      const a = sets.find((y) => y.field === f);
+      const a = fieldSets.find((y) => y.field === f);
       const x = a && raw[f]?.get(a.id);
-      if (x) notes.push(talkSet(s, f, x));
+      if (!x) continue;
+      notes.push(talkSet(s, f, x));
+      // 🏷️ תשובה קצרה שבן השיח הבין בוודאות — כינוי לפעם הבאה
+      if (!alias && t.split(/\s+/).length <= 4 && Converse.learn(s.company, f, t, a.id, nameOf(f, x))) s.lastAlias = { field: f, text: t };
     }
     out = await talkContinue(s, notes);
+  } else if (sets.length && !items) {
+    // כפתור: השלב מטפל בו כאילו נלחץ
+    out = await stepCore(user, s, raw.option.get(sets[0].id), null, opts);
   }
   if (items) {
     if (s.project && s.demandCode !== undefined && ['items', 'review'].includes(s.step)) {
@@ -2389,13 +2430,14 @@ async function understand(user, s, t, { asked, askedButtons, from }) {
   if (ask) {
     const base = out ? { text: out.replies?.[0] ?? asked, buttons: out.buttons ?? [] } : { text: asked, buttons: askedButtons ?? [] };
     const name = (id) => cats[ask.field]?.find((c) => c.id === id)?.name ?? id;
+    const label0 = ask.field === 'option' ? '' : `${TALK_FIELDS[ask.field]}: `;
     if (ask.type === 'confirm') {
-      s.talk = { kind: 'confirm', field: ask.field, id: ask.id, asked: base.text, buttons: base.buttons };
-      return tag(reply(s, Converse.withSay(say, ask.text || `${TALK_FIELDS[ask.field]}: *${name(ask.id)}*?`), [BTN.yes, BTN.no]), `לאשר ${ask.field} ${ask.id}`);
+      s.talk = { kind: 'confirm', field: ask.field, id: ask.id, asked: base.text, buttons: base.buttons, heard: t, alias: Boolean(alias) };
+      return tag(reply(s, Converse.withSay(say, ask.text || `${label0}*${name(ask.id)}*?`), [BTN.yes, BTN.no]), `לאשר ${ask.field} ${ask.id}`);
     }
     const btns = labels(ask.ids.map(name));
-    s.talk = { kind: 'candidates', field: ask.field, options: ask.ids.map((id, i) => ({ id, btn: btns[i] })), asked: base.text, buttons: base.buttons };
-    return tag(reply(s, Converse.withSay(say, ask.text || `${TALK_FIELDS[ask.field]} — לאיזה מהם?`), btns), `אפשרויות ${ask.field}`);
+    s.talk = { kind: 'candidates', field: ask.field, options: ask.ids.map((id, i) => ({ id, btn: btns[i] })), asked: base.text, buttons: base.buttons, heard: t };
+    return tag(reply(s, Converse.withSay(say, ask.text || `${TALK_FIELDS[ask.field] ?? ''} — לאיזה מהם?`.trim()), btns), `אפשרויות ${ask.field}`);
   }
   if (out) {
     if (out.replies?.length) out.replies = [Converse.withSay(say, out.replies[0]), ...out.replies.slice(1)];
@@ -2414,38 +2456,70 @@ async function understand(user, s, t, { asked, askedButtons, from }) {
 const TALK_FIRST_STEPS = ['items', 'review'];
 const HEADER_CMDS = [DATE_CMD, PROJECT_CMD, BUILDING_CMD, WAREHOUSE_CMD, COMPANY_CMD];
 async function namesOtherCatalog(s, t) {
-  if (!TALK_FIRST_STEPS.includes(s.step) || s.guess || s.editOf || !Claude.isEnabled()) return false;
+  if (!TALK_FIRST_STEPS.includes(s.step) || s.guess || s.editOf) return false;
   if (t.split(/\s+/).length > 4 || /\d/.test(t) || HEADER_CMDS.some((re) => re.test(t)) || LineCmd.parse(t) || DONE.test(t) || YES.test(t) || NO.test(t)) return false;
   const { cats } = await talkCatalogs(s);
   delete cats.code;
+  if (Converse.aliasHit(s.company, t, cats)) return true;
+  if (!Claude.isEnabled()) return false;
   const hits = Converse.entityHits(t, cats);
   // שם מלא של פרויקט — ‎projectByName‎ מטפל בו בלי AI
   return hits.length > 0 && !hits.some((h) => h.field === 'project' && h.score === 3);
 }
 
+/*
+ * 🛟 רשת הביטחון (15.12.26): הבוט לא התקדם באותו שלב 3 פעמים ברצף (המזהה לא הבין ובן השיח לא עזר, או רק הסביר) —
+ * לא שואלים שוב: מציעים לצאת (שלב אחורה / ביטול), ומנהלי המערכת מקבלים את ההודעות שלא הובנו.
+ */
+const STUCK_MAX = 3;
+const BACK_BTN = '↩️ שלב אחורה';
+const BACK_TEXT = /^(?:↩️\s*)?(?:שלב\s+אחורה|אחורה|חזור|תחזור)(?:\s*↩️)?$/;
+function stuckGuard(user, s, t, out, stuck, { asked, askedButtons, from }) {
+  if (!out || (out.s && out.s !== s)) return out;
+  if (!stuck) { s.stuck = null; return out; }
+  const st = s.stuck?.step === from ? s.stuck : { step: from, n: 0, texts: [] };
+  st.n += 1;
+  st.texts = [...st.texts, t].slice(-STUCK_MAX);
+  s.stuck = st;
+  if (st.n < STUCK_MAX) return out;
+  s.stuck = null;
+  s.escape = true;
+  alertAdmins(user, s, `הבוט לא הבין ${STUCK_MAX} פעמים ברצף`, [`שלב: ${from}`, `השאלה: ${String(asked ?? '').replace(/\s+/g, ' ').slice(0, 200)}`, ...st.texts.map((x) => `• ${x}`)]);
+  const r = reply(s, ['🤔 אני לא מצליח להבין, ולא רוצה לשאול אותך שוב ושוב. מנהל המערכת קיבל את ההודעות, כדי שאלמד.', '',
+    asked, '', 'אפשר לכתוב אחרת, לחזור שלב (↩️) או לבטל את הדרישה.'].filter((x, i, a) => x || a[i - 1]).join('\n'), [BACK_BTN, BTN.cancel]);
+  s.lastPrompt = asked; s.lastButtons = askedButtons ?? [];
+  return { ...r, result: `לא הבין ${STUCK_MAX} פעמים (שלב ${from}) — הצעה לצאת` };
+}
+
 async function step(user, s, t, file, opts) {
+  // ↩️ מהצעת היציאה — שלב אחורה
+  const escaped = s.escape;
+  s.escape = false;
+  s.lastAlias = null;
+  if (escaped && !file && (sameLabel(t, BACK_BTN) || BACK_TEXT.test(t))) return { s, goBack: true, say: '', result: 'יציאה: שלב אחורה' };
   if (!file && t) {
-    const answered = await onTalk(user, s, t);
-    if (answered) return answered;
+    const answered = await onTalk(user, s, t, opts);
+    if (answered) { s.stuck = null; return answered; }
   }
   const asked = s.lastPrompt ?? '';
   const askedButtons = s.lastButtons ?? [];
   const from = s.step;
+  const ctx = { asked, askedButtons, from, opts };
   const before = JSON.stringify(s);
   if (!file && t && await namesOtherCatalog(s, t)) {
-    const u = await understand(user, s, t, { asked, askedButtons, from });
-    if (u) return u;
+    const u = await understand(user, s, t, ctx);
+    if (u) return stuckGuard(user, s, t, u, /תשובה$/.test(u.result ?? ''), ctx);
     Converse.restore(s, before);
   }
   const out = await stepCore(user, s, t, file, opts);
-  if (file || !t || (out && !out.miss)) return out;
+  if (file || !t || (out && !out.miss)) return stuckGuard(user, s, t, out, false, ctx);
   // המזהה לא הבין (שאל שוב, או "לא לדרישה") — בן השיח, על המצב שלפני
   const after = JSON.stringify(s);
   Converse.restore(s, before);
-  const u = await understand(user, s, t, { asked, askedButtons, from });
-  if (u) return u;
+  const u = await understand(user, s, t, ctx);
+  if (u) return stuckGuard(user, s, t, u, /תשובה$/.test(u.result ?? ''), ctx);
   Converse.restore(s, after);
-  return out;
+  return stuckGuard(user, s, t, out, Boolean(out?.miss), ctx);
 }
 
 function finish(user, s, out, result = null) {

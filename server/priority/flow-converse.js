@@ -11,6 +11,7 @@
  */
 const fs = require('node:fs');
 const Paths = require('../core').Paths;
+const D = require('../core').Db;
 const Claude = require('../integrations').Claude;
 const { normalize } = require('../whatsapp').WaUi;
 
@@ -69,6 +70,8 @@ function entityHits(text, catalogs = {}) {
     const count = new Map();
     for (const it of list) for (const w of new Set(words(it.name))) count.set(w, (count.get(w) ?? 0) + 1);
     for (const it of list) {
+      // כינוי שנלמד, שכולו בהודעה — כמו השם המלא
+      if ((it.aliases ?? []).some((a) => a.length >= 2 && ` ${aliasText(text)} `.includes(` ${a} `))) { hits.push({ field, id: String(it.id), name: it.name, score: 3 }); continue; }
       const name = norm(it.name);
       const id = norm(it.id);
       let score = 0;
@@ -88,6 +91,70 @@ function entityHits(text, catalogs = {}) {
     }
   }
   return hits.sort((a, b) => b.score - a.score);
+}
+
+// ---------------------------------------------------------------------------
+// 🏷️ כינויים (15.12.26): "הבניין של משה" ← פרויקט PR7, אחרי שהעובד אישר. בפעם הבאה — בלי AI, ובהתאמות ל-AI
+// ---------------------------------------------------------------------------
+const ALIAS_KEY = 'flow_aliases';
+const ALIAS_MAX = 200;
+/** השדות שלומדים להם כינויים (כפתור / חברה — לא) */
+const ALIAS_FIELDS = ['project', 'building', 'warehouse', 'supplier', 'area', 'code'];
+const aliasText = (t) => norm(t).replace(/[.,!?;:]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+/** הכינויים של חברה: ‎{ field: { text: { id, n, at } } }‎ */
+function aliasesOf(company) {
+  return (D.getSetting(ALIAS_KEY, {}) ?? {})[company] ?? {};
+}
+
+/** כינוי חדש (או עוד פעם לכינוי קיים). טקסט קצר בלבד (2–40 תווים, עד 5 מילים); לא כשהוא כבר השם עצמו */
+function learn(company, field, text, id, name = '') {
+  const key = aliasText(text);
+  if (!company || !ALIAS_FIELDS.includes(field) || !id || key.length < 2 || key.length > 40 || key.split(' ').length > 5) return false;
+  if (name && aliasText(name) === key) return false;
+  const all = D.getSetting(ALIAS_KEY, {}) ?? {};
+  const mine = all[company] ?? {};
+  const list = mine[field] ?? {};
+  const prev = list[key];
+  list[key] = { id: String(id), n: prev?.id === String(id) ? (prev.n ?? 1) + 1 : 1, at: Date.now() };
+  const keys = Object.keys(list);
+  if (keys.length > ALIAS_MAX) for (const k of keys.sort((a, b) => list[a].at - list[b].at).slice(0, keys.length - ALIAS_MAX)) delete list[k];
+  D.setSetting(ALIAS_KEY, { ...all, [company]: { ...mine, [field]: list } });
+  return true;
+}
+
+/** כינוי שגוי (העובד חזר אחורה / תיקן) — נמחק */
+function forget(company, field, text) {
+  const all = D.getSetting(ALIAS_KEY, {}) ?? {};
+  const key = aliasText(text);
+  if (!all[company]?.[field]?.[key]) return false;
+  delete all[company][field][key];
+  D.setSetting(ALIAS_KEY, all);
+  return true;
+}
+
+/** ההודעה היא בדיוק כינוי שנלמד, לשדה מותר ולמזהה שעוד קיים בקטלוג ← ‎{ field, id }‎ */
+function aliasHit(company, text, catalogs = {}, fields = Object.keys(catalogs)) {
+  const key = aliasText(text);
+  if (!company || !key) return null;
+  const al = aliasesOf(company);
+  for (const f of fields) {
+    const a = al[f]?.[key];
+    if (a && (catalogs[f] ?? []).some((it) => String(it.id) === a.id)) return { field: f, id: a.id };
+  }
+  return null;
+}
+
+/** הקטלוגים עם הכינויים בשם — כדי שגם התאמה חלקית תמצא אותם (‎entityHits‎) */
+function withAliases(company, catalogs) {
+  const al = company ? aliasesOf(company) : {};
+  const out = {};
+  for (const [f, list] of Object.entries(catalogs)) {
+    const by = new Map();
+    for (const [k, v] of Object.entries(al[f] ?? {})) by.set(v.id, [...(by.get(v.id) ?? []), k]);
+    out[f] = (list ?? []).map((it) => (by.has(String(it.id)) ? { ...it, aliases: by.get(String(it.id)) } : it));
+  }
+  return out;
 }
 
 /** הקטלוג כפי שנשלח ל-AI: מלא, או ההתאמות + ראשית הרשימה */
@@ -140,7 +207,8 @@ async function turn(ctx) {
   if (!text || !Claude.isEnabled()) return null;
   const catalogs = ctx.catalogs ?? {};
   const fields = ctx.fields ?? Object.keys(catalogs);
-  const hits = entityHits(text, catalogs);
+  const known = withAliases(ctx.company, catalogs);
+  const hits = entityHits(text, known);
   const input = {
     task: 'converse',
     flow: ctx.flow,
@@ -149,7 +217,7 @@ async function turn(ctx) {
     state: ctx.state ?? {},
     log: (ctx.log ?? []).slice(-LOG_MAX).map((x) => ({ who: x.who, text: String(x.text ?? '').slice(0, 400) })),
     hits: hits.slice(0, 12).map((h) => ({ field: h.field, id: h.id, name: h.name, strength: h.score })),
-    catalogs: Object.fromEntries(Object.entries(catalogs).map(([f, list]) => [f, shown(f, list ?? [], hits).map((it) => ({ id: String(it.id), name: it.name, ...(it.extra ? { extra: it.extra } : {}) }))])),
+    catalogs: Object.fromEntries(Object.entries(known).map(([f, list]) => [f, shown(f, list ?? [], hits).map((it) => ({ id: String(it.id), name: it.name, ...(it.extra ? { extra: it.extra } : {}), ...(it.aliases ? { aliases: it.aliases } : {}) }))])),
     fields,
     notes: ctx.notes ?? [],
     text
@@ -186,4 +254,4 @@ function restore(s, json) {
 /** השיחה ממשיכה בשאלה שנשאלה, אבל לא באותה הודעה: התשובה של בן השיח לפניה */
 const withSay = (say, text) => (say ? `${say}\n\n${text}` : text);
 
-module.exports = { turn, entityHits, remember, withSay, restore, SCHEMA, TYPES, _norm: norm };
+module.exports = { turn, entityHits, remember, withSay, restore, learn, forget, aliasHit, aliasesOf, ALIAS_KEY, SCHEMA, TYPES, _norm: norm };
