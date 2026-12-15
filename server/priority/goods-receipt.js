@@ -1579,9 +1579,11 @@ async function chooseWarehouse(s, note = '') {
     return go(`🏬 מחסן: ${s.warehouse} — מההזמנה`);
   }
   const opts = await Priority.projectWarehouses(s.company, s.project?.code).catch(() => []);
-  // המחסן שהמשתמש בחר בפעם האחרונה — לפרויקט הזה; אחרת האחרון בכלל, אם הוא מחסן של הפרויקט (או שלפרויקט אין מחסנים)
+  // המחסן שהמשתמש בחר בפעם האחרונה — לפרויקט הזה; אחרת האחרון בכלל, רק אם הוא מחסן של הפרויקט. לפרויקט בלי מחסנים ידועים —
+  // לא המחסן האחרון (באג 15.12.26, GR26000464 ב-a160226: פרויקט 36 קיבל את מחסן 126 של עכו, ופריוריטי העביר את הקבלה
+  // לפרויקט של המחסן — 24). אז — ‎warehouseOf‎ (המחסן הנפוץ בקבלות הפרויקט / הראשי)
   const pref = prefsOf(s.uid, s.company);
-  const lastW = pref?.byProject?.[s.project?.code] ?? (pref?.warehouse && (!opts.length || opts.some((w) => w.code === pref.warehouse)) ? pref.warehouse : null);
+  const lastW = pref?.byProject?.[s.project?.code] ?? (pref?.warehouse && opts.some((w) => w.code === pref.warehouse) ? pref.warehouse : null);
   if (lastW && await Priority.warehouseExists(s.company, lastW).catch(() => false)) {
     s.warehouse = lastW;
     const name = opts.find((w) => w.code === lastW)?.name || ((await Priority.warehouses(s.company).catch(() => null)) ?? []).find((w) => w.code === lastW)?.name;
@@ -1951,6 +1953,7 @@ async function createDraft(user, s) {
   Chain.progress(user.id, 'receipt', { stage: 'draft', docno, company: c, supplier: s.supplier?.name ?? '', note: MyDocs.itemsNote(s.lines) });
   // פריוריטי מציב בפתיחה את מחסן הפרויקט, גם כשנשלח מחסן אחר — מעדכנים למחסן שנבחר (לפני השורות, שיורשות אותו)
   if (s.warehouse) await Priority.setHeader(c, docno, { TOWARHSNAME: s.warehouse }).catch((err) => console.error(`[משימון] מחסן ${s.warehouse} ל-${docno}:`, err.message));
+  await keepProject(c, docno, s);
   rememberPrefs(user.id, s);
   save(user.id, s);
   const problems = [];
@@ -2109,8 +2112,41 @@ async function draftAndShow(user, s) {
     ...s.warehouseOptions.map((w) => bullet(`${w.name || w.code} (${w.code})`)), '', 'בחרו בכפתור, או כתבו את שם המחסן.'].join('\n'), { result: `מחסן נדחה: ${r.failed.message}` });
 }
 
+/*
+ * 📁 הפרויקט קובע, לא המחסן (הוחלט 15.12.26, אחרי GR26000464 ב-a160226). מחסן של פרויקט אחר מעביר בפריוריטי את הקבלה
+ * לפרויקט של המחסן (test11: PR26000001 + מחסן 102 ← PR26000004). אחרי עדכון המחסן, לפני השורות (בלי שורות פריוריטי
+ * מקבל פרויקט), מחזירים את הפרויקט שנבחר; המחסן נשאר (test11, GR26000090: PR26000001 עם מחסן 102). בדרישת רכש המחסן
+ * לא מזיז את הפרויקט (PD26000025) — אין צורך.
+ */
+async function keepProject(c, docno, s) {
+  const want = s.project?.code;
+  if (!want) return;
+  try {
+    const got = (await Priority.readReceipt(c, docno))?.PROJDOCNO;
+    if (!got || got === want) return;
+    await Priority.setHeader(c, docno, { PROJDOCNO: want });
+    console.error(`[משימון] ${docno}: פריוריטי העביר את הקבלה לפרויקט ${got} לפי המחסן ${s.warehouse} — הוחזר ל-${want}`);
+  } catch (err) {
+    console.error(`[משימון] ${docno}: החזרת הפרויקט ${want}:`, err.message);
+  }
+}
+
 async function showDraft(s, problems = [], user = null) {
   const gr = await Priority.readReceipt(s.company, s.docno);
+  /*
+   * 📁 הפרויקט בפריוריטי שונה מזה שנבחר גם אחרי ‎keepProject‎ — לא מסתירים: מוצג מה שבפריוריטי, עם אזהרה, ומנהלי
+   * המערכת מקבלים פירוט. "פרויקט …" מתקן (מחיקת השורות ← הפרויקט ← השורות מחדש)
+   */
+  if (gr.PROJDOCNO && s.project?.code && gr.PROJDOCNO !== s.project.code) {
+    const wanted = s.project;
+    problems = [...problems, {
+      what: `הקבלה נרשמה בפריוריטי על פרויקט *${gr.PROJDES || gr.PROJDOCNO}* (${gr.PROJDOCNO}) ולא על *${wanted.des}* (${wanted.code}), ולא הצלחתי לתקן. לתקן — כתבו "פרויקט ${wanted.des}"`,
+      err: `הפרויקט בפריוריטי ${gr.PROJDOCNO} שונה מהפרויקט שנבחר ${wanted.code} (מחסן ${gr.TOWARHSNAME})`
+    }];
+    s.project = { code: gr.PROJDOCNO, des: gr.PROJDES || gr.PROJDOCNO };
+    s.projectFrom = 'priority';
+    s.warehouse = gr.TOWARHSNAME || s.warehouse;
+  }
   s.step = 'review';
   s.reviewLines = gr.lines.map((l, i) => ({ n: i + 1, kline: l.KLINE, description: l.PDES, qty: l.TQUANT }));
   const shown = problems.filter((p) => p.what).map((p) => p.what);
