@@ -2242,6 +2242,7 @@ const DEFAULT_SETTINGS = {
   timeless_unrecorded_alert: true,         // פגישה מקוונת שהתחילה ולא מוקלטת ב-Timeless — הודעה למזכירות
   timeless_unrecorded_delay: 2,            // כמה דקות אחרי תחילת הפגישה בודקים (ש-Timeless יספיק להצטרף)
 
+  priority_fast_mode: true,                // ⚡ קבלת סחורה ודרישת רכש מהירות — כל עובד בוחר בפעם הראשונה (‎priority/fast-mode.js‎)
   ai_mail_scan_enabled: true,
   ai_scan_time: '07:00',                   // ריצת הבוקר, שעון ישראל
   ai_scan_daily_limit: 100,                // תקרת מיילים לסריקה ביום, לכל משתמש

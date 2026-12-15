@@ -34,6 +34,7 @@ const D = require('../core').Db;
 const Claude = require('../integrations').Claude;
 const { BTN, labels, sameLabel } = require('../whatsapp').WaUi;
 const Prefs = require('./priority-prefs');
+const FastMode = require('./fast-mode');
 const Lists = require('./priority-lists');
 const Access = require('./priority-access');
 const Chain = require('./priority-chain');
@@ -127,6 +128,7 @@ function buttonsFor(s) {
   if (s.choices?.step === s.step && s.choices.list?.length) return s.choices.list;
   switch (s.step) {
     case 'menu': return menuOf(s.allow).buttons;
+    case 'fast_offer': return [...FastMode.BUTTONS];
     case 'project': return s.projectPending ? [BTN.yes, BTN.no] : [];
     case 'offer': case 'doctype': return [BTN.yes, BTN.no];
     case 'doc': return s.files?.[0] ? ['נסה שוב 🔄', BTN.cancel] : [BTN.cancel];
@@ -138,9 +140,9 @@ function buttonsFor(s) {
     case 'parts_build': return [BTN.yes, BTN.no];
     case 'part_alias': return [BTN.yes, BTN.no];
     case 'shortage': return [BTN.yes, BTN.no];
-    case 'files': return [BTN.done];
+    case 'files': return s.fast ? [FastMode.BTN_OPEN, BTN.cancel] : [BTN.done];
     case 'supplier_docs': return [SEND_SUP_BTN, BTN.cancel];
-    case 'review': return [BTN.approve, BTN.cancel];
+    case 'review': return s.fast ? [BTN.done, BTN.cancel] : [BTN.approve, BTN.cancel];
     default: return [];
   }
 }
@@ -756,6 +758,8 @@ const detailName = (x) => x.label || `${x.doc_type === 'invoice' ? 'חשבוני
 const SCREEN_LABEL = /(?:^|[\s"'(])(?:צילום\s+)?מסך(?=[\s"',.)]|$)|screen/i;
 
 async function onMainDoc(user, s, file, pre = null) {
+  // ⚡ המצב של העובד (‎fast-mode.js‎) — נקבע בתחילת כל קבלה
+  if (s.fast === undefined && user?.id) s.fast = FastMode.on(user.id, 'gr');
   s.files = [file.path ? { ...file, label: 'מסמך ראשי' } : await saveFile(user.id, file, 'מסמך ראשי')];
   let doc;
   try {
@@ -1557,7 +1561,8 @@ async function chooseWarehouse(s, note = '') {
     const change = extra ? '   לשנות מחסן — כתבו *מחסן*.' : '';
     // 📍 קבלה בלי הזמנה — לאיזה אזור בפרויקט (תת פרק)
     const r = (await chooseArea(s)) ?? askFiles(s);
-    const pre = [note, extra, change].filter(Boolean).join('\n');
+    // ⚡ במצב המהיר — הפרויקט והמחסן כבר בטיוטא
+    const pre = s.fast ? '' : [note, extra, change].filter(Boolean).join('\n');
     return pre ? { ...r, replies: [`${pre}\n\n${r.replies[0]}`] } : r;
   };
   if (s.warehouse) return go('');
@@ -1652,8 +1657,230 @@ async function onArea(s, t) {
 
 function askFiles(s) {
   s.step = 'files';
+  // ⚡ במצב המהיר — במקום "נספחים": הטיוטא לבדיקה, לפני שנכתב משהו בפריוריטי
+  if (s.fast) return reply(s, fastText(s));
   return reply(s, ['📎 *נספחים* — יש עוד מסמכים לצרף (תעודה נוספת, תמונה של הסחורה)? שלחו אותם עכשיו, אחד אחרי השני.',
     'כשסיימתם, או אם אין — *סיום* 👍.'].join('\n'));
+}
+
+// ---------------------------------------------------------------------------
+// ⚡ המצב המהיר (‎fast-mode.js‎, הוחלט 15.12.26): טיוטא אחת לפני הכתיבה, ובלי שאלות באמצע כשיש ברירת מחדל
+// ---------------------------------------------------------------------------
+
+/** הטיוטא — לפני הכתיבה (‎gr‎ ריק) או כפי שנפתחה בפריוריטי. השורות — מהקליטה, באותם מספרים בשני השלבים */
+function fastText(s, gr = null) {
+  const d = s.doc ?? {};
+  const pay = gr?.MED_MXPAYCODE || (s.payCode ?? defPay());
+  const head = [
+    gr ? `📦 *קבלת סחורה ${gr.DOCNO}* — טיוטא בפריוריטי` : '📦 *קבלת סחורה — טיוטא לבדיקה* (עוד לא נכתב בפריוריטי)',
+    companyLine(s),
+    `🚚 ספק: *${s.supplier?.name ?? '—'}*${s.supplier?.code ? ` (${s.supplier.code})` : ''}`,
+    `📄 ${docName(d)} ${d.doc_number ?? ''}${d.date ? ` · ${ymdHe(d.date)}` : ''}`.trim(),
+    `🧾 הזמנה: ${s.order ? s.order.ordname : 'ללא הזמנה'}`,
+    s.project ? `📁 פרויקט: *${s.project.des}* (${s.project.code})${s.projectFrom === 'pref' ? ' — הבחירה האחרונה שלך' : ''}` : null,
+    s.warehouse ? `🏬 מחסן: ${gr?.TOWARHSDES ? `${gr.TOWARHSDES} (${s.warehouse})` : s.warehouse}` : null,
+    s.area ? `📍 אזור בפרויקט: *${areaName(s.area)}* (${s.area.chapter})` : null,
+    `💳 תנאי תשלום: ${Priority.payLabel(pay)}${dueText(s, pay)}`,
+    s.noVat ? '🧾 ללא מע"מ' : null,
+    ...(d.warnings ?? []).map((w) => `⚠️ ${w}`)
+  ];
+  const net = (l) => Number(l.qty) * Number(l.price ?? 0) * (1 - (Number(l.discount) || 0) / 100);
+  const lines = (s.lines ?? []).map((l) => {
+    const top = `*${l.n}.* ${l.description}`;
+    if (Number(l.qty) === 0) return `${top}\n   ❌ לא התקבל — לא נקלט`;
+    const amount = `   ${qtyText(l.qty)}${l.unit ? ` ${l.unit}` : ''}${l.price != null ? ` × ${money(l.price)}${l.discount ? ` −${l.discount}%` : ''} = *${money(net(l))}*` : ''}`;
+    const where = l.order ? `   🧾 ${l.order.ordname}/${l.order.line}${Number(l.qty) > l.order.balance ? ' ⚠️ יותר מהיתרה' : ''}${l.order.confidence === 'low' ? ' ❓ התאמה לא ודאית' : ''}`
+      : isCredit(l) ? '   ➖ הנחה / זיכוי'
+        : s.order && !hasPart(l) ? '   ⚠️ לא בהזמנה ובלי מק"ט — לא ייקלט, יעבור לרכש'
+          : `   🏷 ${l.part?.code && l.part.code !== '000' ? `${l.part.code} ${l.part.des ?? ''}`.trim() : '000 מק"ט כללי'}`;
+    const open = l.unclear && (l.options?.length ?? 0) > 1 ? `   ❓ לא ברור — ${l.options.map(qtyText).join(' או ')}?` : '';
+    return [top, amount, where, l.handwritten ? `   ✍️ ${l.handwritten}` : '', open].filter(Boolean).join('\n');
+  });
+  const before = s.doc?.totals?.before_vat;
+  const check = (x) => (!before ? null : Math.abs(x - before) < 1 ? `✅ תואם למסמך (${money(before)} לפני מע"מ)` : `⚠️ במסמך לפני מע"מ: ${money(before)} — הפרש ${money(Math.round((x - before) * 100) / 100)}`);
+  let totals;
+  if (gr) totals = [`לפני מע"מ: ${money(gr.DISPRICE)} · מע"מ: ${money(gr.VAT)}`, `*סה"כ: ${money(gr.TOTPRICE)}*`, check(gr.DISPRICE)];
+  else {
+    const pct = !s.order ? Number(s.doc?.totals?.doc_discount_pct) || 0 : 0;
+    const sum = Math.round((s.lines ?? []).filter((l) => !(s.order && !l.order && !hasPart(l) && !isCredit(l))).reduce((a, l) => a + net(l), 0) * (1 - (pct >= 0.1 ? pct : 0) / 100) * 100) / 100;
+    totals = [`*לפני מע"מ: ${money(sum)}*${pct >= 0.1 ? ` (אחרי הנחת מסמך ${pct}%)` : ''}`, check(sum)];
+  }
+  const foot = gr
+    ? ['*סיום* 🏁 — הקבלה הופכת ל*סופית*.', 'לשנות — כתבו במילים שלכם, והטיוטא בפריוריטי מתעדכנת.', '*ביטול* 🗑️ — מבטל את הטיוטא (אחרי שאלת אישור).']
+    : ['*פתח טיוטה* ✅ — נכתב לפריוריטי כטיוטא.', 'לשנות — כתבו במילים שלכם: "שורה 2: 5 ולא 6", "בלי שורה 3", "פרויקט …", "אזור …", "ספק …", "שורה 1 מק"ט …".'];
+  return [...head.filter(Boolean), '', ...lines, '', ...totals.filter(Boolean), `📎 צילומים: ${(s.files ?? []).length}`, '', ...foot, FastMode.FOOTER].join('\n');
+}
+
+/** הטיוטא שוב, עם מה שהשתנה בראש */
+function fastAgain(s, note) {
+  const r = askFiles(s);
+  return { ...r, keep: note ? [note] : [], replies: [[note, r.replies[0]].filter(Boolean).join('\n\n')] };
+}
+
+/** מה שנכתב בפריוריטי — כדי לא לכתוב שוב טיוטא שלא השתנתה */
+const fingerprint = (s) => JSON.stringify({ sup: s.supplier?.code, proj: s.project?.code, wh: s.warehouse, area: s.area?.chapter ?? null, pay: s.payCode ?? null, vat: Boolean(s.noVat),
+  ord: s.order?.ordname ?? null, lines: (s.lines ?? []).map((l) => [l.description, Number(l.qty), l.part?.code ?? null, l.part?.chapter ?? null, l.order?.line ?? null, l.price ?? null]) });
+
+/** התשובה שהבוט נותן לבד לשאלה שיש לה ברירת מחדל. ‎null‎ — שאלה אמיתית: עוצרים */
+function fastAnswer(s) {
+  if (!s?.fast || s.talk || s.pendingNew || s.pendingList || s.confirmCancel || s.confirmFinal || s.warehouseRetry) return null;
+  switch (s.step) {
+    case 'doctype': case 'header': return 'כן';
+    case 'order': return 'בלי הזמנה';
+    case 'lines': return (s.lines ?? []).some((l) => l.unclear && (l.options?.length ?? 0) > 1) ? null : 'כן';
+    case 'parts': return s.partOptions?.length ? null : 'כן';
+    case 'chapter': return s.chapterSuggestion ? 'כן' : null;
+    case 'project': return s.projectPending ? 'כן' : null;
+    case 'area': {
+      // הבחירה האחרונה בפרויקט — בלי לעצור (מוצגת בטיוטא); אין — שואלים
+      const last = prefsOf(s.uid, s.company)?.buildings?.[s.project?.code];
+      return (last && (s.areaOptions ?? []).find((x) => x.chapter === last)?.btn) || null;
+    }
+    case 'files': return s.draftDocno ? FastMode.BTN_OPEN : null;
+    default: return null;
+  }
+}
+
+/** עונה לבד על השאלות שיש להן ברירת מחדל, עד הטיוטא או עד שאלה אמיתית. מה שנאמר בדרך (‎keep‎) — בראש */
+async function fastDrive(user, s0, out, allow) {
+  const keep = [...(out?.keep ?? [])];
+  for (let i = 0; i < 12; i++) {
+    if (!out || out.s === null || out.pass || out.goBack) break;
+    const s = out.s ?? s0;
+    const a = fastAnswer(s);
+    if (a === null) break;
+    const was = `${s.step}|${s.lastPrompt}`;
+    const next = await stepCore(user, s, a, null, allow);
+    if (!next) break;
+    keep.push(...(next.keep ?? []));
+    out = { ...next, files: [...(out.files ?? []), ...(next.files ?? [])] };
+    const ns = out.s ?? s;
+    if (out.s !== null && `${ns.step}|${ns.lastPrompt}` === was) break;
+  }
+  const extra = keep.filter((k) => k && !String(out?.replies?.[0] ?? '').includes(k));
+  if (out && extra.length) out = { ...out, replies: [[...extra, out.replies?.[0] ?? ''].filter(Boolean).join('\n\n'), ...(out.replies ?? []).slice(1)] };
+  return out;
+}
+
+const FAST_OTHER = /^\s*(?:(?:לשנות|שנה|תשנה)\s+)?(?:ה)?(?:פרו+י+קט|פרוקט|תת\s*פרק|אזור|מחסן|מחסנים|רשימת\s*מחסנים)(?=[\s:\-–]|$)/;
+const FAST_PART = /מק"?ט|מקט|(?:^|\s)כללי(?:\s|$)|000/;
+
+/** שינוי בטיוטא לבדיקה (לפני הכתיבה). ‎null‎ — לא שינוי שזוהה כאן (הלאה: פרויקט / אזור / מחסן, ובן השיח) */
+async function fastPreviewEdit(user, s, t) {
+  if (FastMode.OPEN.test(t) || sameLabel(t, FastMode.BTN_OPEN) || DONE_FILES.test(t) || YES.test(t)) return fastOpen(user, s);
+  if (NO_VAT_TEXT.test(t)) { s.noVat = true; s.noVatBy = 'user'; return fastAgain(s, '🧾 עודכן: ללא מע"מ'); }
+  if (WITH_VAT_TEXT.test(t.trim())) { s.noVat = false; s.noVatBy = 'user'; return fastAgain(s, '🧾 עודכן: עם מע"מ'); }
+  if (isNewSupplier(t)) return askSupplierDocs(user, s);
+  // ספק אחר / הזמנה — דרך השלב שלהם, והבוט חוזר לבד לטיוטא
+  if (SUPPLIER_CMD.test(t)) { s.step = 'header'; return stepCore(user, s, t, null); }
+  if (/PO\s*\d+/i.test(t)) { s.step = 'order'; return stepCore(user, s, t, null); }
+  if (s.order && /^(?:בלי|ללא)\s*הזמנה/.test(t)) {
+    s.order = null; s.ordersChecked = false;
+    for (const l of s.lines) l.order = null;
+    await codeLines(s);
+    return fastAgain(s, '🧾 עודכן: בלי הזמנה');
+  }
+  if (FAST_PART.test(t) && /שורה|שורות|כל/.test(t)) {
+    const lm = t.match(/שורה\s*(\d+)/);
+    const l = lm && s.lines.find((x) => x.n === Number(lm[1]));
+    if (lm && !l) return fastAgain(s, `אין שורה ${lm[1]}.`);
+    if (l?.order) return fastAgain(s, `שורה ${l.n} מההזמנה ${l.order.ordname} — המק"ט שלה מההזמנה.`);
+    s.step = 'parts';
+    return stepCore(user, s, t, null);
+  }
+  if (FAST_OTHER.test(t)) return null;
+  return fastLineEdit(user, s, t);
+}
+
+/** כמות, תיאור, שורה שחסרה, "בלי שורה 3" — על שורות הקליטה. ‎null‎ — לא שינוי בשורות */
+async function fastLineEdit(user, s, t) {
+  const typed = typedQty(s, t);
+  if (typed) { const ch = applyUpdates(s, typed); if (ch.length) return fastAgain(s, `✏️ ${ch.join(' · ')}`); }
+  const exact = LineCmd.parse(t);
+  const out = (exact && LineCmd.asReceiptReply(exact)) || (Claude.isEnabled() ? await understandReply(s, t).catch(() => null) : null);
+  if (!out || out.action === 'unrelated') return null;
+  if (out.action === 'confirm') return fastOpen(user, s);
+  if (out.action === 'cancel') return cancel(user, s).then((r) => ({ s: null, ...r }));
+  if (out.action === 'photo') { const r = await rebuildFromLastPhoto(user, s); if (r) return r; }
+  const changed = [];
+  if (out.action === 'rename') {
+    for (const r of out.renames ?? []) {
+      const l = s.lines.find((x) => x.n === r.line);
+      const des = String(r.description ?? '').trim();
+      if (!l || !des) continue;
+      changed.push(`שורה ${l.n}: "${l.description}" ← "${des}"`);
+      l.description = des;
+      if (s.doc.lines?.[l.n - 1]) s.doc.lines[l.n - 1].description = des;
+    }
+    if (changed.length) s.corrections = [...(s.corrections ?? []), `תיאור: ${changed.join('; ')}`];
+  }
+  if (out.action === 'add') {
+    for (const a of out.adds ?? []) {
+      const p = await Priority.findPartExact(s.company, a.description).catch(() => null);
+      s.lines.push({ n: s.lines.length + 1, description: a.description, supplierCode: '', qty: a.qty, unit: a.unit, price: a.unit_price, discount: 0, handwritten: '', unclear: false, options: [],
+        part: p ? partOf(p, 'תיאור זהה בקטלוג') : null, added: true });
+      changed.push(`נוספה: ${a.description} ${qtyText(a.qty)} × ${money(a.unit_price)}`);
+    }
+    if (changed.length) s.corrections = [...(s.corrections ?? []), `נוספו ע"י המקבל: ${changed.join('; ')}`];
+  }
+  if (out.action === 'answer' && out.choice) {
+    const l = s.lines.find((x) => x.unclear);
+    const v = Number(String(out.choice).replace(/[^\d.]/g, ''));
+    if (l && Number.isFinite(v) && v >= 0) {
+      const opts = l.options ?? [];
+      l.qty = opts.includes(v) || !(v >= 1 && v <= opts.length) ? v : opts[v - 1];
+      l.unclear = false;
+      changed.push(`${l.description}: ${qtyText(l.qty)}`);
+    }
+  }
+  if (out.action === 'update') changed.push(...applyUpdates(s, out));
+  if (changed.length) return fastAgain(s, `✏️ ${changed.join(' · ')}`);
+  if (out.question) return fastAgain(s, `❓ ${out.question}`);
+  return null;
+}
+
+/** "פתח טיוטה": לפריוריטי. טיוטא שכבר נפתחה ושונתה — הכותרת מתעדכנת והשורות נכתבות מחדש באותו GR */
+async function fastOpen(user, s) {
+  const open = (s.lines ?? []).find((l) => l.unclear && (l.options?.length ?? 0) > 1);
+  if (open) { s.step = 'lines'; return reply(s, `❓ קודם שורה ${open.n} (${open.description}): ${open.options.map(qtyText).join(' או ')}?`); }
+  if (!s.draftDocno) return draftAndShow(user, s);
+  s.docno = s.draftDocno;
+  s.draftDocno = null;
+  if (fingerprint(s) === s.draftPrint) return showDraft(s, [], user);
+  const h = s.draftHead ?? {};
+  const fields = {};
+  if (s.supplier?.code && s.supplier.code !== h.supplier) fields.SUPNAME = s.supplier.code;
+  if (s.project?.code && s.project.code !== h.project) fields.PROJDOCNO = s.project.code;
+  if ((s.payCode ?? defPay()) !== h.pay) fields.MED_MXPAYCODE = s.payCode ?? defPay();
+  if (s.noVat && !h.noVat) fields.TAXCODE = noVat();
+  const problems = [];
+  if (Object.keys(fields).length) {
+    await Priority.setHeader(s.company, s.docno, fields).catch((err) => problems.push({ what: `${fields.SUPNAME ? 'הספק' : fields.PROJDOCNO ? 'הפרויקט' : 'הכותרת'} לא עודכן בטיוטא — עדכנו בפריוריטי, או *ביטול* וקליטה מחדש`, err: `עדכון כותרת ${JSON.stringify(fields)}: ${err.message}` }));
+  }
+  s.rebuild = true;
+  const out = await draftAndShow(user, s);
+  if (!problems.length) return out;
+  alertAdmins(user, s, 'הכותרת לא עודכנה בטיוטא', problems.map((p) => p.err));
+  return { ...out, replies: [`⚠️ ${problems.map((p) => p.what).join('. ')}.\n\n${out.replies?.[0] ?? ''}`, ...(out.replies ?? []).slice(1)] };
+}
+
+/**
+ * שינוי בשפה חופשית על טיוטא שכבר בפריוריטי: הקליטה חוזרת לרגע לטיוטא לבדיקה (בלי מספר), השינוי נעשה שם
+ * (גם בשאלה, אם צריך), והבוט כותב לבד את הטיוטא המעודכנת (‎fastAnswer‎ ← ‎fastOpen‎). לא הובן — הטיוטא כמו שהיא.
+ */
+async function fastReopen(user, s, t, allow) {
+  s.draftDocno = s.docno;
+  s.docno = null;
+  s.step = 'files';
+  const out = await step(user, s, t, null, allow);
+  const ns = out?.s === undefined ? s : out?.s;
+  if (out && !out.miss && !out.pass && ns !== null) return out;
+  if (out?.s === null) return out;
+  s.docno = s.draftDocno;
+  s.draftDocno = null;
+  s.step = 'review';
+  if (out?.pass) return pass(s, 'לא תשובה על הטיוטא');
+  return reply(s, `לא הבנתי מה לשנות בטיוטא. כתבו למשל "שורה 2: 5 ולא 6", "בלי שורה 3", "אזור חניון", "פרויקט …", "ספק …" — או *סיום* 🏁.`);
 }
 
 /** "מחסן" בשלב הנספחים — רשימת המחסנים של החברה, לבחירה בכפתור או בשם */
@@ -1871,6 +2098,12 @@ async function showDraft(s, problems = [], user = null) {
   const shown = problems.filter((p) => p.what).map((p) => p.what);
   const warn = shown.length ? `⚠️ ${shown.join('. ')}. בדקו את הטיוטא לפני "מאשר". מנהל המערכת קיבל פירוט.\n\n` : '';
   if (problems.length) alertAdmins(user, s, 'חלק מהטיוטא לא נקלט', problems.map((p) => p.err));
+  // ⚡ במצב המהיר — בלי PDF: הטיוטא כפי שנפתחה, באותו מבנה של התצוגה המקדימה (אותם מספרי שורות)
+  if (s.fast) {
+    s.draftHead = { supplier: s.supplier?.code ?? null, project: gr.PROJDOCNO || s.project?.code || null, pay: gr.MED_MXPAYCODE || (s.payCode ?? defPay()), noVat: Boolean(s.noVat) };
+    s.draftPrint = fingerprint(s);
+    return reply(s, warn + fastText(s, gr), problems.length ? { status: 'error', result: `טיוטא ${s.docno}; תקלות: ${problems.map((p) => p.err).join(' | ')}` } : {});
+  }
   // ה-PDF לבדיקה — מהשדות כפי שנשמרו, כולל הדו-שיח הפנימי
   const files = [];
   try {
@@ -2080,6 +2313,7 @@ async function answerPendingNew(user, s, t) {
 async function attachNow(user, s, f) {
   s.files.push(f);
   s.undo = { kind: 'attach', path: f.path, at: Date.now() };   // 👎 בהודעה הבאה — מבטל את הצירוף
+  if (s.step === 'files' && s.fast) return fastAgain(s, `📎 נספח ${s.files.length - 1} נשמר, ויצורף לטיוטא. (צורף בטעות — 👎)`);
   if (s.step === 'files') return reply(s, `📎 נספח ${s.files.length - 1} התקבל. עוד? או *סיום* 👍. (צורף בטעות — 👎)`);
   if (!s.docno) {
     // לפני הטיוטא — נשמר, ויצורף כשהטיוטא תיווצר. חוזרים לשאלה שחיכתה לתשובה
@@ -2249,6 +2483,8 @@ async function stampDoc(user, s) {
 
 async function cancel(user, s, why = 'בוטלה') {
   let note = '';
+  // ⚡ באמצע שינוי של טיוטא שכבר בפריוריטי — הטיוטא עצמה
+  if (s && !s.docno && s.draftDocno) { s.docno = s.draftDocno; s.draftDocno = null; }
   if (s?.docno) {
     try {
       const r = await Priority.cancelReceipt(s.company, s.docno);
@@ -2275,7 +2511,7 @@ async function handle({ user, text = '', file = null, reaction = false, allow = 
   if (s) s.uid = user.id;
   if (s && !fresh(s)) {
     // נשכחה — טיוטא שלא אושרה מבוטלת, כדי לא להשאיר יתרה תפוסה בהזמנה
-    if (s.docno && s.step !== 'shortage') await Priority.cancelReceipt(s.company, s.docno).catch(() => {});
+    if ((s.docno || s.draftDocno) && s.step !== 'shortage') await Priority.cancelReceipt(s.company, s.docno || s.draftDocno).catch(() => {});
     clear(user.id, s);
     s = null;
   }
@@ -2360,9 +2596,18 @@ async function handle({ user, text = '', file = null, reaction = false, allow = 
       restarted = `↩️ ${r.replies[0].replace('קבלת הסחורה הקודמת בוטלה.', `קבלת הסחורה הקודמת${was ? ` (${was})` : ''} בוטלה.`)} מתחיל עם המסמך החדש.`;
     }
     s = { step: 'doc', startedAt: Date.now(), uid: user.id };
+    // ⚡ "קבלת סחורה רגילה" / "קבלת סחורה מהירה" — הבחירה נשמרת
+    const sw = FastMode.switchCmd(t);
+    if (sw) FastMode.set(user.id, 'gr', sw === 'fast');
     if (!file) {
+      if (FastMode.needsOffer(user.id, 'gr')) {
+        s.step = 'fast_offer';
+        s.lastPrompt = FastMode.offerText('gr');
+        save(user.id, s);
+        return { replies: [...(released ? [released] : []), s.lastPrompt], buttons: [...FastMode.BUTTONS], status: 'ok', result: 'התחלה — מהירה או רגילה?' };
+      }
       save(user.id, s);
-      return { replies: [...(released ? [released] : []), '📦 *קבלת סחורה* — שלחו צילום של תעודת המשלוח או החשבונית (המסמך הראשי, שממנו נקראים הנתונים).'], status: 'ok', result: 'התחלה' };
+      return { replies: [...(released ? [released] : []), `${sw ? `${FastMode.chosenText('gr', sw)}\n\n` : ''}📦 *קבלת סחורה* — שלחו צילום של תעודת המשלוח או החשבונית (המסמך הראשי, שממנו נקראים הנתונים).`], status: 'ok', result: 'התחלה' };
     }
   }
 
@@ -2426,14 +2671,31 @@ async function handle({ user, text = '', file = null, reaction = false, allow = 
     }
     save(user.id, s);
   }
+  // ⚡ 👍 על טיוטא מלפני יותר מ-15 דקות — לא כותב לפריוריטי: מציגים אותה שוב (#171)
+  if (t === '👍' && !file && !reaction && s.fast && ['files', 'review'].includes(s.step) && Date.now() - (s.at ?? 0) >= idleMs()) {
+    const o = s.step === 'files' ? askFiles(s) : await showDraft(s, [], user);
+    save(user.id, o.s ?? s);
+    return { replies: [`⏳ עבר זמן מאז הטיוטא, ולכן לא ${s.step === 'files' ? 'פתחתי אותה' : 'סגרתי'}. הנה היא שוב — לבדוק, ואז ${s.step === 'files' ? '*פתח טיוטה* ✅' : '*סיום* 🏁'}:\n\n${o.replies[0]}`], buttons: buttonsFor(o.s ?? s), status: 'ok', result: '👍 אחרי 15 דקות — הטיוטא הוצגה שוב' };
+  }
+  // ⚡ "רגילה" / "מהירה" בשפה חופשית — באמצע קבלה: מחליף מעכשיו (ונשמר), וממשיכים מאותה נקודה
+  const swNow = !file && !['fast_offer', 'menu', 'offer'].includes(s.step) ? FastMode.switchCmd(t) : null;
+  if (swNow) {
+    FastMode.set(user.id, 'gr', swNow === 'fast');
+    s.fast = swNow === 'fast';
+    let o = s.step === 'files' ? askFiles(s) : s.step === 'review' ? await showDraft(s, [], user) : reply(s, s.lastPrompt ?? '');
+    o = await fastDrive(user, s, o, allow);
+    const ns = o.s ?? s;
+    save(user.id, ns);
+    return { replies: [[FastMode.chosenText('gr', swNow), o.replies?.[0] ?? ''].filter(Boolean).join('\n\n'), ...(o.replies ?? []).slice(1)], files: o.files ?? [], buttons: buttonsFor(ns), status: 'ok', result: `מעבר ל${swNow === 'fast' ? 'מהירה' : 'רגילה'}` };
+  }
   // 👍 בנספחים — "סיום"; בשאלת ההזמנה 👍 אינו תשובה (צריך מספר, או 👎 — בלי הזמנה)
   if (t === '👍' && !file && s.step === 'files' && !s.pendingNew) t = 'סיום';
   if (t === '👍' && !file && s.step === 'order') return { replies: ['כתבו את מספר ההזמנה (PO…), או *בלי הזמנה* 👎.'], status: 'ok', result: '👍 בשאלת ההזמנה' };
   // 👎 — "לא": בשאלת כן/לא — לא; על סיכום — לא ממשיכים ושואלים מה לתקן; על הטיוטא — מבקשים אישור לביטול
   if (t === '👎' && !file) {
-    if (s.pendingList || s.pendingNew || ['offer', 'doctype', 'shortage', 'part_alias'].includes(s.step)) t = 'לא';
+    if (s.pendingList || s.pendingNew || ['offer', 'doctype', 'shortage', 'part_alias', 'fast_offer'].includes(s.step)) t = 'לא';
     else if (s.step === 'order') t = 'בלי הזמנה';      // "יש מספר הזמנה?" — 👎 = אין, בלי הזמנה
-    else if (s.step === 'files') t = 'סיום';           // "יש עוד נספחים?" — 👎 = אין
+    else if (s.step === 'files' && !s.fast) t = 'סיום';           // "יש עוד נספחים?" — 👎 = אין (במצב המהיר — "מה לא נכון?")
     else if (s.step === 'review') return askCancel(user, s, { mark: '👎', result: '👎 בבדיקת הטיוטא' });
     else {
       save(user.id, s);
@@ -2470,6 +2732,8 @@ async function handle({ user, text = '', file = null, reaction = false, allow = 
     if (!out && early && file) out = await routeFile(user, s, file, t);
     if (!out && t && !file) Converse.remember(s, 'user', t);
     if (!out) out = await step(user, s, t, file, allow);
+    // ⚡ במצב המהיר — השאלות שיש להן ברירת מחדל נענות לבד, עד הטיוטא (או עד שאלה שבאמת צריך)
+    out = await fastDrive(user, s, out, allow);
   } catch (err) {
     console.error('[משימון] קבלת סחורה:', err.message);
     save(user.id, s);
@@ -2518,6 +2782,7 @@ function latePayChange(s, t) {
   const again = s.lastPrompt ? `\n\n${s.lastPrompt}` : '';
   if (pay.unknown !== undefined) return { s, replies: [`אין בפריוריטי תנאי תשלום שוטף + ${pay.unknown}. האפשרויות: ${Priority.PAY_TERMS.map((p) => Priority.payLabel(p.code)).join(', ')}.${again}`], result: `תנאי תשלום לא קיים: ${pay.unknown}` };
   s.payCode = pay.code;
+  if (s.fast && s.step === 'files') return { ...fastAgain(s, `💳 תנאי התשלום עודכנו: *${Priority.payLabel(pay.code)}*${dueText(s, pay.code)}.`), result: `תנאי תשלום: ${Priority.payLabel(pay.code)} (בטיוטא)` };
   return { s, replies: [`💳 תנאי התשלום עודכנו: *${Priority.payLabel(pay.code)}*${dueText(s, pay.code)}.${again}`], result: `תנאי תשלום: ${Priority.payLabel(pay.code)} (בשלב ${s.step})` };
 }
 
@@ -2657,7 +2922,8 @@ async function grOnTalk(user, s, t) {
 
 async function grUnderstand(user, s, t, { asked, from }) {
   if (!Claude.isEnabled()) return null;
-  const fields = GR_TALK_FIELDS[from] ?? [];
+  // ⚡ בטיוטא של המצב המהיר — כל השדות
+  const fields = s.fast && from === 'files' ? ['supplier', 'vat', 'area', 'warehouse', 'project', 'pay'] : GR_TALK_FIELDS[from] ?? [];
   const { cats, raw } = await grCatalogs(s, t, fields);
   const res = await Converse.turn({
     flow: 'goods_receipt', step: from, asked, text: t, state: grState(s), catalogs: cats, fields: Object.keys(cats),
@@ -2668,7 +2934,10 @@ async function grUnderstand(user, s, t, { asked, from }) {
   const has = (ty) => actions.some((a) => a.type === ty);
   const tag = (r, what) => (r ? { ...r, result: `בן שיח: ${what}` } : r);
   // השאלה הפתוחה, אחרי מה שבן השיח אמר — לא אותה הודעה שוב
-  const again = (pre) => { const r = reply(s, Converse.withSay(pre, asked)); s.lastPrompt = asked; return r; };
+  const again = (pre) => {
+    if (s.fast && s.step === 'files') return fastAgain(s, pre);
+    const r = reply(s, Converse.withSay(pre, asked)); s.lastPrompt = asked; return r;
+  };
   if (has('cancel')) {
     const r = await cancel(user, s);
     return tag({ s: null, ...r, replies: [Converse.withSay(say, r.replies?.[0] ?? 'הקליטה בוטלה.'), ...(r.replies ?? []).slice(1)] }, 'ביטול');
@@ -2691,6 +2960,7 @@ async function grUnderstand(user, s, t, { asked, from }) {
     else if (r.note) notes.push(r.note);
   }
   if (lines && s.step === 'lines') out = (await stepCore(user, s, lines, null)) ?? out;
+  else if (lines && s.fast && s.step === 'files') out = (await fastLineEdit(user, s, lines)) ?? out;
   if (out?.pass) out = null;
   const pre = [say, ...notes].filter(Boolean).join('\n');
   if (ask) {
@@ -2766,7 +3036,33 @@ async function stepCore(user, s, t, file, allow = { gr: true, pd: false }) {
         if (looksUnrelated(t)) return pass(s, 'מחכה לצילום, והגיעה בקשה אחרת');
         return reply(s, 'מחכה לצילום של תעודת המשלוח או החשבונית. או *ביטול*.');
       }
+      // ⚡ בפעם הראשונה — מהירה או רגילה? (הצילום נשמר עד התשובה)
+      if (FastMode.needsOffer(user.id, 'gr')) {
+        s.files = [{ ...await saveFile(user.id, file, 'מסמך ראשי'), src: srcOf(file) }];
+        s.step = 'fast_offer';
+        return reply(s, FastMode.offerText('gr'), { result: 'מהירה או רגילה?' });
+      }
       return onMainDoc(user, s, file);
+
+    case 'fast_offer': {
+      // עוד צילום לפני התשובה (אלבום) — נשמר
+      if (file) {
+        (s.files ??= []).push({ ...await saveFile(user.id, file, `מסמך ${(s.files ?? []).length + 1}`), src: srcOf(file) });
+        return { s, replies: [], result: `מהירה או רגילה: ${s.files.length} צילומים` };
+      }
+      const a = FastMode.answer(t);
+      if (!a) {
+        if (looksUnrelated(t)) return pass(s, 'לא תשובה למהירה / רגילה');
+        return reply(s, FastMode.offerText('gr'), { miss: true });
+      }
+      FastMode.set(user.id, 'gr', a === 'fast');
+      s.fast = a === 'fast';
+      const note = FastMode.chosenText('gr', a);
+      s.step = 'doc';
+      if (!s.files?.length) return reply(s, `${note}\n\n${GR_START}`, { result: `נבחר: ${a}` });
+      const out = await (s.files.length > 1 ? sortBatch(user, s) : onMainDoc(user, s, s.files[0]));
+      return { ...out, keep: [note, ...(out.keep ?? [])], replies: out.replies?.length ? [`${note}\n\n${out.replies[0]}`, ...out.replies.slice(1)] : [note] };
+    }
 
     case 'doctype': {
       if (YES.test(t)) return afterDocType(s);
@@ -2781,6 +3077,7 @@ async function stepCore(user, s, t, file, allow = { gr: true, pd: false }) {
         return { s, replies: [], result: `הצעה: ${s.files.length} צילומים` };
       }
       if (YES.test(t) || isTrigger(t)) {
+        if (FastMode.needsOffer(user.id, 'gr')) { s.step = 'fast_offer'; return reply(s, FastMode.offerText('gr'), { result: 'מהירה או רגילה?' }); }
         s.step = 'doc';
         return s.files.length > 1 ? sortBatch(user, s) : onMainDoc(user, s, s.files[0]);
       }
@@ -3091,7 +3388,7 @@ async function stepCore(user, s, t, file, allow = { gr: true, pd: false }) {
       // הצעה אחת מה-AI מחכה לאישור
       if (s.projectPending) {
         const pend = s.projectPending;
-        if (YES.test(t)) { s.projectPending = null; s.project = pend; return chooseWarehouse(s); }
+        if (YES.test(t)) { s.projectPending = null; s.project = pend; s.projectFrom = 'doc'; return chooseWarehouse(s); }
         s.projectPending = null;
         if (/^(לא|no)([\s,.!]|$)/i.test(t)) return askOtherProject(s, pend);
       }
@@ -3127,12 +3424,15 @@ async function stepCore(user, s, t, file, allow = { gr: true, pd: false }) {
         }
       }
       s.project = p;
+      s.projectFrom = 'user';
       return chooseWarehouse(s);
     }
 
     case 'files':
       if (s.pendingNew && !file) { const r = await answerPendingNew(user, s, t); if (r) return r; }
       if (file) return routeFile(user, s, file, t);
+      // ⚡ הטיוטא לבדיקה: "פתח טיוטה", או שינוי בשפה חופשית
+      if (s.fast) { const r = await fastPreviewEdit(user, s, t); if (r) return r; }
       if (/^(מחסן|מחסנים|שנה מחסן|לשנות מחסן|החלף מחסן|פירוט מחסנים|רשימת מחסנים)([\s,.!?]|$)/.test(t.trim())) return listWarehouses(s);
       // 📍 "תת פרק …" / "אזור …" — לפני הטיוטא (קבלה בלי הזמנה)
       const am = !s.order && (s.areas ?? []).length ? t.match(/^\s*(?:(?:לשנות|שנה|תשנה)\s+)?(?:תת\s*פרק|אזור)(?:\s+אחר)?(?=[\s:\-–]|$)\s*[:\-–]?\s*([\s\S]*)$/) : null;
@@ -3178,12 +3478,20 @@ async function stepCore(user, s, t, file, allow = { gr: true, pd: false }) {
           return stepCore(user, s, t, null);
         }
       }
+      if (!DONE_FILES.test(t) && s.fast) return { ...fastAgain(s, 'לא הבנתי מה לשנות. כתבו למשל "שורה 2: 5 ולא 6", "בלי שורה 3", "פרויקט …", "אזור …", "ספק …" — או *פתח טיוטה* ✅.'), miss: true };
       if (!DONE_FILES.test(t)) return reply(s, 'שלחו נספח, או *סיום* 👍 להמשך.', { miss: true });
       return draftAndShow(user, s);
 
     case 'review': {
       if (s.pendingNew && !file) { const r = await answerPendingNew(user, s, t); if (r) return r; }
+      // ⚡ צילום אחרי שנפתחה הטיוטא — נספח, בלי לשאול (הוחלט 15.12.26)
+      if (file && s.fast) return attachNow(user, s, await saveFile(user.id, file, `נספח ${s.files.length}`));
       if (file) return routeFile(user, s, file, t);
+      if (s.fast) {
+        // "סיום" — סופית, בלי שאלת אישור נוספת; כל שינוי — על הטיוטא (‎fastReopen‎)
+        if (sameLabel(t, BTN.done) || /^(סיום|סיימתי|זהו|תסיים|לסיים|סופי|סופית|מאשר|מאשרת|אישור|אשר|👍|👌|✅|✔)([\s,.!🏁]|$)/.test(t)) { t = 'מאשר'; s.confirmFinal = true; }
+        else if (!Priority.payFromText(t)) return fastReopen(user, s, t, allow);
+      }
       const pay = Priority.payFromText(t);
       if (pay?.unknown !== undefined) return reply(s, `אין בפריוריטי תנאי תשלום שוטף + ${pay.unknown}. האפשרויות: ${Priority.PAY_TERMS.map((p) => Priority.payLabel(p.code)).join(', ')}.`);
       if (pay) {
