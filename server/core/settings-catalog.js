@@ -190,6 +190,7 @@ const INTERNAL = new Set([
   'priority_users_cache', // 👥 רשימת משתמשי פריוריטי, ליום — שורדת הפעלה מחדש של השרת (integrations/priority.js, 02.12.26)
   'payment_invoices_seen', // 💰 "שולם": מתי נקראו כל חשבוניות הספק (פעם בשבוע) ומאז רק מה שהוקלד — payments-paid.js, 03.12.26
   'payment_ledger_skip', // 💰 "שולם": ספקים שכרטיסם נבדק ולא השתנה מאז — לא נקרא שוב (payments-paid.js, 02.12.26)
+  'flow_aliases', // 🏷️ כינויים שבן השיח למד בדרישה ובקבלה ("הבניין של משה" ← פרויקט), לפי חברה — flow-converse.js
   'pd_return_chats' // שיחות פתוחות של החזרה לבדיקה (המחזיר / המסביר), לפי עובד, 30 דקות — pd-return.js
 ]);
 

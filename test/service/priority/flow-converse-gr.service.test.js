@@ -44,7 +44,13 @@ function priority(t) {
     warehouseOf: async () => 'Main',
     defaultWarehouse: async () => 'Main',
     receiptStatus: async () => 'טיוטא',
-    readDialog: async () => []
+    readDialog: async () => [],
+    readReceipt: async (c, docno) => ({
+      DOCNO: docno, CDES: 'בטון הצפון', SUPNAME: 'S100', BOOKNUM: '5501', CURDATE: '2026-11-09', STATDES: 'טיוטא',
+      PROJDOCNO: 'PR1', PROJDES: 'אלעד 49 צפון', TOWARHSNAME: 'W1', MED_MXPAYCODE: '04', DISPRICE: 1000, VAT: 180, TOTPRICE: 1180,
+      lines: [{ KLINE: 1, PARTNAME: 'B-30', PDES: 'בטון ב-30', TQUANT: 5, TUNITNAME: 'קוב', PRICE: 200, QPRICE: 1000 }],
+      files: [{ EXTFILENUM: 1 }]
+    })
   }, { writes: { createReceipt: async () => 'GR26000123' } });
 }
 
@@ -170,4 +176,81 @@ test('בן השיח לא זמין — הקבלה עונה כמו קודם', asyn
   await say('👍');
   const r = await say('תמשיך בלעדיה');
   assert.match(r.text, /כתבו מספר הזמנה/);
+});
+
+// ---------------------------------------------------------------------------
+// 🛟 רשת הביטחון · 🔘 כפתורים · 🏷️ כינויים · אחרי הטיוטא (15.12.26)
+// ---------------------------------------------------------------------------
+
+test('🛟 קבלה: שלוש תשובות שלא הובנו בשאלת ההזמנה — הצעה לצאת, ו"↩️ שלב אחורה" חוזר', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  priority(t);
+  ai(t, () => { throw new Error('שירות לא זמין'); });
+  const { say } = H.chat(t, u);
+  await say('קבלת סחורה', { file: H.photo() });
+  await say('👍');
+  await say('קקק');
+  await say('ללל');
+  let r = await say('מממ');
+  assert.match(r.text, /לא מצליח להבין, ולא רוצה לשאול אותך שוב ושוב/);
+  assert.match(r.text, /מספר הזמנה/, 'השאלה עצמה — כדי שאפשר לענות');
+  H.assertButtons(r.buttons, ['↩️ שלב אחורה', BTN.cancel]);
+  r = await say('↩️ שלב אחורה');
+  assert.match(r.text, /חזרתי שלב אחד אחורה/);
+});
+
+test('🔘 קבלה: "תוריד את המעמ מזה" ← בן השיח לוחץ "ללא מע"מ" באישור הכותרת', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  priority(t);
+  ai(t, (input) => {
+    assert.ok(input.catalogs.option.some((o) => o.id === 'ללא מע"מ'));
+    assert.ok(!input.catalogs.option.some((o) => o.id === BTN.cancel), 'ביטול — לא בקטלוג');
+    return { say: '', actions: [act('set', { field: 'option', id: 'ללא מע"מ' })] };
+  });
+  const { say } = H.chat(t, u);
+  await say('קבלת סחורה', { file: H.photo() });
+  const r = await say('תוריד את המעמ מזה');
+  H.assertButtons(r.buttons, [BTN.yes, 'עם מע"מ', BTN.cancel]);
+});
+
+test('🏷️ קבלה: ספק שאושר פעם אחת בכינוי ("המלטה של אבי") — בפעם הבאה בלי AI', async (t) => {
+  H.companies(t, 'test11');
+  priority(t);
+  const asked = ai(t, () => ({ say: '', actions: [act('confirm', { field: 'supplier', id: 'S200', text: 'מלטות אבי בע"מ?' })] }));
+  const a = H.chat(t, H.worker());
+  await a.say('קבלת סחורה', { file: H.photo() });
+  await a.say('המלטה של אבי');
+  let r = await a.say(BTN.yes);
+  assert.match(r.text, /מלטות אבי בע"מ/);
+  assert.equal(asked.length, 1);
+
+  const b = H.chat(t, H.worker());
+  await b.say('קבלת סחורה', { file: H.photo('b.jpg') });
+  r = await b.say('המלטה של אבי');
+  assert.equal(asked.length, 1, 'הכינוי זוהה בלי AI');
+  // הספק כבר נקבע מהמסמך (בטון הצפון) — כינוי שמשנה אותו: שאלה
+  assert.match(r.text, /מלטות אבי בע"מ\*?\?/);
+  H.assertButtons(r.buttons, [BTN.yes, BTN.no]);
+});
+
+test('קבלה אחרי הטיוטא: "תבטל הכל" ← שאלת האישור הקיימת ("כן, לבטל"), לא ביטול מיד', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const pr = priority(t);
+  ai(t, (input) => (input.step === 'review' ? { say: 'בסדר.', actions: [act('cancel')] } : { say: '', actions: [] }));
+  const { say } = H.chat(t, u);
+  await say('קבלת סחורה', { file: H.photo() });
+  await say('👍');
+  await say('בלי הזמנה ❌');
+  await say(BTN.yes);
+  await say(BTN.yes);
+  await say('אלעד 49 צפון');
+  let r = await say(BTN.done);
+  for (let i = 0; i < 3 && !/GR26000123/.test(r.text); i++) r = await say(BTN.done);
+  assert.match(r.text, /GR26000123/);
+  r = await say('עזבתי את זה, אני לא צריך את הקבלה הזאת');
+  assert.match(r.text, /לבטל את הטיוטא/);
+  assert.equal(pr.wrote('cancelReceipt').length, 0, 'עוד לא בוטלה');
 });
