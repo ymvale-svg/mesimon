@@ -49,8 +49,9 @@ function setup(t, opts) {
   Fakes.claude(t, () => ({ intent: 'instinct', request: '', ready: true, reply: '', identifying: false, what: '' }));
   const wa = Fakes.whatsapp(t);
   const tg = telegram(t, opts);
+  Instinct._internal.cfg.HOLD_MS = 0;
   Instinct.start();
-  t.after(() => { Instinct._internal.reset(); D.setSetting('instinct_provider', null); });
+  t.after(() => { Instinct._internal.reset(); Instinct._internal.cfg.HOLD_MS = 15 * 1000; D.setSetting('instinct_provider', null); });
   return { wa, tg };
 }
 const toUser = (wa, u) => wa.calls.filter((c) => c.method !== 'sendReaction' && (c.body?.chatId === `${u.phone}@c.us` || c.body?.[1] === `${u.phone}@c.us`));
@@ -73,19 +74,81 @@ test('בקשה יוצאת בטלגרם לאינסטינקט, לא בוואטסא
   assert.deepEqual(toUser(wa, u).map((c) => c.body.message), ['פריז.']);
 });
 
-test('שני עובדים במקביל — לפי הציטוט בטלגרם, כל תשובה לעובד שלה', async (t) => {
+test('שני עובדים במקביל — בקשה אחת בכל פעם: השנייה יוצאת אחרי שהראשונה נענתה, וכל תשובה (בלי ציטוט) לעובד שלה', async (t) => {
   const { wa, tg } = setup(t);
   const a = person();
   const b = person();
   await say(a.phone, 'אינסטינקט, מתכון לעוגה');
   await say(b.phone, 'אינסטינקט, תמיר 5 מייל לקילומטרים');
   await settle();
-  assert.equal(tg.sent.length, 2, 'בלי תור — אינסטינקט עונה בציטוט');
-  await tg.reply('8.05 ק"מ', '502');
-  await tg.reply('הנה מתכון', '501');
+  assert.equal(tg.sent.length, 1, 'אינסטינקט בטלגרם לא עונה בציטוט — תור');
+  await tg.reply('הנה מתכון');
+  await settle();
+  assert.equal(tg.sent.length, 2);
+  await tg.reply('8.05 ק"מ');
   await settle();
   assert.deepEqual(toUser(wa, a).map((c) => c.body.message), ['הנה מתכון']);
   assert.deepEqual(toUser(wa, b).map((c) => c.body.message), ['8.05 ק"מ']);
+});
+
+test('כל בקשה חדשה יוצאת עם "לא קשורה לשיחה הקודמת" — אינסטינקט זוכר את השיחה של כל העובדים', async (t) => {
+  const { tg } = setup(t);
+  const u = person();
+  await say(u.phone, 'אינסטינקט, ספר לי בדיחה');
+  await settle();
+  assert.ok(tg.sent[0].text.startsWith(Instinct.FRESH));
+  assert.match(tg.sent[0].text, /ספר לי בדיחה/);
+});
+
+// 🔒 באג 15.12.26 (צילום מסך): עובד ביקש בדיחה, קיבל אותה — ומיד אחריה הודעה של אינסטינקט על "הטיסה ליפן" ו"הצילום
+// מ-Priority" של עובד אחר. טקסט בלי ציטוט אחרי תשובה אינו "המשך" אוטומטי: ה-AI מחליט, ולא שויך — לאף עובד
+test('הודעה יזומה אחרי תשובה — לא נשלחת לעובד שקיבל עכשיו תשובה; שויכה לבקשה של עובד אחר — אליו', async (t) => {
+  const { wa, tg } = setup(t);
+  const israel = person();
+  const worker = person();
+  await say(israel.phone, 'אינסטינקט, מה כדאי לבדוק לפני טיסה ליפן?');
+  await settle();
+  await tg.reply('דרכון בתוקף, ביטוח, ויזה לא נדרשת.');
+  await settle();
+  const flight = D.get('SELECT id FROM instinct_requests WHERE user_id = ?', israel.id).id;
+  await say(worker.phone, 'אינסטינקט, ספר לי בדיחה');
+  await settle();
+  await tg.reply('למה האקסל הלך לפסיכולוג? זה תלוי בתא אחר.');
+  await settle();
+  // ה-AI מסווג את ההודעה היזומה — שייכת לבקשה של ישראל
+  Fakes.claude(t, () => ({ request_id: flight, asks_for_info: false, reason: 'הטיסה ליפן' }));
+  await tg.reply('אם הטיסה ליפן מחר עדיין על הפרק, היציאה מנתב"ג?');
+  await settle();
+  assert.deepEqual(toUser(wa, worker).map((c) => c.body.message), ['למה האקסל הלך לפסיכולוג? זה תלוי בתא אחר.'], 'העובד קיבל רק את הבדיחה');
+  assert.match(toUser(wa, israel).at(-1).body.message, /הטיסה ליפן/);
+});
+
+test('הודעה יזומה שלא שויכה לאף בקשה — לא לעובד שקיבל עכשיו תשובה, והמנהלים מקבלים התראה', async (t) => {
+  const { wa, tg } = setup(t);
+  const worker = person();
+  await say(worker.phone, 'אינסטינקט, ספר לי בדיחה');
+  await settle();
+  await tg.reply('בדיחה.');
+  await settle();
+  Fakes.claude(t, () => ({ request_id: 0, asks_for_info: false, reason: 'לא קשור' }));
+  await tg.reply('ולגבי הצילום מ-Priority: רצית לצרף את ה-PDF?');
+  await settle();
+  const got = toUser(wa, worker).map((c) => c.body.message);
+  assert.equal(got[0], 'בדיחה.');
+  assert.ok(!got.some((m) => m.startsWith('ולגבי הצילום')), 'ההודעה עצמה לא נשלחה לעובד');
+  assert.ok(got.some((m) => /⚠️ אינסטינקט שלח הודעה שלא קשורה לבקשה/.test(m)), 'התראה (העובד כאן הוא גם מנהל מערכת)');
+});
+
+test('קישור או קובץ מיד אחרי התשובה — עדיין ההמשך שלה (בלי AI)', async (t) => {
+  const { wa, tg } = setup(t);
+  const u = person();
+  await say(u.phone, 'אינסטינקט, איפה קונים כיסא משרדי?');
+  await settle();
+  await tg.reply('יש כמה אפשרויות טובות:');
+  await settle();
+  await tg.reply('https://example.com/chair');
+  await settle();
+  assert.deepEqual(toUser(wa, u).map((c) => c.body.message), ['יש כמה אפשרויות טובות:', 'https://example.com/chair']);
 });
 
 test('תמונה מאינסטינקט בטלגרם — עולה לוואטסאפ של העובד (מהזיכרון, לא מכתובת)', async (t) => {

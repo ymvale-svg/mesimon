@@ -36,7 +36,9 @@ test('getSetting — ערך שאינו JSON חוזר כמחרוזת', () => {
 
 test('bootstrap — כל הגדרות ברירת המחדל קיימות', () => {
   const all = D.allSettings();
-  for (const [k, v] of Object.entries(D.DEFAULT_SETTINGS)) assert.deepEqual(all[k], v, k);
+  // ‎priority_fast_mode‎ — מכובה בעזר הבדיקות (‎test/helpers/db.js‎), כדי שהבדיקות הקיימות ירוצו בתהליך הרגיל
+  for (const [k, v] of Object.entries(D.DEFAULT_SETTINGS)) if (k !== 'priority_fast_mode') assert.deepEqual(all[k], v, k);
+  assert.equal(D.DEFAULT_SETTINGS.priority_fast_mode, true, 'במערכת — דלוק כברירת מחדל');
 });
 
 test('bootstrap — לא דורס הגדרה שנשמרה, ומונה עליות', () => {

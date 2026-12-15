@@ -571,3 +571,19 @@ test('collect — חשבוניות פתוחות רק כשהדוח זמין; בל
   assert.deepEqual(r.items.filter((i) => i.type === 'invoice').map((i) => [i.docno, i.amount]), [['GI7', 500]]);
   assert.ok(r.read.has('raba:invoice'));
 });
+
+test('רשימת הפרויקטים בסינון — כל פרויקט שיש בלוח: אותו קוד בשתי חברות, ופרויקט בלי קוד (15.12.26)', async (t) => {
+  reset();
+  fake(t, {
+    a160226: { receipt: [gr('GR70', { PROJDOCNO: 'PR26000001', PROJDES: 'אלעד סנטר מגרש 49' }), gr('GR71', { PROJDOCNO: '', PROJDES: 'מטה- כללי' })] },
+    elad1: { receipt: [gr('GR72', { PROJDOCNO: 'PR26000001', PROJDES: 'מבואות דרומיים מגרש 207' })] }
+  });
+  const admin = user({ role: 'admin' });
+  const r = await Payments.report(actor(admin), { today: TODAY });
+  assert.deepEqual(r.facets.projects.map((p) => p.name).sort(), ['אלעד סנטר מגרש 49', 'מבואות דרומיים מגרש 207', 'מטה- כללי'].sort());
+  const keyOf = (name) => r.facets.projects.find((p) => p.name === name).key;
+  const only = async (name) => (await Payments.report(actor(admin), { today: TODAY, project: keyOf(name) })).items.map((i) => i.docno);
+  assert.deepEqual(await only('מבואות דרומיים מגרש 207'), ['GR72'], 'אותו קוד בחברה אחרת — לא נכנס');
+  assert.deepEqual(await only('מטה- כללי'), ['GR71']);
+  assert.equal((await Payments.report(actor(admin), { today: TODAY, project: 'PR26000001' })).items.length, 2, 'קוד לבד (קישור ישן) — עדיין עובד');
+});
