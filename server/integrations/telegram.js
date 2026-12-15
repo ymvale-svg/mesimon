@@ -138,6 +138,8 @@ async function beginLogin(phone) {
     }
   }).then(() => {
     D.setSetting(SESSION_KEY, Secrets.encrypt(c.session.save()));
+    // 🔒 חיבור קודם — מנותק, כדי שההאזנות שלו לא ימשיכו להעביר הודעות (וכל הודעה לא תגיע פעמיים)
+    if (client && client !== c) void client.disconnect().catch(() => {});
     client = c;
     for (const l of listeners) attach(l);
     mine.step = 'done';
@@ -221,13 +223,17 @@ function attach(l) {
     const p = pending.get(key);
     pending.delete(key);
     if (!p) return;
+    if (!live()) return;
     try { await l.handler(await normalize(c, p.m)); } catch (err) { console.error('[משימון] הודעה מטלגרם לא טופלה:', err.message); }
   };
+  // 🔒 האזנה שבוטלה (‎unlisten‎ — היעד הוחלף) או חיבור שהוחלף — לא מעבירה יותר כלום
+  const live = () => !l.closed && l.attached === c && client === c;
   (async () => {
     const entity = await c.getEntity(l.peer);
     const id = String(entity.id);
     const onMessage = (event) => {
       const m = event.message;
+      if (!live()) return;
       if (!m || m.out || String(m.senderId ?? '') !== id) return;
       const key = String(m.id);
       const p = pending.get(key);
@@ -237,8 +243,17 @@ function attach(l) {
       timer.unref?.();
       pending.set(key, { m, timer });
     };
-    c.addEventHandler((e) => onMessage({ message: e.message, edited: false }), new L.NewMessage({ incoming: true }));
-    c.addEventHandler((e) => onMessage({ message: e.message, edited: true }), new L.EditedMessage({ incoming: true }));
+    if (!live()) return;
+    const handlers = [
+      [(e) => onMessage({ message: e.message, edited: false }), new L.NewMessage({ incoming: true })],
+      [(e) => onMessage({ message: e.message, edited: true }), new L.EditedMessage({ incoming: true })]
+    ];
+    for (const [fn, ev] of handlers) c.addEventHandler(fn, ev);
+    l.off = () => {
+      for (const [fn, ev] of handlers) { try { c.removeEventHandler?.(fn, ev); } catch { /* החיבור כבר נסגר */ } }
+      for (const p of pending.values()) clearTimeout(p.timer);
+      pending.clear();
+    };
   })().catch((err) => console.error(`[משימון] טלגרם — לא הצלחתי להאזין ל-${l.peer}:`, err.message));
 }
 
@@ -248,7 +263,12 @@ function listen(peer, handler) {
   listeners.push(l);
   if (client) attach(l);
   else if (configured()) connect().catch((err) => console.error('[משימון] טלגרם — החיבור נכשל:', err.message));
-  return () => { const i = listeners.indexOf(l); if (i >= 0) listeners.splice(i, 1); };
+  return () => {
+    const i = listeners.indexOf(l);
+    if (i >= 0) listeners.splice(i, 1);
+    l.closed = true;
+    l.off?.();
+  };
 }
 
 /** מצב — לתצוגה ולבוט */

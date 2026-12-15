@@ -21,7 +21,7 @@ function fakeLib({ needPassword = false, authorized = true } = {}) {
     constructor(session) { this.session = session; state.clients.push(this); }
     setLogLevel() {}
     async connect() {}
-    async disconnect() {}
+    async disconnect() { this.disconnected = true; }
     async checkAuthorization() { return authorized; }
     // כמו הספרייה: קוד שגוי ← ‎onError‎; ‎false‎ — שואלים שוב, ‎true‎ — עוצרים. קוד שפג — שגיאה
     async start(p) {
@@ -42,7 +42,8 @@ function fakeLib({ needPassword = false, authorized = true } = {}) {
     async sendMessage(peer, o) { state.sent.push({ peer, ...o }); return { id: 100 + state.sent.length }; }
     async sendFile(peer, o) { state.files.push({ peer, ...o }); return { id: 200 + state.files.length }; }
     async getEntity() { return { id: 777 }; }
-    addEventHandler(fn, ev) { state.handlers.push({ fn, kind: ev.kind }); }
+    addEventHandler(fn, ev) { state.handlers.push({ fn, kind: ev.kind, client: this }); }
+    removeEventHandler(fn) { state.handlers = state.handlers.filter((h) => h.fn !== fn); }
     async downloadMedia() { return Buffer.from('IMG'); }
   }
   const fire = (kind, message) => { for (const h of state.handlers.filter((x) => x.kind === kind)) h.fn({ message }); };
@@ -177,4 +178,37 @@ test('האזנה — תמונה מטלגרם יורדת ומגיעה עם התו
   assert.equal(got[0].file.name, 'photo-12.jpg');
   assert.equal(got[0].file.mime, 'image/jpeg');
   assert.equal(got[0].file.buf.toString(), 'IMG');
+});
+
+test('🔒 האזנה שבוטלה (היעד הוחלף) — הודעות מהיעד הקודם לא עוברות יותר', async (t) => {
+  const fake = setup(t);
+  Telegram._internal.cfg.SETTLE_MS = 0;
+  await Telegram.beginLogin('+972501234567');
+  await Telegram.submitCode('12345');
+  const got = [];
+  const unlisten = Telegram.listen('@old', async (m) => got.push(m));
+  await tick();
+  unlisten();
+  fake.fire('new', msg(20, 'מהיעד הקודם'));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(got.length, 0);
+  assert.equal(fake.state.handlers.length, 0, 'ה-handlers הוסרו מהחיבור');
+});
+
+test('🔒 התחברות מחדש — החיבור הקודם מנותק, והודעה עוברת פעם אחת', async (t) => {
+  const fake = setup(t);
+  Telegram._internal.cfg.SETTLE_MS = 0;
+  await Telegram.beginLogin('+972501234567');
+  await Telegram.submitCode('12345');
+  const got = [];
+  Telegram.listen('@instinct', async (m) => got.push(m));
+  await tick();
+  const first = fake.state.clients.at(-1);
+  await Telegram.beginLogin('+972501234567');
+  await Telegram.submitCode('12345');
+  await tick();
+  assert.equal(first.disconnected, true);
+  fake.fire('new', msg(21, 'פעם אחת'));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(got.length, 1);
 });
