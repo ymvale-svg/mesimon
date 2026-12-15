@@ -259,7 +259,7 @@ function register(router) {
     const sp = parseUrl(req).searchParams;
     const f = {
       bucket: sp.get('bucket') || '', type: sp.get('type') || '', company: sp.get('company') || '', project: sp.get('project') || '',
-      supplier: sp.get('supplier') || '', mine: sp.get('mine') === '1', refresh: sp.get('refresh') === '1', view: sp.get('view') || 'pending'
+      supplier: sp.get('supplier') || '', mine: sp.get('mine') === '1', refresh: sp.get('refresh') === '1', view: sp.get('view') || ''   // ריק — ברירת המחדל לפי המשתמש (‎Payments.report‎)
     };
     // 📦 ייצוא עם נספחים (07.12.26): אותו סינון ← PDF — הטבלה, ולכל שורה דף חוצץ וכל הסריקות מפריוריטי
     if (sp.get('format') === 'pdf') {
@@ -281,8 +281,9 @@ function register(router) {
     const withLetters = (r) => { if (r.toPayment) r.toPayment.letters = TransferSign.statusesOf((r.items ?? []).map((i) => i.ref)); return r; };
     if (sp.get('format') !== 'xlsx') return sendJson(res, 200, withLetters(await Payments.report(actor, f)));
     // 🧾 ייצוא לאקסל — ביומן הפעולות הכספיות (#376), גם כשנכשל. ‎ref‎ — הסינון; ‎amount‎ — סך השורות בש"ח
-    const audit = { actor, action: 'export-xlsx', company: f.company, supplier: f.supplier,
-      ref: Object.entries({ view: f.view, bucket: f.bucket, type: f.type, project: f.project, mine: f.mine ? '1' : '' }).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join(' ') };
+    // ‎view‎ — מה שהוצג בפועל (בלי ‎view‎ — ברירת המחדל של המשתמש)
+    const refOf = (view) => Object.entries({ view, bucket: f.bucket, type: f.type, project: f.project, mine: f.mine ? '1' : '' }).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join(' ');
+    const audit = { actor, action: 'export-xlsx', company: f.company, supplier: f.supplier, ref: refOf(f.view) };
     let r, buf;
     try {
       r = withLetters(await Payments.report(actor, f));
@@ -291,7 +292,7 @@ function register(router) {
       FinanceAudit.record({ ...audit, error: err });
       throw err;
     }
-    FinanceAudit.record({ ...audit, doc: `${r.items.length} שורות`, amount: r.totals?.all?.ils ?? null });
+    FinanceAudit.record({ ...audit, ref: refOf(r.view), doc: `${r.items.length} שורות`, amount: r.totals?.all?.ils ?? null });
     res.writeHead(200, {
       'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       'content-length': buf.length,

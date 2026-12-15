@@ -607,8 +607,13 @@ function totals(items) {
   };
 }
 
-/** התצוגות: ממתין לתשלום (הרשימה מפריוריטי) · בחשבונית (יצא מהרשימה, עוד לא שולם) · שולם (120 הימים האחרונים) */
-const VIEWS = ['pending', 'invoiced', 'paid', 'closing'];
+/**
+ * התצוגות: הכל · ממתין לתשלום (הרשימה מפריוריטי) · בחשבונית (יצא מהרשימה, עוד לא שולם) · שולם (120 הימים האחרונים).
+ * 🗂️ "הכל" (15.12.26, ישיבה על חשבון חלקי 7 של קידוחי מג'ד: "חיפשנו את זה שעות"): שלוש הראשונות ביחד, וליד כל שורה איפה
+ *   היא (‎stage‎). ברירת המחדל לכל מי שאינו כספים — מנהל פרויקט רואה במקום אחד את כל מה שבפרויקטים שלו; החלוקה — סינון.
+ */
+const VIEWS = ['all', 'pending', 'invoiced', 'paid', 'closing'];
+const ALL_STAGES = ['pending', 'invoiced', 'paid'];
 const PAID_DAYS = 120;
 const json = (s, fb) => { try { return JSON.parse(s); } catch { return fb; } };
 const stageInfo = (r) => {
@@ -664,7 +669,9 @@ async function report(actor, f = {}) {
   const proj = Projects.of(actor.id);
   const run = nextRun(f.today);
   const allowedCos = Access.paymentCompanies(actor, realCompanies());   // מחלקת כספים — כל החברות
-  let view = VIEWS.includes(f.view) ? f.view : 'pending';
+  // ברירת המחדל: כספים (מי שעובד מהלוח — חשבונית ספק, "שולם", תשלום) — ממתין לתשלום; כל השאר — הכל
+  const defView = ToInvoice.allowed(actor) ? 'pending' : 'all';
+  let view = VIEWS.includes(f.view) ? f.view : defView;
   // 🔗 סגירת חשבוניות — רק למי שרואה את הלוח המלא (כספים / הנהלת חשבונות, הנהלה, מנהל מערכת)
   const closer = Closing.allowed(actor);
   const moved = movedMap();
@@ -673,7 +680,8 @@ async function report(actor, f = {}) {
   const openGi = data.items.filter((i) => i.type === 'invoice');
   const openIvs = new Set(openGi.map((i) => `${i.company}:${i.docno}`));
   const openDocs = new Set(openGi.flatMap((i) => (i.docs ?? []).map((d) => `${i.company}:${d}`)));
-  const base = (v) => (v === 'pending' ? pending() : v === 'closing' ? (closer ? Closing.rows(allowedCos, f.today ?? todayIL()) : []) : fromStage(v, f.today ?? todayIL(), openIvs, openDocs));
+  const one = (v) => (v === 'pending' ? pending() : v === 'closing' ? (closer ? Closing.rows(allowedCos, f.today ?? todayIL()) : []) : fromStage(v, f.today ?? todayIL(), openIvs, openDocs));
+  const base = (v) => one(v).map((it) => ({ ...it, stage: v }));   // ‎stage‎ — איפה השורה (לתצוגה "הכל")
   const names = new Map();
   const nameOf = (id) => { if (!names.has(id)) names.set(id, D.get('SELECT full_name FROM users WHERE id = ?', id)?.full_name ?? ''); return names.get(id); };
   const visible = (list) => {
@@ -690,9 +698,10 @@ async function report(actor, f = {}) {
   };
   // כמה בכל תצוגה — לכפתורים "ממתין לתשלום / בחשבונית / שולם"
   const views = closer ? VIEWS : VIEWS.filter((v) => v !== 'closing');
-  const byView = Object.fromEntries(views.map((v) => [v, visible(base(v))]));
+  const byStage = Object.fromEntries(views.filter((v) => v !== 'all').map((v) => [v, visible(base(v))]));
+  const byView = { ...byStage, all: ALL_STAGES.flatMap((s) => byStage[s]) };
   const viewCounts = Object.fromEntries(views.map((v) => [v, filterItems(byView[v], f).length]));
-  if (!views.includes(view)) view = 'pending';
+  if (!views.includes(view)) view = defView;
   let items = byView[view];
 
   const facets = {
@@ -712,11 +721,13 @@ async function report(actor, f = {}) {
   // ‎next‎ — ה-15 הקרוב (ברירת המחדל של המסך)
   const bucket = view !== 'pending' ? '' : f.bucket === 'next' ? run : f.bucket || '';
   const shown = bucket === 'unpaid' ? filtered.filter(unpaid) : bucket ? filtered.filter((i) => i.bucket === bucket) : filtered;
-  if (view === 'closing') { /* מהתשלום הישן לחדש — כבר מסודר */ } else if (view === 'paid') shown.sort((a, b) => (b.paidAt || '').localeCompare(a.paidAt || '') || a.docno.localeCompare(b.docno));
+  const stageRank = (i) => ALL_STAGES.indexOf(i.stage);
+  if (view === 'closing') { /* מהתשלום הישן לחדש — כבר מסודר */ } else if (view === 'all') shown.sort((a, b) => stageRank(a) - stageRank(b) || (a.payDay || '9999').localeCompare(b.payDay || '9999') || a.supplier.name.localeCompare(b.supplier.name, 'he') || a.docno.localeCompare(b.docno));
+  else if (view === 'paid') shown.sort((a, b) => (b.paidAt || '').localeCompare(a.paidAt || '') || a.docno.localeCompare(b.docno));
   else shown.sort((a, b) => (a.payDay || '9999').localeCompare(b.payDay || '9999') || a.supplier.name.localeCompare(b.supplier.name, 'he') || a.docno.localeCompare(b.docno));
   return {
     scope: all ? 'all' : team.size || proj.size ? 'team' : 'mine', view, viewCounts, today: f.today ?? todayIL(), run, runs, bucket,
-    at: new Date(data.at).toISOString(), refreshing: refreshing(), types: TYPES, facets, byBucket, totals: totals(shown), items: shown,
+    at: new Date(data.at).toISOString(), refreshing: refreshing(), types: TYPES, defaultView: defView, facets, byBucket, totals: totals(shown), items: shown,
     errors: all ? data.errors : [],
     // 🧾 "לחשבונית ספק" — רק לכספים ולמנהל המערכת; ליד כל שורה שאפשר, והטיוטא שכבר נוצרה (‎to-invoice.js‎)
     toInvoice: ToInvoice.allowed(actor) && (view === 'pending' || view === 'closing')
