@@ -1280,6 +1280,38 @@ test('ספק שנבחר ידנית לשם שבמסמך — בפעם הבאה, ב
   assert.match(r.text, /ספק: \*חברת חשמל לישראל\* \(S100\) — כמו בפעם הקודמת/);
 });
 
+// סקירה לילית 14.12: בשאלת הספק העובדת לחצה "קבלת סחורה" (כיתוב מהודעה קודמת) — הבוט חיפש ספק בשם "קבלת סחורה"
+// ("לא מצאתי ספק בשם 'קבלת סחורה'… ספק חדש — לרכש"). כיתוב של כפתור או שם הזרימה אינו שם ספק: הבוט חוזר על השאלה.
+test('שאלת הספק: "קבלת סחורה" / כפתור של הבוט — לא חיפוש ספק; הבוט מחכה לשם הספק', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const asked = [];
+  priority(t, { reads: {
+    findSuppliers: async (c, { name }) => {
+      asked.push(name);
+      return name === 'מעבדות הצפון בעמ'
+        ? { list: [{ SUPNAME: 'S9', SUPDES: 'אן.טי.אס.איי' }], by: 'name', weak: true }
+        : { list: [{ SUPNAME: 'S100', SUPDES: 'מעבדות הצפון' }], by: 'name' };
+    }
+  } });
+  ai(t, doc({ supplier_name: 'מעבדות הצפון בעמ' }));
+  const { say } = H.chat(t, u);
+
+  let r = await say('קבלת סחורה', { file: H.photo('label.jpg') });
+  assert.match(r.text, /לא מצאתי בפריוריטי ספק/);
+  asked.length = 0;
+  // ("דרישת רכש" באמצע — בקשה חדשה ולגיטימית, לא כאן)
+  for (const label of ['קבלת סחורה', '📦 קבלת סחורה', '☀️ מה יש לי היום']) {
+    r = await say(label);
+    assert.doesNotMatch(r.text, /לא מצאתי ספק בשם/, label);
+    assert.match(r.text, /מחכה לשם הספק/, label);
+  }
+  assert.deepEqual(asked, [], 'לא חיפש ספק בשם של כפתור');
+  // שם ספק אמיתי — עדיין עובד
+  r = await say('מעבדות הצפון');
+  assert.match(r.text, /ספק: \*מעבדות הצפון\* \(S100\) — נבחר ע"י המקבל/);
+});
+
 // רעיון מסקירה 25.11 (נבנה 26.11): "כן, לסגור ✅" על שאלה מאתמול (GR שעוד טיוטא) — "השאלה כבר לא פתוחה", ו"לסגור תעודת
 // קבלת סחורה" פתח קליטה חדשה; הטיוטא נשארה פתוחה. עכשיו: הבוט שואל שוב על אותה תעודה, ו"כן" סוגר אותה.
 test('"כן, לסגור" על GR ישן שעדיין טיוטא — הבוט שואל שוב "להפוך את GR… לסופית?", ו"כן" סוגר', async (t) => {
@@ -1408,4 +1440,60 @@ test('⚙️ ברירות המחדל לקליטה מהמסך (07.12.26): תנא�
   await GR.sweep(async (id, text) => { sent.push(text); }, { force: true });
   assert.deepEqual(pr.wrote('cancelReceipt').map((w) => w.args), [['test11', 'GR26000123']]);
   assert.match(sent.join('\n'), /יותר מ-2 שעות, ובוטלה/);
+});
+
+// ---------------------------------------------------------------------------
+// סקירה 14.12.26 (טנגיז): באמצע שיחה עם העוזר הכללי על צילום מסך של פריוריטי — צילום עם הכיתוב "איך מוסיפים שורה בקבלת
+// סחורה בפריוריטי" פתח קבלת סחורה ("לקלוט אותו בכל זאת?"), וצילום נוסף עם "איך עושים את זה?" נקלט כנספח ועדכן את
+// שורות הקבלה לפי המסך. שאלה בכיתוב — לא קבלת סחורה; צילום מסך של מערכת — לא מציעים לקלוט.
+
+test('📷 צילום עם כיתוב שאלה ("איך מוסיפים שורה בקבלת סחורה…") באמצע שיחה עם העוזר הכללי — לעוזר, לא לקבלת סחורה', async (t) => {
+  H.companies(t, 'test11');
+  const Instinct = require('../../../server/whatsapp/instinct');
+  const asked = [];
+  t.mock.method(Instinct, 'allowed', () => true);
+  t.mock.method(Instinct, 'inConversation', () => true);
+  t.mock.method(Instinct, 'openQuestion', () => null);
+  t.mock.method(Instinct, 'request', (user, text, opts) => { asked.push({ text, file: opts?.file }); return { done: Promise.resolve() }; });
+  const u = H.worker();
+  priority(t);
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  const r = await say('איך מוסיפים שורה בקבלת סחורה בפריוריטי', { file: H.photo('מסך.jpg') });
+  assert.doesNotMatch(r.text, /קבלת סחורה\*|לקלוט אותו/);
+  assert.equal(asked.length, 1, 'השאלה והצילום הגיעו לעוזר הכללי');
+  assert.ok(asked[0].file);
+  assert.equal(GR.active(u.id, true), false, 'לא נפתחה קבלת סחורה');
+});
+
+test('📱 המסווג אומר "מסך … בפריוריטי" (צילום מסך של מערכת) — לא "לקלוט בכל זאת?": אומרים שזה צילום מסך, והקליטה נסגרת', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  priority(t);
+  ai(t, doc({ doc_type: 'other', doc_label: 'מסך קבלת סחורה מספק בפריוריטי', supplier_name: '', doc_number: '', lines: [] }));
+  const { say } = H.chat(t, u);
+  const r = await say('קבלת סחורה', { file: H.photo() });
+  assert.doesNotMatch(r.text, /לקלוט אותו בכל זאת/);
+  assert.match(r.text, /צילום מסך/);
+  assert.equal(GR.active(u.id, true), false, 'הקליטה לא ממתינה ל"כן"');
+});
+
+test('❓ באמצע קבלת סחורה — צילום עם כיתוב שאלה לא נקלט כנספח ולא מעדכן שורות: שואלים מה לעשות', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  priority(t);
+  let classified = 0;
+  H.claude(t, {
+    extract: () => doc(),
+    project: () => ({ codes: [], question: '', unrelated: false }),
+    classify: () => { classified += 1; return { kind: 'attachment' }; }
+  });
+  const { say } = H.chat(t, u);
+  await say('קבלת סחורה', { file: H.photo() });
+  await say(BTN.yes);                                  // ← "יש מספר הזמנה?"
+  const r = await say('רוצה להוסיף שורה במקום המסומן — איך עושים את זה?', { file: H.photo('מסך.jpg') });
+  assert.equal(classified, 0, 'לא סווג כנספח');
+  assert.doesNotMatch(r.text, /בנספח יש רשימה|צורף/);
+  assert.match(r.text, /שאלה/);
+  H.assertButtons(r.buttons, ['צרף כנספח', 'קבלה נפרדת ⏭️', 'להתעלם ❌']);
 });

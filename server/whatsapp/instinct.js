@@ -733,6 +733,8 @@ function alertAdmins(text) {
  */
 let unlisten = null;
 let listening = '';
+/** יש בקשה מהרבע שעה האחרונה — רק אז בודקים את השיחה בטלגרם (גיבוי לאירועים) */
+const waitingForTelegram = () => Boolean(D.get('SELECT 1 FROM instinct_requests WHERE sent_at > ? LIMIT 1', new Date(Date.now() - 15 * 60 * 1000).toISOString()));
 function start() {
   const peer = viaTelegram() ? telegramPeer() : '';
   if (peer === listening) return Boolean(peer);
@@ -746,7 +748,7 @@ function start() {
     replyTo: { id: tgId(m.replyTo?.id), button: false },
     phone: phone(),
     chatId: `telegram:${peer}`
-  }));
+  }), { active: waitingForTelegram });
   return true;
 }
 

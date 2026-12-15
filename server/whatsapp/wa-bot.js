@@ -374,6 +374,20 @@ const pendingLabel = (d) => (d.kind === 'notice' ? Notice.pendingLabel(d) : d.ki
  * הודעה אחת בשיחה פרטית: מה עונים, ומה המצב אחריה. אינה שולחת ואינה שומרת —
  * כך אותה פונקציה משמשת גם את תיבת הבדיקה במסך הניהול.
  */
+/**
+ * ⚙️ פקודות הגדרה של הבוט — טיפים, העדכון היומי, התזכורות מהמייל. ‎null‎ — לא פקודה כזו.
+ * גם בניתוב (‎converse‎) וגם לפני דרישת רכש שמחכה (שלא ייבלעו בתיאור פריט, סקירה 14.12.26)
+ */
+function botCommand(userId, text) {
+  const tips = BotTips.command(userId, text);
+  if (tips) return { ...tips, action: 'tips' };
+  const digest = DayDigest.command(userId, text);
+  if (digest) return { ...digest, action: 'day_digest' };
+  const pace = MailActions.paceCommand(userId, text);
+  if (pace) return { ...pace, action: 'mail_deadline' };
+  return null;
+}
+
 async function converse(user, actor, text, state, { dry = false } = {}) {
   let t = text.trim();
   const keep = { draft: state.draft, awaiting: false, lastList: state.lastList, greetedOn: state.greetedOn ?? '', insights: state.insights ?? [], suggestions: state.suggestions ?? [], queue: state.queue ?? [], walk: state.walk ?? null };
@@ -522,19 +536,10 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
   }
   // 🔕 / 🔔 תזכורות מהמייל — "תפסיק להזכיר לי מהמייל", "תחזיר את התזכורות מהמייל", "… רק בבוקר", "… היום".
   // לפני "תזכיר לי …" — "תזכיר לי מהמייל" היא הפעלה, לא תזכורת חדשה
-  // 💡 "מספיק טיפים" / "תחזיר את הטיפים"
+  // 💡 "מספיק טיפים" / "תחזיר את הטיפים" · 🔕 העדכון היומי (סקירה 9.12.26) · 📬 התזכורות מהמייל
   {
-    const r = dry ? null : BotTips.command(actor.id, t);
-    if (r) return out(r.text, {}, { action: 'tips', status: 'ok', result: r.result, react: '✅' });
-  }
-  // 🔕 "לא רוצה עדכון יומי כשאין לי כלום" / "תחזיר את העדכון היומי" (סקירה 9.12.26)
-  {
-    const r = dry ? null : DayDigest.command(actor.id, t);
-    if (r) return out(r.text, {}, { action: 'day_digest', status: 'ok', result: r.result, react: '✅' });
-  }
-  {
-    const r = dry ? null : MailActions.paceCommand(actor.id, t);
-    if (r) return out(r.text, {}, { action: 'mail_deadline', status: 'ok', result: r.result, react: '✅' });
+    const r = dry ? null : botCommand(actor.id, t);
+    if (r) return out(r.text, {}, { action: r.action, status: 'ok', result: r.result, react: '✅' });
   }
   // 🌐 תרגום: "תתרגם לאנגלית: …" (או בלי טקסט — ההודעה האחרונה של הבוט)
   { const r = await flowTranslateRequest({ actor, dry, out, state, t }); if (r !== NEXT) return r; }
@@ -1321,9 +1326,9 @@ async function handleDirectAs(msg) {
   // דרישת רכש — "דרישת רכש" (כתוב, בהקלטה, או הכפתור בתפריט פריוריטי), ובאמצע דרישה — התשובות לשאלות שלה.
   // לא לדרישה (קבלת סחורה, בקשה אחרת) — ממשיכים לקבלת הסחורה / לבוט הרגיל
   // 🤖 קובץ באמצע שיחה עם אינסטינקט ("צרף את התמונה כאן") — אליו, עם ההקשר; לא "לקלוט כקבלת סחורה?" (באג 15.11.26).
-  // "קבלת סחורה" בכיתוב — קבלת סחורה, כרגיל
+  // "קבלת סחורה" בכיתוב — קבלת סחורה, כרגיל; אבל שאלה ("איך מוסיפים שורה בקבלת סחורה?") — לאינסטינקט (סקירה 14.12.26)
   // באמצע קבלת סחורה / דרישת רכש (נספחים, צילום רשימה) — הקובץ שלהן
-  if (msg.file && !msg.forwarded && Instinct.allowed(actor) && !GoodsReceipt.isTrigger(text) && !GoodsReceipt.active(user.id, true)
+  if (msg.file && !msg.forwarded && Instinct.allowed(actor) && !GoodsReceipt.opens(text) && !GoodsReceipt.active(user.id, true)
     && !PurchaseDemand.active(user.id, true) && Instinct.inConversation(user.id)) {
     const question = Instinct.openQuestion(user.id);
     Instinct.request(user, text ?? '', { file: msg.file, question, ref });
@@ -1421,6 +1426,16 @@ async function handleDirectAs(msg) {
     // תפריט פריוריטי אינו קליטה — הוא מנתב: "🛒 דרישת רכש" עליו הולך לדרישת הרכש (באג 11.11: נענה "לא פתוחה לך")
     const open = pressed.owner === 'goods_receipt' ? GoodsReceipt.active(user.id, true) && !GoodsReceipt.inMenu(user.id) : PurchaseDemand.active(user.id, true);
     if (open) forceFlow = pressed.owner;
+  }
+  // ⚙️ פקודות של הבוט ("תפסיק לכתוב לי טיפים", העדכון היומי, התזכורות מהמייל) — לפני דרישה שמחכה, כדי שלא ייבלעו
+  // בתיאור של פריט (סקירה 14.12.26: "✏️ … תפסיק לכתוב לי טיפים"). לחיצה על כפתור של הדרישה — לדרישה
+  if (!forceChat && !forceFlow && !msg.file && text && pdAllowed && (PurchaseDemand.active(user.id, late) || PurchaseDemand.opens(text, user.id))) {
+    const cmd = botCommand(user.id, text);
+    if (cmd) {
+      log({ ...base, text: voice ? `🎙 ${text}` : text, action: cmd.action, status: 'ok', result: cmd.result, reply: cmd.text });
+      await sendText(msg.chatId, cmd.text);
+      return;
+    }
   }
   if (!forceChat && forceFlow !== 'goods_receipt' && pdAllowed && (PurchaseDemand.active(user.id, late) || forceFlow === 'purchase_demand' || (PurchaseDemand.opens(text, user.id) && !(msg.file && !text)))) {
     let pre = '';

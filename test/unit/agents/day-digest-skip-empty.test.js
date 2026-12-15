@@ -72,3 +72,42 @@ test('בבוט: "לא רוצה לקבל עדכון יומי אם אין לי ש�
   assert.equal(prefs(u.id).digestSkipEmpty, true);
   assert.equal(ai.calls.length, 0, 'בלי AI');
 });
+
+// סקירה 14.12.26: "היי, כשאין משהו דחוף אני לא צריכה הודעה על זה. תודה." (בהקלטה) נענה "כתבי לי בדיוק: 'לא רוצה עדכון יומי…'".
+// הבקשה ברורה — התנאי קודם ("כשאין…"), והבקשה אחריו ("לא צריכה הודעה") — מבצעים, בלי לדרוש ניסוח מדויק.
+test('command — ניסוח חופשי: התנאי קודם, הבקשה אחריו (גם מהקלטה)', () => {
+  for (const s of [
+    'היי, כשאין משהו דחוף אני לא צריכה הודעה על זה. תודה.',
+    'כשאין כלום לא צריך הודעה',
+    'אם אין לי כלום היום אל תשלח לי הודעה',
+    'אל תשלחי לי הודעת בוקר כשאין כלום',
+    'לא צריך עדכון אם אין כלום'
+  ]) {
+    const u = user({ role: 'employee' });
+    const r = DayDigest.command(u.id, s);
+    assert.ok(r, s);
+    assert.match(r.text, /ביום שאין בו כלום לא אשלח עדכון בוקר/, `${s} — אומר בדיוק מה הוגדר`);
+    assert.equal(prefs(u.id).digestSkipEmpty, true, s);
+    assert.notEqual(prefs(u.id).dayDigest, false, s);
+  }
+});
+
+test('command — ניסוח חופשי: לא פקודה כשאין בקשה על הודעה', () => {
+  const u = user({ role: 'employee' });
+  for (const s of ['כשאין משהו דחוף אני עובדת על הדוח', 'אין לי כלום להוסיף', 'כשאין כלום — מה עושים עם ההודעה של גולן?', 'אם אין לי הודעה ממנו עד מחר תזכיר לי']) {
+    assert.equal(DayDigest.command(u.id, s), null, s);
+  }
+});
+
+test('בבוט: "היי, כשאין משהו דחוף אני לא צריכה הודעה על זה. תודה." — נקבע בלי AI, ולא "כתבי לי בדיוק…"', async (t) => {
+  const Fakes = require('../../fakes');
+  const Auth = require('../../../server/core/auth');
+  const Bot = require('../../../server/whatsapp/wa-bot');
+  const ai = Fakes.claude(t, () => ({ intent: 'other', reply: 'כתבי לי בדיוק: "לא רוצה עדכון יומי כשאין לי כלום".' }));
+  const u = user({ role: 'employee' });
+  const r = await Bot._internal.converse(u, Auth.loadActor('user', u.id), 'היי, כשאין משהו דחוף אני לא צריכה הודעה על זה. תודה.', { ...Bot._internal.chatOf(u.id), draft: null, awaiting: false });
+  assert.match(r.reply, /ביום שאין בו כלום לא אשלח עדכון בוקר/);
+  assert.doesNotMatch(r.reply, /בדיוק/);
+  assert.equal(prefs(u.id).digestSkipEmpty, true);
+  assert.equal(ai.calls.length, 0, 'בלי AI');
+});
