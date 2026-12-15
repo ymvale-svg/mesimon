@@ -12,7 +12,7 @@ boot();
 
 /** ספרייה מזויפת: לקוח שמקליט מה נשלח, ומאפשר לירות אירועים (‎fire‎) */
 function fakeLib({ needPassword = false, authorized = true } = {}) {
-  const state = { sent: [], files: [], handlers: [], started: null, clients: [] };
+  const state = { sent: [], files: [], handlers: [], started: null, clients: [], history: [], polls: 0 };
   class StringSession { constructor(s) { this.s = s; } save() { return this.s || 'SESSION-STRING'; } }
   class NewMessage { constructor(o) { this.kind = 'new'; this.o = o; } }
   class EditedMessage { constructor(o) { this.kind = 'edit'; this.o = o; } }
@@ -43,6 +43,9 @@ function fakeLib({ needPassword = false, authorized = true } = {}) {
     async sendFile(peer, o) { state.files.push({ peer, ...o }); return { id: 200 + state.files.length }; }
     async getEntity() { return { id: 777 }; }
     addEventHandler(fn, ev) { state.handlers.push({ fn, kind: ev.kind }); }
+    removeEventHandler(fn) { state.handlers = state.handlers.filter((h) => h.fn !== fn); }
+    // השיחה עצמה (לבדיקה התקופתית): הכי חדשה ראשונה, רק מעל ‎minId‎
+    async getMessages(entity, { limit = 10, minId = 0 } = {}) { state.polls += 1; return state.history.filter((m) => m.id > minId).sort((a, b) => b.id - a.id).slice(0, limit); }
     async downloadMedia() { return Buffer.from('IMG'); }
   }
   const fire = (kind, message) => { for (const h of state.handlers.filter((x) => x.kind === kind)) h.fn({ message }); };
@@ -61,6 +64,7 @@ function setup(t, opts) {
     delete process.env.TELEGRAM_API_ID;
     delete process.env.TELEGRAM_API_HASH;
     Telegram._internal.cfg.SETTLE_MS = 4000;
+    Telegram._internal.cfg.POLL_MS = 5000;
   });
   return fake;
 }
@@ -73,6 +77,15 @@ test('בלי מפתחות — לא זמין, ולא מנסה להתחבר', asyn
   assert.equal(Telegram.available(), false);
   assert.equal(await Telegram.connect(), null);
   await assert.rejects(Telegram.beginLogin('+972501234567'), /לא מוגדר/);
+});
+
+test('טלגרם לא עונה — אחרי תקרת הזמן שגיאה ברורה, וההתחברות נסגרת (לא תוקע את הבוט)', async (t) => {
+  const fake = setup(t);
+  fake.lib.TelegramClient.prototype.start = () => new Promise(() => {});
+  Telegram._internal.cfg.STEP_MS = 30;
+  t.after(() => { Telegram._internal.cfg.STEP_MS = 90 * 1000; });
+  await assert.rejects(Telegram.beginLogin('+972501234567'), /לא ענה תוך/);
+  assert.equal(Telegram.loginStep(), null);
 });
 
 test('התחברות: מספר ← "נשלח קוד" ← קוד ← מחובר, ומפתח ההתחברות נשמר מוצפן', async (t) => {
@@ -177,4 +190,44 @@ test('האזנה — תמונה מטלגרם יורדת ומגיעה עם התו
   assert.equal(got[0].file.name, 'photo-12.jpg');
   assert.equal(got[0].file.mime, 'image/jpeg');
   assert.equal(got[0].file.buf.toString(), 'IMG');
+});
+
+// באג 15.12.26: אינסטינקט ענה בטלגרם, והתשובה לא הגיעה לבוט — אירוע שלא הגיע לא משאיר את העובד בלי תשובה
+test('גיבוי לאירועים — כשמחכים לתשובה, הבוט קורא את השיחה בעצמו; הודעה ישנה לא עוברת, ואף הודעה לא עוברת פעמיים', async (t) => {
+  const fake = setup(t);
+  Telegram._internal.cfg.SETTLE_MS = 10;
+  Telegram._internal.cfg.POLL_MS = 10;
+  fake.state.history.push(msg(5, 'תשובה ישנה מלפני שהשרת עלה'));
+  await Telegram.beginLogin('+972501234567');
+  await Telegram.submitCode('12345');
+  let waiting = false;
+  const got = [];
+  const stop = Telegram.listen('@instinct', async (m) => got.push(m.text), { active: () => waiting });
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(fake.state.polls, 1, 'כשלא מחכים לתשובה — רק קריאה אחת בהתחלה (איפה השיחה עומדת)');
+  waiting = true;
+  fake.state.history.push(msg(6, 'פריז'), msg(7, 'שלנו', { out: true }), msg(8, 'לא ממנו', { senderId: 555 }));
+  fake.fire('new', msg(6, 'פריז')); // גם האירוע הגיע — עדיין פעם אחת
+  await new Promise((r) => setTimeout(r, 80));
+  assert.deepEqual(got, ['פריז']);
+  assert.equal(Telegram.status().listening[0].ok, true);
+  assert.ok(Telegram.status().listening[0].lastIn);
+  stop();
+  const polls = fake.state.polls;
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(fake.state.polls, polls, 'אחרי הפסקת ההאזנה — לא קוראים יותר');
+  assert.equal(fake.state.handlers.length, 0, 'והמאזינים לאירועים הוסרו');
+});
+
+test('לא הצלחתי למצוא את אינסטינקט בטלגרם — הסיבה ב"מצב"', async (t) => {
+  const fake = setup(t);
+  fake.lib.TelegramClient.prototype.getEntity = async () => { throw new Error('No user has "instinctaibot" as username'); };
+  t.mock.method(console, 'error', () => {});
+  await Telegram.beginLogin('+972501234567');
+  await Telegram.submitCode('12345');
+  Telegram.listen('@instinctaibot', async () => {});
+  await tick();
+  const l = Telegram.status().listening[0];
+  assert.equal(l.ok, false);
+  assert.match(l.error, /instinctaibot/);
 });
