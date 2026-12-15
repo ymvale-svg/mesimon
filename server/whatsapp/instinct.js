@@ -44,7 +44,10 @@ const PROVIDERS = Object.freeze({
   instinct: { phone: DEFAULT_PHONE, name: 'אינסטינקט', quotes: true, timeoutMs: 6 * 60 * 1000, trusted: false },
   // ✈️ אינסטינקט בטלגרם (13.12.26): מחשבון הטלגרם של הבוט (‎integrations/telegram.js‎) ל-‎instinct_telegram_user‎.
   // העובדים ממשיכים בוואטסאפ; רק השיחה בין הבוט לאינסטינקט עוברת לטלגרם
-  instinct_telegram: { phone: DEFAULT_PHONE, name: 'אינסטינקט', quotes: true, timeoutMs: 6 * 60 * 1000, trusted: false, transport: 'telegram' }
+  // 🔒 באג 15.12.26: בטלגרם אינסטינקט לא עונה בציטוט, וזוכר את כל השיחה (של כל העובדים) — עובד ששאל בדיחה קיבל הודעה על
+  // הטיסה ליפן של עובד אחר. לכן: בקשה אחת בכל פעם (‎quotes: false‎ — תשובה בלי ציטוט שייכת לבקשה היחידה שבטיפול),
+  // ובראש כל בקשה חדשה — "לא קשורה לשיחה הקודמת" (‎fresh‎)
+  instinct_telegram: { phone: DEFAULT_PHONE, name: 'אינסטינקט', quotes: false, timeoutMs: 3 * 60 * 1000, trusted: false, fresh: true, transport: 'telegram' }
 });
 // ברירת המחדל — אינסטינקט (13.12.26): בבדיקה, ה"שלום" ל-Meta AI מהטלפון של הבוט לא הופיע ב-Green API, ושליחה מ-Green API
 // ל-13135550002@c.us לא נמסרה — Green API לא רואה את הצ'אט עם Meta AI. Meta AI נשאר אפשרות בהגדרה בלבד
@@ -492,6 +495,9 @@ function sweep() {
   }
 }
 
+/** המשך טכני של תשובה: קובץ, או טקסט שהוא רק קישורים */
+const attachmentOnly = (msg) => Boolean(msg.file) || /^(?:\s*https?:\/\/\S+)+\s*$/i.test(String(msg.text ?? ''));
+
 function targetOf(msg) {
   sweep();
   const quoted = msg.replyTo?.id;
@@ -504,7 +510,8 @@ function targetOf(msg) {
   // חיפוש שהקוד מחכה לו — גם הוא פתוח (התשובה אליו, לא לעובד)
   const open = D.all("SELECT * FROM instinct_requests WHERE status = 'sent' AND kind IN ('request', 'answer', 'search') ORDER BY id DESC");
   // המשך של מה שהועבר לעובד עכשיו (קישור או קובץ אחרי הטקסט) — כשאין בקשה פתוחה של עובד אחר
-  if (lastDelivery.id && Date.now() - lastDelivery.at < cfg.CONTINUE_MS) {
+  // 🔒 רק קובץ או קישור בודד (באג 15.12.26): טקסט אחרי התשובה — אולי הודעה יזומה על נושא של עובד אחר; עובר ל-AI (‎unsolicited‎)
+  if (lastDelivery.id && Date.now() - lastDelivery.at < cfg.CONTINUE_MS && attachmentOnly(msg)) {
     const last = rowById(lastDelivery.id);
     // … אבל בקשה חדשה יותר כבר יצאה (בקשת המשך של העובד, 11.12.26) — התשובה שלה, לא המשך של הקודמת
     if (last && open.every((r) => r.user_id === last.user_id && r.id < last.id)) return last;
@@ -651,7 +658,8 @@ async function unsolicited(msg) {
     return;
   }
   // ה-AI לא זיהה למי (קישור בודד לא אומר כלום) — ורק עובד אחד ביקש בחצי השעה האחרונה: שלו
-  const row = c.requestId ? rowById(c.requestId) : soleRecent();
+  // 🔒 רק קובץ / קישור (באג 15.12.26): טקסט שלא שויך — אולי על נושא של עובד אחר (אינסטינקט זוכר את כל השיחה). לאף אחד
+  const row = c.requestId ? rowById(c.requestId) : attachmentOnly(msg) ? soleRecent() : null;
   const to = row ? row.user_chat_id || userChat(row.user_id) : null;
   if (!row || !to) {
     log({ ...base, status: 'denied', result: `הודעה יזומה שלא קשורה לבקשה — לא נענתה. ${c.reason}` });
