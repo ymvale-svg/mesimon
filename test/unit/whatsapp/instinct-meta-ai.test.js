@@ -171,6 +171,22 @@ test('Meta AI — הודעה יזומה שה-AI לא שייך: לעובד האח
   assert.equal(toUser(wa, a).length, 0, 'בלי התראה');
 });
 
+test('Meta AI — הודעה יזומה שה-AI לא שייך: לעובד שביקש לפני 3 ימים (שבוע אחורה), לא למי שביקש לפני 8', async (t) => {
+  const wa = setup(t);
+  const a = person();
+  const b = person();
+  const ago = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  for (const [u, days] of [[a, 8], [b, 3]]) {
+    D.run("INSERT INTO instinct_requests (user_id, kind, status, text, user_chat_id, created_at, answered_at) VALUES (?, 'request', 'answered', 'בקשה', ?, ?, ?)",
+      u.id, `${u.phone}@c.us`, ago(days), ago(days));
+  }
+  Fakes.claude(t, () => ({ request_id: 0, asks_for_info: false, reason: '' }));
+  await fromMeta('הטיסה מחר עדיין רלוונטית?');
+  await settle();
+  assert.deepEqual(toUser(wa, b).map((c) => c.body.message), ['הטיסה מחר עדיין רלוונטית?']);
+  assert.equal(toUser(wa, a).length, 0);
+});
+
 // ---------------------------------------------------------------------------
 // 🔁 מקצה לקצה דרך התור של Green API (‎receiveOne‎ ← ‎dispatch‎): העובד כותב, הבקשה יוצאת ל-Meta AI, והתשובה
 // חוזרת לעובד — גם כש-Meta AI מופיע כצ'אט של בוט (‎…@bot‎), לא כמספר
