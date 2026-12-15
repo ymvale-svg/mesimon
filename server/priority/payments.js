@@ -572,12 +572,17 @@ async function initiatorNames(items) {
 }
 
 const clean = (v) => String(v ?? '').trim();
+/**
+ * המפתח של פרויקט בסינון: חברה + קוד — אותו קוד יכול להיות בכמה חברות (‎PR26000001‎). בלי קוד — לפי השם.
+ * עד 15.12.26 — לפי הקוד לבד: פרויקט נעלם מהרשימה כשחברה אחרת השתמשה באותו קוד, ופרויקט בלי קוד לא נכנס בכלל
+ */
+const projectKey = (it) => (clean(it.project?.code) ? `${it.company}:${clean(it.project.code)}` : clean(it.project?.name) ? `~${clean(it.project.name)}` : '');
 /** הסינון של המסך (גם לייצוא) — כל מה שאינו מועד; המועד — בנפרד, כדי לספור לכל מועד */
 function filterItems(items, f = {}) {
   const sup = clean(f.supplier).toLowerCase();
   return items.filter((it) => (!f.type || it.type === f.type)
     && (!f.company || it.company === f.company)
-    && (!f.project || it.project.code === f.project)
+    && (!f.project || projectKey(it) === f.project || it.project?.code === f.project)   // קוד לבד — קישור ישן
     && (!sup || it.supplier.name.toLowerCase().includes(sup) || it.supplier.code.toLowerCase() === sup)
     && (!f.mine || it.mine));
 }
@@ -701,7 +706,8 @@ async function report(actor, f = {}) {
 
   const facets = {
     companies: [...new Set(items.map((i) => i.company))],
-    projects: [...new Map(items.filter((i) => i.project.code).map((i) => [i.project.code, i.project])).values()].sort((a, b) => a.name.localeCompare(b.name, 'he'))
+    projects: [...new Map(items.filter(projectKey).map((i) => [projectKey(i), { key: projectKey(i), code: i.project.code ?? '', name: clean(i.project.name) || i.project.code, company: i.company }])).values()]
+      .sort((a, b) => a.name.localeCompare(b.name, 'he') || a.company.localeCompare(b.company))
   };
   const filtered = filterItems(items, f);
   // המועדים: באיחור, כל חודש שיש בו תשלום (ולפחות שלושת הקרובים), חסר תנאי תשלום

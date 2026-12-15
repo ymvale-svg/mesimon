@@ -28,7 +28,7 @@ function doc(o = {}) {
   };
 }
 
-function priority(t, { suppliers = [{ SUPNAME: 'S100', SUPDES: 'בטון הצפון' }] } = {}) {
+function priority(t, { suppliers = [{ SUPNAME: 'S100', SUPDES: 'בטון הצפון' }], reads = {}, writes = {} } = {}) {
   const state = { status: 'טיוטא', head: null };
   const pr = H.Fakes.priority(t, {
     findSuppliers: async () => ({ list: suppliers, by: 'name', weak: false }),
@@ -47,13 +47,15 @@ function priority(t, { suppliers = [{ SUPNAME: 'S100', SUPDES: 'בטון הצפ�
       DOCNO: docno, CDES: 'בטון הצפון', SUPNAME: 'S100', BOOKNUM: '5501', CURDATE: '2026-11-09', STATDES: state.status,
       PROJDOCNO: state.head?.project ?? '', PROJDES: '', TOWARHSNAME: state.head?.warehouse ?? '', MED_MXPAYCODE: '04',
       DISPRICE: 1000, VAT: 180, TOTPRICE: 1180, lines: [{ KLINE: 1, PARTNAME: 'B-30', PDES: 'בטון ב-30', TQUANT: 5, PRICE: 200, QPRICE: 1000 }], files: []
-    })
+    }),
+    ...reads
   }, {
     writes: {
       createReceipt: async (c, head) => { state.head = head; return 'GR26000123'; },
       finalizeReceipt: async () => { state.status = 'סופית'; return {}; },
       cancelReceipt: async () => { state.status = 'מבוטלת'; return {}; },
-      attach: async () => 7
+      attach: async () => 7,
+      ...(typeof writes === 'function' ? writes(state) : writes)
     }
   });
   return { ...pr, state };
@@ -230,4 +232,73 @@ test('⚡ הפרויקט נדחה בפריוריטי — הטיוטא מציגה
   assert.match(r.text, /📁 פרויקט: \*אלעד 49 צפון\*/);
   assert.doesNotMatch(r.text, /📁 פרויקט: \*נהריה/);
   assert.ok(pr.wrote('createReceipt').length === 1);
+});
+
+test('🏬 פרויקט בלי מחסנים ידועים — לא המחסן האחרון של העובד (של פרויקט אחר), אלא מחסן הפרויקט (GR26000464, a160226 15.12.26)', async (t) => {
+  H.companies(t, 'test11');
+  fastOn(t);
+  const u = H.worker();
+  Prefs.remember(u.id, { company: 'test11', project: PROJECTS[0], warehouse: 'W1' });
+  const pr = priority(t, { reads: {
+    projectWarehouses: async (c, code) => (code === 'PR1' ? [WAREHOUSES[0]] : []),
+    warehouseOf: async (c, code) => (code === 'PR2' ? 'W2' : 'Main')
+  } });
+  ai(t);
+  const { say } = H.chat(t, u);
+  await say('קבלת סחורה', { file: H.photo() });
+  await say(FastMode.BTN_FAST);
+  await say('פרויקט נהריה');
+  await say(FastMode.BTN_OPEN);
+  const [head] = pr.wrote('createReceipt');
+  assert.equal(head.args[1].project, 'PR2');
+  assert.equal(head.args[1].warehouse, 'W2', 'לא W1 — המחסן של אלעד היה מעביר את הקבלה לפרויקט אלעד');
+});
+
+test('📁 הפרויקט קובע, לא המחסן: פריוריטי העביר את הקבלה לפרויקט של המחסן — הבוט מחזיר את הפרויקט שנבחר, לפני השורות (15.12.26)', async (t) => {
+  H.companies(t, 'test11');
+  fastOn(t);
+  const u = H.worker();
+  Prefs.remember(u.id, { company: 'test11', project: PROJECTS[0], warehouse: 'W1' });
+  // כמו בפריוריטי: נפתח על מחסן W2 (של PR2) ועובר ל-PR2; מחסן W2 מעביר ל-PR2; פרויקט בלי שורות — מתקבל
+  const pr = priority(t, { writes: (state) => ({
+    createReceipt: async (c, head) => { state.head = { ...head, warehouse: 'W2', project: 'PR2' }; return 'GR26000123'; },
+    setHeader: async (c, docno, f) => {
+      if (f.TOWARHSNAME) { state.head.warehouse = f.TOWARHSNAME; if (f.TOWARHSNAME === 'W2') state.head.project = 'PR2'; }
+      if (f.PROJDOCNO) state.head.project = f.PROJDOCNO;
+      return {};
+    }
+  }) });
+  ai(t);
+  const { say } = H.chat(t, u);
+  await say('קבלת סחורה', { file: H.photo() });
+  await say(FastMode.BTN_FAST);
+  const r = await say(FastMode.BTN_OPEN);
+  assert.equal(pr.state.head.project, 'PR1', 'הפרויקט שנבחר — לא של המחסן');
+  const order = pr.writes.map((w) => w.name).filter((n) => /setHeader|addLine/.test(n));
+  const fix = pr.writes.findIndex((w) => w.name === 'setHeader' && w.args[2]?.PROJDOCNO === 'PR1');
+  assert.ok(fix >= 0, `הפרויקט הוחזר: ${order}`);
+  assert.ok(!pr.writes.slice(0, fix).some((w) => w.name === 'addLine'), 'לפני השורות');
+  assert.match(r.text, /📁 פרויקט: \*אלעד 49 צפון\* \(PR1\)/);
+  assert.doesNotMatch(r.text, /לא הצלחתי לתקן/);
+});
+
+test('📁 הפרויקט לא חזר גם אחרי התיקון — הטיוטא מציגה את מה שבפריוריטי, עם אזהרה', async (t) => {
+  H.companies(t, 'test11');
+  fastOn(t);
+  const u = H.worker();
+  Prefs.remember(u.id, { company: 'test11', project: PROJECTS[0], warehouse: 'W1' });
+  priority(t, { reads: {
+    readReceipt: async (c, docno) => ({
+      DOCNO: docno, CDES: 'בטון הצפון', SUPNAME: 'S100', BOOKNUM: '5501', CURDATE: '2026-11-09', STATDES: 'טיוטא',
+      PROJDOCNO: 'PR2', PROJDES: 'נהריה מגרש 12', TOWARHSNAME: 'W2', TOWARHSDES: 'מחסן נהריה', MED_MXPAYCODE: '04',
+      DISPRICE: 1000, VAT: 180, TOTPRICE: 1180, lines: [{ KLINE: 1, PARTNAME: 'B-30', PDES: 'בטון ב-30', TQUANT: 5, PRICE: 200, QPRICE: 1000 }], files: []
+    })
+  } });
+  ai(t);
+  const { say } = H.chat(t, u);
+  await say('קבלת סחורה', { file: H.photo() });
+  await say(FastMode.BTN_FAST);
+  const r = await say(FastMode.BTN_OPEN);
+  assert.match(r.text, /הקבלה נרשמה בפריוריטי על פרויקט \*נהריה מגרש 12\* \(PR2\) ולא על \*אלעד 49 צפון\* \(PR1\), ולא הצלחתי לתקן/);
+  assert.match(r.text, /📁 פרויקט: \*נהריה מגרש 12\* \(PR2\)/);
 });
