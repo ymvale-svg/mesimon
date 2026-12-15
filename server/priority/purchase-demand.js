@@ -2140,6 +2140,8 @@ function markDraft(s, prdno, problems) {
   s.draftNo = null;
   s.draftProblems = problems;
   s.draftHead = headOf(s);
+  // מה שבכותרת בפריוריטי — כדי לחזור אליו כשעדכון הכותרת נדחה (המסך לא מציג פרויקט שלא נקלט)
+  s.draftHeadState = JSON.stringify({ project: s.project, projectFrom: s.projectFrom, warehouse: s.warehouse, warehouseName: s.warehouseName, warehouseFrom: s.warehouseFrom, demandCode: s.demandCode, date: s.date });
   s.draftLines = linesKey(s);
   s.draftKlines = s.items.map((it) => it.kline).filter((k) => Number.isFinite(Number(k)) && k !== null && k !== '');
 }
@@ -2165,22 +2167,30 @@ async function pdOpen(user, s, pre = []) {
   if (now.warehouse && now.warehouse !== was.warehouse) fields.WARHSNAME = now.warehouse;
   if (now.code && now.code !== was.code) fields.CODENAME = now.code;
   if (now.date && now.date !== was.date) fields.CURDATE = `${now.date}T00:00:00Z`;
-  if (Object.keys(fields).length) {
-    try { await Priority.setDemand(c, prdno, fields); } catch (err) {
-      problems.push(`כותרת: ${err.message}`);
-      warn.push('⚠️ השינוי בכותרת (פרויקט / מחסן / תאריך) לא נקלט בפריוריטי — מנהל המערכת קיבל פירוט.');
-    }
-  }
-  if (linesKey(s) !== s.draftLines) {
+  // 📁 פריוריטי לא מחליף פרויקט בדרישה שיש בה שורות ("לא ניתן לרשום/לעדכן פרויקט לדרישה עם פירוט", test11 15.12.26):
+  // השורות נמחקות קודם, אחר כך הכותרת, ואז השורות נכתבות מחדש (גם תת הפרק תלוי בפרויקט)
+  const rewrite = linesKey(s) !== s.draftLines || Boolean(fields.PROJDOCNO);
+  if (rewrite) {
     for (const k of s.draftKlines ?? []) {
       try { await Priority.deleteDemandLine(c, prdno, k); } catch (err) { problems.push(`מחיקת שורה ${k}: ${err.message}`); }
     }
+    s.draftKlines = [];
+  }
+  if (Object.keys(fields).length) {
+    try { await Priority.setDemand(c, prdno, fields); } catch (err) {
+      problems.push(`כותרת: ${err.message}`);
+      warn.push('⚠️ השינוי בכותרת (פרויקט / מחסן / תאריך) לא נקלט בפריוריטי — הטיוטא נשארה כמו שהייתה. מנהל המערכת קיבל פירוט.');
+      if (s.draftHeadState) Object.assign(s, JSON.parse(s.draftHeadState));
+    }
+  }
+  if (rewrite) {
     for (const it of s.items) { it.failed = false; it.rejected = null; it.kline = null; await addLine(c, prdno, it, s, problems); }
   }
   if (problems.length) alertAdmins(user, s, `עדכון טיוטת הדרישה ${prdno}`, problems);
   markDraft(s, prdno, problems.filter((x) => /^שורה/.test(x)));
   save(user.id, s);
-  return showDraftPd(s, [...pre, ...warn, ...(warn.length ? [''] : [])]);
+  // ‎headFailed‎ — הנהג לא משאיר בראש ההודעה את "📁 פרויקט: …" של השינוי שלא נקלט
+  return { ...showDraftPd(s, [...pre, ...warn, ...(warn.length ? [''] : [])]), headFailed: warn.length > 0 };
 }
 
 /** "לשלוח לרכש לבנייה" — הפריטים לרכש, והדרישה מחכה להם (טיוטא שכבר נפתחה — מבוטלת: הכל ייצא יחד) */
@@ -2246,6 +2256,7 @@ async function pdFastDrive(user, s0, out) {
     const was = `${s.step}|${s.lastPrompt}`;
     const next = a === FastMode.BTN_OPEN ? await pdOpen(user, s) : await stepCore(user, s, a, null, { reaction: false });
     if (!next) break;
+    if (next.headFailed) keep.length = 0;
     out = { ...next, files: [...(out.files ?? []), ...(next.files ?? [])] };
     if (out.s && `${out.s.step}|${out.s.lastPrompt}` === was) break;
   }

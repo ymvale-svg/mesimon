@@ -231,3 +231,45 @@ test('⚡ רגילה בפעם הראשונה — בלי טיוטא לבדיקה;
   assert.doesNotMatch(r.text, /מהירה/);
   assert.match(r.text, /לאיזה פרויקט/);
 });
+
+test('⚡ פרויקט אחר על הטיוטא: קודם מוחקים את השורות, אחר כך הכותרת, ואז השורות מחדש (פריוריטי לא מחליף פרויקט בדרישה עם שורות — test11, 15.12.26)', async (t) => {
+  D.setSetting('priority_fast_mode', true);
+  H.companies(t, 'test11');
+  const u = worker();
+  const pr = priority(t);
+  ai(t);
+  const { say } = H.chat(t, u);
+  await toItemsFast(say);
+  await say('10 שקי מלט, 5 קוב בטון לתקרה');
+  await say('בטון ב-30');
+  await say(FastMode.BTN_OPEN);
+  const r = await say('פרויקט נהריה');
+  assert.match(r.text, /פרויקט: \*נהריה מגרש 12\* \(PR2\)/);
+  const order = pr.writes.map((w) => w.name).slice(pr.writes.findIndex((w) => w.name === 'deleteDemandLine'));
+  assert.deepEqual(order, ['deleteDemandLine', 'deleteDemandLine', 'setDemand', 'addDemandLine', 'addDemandLine']);
+  assert.deepEqual(pr.wrote('setDemand')[0].args[2], { PROJDOCNO: 'PR2', WARHSNAME: 'W2' });
+});
+
+test('⚡ הכותרת נדחתה בפריוריטי — הטיוטא מציגה את מה שבפריוריטי (הפרויקט הקודם), והשורות נכתבות מחדש', async (t) => {
+  D.setSetting('priority_fast_mode', true);
+  H.companies(t, 'test11');
+  const u = worker();
+  const pr = H.Fakes.priority(t, {
+    projects: async () => PROJECTS, recentDemandProjects: async () => [], demandCodes: async () => CODES, warehouses: async () => WAREHOUSES,
+    projectWarehouses: async (c, code) => (code === 'PR1' ? [WAREHOUSES[0]] : [WAREHOUSES[1]]), warehouseOf: async () => 'W1',
+    findPartExact: async (c, des) => (des === 'שק מלט' ? CEMENT : null), searchParts: async (c, des) => (/בטון/.test(des) ? [B30, B40].map((p) => ({ p, score: 1 })) : []),
+    budgetPairs: async () => [{ chapter: '20', chapterDes: 'שלד', topic: '20-10', topicDes: 'בטון' }],
+    generalCoding: async () => ({ chapter: '101', chapterDes: 'כללי', topic: '98-10', topicDes: 'כללי' }), partByCode: async () => null, priorityUsers: async () => []
+  }, { writes: { createDemand: async () => 'PRD26000007', setDemand: async () => { throw new Error('לא ניתן לרשום/לעדכן פרויקט'); } } });
+  ai(t);
+  const { say } = H.chat(t, u);
+  await toItemsFast(say);
+  await say('10 שקי מלט, 5 קוב בטון לתקרה');
+  await say('בטון ב-30');
+  await say(FastMode.BTN_OPEN);
+  const r = await say('פרויקט נהריה');
+  assert.match(r.text, /השינוי בכותרת .* לא נקלט בפריוריטי — הטיוטא נשארה כמו שהייתה/);
+  assert.match(r.text, /📁 פרויקט: \*אלעד 49 צפון\* \(PR1\)/);
+  assert.doesNotMatch(r.text, /📁 פרויקט: \*נהריה/);
+  assert.equal(pr.wrote('addDemandLine').length, 4, 'השורות — מחדש');
+});

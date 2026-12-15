@@ -1854,8 +1854,18 @@ async function fastOpen(user, s) {
   if ((s.payCode ?? defPay()) !== h.pay) fields.MED_MXPAYCODE = s.payCode ?? defPay();
   if (s.noVat && !h.noVat) fields.TAXCODE = noVat();
   const problems = [];
+  // 📁 פריוריטי לא מחליף פרויקט / ספק בתעודה שיש בה שורות ("לא ניתן לרשום פרויקט לתעודה עם פירוט", test11 15.12.26):
+  // השורות נמחקות קודם (‎s.rebuild‎ כותב אותן מחדש ממילא), ואז הכותרת
+  if (fields.PROJDOCNO || fields.SUPNAME) {
+    await Priority.deleteLines(s.company, s.docno).catch((err) => problems.push({ err: `מחיקת השורות לפני עדכון הכותרת: ${err.message}` }));
+  }
   if (Object.keys(fields).length) {
-    await Priority.setHeader(s.company, s.docno, fields).catch((err) => problems.push({ what: `${fields.SUPNAME ? 'הספק' : fields.PROJDOCNO ? 'הפרויקט' : 'הכותרת'} לא עודכן בטיוטא — עדכנו בפריוריטי, או *ביטול* וקליטה מחדש`, err: `עדכון כותרת ${JSON.stringify(fields)}: ${err.message}` }));
+    const ok = await Priority.setHeader(s.company, s.docno, fields).then(() => true, (err) => {
+      problems.push({ what: `${fields.SUPNAME ? 'הספק' : fields.PROJDOCNO ? 'הפרויקט' : 'הכותרת'} לא עודכן בטיוטא — הטיוטא נשארה כמו שהייתה. אפשר *ביטול* וקליטה מחדש`, err: `עדכון כותרת ${JSON.stringify(fields)}: ${err.message}` });
+      return false;
+    });
+    // נדחה — המסך מציג את מה שבפריוריטי, לא את השינוי שלא נקלט
+    if (!ok && s.draftHeadState) Object.assign(s, JSON.parse(s.draftHeadState));
   }
   s.rebuild = true;
   const out = await draftAndShow(user, s);
@@ -2102,6 +2112,8 @@ async function showDraft(s, problems = [], user = null) {
   if (s.fast) {
     s.draftHead = { supplier: s.supplier?.code ?? null, project: gr.PROJDOCNO || s.project?.code || null, pay: gr.MED_MXPAYCODE || (s.payCode ?? defPay()), noVat: Boolean(s.noVat) };
     s.draftPrint = fingerprint(s);
+    // מה שבכותרת בפריוריטי — כדי לחזור אליו כשעדכון הכותרת נדחה (המסך לא מציג פרויקט שלא נקלט)
+    s.draftHeadState = JSON.stringify({ supplier: s.supplier, project: s.project, projectFrom: s.projectFrom, warehouse: s.warehouse, payCode: s.payCode, noVat: s.noVat });
     return reply(s, warn + fastText(s, gr), problems.length ? { status: 'error', result: `טיוטא ${s.docno}; תקלות: ${problems.map((p) => p.err).join(' | ')}` } : {});
   }
   // ה-PDF לבדיקה — מהשדות כפי שנשמרו, כולל הדו-שיח הפנימי

@@ -191,3 +191,43 @@ test('⚡ ההגדרה כבויה — אין שאלה, התהליך הרגיל',
   assert.match(r.text, /קבלת סחורה\* — תעודת משלוח 5501/);
   assert.doesNotMatch(r.text, /מהירה/);
 });
+
+test('⚡ פרויקט אחר על הטיוטא: קודם מוחקים את השורות, אחר כך הכותרת (פריוריטי לא מחליף פרויקט בתעודה עם שורות — test11, 15.12.26)', async (t) => {
+  H.companies(t, 'test11');
+  fastOn(t);
+  const u = H.worker();
+  Prefs.remember(u.id, { company: 'test11', project: PROJECTS[0], warehouse: 'W1' });
+  const pr = priority(t);
+  ai(t);
+  const { say } = H.chat(t, u);
+  await say('קבלת סחורה', { file: H.photo() });
+  await say(FastMode.BTN_FAST);
+  await say(FastMode.BTN_OPEN);
+  const from = pr.writes.length;
+  const r = await say('פרויקט נהריה');
+  const names = pr.writes.slice(from).map((w) => w.name);
+  assert.ok(names.indexOf('deleteLines') >= 0 && names.indexOf('deleteLines') < names.findIndex((n, i) => n === 'setHeader' && pr.writes[from + i].args[2].PROJDOCNO), `הסדר: ${names.join(', ')}`);
+  assert.ok(pr.wrote('setHeader').some((w) => w.args[2].PROJDOCNO === 'PR2'));
+  assert.match(r.text, /נהריה מגרש 12/);
+});
+
+test('⚡ הפרויקט נדחה בפריוריטי — הטיוטא מציגה את הפרויקט שבפריוריטי, לא את השינוי', async (t) => {
+  H.companies(t, 'test11');
+  fastOn(t);
+  const u = H.worker();
+  Prefs.remember(u.id, { company: 'test11', project: PROJECTS[0], warehouse: 'W1' });
+  const pr = priority(t);
+  const Priority = require('../../../server/integrations/priority');
+  const orig = Priority.setHeader;
+  t.mock.method(Priority, 'setHeader', async (c, docno, f) => { if (f.PROJDOCNO) throw new Error('לא ניתן לרשום פרויקט לתעודה עם פירוט'); return orig(c, docno, f); });
+  ai(t);
+  const { say } = H.chat(t, u);
+  await say('קבלת סחורה', { file: H.photo() });
+  await say(FastMode.BTN_FAST);
+  await say(FastMode.BTN_OPEN);
+  const r = await say('פרויקט נהריה');
+  assert.match(r.text, /הפרויקט לא עודכן בטיוטא — הטיוטא נשארה כמו שהייתה/);
+  assert.match(r.text, /📁 פרויקט: \*אלעד 49 צפון\*/);
+  assert.doesNotMatch(r.text, /📁 פרויקט: \*נהריה/);
+  assert.ok(pr.wrote('createReceipt').length === 1);
+});
