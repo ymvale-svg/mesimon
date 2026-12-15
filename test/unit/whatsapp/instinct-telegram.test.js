@@ -158,6 +158,30 @@ test('"טלגרם התחבר 050…" ← "קוד 12345" — מנהל מערכת 
   assert.match(toUser(wa, admin).at(-1).body.message, /מחובר/);
 });
 
+// באג 15.12.26: וואטסאפ הוסיף סימני כיוון בלתי נראים סביב המספר — הפקודה לא זוהתה, ו-AI ענה "קיבלתי" בלי לעשות כלום
+for (const [name, text, code] of [
+  ['סימני כיוון סביב המספר (U+2066…U+2069)', 'טלגרם התחבר \u20660559798987\u2069', 'קוד \u206612345\u2069'],
+  ['סימן כיוון לפני המספר (U+200E)', 'טלגרם התחבר \u200e0559798987', 'קוד \u200e12345'],
+  ['מספר מודגש', 'טלגרם התחבר *0559798987*', 'קוד *12345*']
+]) {
+  test(`"טלגרם התחבר" ו"קוד" מזוהים גם עם ${name}`, async (t) => {
+    const { wa } = setup(t);
+    Fakes.claude(t, () => ({ intent: 'other', ready: true, reply: 'קיבלתי. כדי לבדוק אם החיבור הצליח, כתוב "טלגרם מצב".' }));
+    const calls = [];
+    let step = null;
+    t.mock.method(Telegram, 'beginLogin', async (phone) => { calls.push(phone); step = 'code'; return { step: 'code', viaApp: true }; });
+    t.mock.method(Telegram, 'loginStep', () => step);
+    t.mock.method(Telegram, 'submitCode', async (c) => { calls.push(c); return { step: 'done' }; });
+    const admin = person('superadmin');
+    await say(admin.phone, text);
+    assert.deepEqual(calls, ['+972559798987']);
+    assert.match(toUser(wa, admin).at(-1).body.message, /שלח קוד/);
+    await say(admin.phone, code);
+    assert.deepEqual(calls, ['+972559798987', '12345']);
+    assert.match(toUser(wa, admin).at(-1).body.message, /מחובר/);
+  });
+}
+
 test('קוד שגוי — "הקוד שגוי, כתבו שוב"', async (t) => {
   const { wa } = setup(t);
   t.mock.method(Telegram, 'loginStep', () => 'code');
