@@ -32,7 +32,8 @@ const path = require('node:path');
 
 const D = require('../core').Db;
 const Claude = require('../integrations').Claude;
-const { BTN, labels, sameLabel } = require('../whatsapp').WaUi;
+const WaUi = require('../whatsapp').WaUi;
+const { BTN, labels, sameLabel } = WaUi;
 const Prefs = require('./priority-prefs');
 const Lists = require('./priority-lists');
 const Access = require('./priority-access');
@@ -259,6 +260,9 @@ const isTrigger = (text) => TRIGGER.test(String(text ?? ''));
 const isPriority = (text) => PRIORITY.test(String(text ?? ''));
 /** תשובה לשאלה של קבלת הסחורה קצרה. משפט ארוך שלא התאים לשלב — כנראה בקשה אחרת (משימה) */
 const looksUnrelated = (t) => String(t ?? '').trim().split(/\s+/).filter(Boolean).length >= 6;
+// כיתוב של כפתור של הבוט (תפריט, ‎BTN‎…) או שם של זרימה — לא תשובה בשפה חופשית לשאלה שמחכה לשם (ספק וכו')
+const FLOW_NAME = /^(?:📦\s*|🛒\s*)?(?:קבלת\s+סחורה|דרישת\s+רכש)(?:\s*[📦🛒])?$/u;
+const isFlowLabel = (t) => FLOW_NAME.test(String(t ?? '').trim()) || WaUi.isBotLabel(t);
 
 /** ההודעה אינה לקבלת הסחורה — משהים אותה, והבוט הרגיל מטפל בהודעה */
 function pass(s, why) {
@@ -2809,6 +2813,10 @@ async function stepCore(user, s, t, file, allow = { gr: true, pd: false }) {
     case 'supplier': {
       // 🆕 "ספק חדש — לרכש" — בקשה לרכש לפתוח את הספק
       if (!file && isNewSupplier(t)) return askSupplierDocs(user, s);
+      // כיתוב של כפתור מהודעה קודמת, או שם הזרימה ("קבלת סחורה") — לא שם ספק לחיפוש (סקירה 14.12.26: "לא מצאתי ספק בשם 'קבלת סחורה'")
+      if (!file && isFlowLabel(t)) {
+        return reply(s, '⏳ מחכה לשם הספק — בחרו בכפתור, או כתבו שם / מספר ספק בפריוריטי. אין ספק כזה — *ספק חדש — לרכש* 🆕, או *ביטול*.');
+      }
       // "ספק …" / "שם ספק: …" גם כאן — רק השם
       t = supplierAnswer(t);
       const n = numberIn(t);
