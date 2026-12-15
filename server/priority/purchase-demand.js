@@ -37,6 +37,7 @@ const Approvals = require('./priority-approvals');
 const Return = require('./pd-return');
 const Parts = require('./pd-parts');
 const Settings = require('./priority-settings');
+const Converse = require('./flow-converse');
 const { BTN, YES, NO, CANCEL, normalize, label, labels, sameLabel } = require('../whatsapp').WaUi;
 
 const SKILL = Paths.skill('purchase-demand.md');
@@ -1436,9 +1437,10 @@ async function headerCommand(s, t) {
 
 /** חזרה לשלב שבו היינו (פריטים / בחירה / סיכום), עם שורת עדכון */
 function back(s, note) {
-  if (needBuilding(s) || (s.items ?? []).some((x) => x.status === 'ask' || topicOpen(x))) return nextQuestion(s, [note, '']);
-  if ((s.items ?? []).length) return showList(s, [note, '']);
-  return askItems(s, [note, '']);
+  const pre = note ? [note, ''] : [];
+  if (needBuilding(s) || (s.items ?? []).some((x) => x.status === 'ask' || topicOpen(x))) return nextQuestion(s, pre);
+  if ((s.items ?? []).length) return showList(s, pre);
+  return askItems(s, pre);
 }
 
 /*
@@ -1486,9 +1488,14 @@ async function projectAnswer(s, t, all) {
     } else if (found.list.length) {
       return askProject(s, all, [], found.list, found.list.length > 3 ? '📁 לאיזה מהם התכוונת? (או כתבו שם מדויק יותר)' : '📁 לאיזה מהם התכוונת?');
     } else {
-      return askProject(s, all, [], all.length <= 3 ? all : null, found.question || '📁 לא מצאתי פרויקט כזה. כתבו במילים אחרות (למשל "אלעד 49"), או קוד (PR…).');
+      return { ...await askProject(s, all, [], all.length <= 3 ? all : null, found.question || '📁 לא מצאתי פרויקט כזה. כתבו במילים אחרות (למשל "אלעד 49"), או קוד (PR…).'), miss: true };
     }
   }
+  return useProject(s, p);
+}
+
+/** 📁 הפרויקט נבחר (כפתור, שם, או בן השיח) — המחסן, תת הפרק והמק"ט שלו, ואז השלב שבו היינו */
+async function useProject(s, p) {
   const { btn, ...proj } = p;
   s.project = proj;
   s.projectFrom = 'user';
@@ -1590,7 +1597,7 @@ async function onText(user, s, t, exact = null, { stale = false } = {}) {
       return reply(s, out.question, [BTN.yes, BTN.no, BTN.cancel]);
     }
     s.asked = out.question || null;
-    return reply(s, out.question || 'לא הבנתי. שלחו פריטים (פריט וכמות), תיקון ("שורה 2 — 20"), או *סיום* 🏁.', s.lastButtons ?? [BTN.cancel]);
+    return reply(s, out.question || 'לא הבנתי. שלחו פריטים (פריט וכמות), תיקון ("שורה 2 — 20"), או *סיום* 🏁.', s.lastButtons ?? [BTN.cancel], out.question ? {} : { miss: true });
   }
   s.asked = null;
   return nextQuestion(s, [...notes, '']);
@@ -2174,6 +2181,7 @@ async function handle({ user, text = '', file = null, reaction = false, voice = 
     save(user.id, backS);
     return { replies: [`↩️ חזרתי שלב אחד אחורה.${backS.lastPrompt ? `\n\n${backS.lastPrompt}` : ''}`], buttons: backS.lastButtons ?? [], status: 'ok', result: 'שלב אחורה' };
   }
+  if (t && !file) Converse.remember(s, 'user', t);
   const snap = JSON.stringify({ ...s, prev: null });
   const from = s.step;
   let out;
@@ -2190,6 +2198,15 @@ async function handle({ user, text = '', file = null, reaction = false, voice = 
     save(user.id, { ...s, paused: true });
     return { pass: true, replies: [], status: 'ok', result: `לא לדרישת רכש (שלב ${s.step})` };
   }
+  // 🗣 "רגע, טעיתי" (בן השיח) — כמו 👎: שלב אחד אחורה
+  if (out.goBack) {
+    if (s.prev) {
+      const backS = JSON.parse(s.prev);
+      save(user.id, backS);
+      return { replies: [Converse.withSay(out.say, `↩️ חזרתי שלב אחד אחורה.${backS.lastPrompt ? `\n\n${backS.lastPrompt}` : ''}`)], buttons: backS.lastButtons ?? [], status: 'ok', result: out.result };
+    }
+    out = reply(s, Converse.withSay(out.say, `זה השלב הראשון בדרישה.\n\n${s.lastPrompt ?? ''}`.trim()), s.lastButtons ?? []);
+  }
   if (out.s) out.s.prev = snap;
   out = await sendMissingNow(user, out);
   out = afterLastAnswer(from, out);
@@ -2197,7 +2214,237 @@ async function handle({ user, text = '', file = null, reaction = false, voice = 
   out = await withChatItems(user, out.s, out, []);
   if (answered && out.replies?.length) out.replies[0] = `🛒 ממשיכים בדרישת הרכש:\n\n${out.replies[0]}`;
   if (heard.length && out.replies?.length) out.replies[0] = `${heard.join('\n')}\n${out.replies[0]}`;
+  if (out.s && out.replies?.[0]) Converse.remember(out.s, 'bot', out.replies[0]);
   return finish(user, s, out);
+}
+
+// ---------------------------------------------------------------------------
+// 🗣 בן השיח (‎flow-converse.js‎, 14.12.26): כשהמזהה הקשיח של השלב לא הבין — ה-AI, עם כל הידע של הדרישה
+// ---------------------------------------------------------------------------
+
+/** הכללים של הדרישה — כדי שבן השיח יסביר נכון ("למה אתה שואל?") */
+const TALK_NOTES = [
+  'הסדר: חברה ← פרויקט (המחסן נקבע לבד לפי הפרויקט) ← רשימת מאשרים (code) ← פריטים ← אזור בפרויקט (building, תת פרק) ← סיכום ← סיום.',
+  'אזור בפרויקט נשאל רק כשיש בדרישה פריט עם מק"ט — בשביל התקציב. פריט בלי מק"ט נשלח לרכש לבנייה, בלי אזור.',
+  'רשימת המאשרים (code) קובעת מי מאשר את הדרישה.',
+  'בשלבים pick / detail / maker / topic הבוט שואל על פריט מסוים ברשימה (איזה מק"ט, פרטים חסרים, יצרן, משאב).',
+  'עד "סיום" שום דבר לא נכתב בפריוריטי. אחרי "סיום" הדרישה נפתחת ועוברת לאישור.'
+];
+const TALK_FIELDS = { company: '🏢 חברה', project: '📁 פרויקט', building: '📍 אזור', code: '📋 רשימת מאשרים', warehouse: '🏬 מחסן' };
+const safe = async (fn) => { try { return await fn(); } catch { return null; } };
+
+/** הקטלוגים לבן השיח: ‎{ cats, raw }‎ — ‎cats‎ לשליחה (‎{ id, name }‎), ‎raw‎ — האובייקטים עצמם לפי מזהה */
+async function talkCatalogs(s) {
+  const cats = {};
+  const raw = {};
+  const put = (field, list, id, name) => {
+    if (!list?.length) return;
+    cats[field] = list.map((x) => ({ id: String(id(x)), name: String(name(x) ?? '') }));
+    raw[field] = new Map(list.map((x) => [String(id(x)), x]));
+  };
+  if (s.editOf) return { cats, raw };
+  const comps = writable(s.uid);
+  if (comps.length > 1 || !s.company) put('company', comps, (c) => c, (c) => companyName(c).replace(/^🧪\s*/, ''));
+  if (!s.company) return { cats, raw };
+  put('project', (await safe(() => projectsOf(s.company))) ?? [], (p) => p.code, (p) => p.des);
+  put('building', s.buildings ?? [], (b) => b.chapter, buildingName);
+  const codes = (await safe(() => codesOf(s))) ?? [];
+  if (codes.length > 1) put('code', codes, (c) => c.code, (c) => c.des);
+  put('warehouse', (await safe(() => Priority.warehouses(s.company))) ?? [], (w) => w.code, (w) => w.name || w.code);
+  return { cats, raw };
+}
+
+function talkState(s) {
+  const pref = s.company ? Prefs.of(s.uid, s.company) : null;
+  const lastB = pref?.buildings?.[s.project?.code];
+  return {
+    company: s.company ? companyName(s.company) : null,
+    project: s.project ? `${s.project.des} (${s.project.code})` : null,
+    warehouse: s.warehouse ? `${s.warehouseName || s.warehouse} (${s.warehouse})` : null,
+    building: s.building ? buildingName(s.building) : null,
+    code: s.demandCode?.des ?? null,
+    items: (s.items ?? []).slice(0, 30).map((it) => `${it.n}. ${it.description} — ${qtyText(it.qty)} ${it.unit}`),
+    last_choices: {
+      project: pref?.project?.des ?? null,
+      building: lastB ? buildingName((s.buildings ?? []).find((b) => b.chapter === lastB) ?? { chapter: lastB }) : null
+    }
+  };
+}
+
+/** קביעת שדה מתוך בן השיח (המזהה כבר נבדק מול הקטלוג) ← שורת עדכון לעובד */
+function talkSet(s, field, x) {
+  switch (field) {
+    case 'company':
+      if (s.company === x) return `${companyLine(x)}`;
+      s.company = x; s.project = null; s.warehouse = null; s.warehouseName = null; s.demandCode = undefined;
+      s.building = undefined; s.buildings = undefined; s.noPref = false;
+      return companyLine(x);
+    case 'project': {
+      if (s.project?.code === x.code) return `📁 הפרויקט כבר *${x.des}* (${x.code}).`;
+      const { btn, ...proj } = x;
+      s.project = proj; s.projectFrom = 'user'; s.projectOptions = null; s.projectPending = null;
+      s.warehouse = null; s.building = undefined; s.buildings = undefined; s.noPref = true;
+      return `📁 פרויקט: *${x.des}* (${x.code})`;
+    }
+    case 'building':
+      setBuilding(s, x);
+      for (const it of s.items ?? []) codeForBuilding(s, it);
+      return `📍 ${partLabel(s)}: *${buildingName(x)}* (${x.chapter})`;
+    case 'code':
+      s.demandCode = x; s.codeFrom = 'user';
+      Prefs.set(s.uid, s.company, 'demandCode', x.code);
+      return `📋 *${x.des}*`;
+    case 'warehouse':
+      s.warehouse = x.code; s.warehouseName = x.name; s.warehouseFrom = 'user';
+      return `🏬 מחסן: *${x.name || x.code}* (${x.code})`;
+    default:
+      return '';
+  }
+}
+
+/** אחרי שינוי: מה שעוד חסר בכותרת (פרויקט, מחסן, אזור, רשימת מאשרים), ואז השלב שבו היינו */
+async function talkContinue(s, notes) {
+  const pre = notes.length ? [notes.join('\n'), ''] : [];
+  if (!s.company) return askCompany(s, pre);
+  if (!s.project) return afterCompany(s, pre);
+  await chooseWarehouse(s);
+  const askB = await chooseBuilding(s, pre);
+  if (askB) return askB;
+  const askC = await chooseCode(s, pre);
+  if (askC) return askC;
+  return back(s, notes.join('\n'));
+}
+
+/** תשובה לשאלה של בן השיח ("להעביר לנהריה?" / "לאיזה מהם?") — ‎null‎: לא תשובה לה, והזרימה ממשיכה כרגיל */
+async function onTalk(user, s, t) {
+  const tk = s.talk;
+  if (!tk) return null;
+  s.talk = null;
+  const { raw } = await talkCatalogs(s);
+  const pick = (id) => raw[tk.field]?.get(String(id));
+  let x = null;
+  if (tk.kind === 'confirm') {
+    if (YES.test(t) || sameLabel(t, BTN.yes)) x = pick(tk.id);
+    else if (NO.test(t) || sameLabel(t, BTN.no)) {
+      const r = reply(s, `בסדר, לא שיניתי. 👍\n\n${tk.asked ?? ''}`.trim(), tk.buttons ?? []);
+      s.lastPrompt = tk.asked; s.lastButtons = tk.buttons ?? [];
+      return r;
+    }
+  } else {
+    const o = (tk.options ?? []).find((y) => sameLabel(t, y.btn));
+    if (o) x = pick(o.id);
+  }
+  // לא ענה על השאלה — השאלה שהייתה לפניה חוזרת להיות הפתוחה, וההודעה מטופלת כרגיל
+  s.lastPrompt = tk.asked; s.lastButtons = tk.buttons ?? [];
+  if (!x) return null;
+  return talkContinue(s, [talkSet(s, tk.field, x)]);
+}
+
+/**
+ * בן השיח: ההודעה, השאלה שנשאלה וכל הידע ← פעולות שמתבצעות כאן. ‎null‎ — אין AI / לא הבין / "לא לדרישה":
+ * הזרימה ממשיכה כמו קודם.
+ */
+async function understand(user, s, t, { asked, askedButtons, from }) {
+  if (!Claude.isEnabled()) return null;
+  const { cats, raw } = await talkCatalogs(s);
+  const res = await Converse.turn({
+    flow: 'purchase_demand', step: from, asked, text: t, state: talkState(s), catalogs: cats, fields: Object.keys(cats),
+    log: s.talkLog ?? [], notes: TALK_NOTES, userId: s.uid
+  });
+  if (!res) return null;
+  const { say, actions } = res;
+  const has = (ty) => actions.some((a) => a.type === ty);
+  const tag = (r, what) => (r ? { ...r, result: `בן שיח: ${what}` } : r);
+  if (has('cancel')) return { s: null, replies: [Converse.withSay(say, 'דרישת הרכש בוטלה. לא נכתב דבר בפריוריטי.')], buttons: [], result: 'בן שיח: ביטול' };
+  if (has('pause')) {
+    s.paused = true; s.lastPrompt = asked; s.lastButtons = askedButtons ?? [];
+    return { s, replies: [say || 'בסדר, הדרישה שמורה. כתבו *דרישת רכש* כשתרצו להמשיך.'], buttons: [], result: 'בן שיח: השהיה' };
+  }
+  if (has('back')) return { s, goBack: true, say, result: 'בן שיח: שלב אחורה' };
+  const sets = actions.filter((a) => a.type === 'set');
+  const items = actions.filter((a) => a.type === 'items').map((a) => a.text).join('\n');
+  const ask = actions.find((a) => a.type === 'confirm' || a.type === 'candidates');
+  if (!sets.length && !items && !ask && has('other_topic')) return null;
+
+  let out = null;
+  if (sets.length) {
+    const notes = [];
+    for (const f of Object.keys(TALK_FIELDS)) {
+      const a = sets.find((y) => y.field === f);
+      const x = a && raw[f]?.get(a.id);
+      if (x) notes.push(talkSet(s, f, x));
+    }
+    out = await talkContinue(s, notes);
+  }
+  if (items) {
+    if (s.project && s.demandCode !== undefined && ['items', 'review'].includes(s.step)) {
+      const r = await onText(user, s, items);
+      if (r) out = r;
+    } else {
+      // הפריטים מחכים לשלב הפריטים (‎withFirstItems‎), והשאלה של עכשיו נשארת
+      s.firstText = [s.firstText, items].filter(Boolean).join('\n');
+    }
+  }
+  if (ask) {
+    const base = out ? { text: out.replies?.[0] ?? asked, buttons: out.buttons ?? [] } : { text: asked, buttons: askedButtons ?? [] };
+    const name = (id) => cats[ask.field]?.find((c) => c.id === id)?.name ?? id;
+    if (ask.type === 'confirm') {
+      s.talk = { kind: 'confirm', field: ask.field, id: ask.id, asked: base.text, buttons: base.buttons };
+      return tag(reply(s, Converse.withSay(say, ask.text || `${TALK_FIELDS[ask.field]}: *${name(ask.id)}*?`), [BTN.yes, BTN.no]), `לאשר ${ask.field} ${ask.id}`);
+    }
+    const btns = labels(ask.ids.map(name));
+    s.talk = { kind: 'candidates', field: ask.field, options: ask.ids.map((id, i) => ({ id, btn: btns[i] })), asked: base.text, buttons: base.buttons };
+    return tag(reply(s, Converse.withSay(say, ask.text || `${TALK_FIELDS[ask.field]} — לאיזה מהם?`), btns), `אפשרויות ${ask.field}`);
+  }
+  if (out) {
+    if (out.replies?.length) out.replies = [Converse.withSay(say, out.replies[0]), ...out.replies.slice(1)];
+    return tag(out, [...sets.map((a) => `${a.field}=${a.id}`), items ? 'פריטים' : null].filter(Boolean).join(', '));
+  }
+  // "זהו, תשלח" — לא שולחים מכאן: הסיכום עם כפתור "סיום", והעובד מאשר
+  if (has('done') && (s.items ?? []).length && s.step === 'review') return tag(showList(s, say ? [say, ''] : []), 'סיום ← הסיכום');
+  if (!say) return null;
+  // רק תשובה: מה שבן השיח אמר, והשאלה שהייתה פתוחה — לא אותה הודעה שוב
+  const r = reply(s, Converse.withSay(say, asked ?? ''), askedButtons ?? []);
+  s.lastPrompt = asked; s.lastButtons = askedButtons ?? [];
+  return tag(r, 'תשובה');
+}
+
+// הודעה קצרה בשלב הפריטים שהיא שם מקטלוג אחר ("נהריה", "חניון") — קודם בן השיח, לפני שנקלטת כפריט
+const TALK_FIRST_STEPS = ['items', 'review'];
+const HEADER_CMDS = [DATE_CMD, PROJECT_CMD, BUILDING_CMD, WAREHOUSE_CMD, COMPANY_CMD];
+async function namesOtherCatalog(s, t) {
+  if (!TALK_FIRST_STEPS.includes(s.step) || s.guess || s.editOf || !Claude.isEnabled()) return false;
+  if (t.split(/\s+/).length > 4 || /\d/.test(t) || HEADER_CMDS.some((re) => re.test(t)) || LineCmd.parse(t) || DONE.test(t) || YES.test(t) || NO.test(t)) return false;
+  const { cats } = await talkCatalogs(s);
+  delete cats.code;
+  const hits = Converse.entityHits(t, cats);
+  // שם מלא של פרויקט — ‎projectByName‎ מטפל בו בלי AI
+  return hits.length > 0 && !hits.some((h) => h.field === 'project' && h.score === 3);
+}
+
+async function step(user, s, t, file, opts) {
+  if (!file && t) {
+    const answered = await onTalk(user, s, t);
+    if (answered) return answered;
+  }
+  const asked = s.lastPrompt ?? '';
+  const askedButtons = s.lastButtons ?? [];
+  const from = s.step;
+  const before = JSON.stringify(s);
+  if (!file && t && await namesOtherCatalog(s, t)) {
+    const u = await understand(user, s, t, { asked, askedButtons, from });
+    if (u) return u;
+    Converse.restore(s, before);
+  }
+  const out = await stepCore(user, s, t, file, opts);
+  if (file || !t || (out && !out.miss)) return out;
+  // המזהה לא הבין (שאל שוב, או "לא לדרישה") — בן השיח, על המצב שלפני
+  const after = JSON.stringify(s);
+  Converse.restore(s, before);
+  const u = await understand(user, s, t, { asked, askedButtons, from });
+  if (u) return u;
+  Converse.restore(s, after);
+  return out;
 }
 
 function finish(user, s, out, result = null) {
@@ -2206,7 +2453,7 @@ function finish(user, s, out, result = null) {
   return { replies: out.replies ?? [], files: out.files ?? [], buttons: out.s === null ? [] : out.buttons ?? [], status: out.status ?? 'ok', result: out.result ?? result ?? `שלב ${out.s?.step ?? 'סיום'}`, prdno: out.s?.prdno ?? s?.prdno ?? null };
 }
 
-async function step(user, s, t, file, { reaction, stale = false }) {
+async function stepCore(user, s, t, file, { reaction, stale = false }) {
   // שינוי כותרת — בכל שלב (חוץ מבחירת סביבה)
   if (!file && s.company && s.step !== 'company' && !s.editOf) {
     const h = await headerCommand(s, t);
@@ -2221,7 +2468,7 @@ async function step(user, s, t, file, { reaction, stale = false }) {
     case 'company': {
       const hit = pickCompany(s, t);
       if (hit?.many) return askCompany(s, [], hit.many, `🏢 יש כמה חברות בשם הזה${hit.many.length > 3 ? ' (כתבו שם מדויק יותר)' : ''}:`);
-      if (!hit) return t.split(/\s+/).length >= 6 ? null : askCompany(s, [], null, '🏢 לא מצאתי חברה בשם הזה. באיזו חברה?');
+      if (!hit) return t.split(/\s+/).length >= 6 ? null : { ...await askCompany(s, [], null, '🏢 לא מצאתי חברה בשם הזה. באיזו חברה?'), miss: true };
       s.company = hit.code;
       return afterCompany(s);
     }
@@ -2244,7 +2491,7 @@ async function step(user, s, t, file, { reaction, stale = false }) {
         s.project = null; s.projectFrom = null; s.warehouse = null; s.demandCode = undefined;
         return askProject(s, await projectsOf(s.company), [], null, '📁 לאיזה פרויקט, אם כך?');
       }
-      if (!c) return t.split(/\s+/).length >= 6 ? null : askCode(s, codes);
+      if (!c) return t.split(/\s+/).length >= 6 ? null : { ...askCode(s, codes), miss: true };
       s.demandCode = c; s.codeFrom = 'user';
       Prefs.set(s.uid, s.company, 'demandCode', c.code);
       return back(s, `📋 *${c.des}* — אזכור לפעם הבאה.`);
@@ -2265,7 +2512,7 @@ async function step(user, s, t, file, { reaction, stale = false }) {
           return askBuilding(s, [], hits.length > 3 ? `📍 יש כמה כאלה${hits.length > MANY_CHAPTERS ? ' — כתבו שם מדויק יותר' : ''}:` : '📍 לאיזה מהם?', hits.slice(0, MANY_CHAPTERS));
         }
       }
-      if (!b) return t.split(/\s+/).length >= 6 ? null : askBuilding(s, [], ['coding', 'excel'].includes(s.chaptersFrom) ? '📍 לא מצאתי אזור כזה. לאיזה אזור בפרויקט?' : '📍 לא מצאתי חלק כזה בפרויקט. לאיזה חלק?');
+      if (!b) return t.split(/\s+/).length >= 6 ? null : { ...askBuilding(s, [], ['coding', 'excel'].includes(s.chaptersFrom) ? '📍 לא מצאתי אזור כזה. לאיזה אזור בפרויקט?' : '📍 לא מצאתי חלק כזה בפרויקט. לאיזה חלק?'), miss: true };
       const had = (s.items ?? []).length;
       setBuilding(s, b);
       if (had) for (const it of s.items) codeForBuilding(s, it);
@@ -2276,7 +2523,7 @@ async function step(user, s, t, file, { reaction, stale = false }) {
     case 'warehouse': {
       const opts = s.warehouseOptions ?? [];
       const w = opts.find((x) => x.code === t.trim() || (t.trim().length >= 2 && (x.name ?? '').includes(t.trim())));
-      if (!w) return t.split(/\s+/).length >= 6 ? null : reply(s, 'כתבו את שם המחסן או הקוד מהרשימה, או *ביטול*.', [BTN.cancel]);
+      if (!w) return t.split(/\s+/).length >= 6 ? null : reply(s, 'כתבו את שם המחסן או הקוד מהרשימה, או *ביטול*.', [BTN.cancel], { miss: true });
       s.warehouse = w.code; s.warehouseName = w.name; s.warehouseFrom = 'user';
       return back(s, `🏬 המחסן עודכן ל-*${w.name || w.code}* (${w.code}).`);
     }
