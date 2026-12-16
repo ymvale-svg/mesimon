@@ -1209,14 +1209,15 @@
     };
     // 📅 המועד (06.12.26): בלי "באיחור" / "לא שולם" מתחתיו — הצבע של השורה ו"טרם שולם" אומרים את זה. לכספים — התאריך כפתור:
     //    לחיצה ← להזיז את התשלום לחודש אחר (נדחה / הוקדם; רק החודש, היום תמיד ה-15)
-    const dayCell = (i) => {
+    // ‎tail‎ — כפתורי האייקון של הכספים, באותה שורה עם התאריך (16.12.26: "פרופורציונלי, לא בשתי שורות")
+    const dayCell = (i, tail = '') => {
       const day = i.payDay ? dm(i.payDay) : '<span class="pill p-warn">חסר</span>';
       // 🔒 הגיע אחרי שהרשימה ל-15 נסגרה — מנעול עם הסבר בריחוף (בלי שורת טקסט מתחת לתאריך — 06.12.26)
       const lock = i.closedRun ? `<span class="pay-late-lock" title="הגיע אחרי שהרשימה ל-${dmy15(i.closedRun)} נסגרה — עבר ל-15 הבא" aria-label="הגיע אחרי שהרשימה ל-${dmy15(i.closedRun)} נסגרה">${ui('lock')}</span>` : '';
       // הועבר ל-15 אחר — רק התאריך החדש, בלי שורה מתחת (06.12.26: מיותר); המועד המקורי — רק בחלונית ("חזרה למועד המקורי")
       // 📥 נקלט אחרי ה-15 שלו (16.12.26) — עבר ל-15 הבא; המועד לפי התנאים בריחוף
       const late = i.lateEntry && i.calcDay ? `<div class="muted small" title="לפי התנאים — ${esc(dm(i.calcDay))}; נקלט ב-${esc(dm(i.lateEntry))}, ולכן עבר ל-15 הבא">נקלט אחרי ${esc(dm(i.calcDay))}</div>` : '';
-      return (r.canConfirm ? `<button type="button" class="pay-date num" data-ref="${esc(i.ref)}" data-day="${esc(i.payDay || '')}" data-orig="${esc(i.movedFrom || '')}" aria-haspopup="true" title="להזיז לחודש אחר">${day}${ui('chevD')}</button>${lock}` : `${day}${lock}`) + late;
+      return `<div class="pay-dayrow">${r.canConfirm ? `<button type="button" class="pay-date num" data-ref="${esc(i.ref)}" data-day="${esc(i.payDay || '')}" data-orig="${esc(i.movedFrom || '')}" aria-haspopup="true" title="להזיז לחודש אחר">${day}${ui('chevD')}</button>${lock}` : `${day}${lock}`}${tail}</div>${late}`;
     };
     // העמודה הראשונה: ממתין — המועד (ו"נראה ששולם"); בחשבונית — החשבונית; שולם — מתי ובמה
     const firstCol = { all: 'איפה זה', pending: 'ישולם ב-', invoiced: 'בחשבונית', paid: 'שולם', closing: 'שולם' }[r.view];
@@ -1236,10 +1237,12 @@
       ? `${i.paidHow === 'guess' || i.paidHow === 'board' ? payCell(i) : `<span class="pill p-warn">ממתין לתשלום</span><div class="muted small">${i.payDay ? `ב-${dm(i.payDay)}` : 'חסר תנאי תשלום'}</div>`}`
       : payCell(i));
     // 💡 כפתורי הכספים מתחת למועד — אייקון בלבד, כמו שאר הלוח (16.12.26), ההסבר בריחוף: ✓ שולם · ✕ לא זה (לא יוצע שוב) · 🔗 שיוך לתשלום אחר
-    const icoBtn = (cls, icon, label, ref) => `<button type="button" class="btn small icon-only ${cls}" data-ref="${esc(ref)}" title="${label}" aria-label="${label}">${ui(icon)}</button>`;
-    const sugActs = (i) => `<div class="pay-acts">${icoBtn('pay-confirm ok', 'check', 'כן, שולם מזה', i.ref)}${icoBtn('ghost pay-notthis', 'x', 'לא זה — לא יוצע שוב לשורה', i.ref)}${icoBtn('ghost pay-link', 'link', 'שיוך לתשלום אחר', i.ref)}</div>`;
+    const icoBtn = (cls, icon, label, ref) => `<button type="button" class="pay-ico ${cls}" data-ref="${esc(ref)}" title="${label}" aria-label="${label}">${ui(icon)}</button>`;
+    const sugActs = (i) => `<span class="pay-acts">${icoBtn('pay-confirm ok', 'check', 'כן, שולם מזה', i.ref)}${icoBtn('ghost pay-notthis', 'x', 'לא זה — לא יוצע שוב לשורה', i.ref)}${icoBtn('ghost pay-link', 'link', 'שיוך לתשלום אחר', i.ref)}</span>`;
+    const sugRow = (i) => i.paidHow === 'guess' && i.paySuggest;
+    const dayActs = (i) => (r.canConfirm && !sugRow(i) ? `<span class="pay-acts">${i.paidHow === 'guess' || i.paidHow === 'board' ? icoBtn('pay-confirm ok', 'check', 'שולם בוודאות — להוציא מ\'ממתין לתשלום\'', i.ref) : ''}${i.paidHow === 'board' ? '' : icoBtn('ghost pay-link', 'link', i.paidHow === 'guess' ? 'לא התשלום הזה? לשייך לתשלום אחר שיצא' : 'שיוך לתשלום שכבר יצא (העברה / המחאה)', i.ref)}</span>` : '');
     const first = (i) => (r.view === 'all' ? allCell(i) : r.view === 'pending'
-      ? `${dayCell(i)}${i.paidHow === 'guess' || i.paidHow === 'board' ? `<div>${payCell(i)}</div>` : ''}${r.canConfirm && i.paidHow === 'guess' && i.paySuggest ? sugActs(i) : r.canConfirm ? `<div class="pay-acts">${i.paidHow === 'guess' || i.paidHow === 'board' ? icoBtn('pay-confirm ok', 'check', 'שולם בוודאות — להוציא מ\'ממתין לתשלום\'', i.ref) : ''}${i.paidHow === 'board' ? '' : icoBtn('ghost pay-link', 'link', i.paidHow === 'guess' ? 'לא התשלום הזה? לשייך לתשלום אחר שיצא' : 'שיוך לתשלום שכבר יצא (העברה / המחאה)', i.ref)}</div>` : ''}`
+      ? `${dayCell(i, dayActs(i))}${sugRow(i) ? `<div class="pay-dayrow">${payCell(i)}${r.canConfirm ? sugActs(i) : ''}</div>` : i.paidHow === 'guess' || i.paidHow === 'board' ? `<div>${payCell(i)}</div>` : ''}`
       : payCell(i));
     // 🧾 "חשבונית ספק" (כספים ומנהל מערכת): טיוטא שכבר נוצרה — קישור; אחרת כפתור (בינתיים — קבלות סחורה)
     // טיוטא שכבר נוצרה — מי יצר ומתי ("API VPLANS" בפריוריטי בלבל — 02.12.26)

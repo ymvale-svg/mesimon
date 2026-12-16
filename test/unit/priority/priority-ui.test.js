@@ -200,7 +200,13 @@ test('תשלומים — המועד: בלי "באיחור" / "לא שולם" מ�
   // 💡 הצעה — לא עמוס (16.12.26): תווית אחת (סמל + תאריך) ושלושה כפתורי אייקון בלי טקסט, ההסבר בריחוף
   const sug = pay.slice(pay.indexOf('const sugActs'), pay.indexOf('\n', pay.indexOf('const sugActs')));
   assert.equal((sug.match(/icoBtn\(/g) || []).length, 3);
-  assert.match(pay, /const icoBtn = [^\n]*icon-only[^\n]*aria-label="\$\{label\}">\$\{ui\(icon\)\}<\/button>/);
+  assert.match(pay, /const icoBtn = [^\n]*class="pay-ico \$\{cls\}"[^\n]*aria-label="\$\{label\}">\$\{ui\(icon\)\}<\/button>/);
+  // באותה שורה עם התאריך / עם ההצעה — לא בשורה נפרדת מתחת (16.12.26: "פרופורציונלי, לא בשתי שורות")
+  assert.match(pay, /\$\{dayCell\(i, dayActs\(i\)\)\}/);
+  assert.match(pay, /<div class="pay-dayrow">\$\{r\.canConfirm \? `<button type="button" class="pay-date num"[\s\S]*?\$\{tail\}<\/div>/);
+  assert.match(pay, /<div class="pay-dayrow">\$\{payCell\(i\)\}\$\{r\.canConfirm \? sugActs\(i\) : ''\}<\/div>/);
+  assert.match(css, /\.pay-dayrow \{[^}]*display: flex[^}]*align-items: center/);
+  assert.match(css, /\.pay-ico \{[^}]*width: 24px; height: 24px/);
   assert.match(js, /const UI = \{[\s\S]*?\n    link: '/); // לכפתור השיוך היה ‎ui('link')‎ בלי אייקון
   assert.match(pay, /class="pill p-warn pay-sug" title="\$\{tip\}"/);
   assert.match(pay, /כבר משויך ל-/);
