@@ -42,3 +42,20 @@ test('בדף: נטען אחרי priority.js, לכל table.t, ועם עיצוב (
   const css = fs.readFileSync(path.join(dir, 'priority.css'), 'utf8');
   for (const c of ['.cf-hide', '.cf-btn', '.cf-pop']) assert.ok(css.includes(c), c);
 });
+
+test('מיון (16.12.26): מספרים לפי הגודל, תאריכים לפי הזמן, טקסט לפי הא"ב, ריק תמיד בסוף', () => {
+  const sort = (xs, dir) => [...xs].sort((a, b) => CF.compare(a, b, dir));
+  assert.deepEqual(sort(['₪1,200.00', '₪95.50', '', '₪10,000.00\nהיתרה'], 'asc'), ['₪95.50', '₪1,200.00', '₪10,000.00\nהיתרה', '']);
+  assert.deepEqual(sort(['₪1,200.00', '₪95.50', '', '₪10,000.00'], 'desc'), ['₪10,000.00', '₪1,200.00', '₪95.50', '']);
+  assert.deepEqual(sort(['15.01.27', '15.12.26', '01.02.26'], 'asc'), ['01.02.26', '15.12.26', '15.01.27']);
+  assert.deepEqual(sort(['ב', 'פרויקט 10', 'א', 'פרויקט 9'], 'asc'), ['א', 'ב', 'פרויקט 9', 'פרויקט 10']);
+  assert.deepEqual(CF.sortKey('15.12.26 נקלט'), { n: 20261215 });
+  assert.equal(CF.sortKey(''), null);
+});
+
+test('מיון בדף: כפתורי מיון בחלונית, והסדר משתנה רק כשצריך (בלי לולאה מול ה-MutationObserver)', () => {
+  const js = fs.readFileSync(path.join(__dirname, '../../../public/priority/col-filter.js'), 'utf8');
+  assert.match(js, /class="btn small cf-sort" data-dir/);
+  assert.match(js, /if \(next\.some\(\(r, i\) => r !== rows\[i\]\)\) tb\.append/);
+  assert.match(js, /aria-sort/);
+});

@@ -5,7 +5,9 @@
  * עובד לבד על כל ‎table.t‎ במסך (גם טבלה שנבנית מחדש אחרי רענון — ‎MutationObserver‎ על ‎#main‎), בלי לגעת בקוד של כל מסך.
  * הסינון נשמר לכל טבלה ועמודה (לפי הכותרות) עד שעוזבים את המסך — רענון של הלוח לא מאבד אותו.
  * שורה שמספר התאים שלה לא כמו הכותרות (שורת סיכום, ‎colspan‎) — לא מסוננת. עמודה בלי כותרת או עם תיבת סימון — בלי כפתור.
- * החלק בלי הדפדפן (‎match‎, ‎valueOf‎, ‎distinct‎) — גם ב-Node, לבדיקות.
+ * ↕️ מיון (16.12.26 — "צריך להיות פה גם מיון וגם סינון"): בראש אותה חלונית — "מהקטן לגדול" / "מהגדול לקטן" (לחיצה שנייה מבטלת).
+ * מספרים (₪, פסיקים) לפי הגודל, תאריכים (‎dd.mm.yy‎) לפי הזמן, טקסט לפי הא"ב; ריק — תמיד בסוף. נשמר כמו הסינון.
+ * החלק בלי הדפדפן (‎match‎, ‎valueOf‎, ‎distinct‎, ‎sortKey‎, ‎compare‎) — גם ב-Node, לבדיקות.
  */
 (function (root) {
   'use strict';
@@ -31,7 +33,28 @@
       .sort((a, b) => (a.value === EMPTY) - (b.value === EMPTY) || a.value.localeCompare(b.value, 'he', { numeric: true }));
   }
 
-  const api = { match, valueOf, distinct, active, EMPTY };
+  /** מפתח המיון של תא: ‎{ n }‎ — מספר / תאריך, ‎{ s }‎ — טקסט, ‎null‎ — ריק */
+  function sortKey(text) {
+    const v = valueOf(text);
+    if (v === EMPTY) return null;
+    const d = /^(\d{1,2})[./](\d{1,2})[./](\d{2}|\d{4})(?!\d)/.exec(v);
+    if (d) { const y = d[3].length === 2 ? 2000 + Number(d[3]) : Number(d[3]); return { n: y * 10000 + Number(d[2]) * 100 + Number(d[1]) }; }
+    const m = /^[₪$€]?\s*(-?[\d,]+(?:\.\d+)?)(?:\s|$)/.exec(v);
+    if (m && /\d/.test(m[1])) return { n: Number(m[1].replace(/,/g, '')) };
+    return { s: v };
+  }
+  /** השוואה לפי הכיוון (‎asc‎ / ‎desc‎); ריק — בסוף בשני הכיוונים; מספרים לפני טקסט */
+  function compare(a, b, dir = 'asc') {
+    const x = sortKey(a);
+    const y = sortKey(b);
+    if (!x || !y) return (!x) - (!y);
+    const sign = dir === 'desc' ? -1 : 1;
+    if ('n' in x && 'n' in y) return sign * (x.n - y.n);
+    if ('n' in x !== 'n' in y) return 'n' in x ? -1 : 1;
+    return sign * x.s.localeCompare(y.s, 'he', { numeric: true });
+  }
+
+  const api = { match, valueOf, distinct, active, sortKey, compare, EMPTY };
   if (typeof module === 'object' && module.exports) { module.exports = api; return; }
   root.ColFilter = api;
   const doc = root.document;
@@ -39,6 +62,7 @@
 
   // ---------------------------------------------------------------- בדפדפן
   const state = new Map();   // ‎tableKey → Map(col → f)‎
+  const sorts = new Map();   // ‎tableKey → { col, dir }‎
   let page = root.location.pathname;
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ICON = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>';
@@ -61,7 +85,28 @@
       const ok = [...fs.entries()].every(([col, f]) => match(textOf(r.cells[col] ?? { textContent: '' }), f));
       r.classList.toggle('cf-hide', !ok);
     }
-    for (const b of head.querySelectorAll('.cf-btn')) b.classList.toggle('on', active(fs.get(Number(b.dataset.col))));
+    const so = sorts.get(table.dataset.cfKey);
+    if (so) sortRows(table, head, so);
+    for (const b of head.querySelectorAll('.cf-btn')) {
+      const col = Number(b.dataset.col);
+      b.classList.toggle('on', active(fs.get(col)) || so?.col === col);
+      b.dataset.sort = so?.col === col ? so.dir : '';
+      b.parentElement.setAttribute('aria-sort', so?.col === col ? (so.dir === 'asc' ? 'ascending' : 'descending') : 'none');
+    }
+  }
+
+  /** מסדר את השורות בכל ‎tbody‎ — רק כשהסדר באמת משתנה (אחרת ה-‎MutationObserver‎ היה רץ בלי סוף). שורה אחרת (סיכום) — נשארת במקומה */
+  function sortRows(table, head, so) {
+    const body = new Set(bodyRows(table, head));
+    for (const tb of table.tBodies) {
+      const rows = [...tb.rows];
+      const mine = rows.filter((r) => body.has(r));
+      const sorted = mine.map((r, i) => ({ r, i, t: textOf(r.cells[so.col] ?? { textContent: '' }) }))
+        .sort((a, b) => compare(a.t, b.t, so.dir) || a.i - b.i).map((x) => x.r);
+      let k = 0;
+      const next = rows.map((r) => (body.has(r) ? sorted[k++] : r));
+      if (next.some((r, i) => r !== rows[i])) tb.append(...next);
+    }
   }
 
   function enhance(table) {
@@ -72,7 +117,7 @@
     [...head.cells].forEach((th, col) => {
       const name = headText(th);
       if (!name || th.querySelector('.cf-btn') || th.querySelector('input, select, button')) return;
-      th.insertAdjacentHTML('beforeend', `<button type="button" class="cf-btn" data-col="${col}" aria-haspopup="dialog" aria-expanded="false" title="סינון" aria-label="סינון: ${esc(name)}">${ICON}</button>`);
+      th.insertAdjacentHTML('beforeend', `<button type="button" class="cf-btn" data-col="${col}" aria-haspopup="dialog" aria-expanded="false" title="מיון וסינון" aria-label="מיון וסינון: ${esc(name)}">${ICON}</button>`);
     });
     apply(table);
   }
@@ -105,7 +150,10 @@
     el.className = 'cf-pop';
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-label', `סינון: ${headText(btn.parentElement)}`);
-    el.innerHTML = `<input type="search" class="cf-q" placeholder="חיפוש בעמודה" value="${esc(f.q)}" aria-label="חיפוש בעמודה">
+    const so = sorts.get(table.dataset.cfKey);
+    const sortBtn = (dir, label) => `<button type="button" class="btn small cf-sort" data-dir="${dir}" aria-pressed="${so?.col === col && so.dir === dir}">${dir === 'asc' ? '↑' : '↓'} ${label}</button>`;
+    el.innerHTML = `<div class="cf-sorts" role="group" aria-label="מיון">${sortBtn('asc', 'מהקטן לגדול')}${sortBtn('desc', 'מהגדול לקטן')}</div>
+      <input type="search" class="cf-q" placeholder="חיפוש בעמודה" value="${esc(f.q)}" aria-label="חיפוש בעמודה">
       <label class="cf-all"><input type="checkbox" ${f.out.length ? '' : 'checked'}> <b>הכל</b></label>
       <div class="cf-list">${values.map((v, i) => `<label><input type="checkbox" data-i="${i}" ${f.out.includes(v.value) ? '' : 'checked'}> <span>${esc(v.value)}</span> <span class="cf-n">${v.count}</span></label>`).join('')}
         ${all.length > values.length ? `<p class="cf-more">ועוד ${all.length - values.length} — לחפש למעלה</p>` : ''}</div>
@@ -127,6 +175,15 @@
       el.querySelector('.cf-all input').checked = !out.length;
       apply(table);
     };
+    for (const b of el.querySelectorAll('.cf-sort')) {
+      b.addEventListener('click', () => {
+        const cur = sorts.get(table.dataset.cfKey);
+        const off = cur?.col === col && cur.dir === b.dataset.dir;
+        if (off) sorts.delete(table.dataset.cfKey); else sorts.set(table.dataset.cfKey, { col, dir: b.dataset.dir });
+        for (const x of el.querySelectorAll('.cf-sort')) x.setAttribute('aria-pressed', String(!off && x === b));
+        apply(table);
+      });
+    }
     el.querySelector('.cf-q').addEventListener('input', save);
     el.querySelector('.cf-list').addEventListener('change', save);
     el.querySelector('.cf-all input').addEventListener('change', (e) => { for (const b of boxes()) b.checked = e.target.checked; save(); });
@@ -150,7 +207,7 @@
   let queued = false;
   const scan = () => {
     queued = false;
-    if (root.location.pathname !== page) { page = root.location.pathname; state.clear(); close(); }
+    if (root.location.pathname !== page) { page = root.location.pathname; state.clear(); sorts.clear(); close(); }
     for (const t of doc.querySelectorAll('table.t')) enhance(t);
   };
   const later = () => { if (!queued) { queued = true; (root.requestAnimationFrame ?? setTimeout)(scan); } };
