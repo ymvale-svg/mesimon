@@ -1158,10 +1158,11 @@
     };
     const many = pd.facets.companies.length > 1;
     const docsLine = (p) => [many ? esc(p.companyName) : '', p.docs.map((d) => `${esc(d.typeLabel)} <span class="ltr-inline">${esc(d.docno)}</span>`).join(', ')].filter(Boolean).join(' · ');
+    // הספק — העמודה הימנית (16.12.26, ישראל)
     const row = (p) => `<tr>
+        <td data-label="ספק"><b>${esc(p.supplier.name)}</b>${docsLine(p) ? `<div class="muted small">${docsLine(p)}</div>` : ''}</td>
         <td data-label="פרויקט">${dash(p.projects)}</td>
         <td data-label="יוזם">${dash(p.initiators)}</td>
-        <td data-label="ספק"><b>${esc(p.supplier.name)}</b>${docsLine(p) ? `<div class="muted small">${docsLine(p)}</div>` : ''}</td>
         <td class="num" data-label="תאריך תשלום">${dm(p.date)}</td>
         <td class="num" data-label="סכום לפני מע״מ">${money(p.beforeVat)}</td>
         <td class="num" data-label="סכום אחרי מע״מ">${money(p.gross)}${p.wtax ? `<div class="muted small">ניכוי ₪${shekel(p.wtax)}</div>` : ''}</td>
@@ -1179,7 +1180,7 @@
       <div class="pay-body">
         <section class="panel"><div class="panel-h"><h2>${pd.q ? `נמצאו ${pays(pd.totals.count)} · ₪${shekel(pd.totals.ils)}` : `${esc(monthName(pd.month))} · ${pays(pd.totals.count)} · ₪${shekel(pd.totals.ils)}`}</h2>
           <p id="paid-q-h">כל תשלום שיצא לספק — העברות, המחאות והוראות קבע מתחילת 2026, לפי תאריך התשלום. פרויקט, יוזם וסכום לפני מע״מ — מהמסמכים בלוח ששולמו בו; תשלום בלי מסמך — "—".</p></div>
-          ${body ? `<div class="scroll"><table class="t pay-t paid-t"><thead><tr><th scope="col">פרויקט</th><th scope="col">יוזם</th><th scope="col">ספק</th><th scope="col">תאריך תשלום</th><th scope="col">סכום לפני מע״מ</th><th scope="col">סכום אחרי מע״מ</th><th scope="col">איך שולם</th></tr></thead><tbody>${body}</tbody></table></div>`
+          ${body ? `<div class="scroll"><table class="t pay-t paid-t"><thead><tr><th scope="col">ספק</th><th scope="col">פרויקט</th><th scope="col">יוזם</th><th scope="col">תאריך תשלום</th><th scope="col">סכום לפני מע״מ</th><th scope="col">סכום אחרי מע״מ</th><th scope="col">איך שולם</th></tr></thead><tbody>${body}</tbody></table></div>`
             : `<p class="muted">${pd.q ? 'לא נמצא תשלום. אפשר לחפש לפי שם ספק, מספר העברה / צ\'ק, מספר מסמך או סכום.' : 'אין תשלומים בחודש הזה.'}</p>`}
         </section>
       </div>`;

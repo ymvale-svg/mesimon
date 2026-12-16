@@ -170,9 +170,9 @@ test('אקסל: העמודות שביקש ישראל, "—" בלי מסמך, ו�
   try {
     PaidList.toXlsx(PaidList.report(actor(exec), { today: TODAY }));
     assert.equal(seen.length, 1);
-    assert.deepEqual(seen[0].rows[0].slice(0, 7), ['פרויקט', 'יוזם', 'ספק', 'תאריך תשלום', 'חודש', 'סכום לפני מע"מ', 'סכום אחרי מע"מ']);
+    assert.deepEqual(seen[0].rows[0].slice(0, 7), ['ספק', 'פרויקט', 'יוזם', 'תאריך תשלום', 'חודש', 'סכום לפני מע"מ', 'סכום אחרי מע"מ'], 'הספק ראשון — הימני');
     const st = seen[0].rows.find((x) => x[10] === 'J55');
-    assert.deepEqual([st[0], st[1], st[5], st[9]], ['—', '—', '—', 'הוראת קבע']);
+    assert.deepEqual([st[0], st[1], st[2], st[5], st[9]], ['חברת החשמל', '—', '—', '—', 'הוראת קבע']);
     assert.match(seen[0].rows.at(-1)[6].f, /^SUM\(G2:G4\)$/);
     seen.length = 0;
     PaidList.toXlsx(PaidList.report(actor(exec), { today: TODAY, q: 'אפקון' }));

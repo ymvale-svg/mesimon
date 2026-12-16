@@ -192,13 +192,14 @@ function howText(p) {
   return [`המחאה${p.checkNo ? ` ${p.checkNo}` : ''}`, st].filter(Boolean).join(' — ');
 }
 
-const HEAD = ['פרויקט', 'יוזם', 'ספק', 'תאריך תשלום', 'חודש', 'סכום לפני מע"מ', 'סכום אחרי מע"מ', 'ניכוי במקור', 'לתשלום', 'איך שולם', 'מספר תשלום', 'חברה', 'מסמכים'];
-const WIDTHS = [24, 18, 30, 13, 14, 16, 16, 13, 14, 28, 16, 20, 40];
+// הספק — העמודה הראשונה (הימנית בגיליון מימין לשמאל), כמו במסך
+const HEAD = ['ספק', 'פרויקט', 'יוזם', 'תאריך תשלום', 'חודש', 'סכום לפני מע"מ', 'סכום אחרי מע"מ', 'ניכוי במקור', 'לתשלום', 'איך שולם', 'מספר תשלום', 'חברה', 'מסמכים'];
+const WIDTHS = [30, 24, 18, 13, 14, 16, 16, 13, 14, 28, 16, 20, 40];
 const MONEY = [5, 6, 7, 8];
 
 /** אקסל — מה שמוצג (החודש / תוצאות החיפוש), סה"כ בנוסחה, וגיליון לכל חודש כשיש כמה */
 function toXlsx(r) {
-  const row = (p) => [p.projects.join(', ') || '—', p.initiators.join(', ') || '—', p.supplier.name, dmy(p.date), monthLabel(p.month),
+  const row = (p) => [p.supplier.name, p.projects.join(', ') || '—', p.initiators.join(', ') || '—', dmy(p.date), monthLabel(p.month),
     p.beforeVat === null ? '—' : { n: p.beforeVat }, { n: p.gross }, { n: p.wtax }, { n: p.net }, howText(p), p.ref, p.companyName,
     p.docs.map((d) => `${d.typeLabel} ${d.docno}`).join(', ')];
   const sheet = (name, items) => {
@@ -206,7 +207,7 @@ function toXlsx(r) {
     const last = data.length + 1;
     const total = new Array(HEAD.length).fill('');
     total[0] = 'סה"כ';
-    total[2] = `${items.length} תשלומים`;
+    total[1] = `${items.length} תשלומים`;
     for (const c of MONEY) {
       const v = round2(data.reduce((a, x) => a + (typeof x[c] === 'object' ? x[c].n : 0), 0));
       total[c] = last < 2 ? { n: 0 } : { f: `SUM(${Xlsx.colLetter(c)}2:${Xlsx.colLetter(c)}${last})`, v };

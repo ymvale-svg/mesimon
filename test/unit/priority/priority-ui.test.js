@@ -453,8 +453,8 @@ test('✅ "שולם" (16.12.26): אריח רביעי במקום הלשונית �
   assert.match(pay, /\/api\/priority\/payments\/paid\?\$\{paidQ\(\)\}/);
   // קישור ישן ‎?view=paid‎ — לאריח
   assert.match(js, /if \(urlView === 'paid'\) Object\.assign\(payFilter, \{ view: 'pending', bucket: 'paid' \}\)/);
-  // העמודות — בסדר שביקש: פרויקט, יוזם, ספק, תאריך תשלום, לפני מע"מ, אחרי מע"מ, איך שולם; כותרת לכל חודש
-  const cols = ['פרויקט', 'יוזם', 'ספק', 'תאריך תשלום', 'סכום לפני מע״מ', 'סכום אחרי מע״מ', 'איך שולם'];
+  // העמודות — בסדר שביקש: ספק (הימנית), פרויקט, יוזם, תאריך תשלום, לפני מע"מ, אחרי מע"מ, איך שולם; כותרת לכל חודש
+  const cols = ['ספק', 'פרויקט', 'יוזם', 'תאריך תשלום', 'סכום לפני מע״מ', 'סכום אחרי מע״מ', 'איך שולם'];
   const head = board.slice(board.indexOf('<table class="t pay-t paid-t">'));
   let at = -1;
   for (const c of cols) { const i = head.indexOf(`<th scope="col">${c}</th>`); assert.ok(i > at, c); at = i; }
