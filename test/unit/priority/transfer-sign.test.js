@@ -46,6 +46,10 @@ function setup(t, { mode = 'all', notify = books.id, signers = [[ceo.id, 'מנכ
   return { wa, mails, pr };
 }
 const body = { ref: 'raba:receipt:GR1', approved: 20000, pct: 6, cashname: '91012742', cashdes: 'הבינלאומי 12742', date: '2026-12-15', details: 'תשלום שלב 2' };
+test('הנושא לחתימה (16.12.26): עם פרטי העברה — "לחתימתך בגין …"; בלעדיהם — כמו קודם', () => {
+  assert.equal(S.askSubject({ supplier: 'ש.שלמה', letter: { details: 'אלומיניום' } }), 'הוראת העברה לחתימתך בגין אלומיניום — ש.שלמה');
+  assert.equal(S.askSubject({ supplier: 'ש.שלמה', letter: { details: ' ' } }), 'הוראת העברה לשם ש.שלמה — לחתימתך');
+});
 const tokenOf = (i) => JSON.parse(D.get('SELECT signers FROM transfer_signs ORDER BY id DESC LIMIT 1').signers)[i].token;
 
 test('כולם — במקביל (07.12.26): קישור לכולם יחד (וואטסאפ ומייל); כל אחד חותם בזמן שלו, ורק כשכולם חתמו — מייל "<החברה> - הוראת העברה ל… מאושרת" עם PDF מאוחד, ולנספחים', async (t) => {
@@ -55,10 +59,11 @@ test('כולם — במקביל (07.12.26): קישור לכולם יחד (ווא
   assert.deepEqual(st.signers.map((s) => s.state), ['sent', 'sent'], 'לשניהם יחד');
   assert.equal(wa.length, 1, 'לשנייה אין טלפון');
   assert.equal(wa[0].chatId, '972500000001@c.us');
-  assert.match(wa[0].text, /הוראת העברה לשם שוורץ אדריכלים — לחתימתך/);
+  // (16.12.26) פרטי העברה — בנושא, בוואטסאפ ובמייל
+  assert.match(wa[0].text, /הוראת העברה לחתימתך בגין תשלום שלב 2 — שוורץ אדריכלים/);
   assert.match(wa[0].text, /https:\/\/app\.example\.com\/sign\.html\?t=[0-9a-f]{36}/);
   assert.deepEqual(mails.map((m) => m.to).sort(), ['dana@example.com', 'gilad@example.com']);
-  assert.equal(mails[0].subject, 'הוראת העברה לשם שוורץ אדריכלים — לחתימתך');
+  assert.equal(mails[0].subject, 'הוראת העברה לחתימתך בגין תשלום שלב 2 — שוורץ אדריכלים');
 
   // מה החותם רואה: למי, איך, כמה, למה — ושניהם יכולים לחתום כבר עכשיו
   const v = S.view(tokenOf(0));
@@ -232,6 +237,13 @@ test('✍️ החותמת — רק בסוף: "כולם" — על חתימת המ
   assert.equal(S.stampAt(r('all', 'approved', [['סמנכ״ל כספים', 'signed'], ['מנכ״ל', 'signed']])), 1, 'גם בגרשיים עבריים');
   assert.equal(S.stampAt(r('any', 'approved', [['מנכ"ל', 'skipped'], ['סמנכ"ל כספים', 'signed']])), 1, 'אחד מהם — על מי שחתם');
   assert.equal(S.stampAt(r('all', 'approved', [['דירקטור', 'signed'], ['סמנכ"ל כספים', 'signed']])), 0);
+  // ✍️ (16.12.26) גם על חתימת היו"ר
+  assert.deepEqual(S.stampsAt(r('all', 'approved', [['יו"ר', 'signed'], ['מנכ"ל', 'signed']])), [0, 1]);
+  assert.deepEqual(S.stampsAt(r('all', 'approved', [['יו״ר הדירקטוריון', 'signed'], ['דירקטור', 'signed']])), [0]);
+  assert.deepEqual(S.stampsAt(r('any', 'approved', [['יו"ר', 'skipped'], ['מנכ"ל', 'signed']])), [1], 'אחד מהם — רק על מי שחתם');
+  assert.deepEqual(S.stampsAt(r('all', 'pending', [['יו"ר', 'signed'], ['מנכ"ל', 'sent']])), []);
+  assert.equal(S.isChair('יושב ראש'), true);
+  assert.equal(S.isChair('יועץ'), false);
   assert.equal(S.isCeo('סמנכ"ל כספים'), false);
   assert.equal(S.isCeo('מנכ"ל'), true);
   assert.equal(S.isCeo('מנהל כללי'), true);

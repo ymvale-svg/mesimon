@@ -48,6 +48,16 @@ async function read(company, sup) {
   return rec;
 }
 
+/**
+ * ✏️ חשבון בנק שנכתב בחלון "הוראת העברה" (16.12.26) ← כרטיס הספק בפריוריטי (‎Reports.saveSupplierBank‎), ואז הכרטיס נקרא מחדש.
+ * ‎{ card, added, updated }‎. תקלה — נזרקת (החלון מראה אותה; המכתב יוצא בכל זאת עם מה שנכתב).
+ */
+async function saveBank(company, sup, b) {
+  const r = await Reports.saveSupplierBank(company, sup, b);
+  const card = await read(company, sup);
+  return { card, ...r };
+}
+
 let filling = null;
 /** ברקע: הכרטיסים שחסרים או ישנים מתוך ‎pairs‎ (‎[{ company, sup }]‎), עד ‎max‎ בסבב. קריאה אחת בכל פעם */
 function fill(pairs, { max = FILL_MAX, now = Date.now() } = {}) {
@@ -65,4 +75,4 @@ function fill(pairs, { max = FILL_MAX, now = Date.now() } = {}) {
   return filling;
 }
 
-module.exports = { KEY, STALE_DAYS, get, mainBank, read, fill };
+module.exports = { KEY, STALE_DAYS, get, mainBank, read, saveBank, fill };

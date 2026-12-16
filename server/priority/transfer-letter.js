@@ -11,7 +11,10 @@
  *   • הפורמט זהה בכל החברות — רק הלוגו משתנה: מה שהועלה בהגדרות פריוריטי לחברה; אין — מה שנשמר בבוט ("לוגו <שם החברה>"); אין — שם בלבד.
  *   • הגופן — David (‎David Libre‎, רישיון OFL — הגרסה החופשית של David), כמו בטופס.
  *   • הבנק שלנו והחשבון — מחשבון הבנק שבוחרים (‎CASHDES‎: "לאומי 24332039 שוטף"); ברירת המחדל — האחרון שנבחר בחברה (כמו "העברה").
- *   • חשבון הספק — **רק מכרטיס הספק בפריוריטי** (מקור האמת היחיד), נקרא מחדש בכל פתיחה. אין בכרטיס — לא מפיקים: מעדכנים בכרטיס.
+ *   • חשבון הספק — מכרטיס הספק בפריוריטי (מקור האמת), נקרא מחדש בכל פתיחה. אין בכרטיס — כותבים בחלון, ו"שמירה בכרטיס" שומרת
+ *     אותו בכרטיס הספק בפריוריטי (16.12.26). IBAN — רק כשמסמנים "הוספת IBAN" (וגם הוא נשמר בכרטיס).
+ *   • "לידי" — נכתב פעם אחת לכל חשבון שלנו, ונזכר (‎transfer_attn‎). "פרטי העברה" (סעיף 4) — תיאור המק"ט הראשון במסמך, מק"ט אחר
+ *     מהרשימה או טקסט חופשי; מופיעים גם בנושא ההודעה למורשי החתימה.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -21,6 +24,7 @@ const Priority = require('../integrations').Priority;
 const Settings = require('./priority-settings');
 const ToPayment = require('./to-payment');
 const SupplierCards = require('./supplier-cards');
+const Reports = require('../integrations').PriorityReports;
 
 const ORG = 1;
 const A4 = [595.28, 841.89];
@@ -143,9 +147,10 @@ const BOX = '#d9d9d9';
 /**
  * המכתב — בדיוק בפורמט הטופס של אשל הירדן (07.12.26), זהה בכל החברות: לוגו, שם החברה וח.פ.; לכבוד / בנק / תאריך / לידי; הנדון: העברה בנקאית;
  * 1. הסכום, במילים, החשבון שלנו, חשבון הספק (לחן / בנק / סניף / ע"ש / IBAN); 2. פרוט לרישום בהנה"ח; 3. סוג הפעולה
- * ("עותק למשרדנו" שבטופס — הוסר); הכינה, חתימות מנכ"ל וסמנכ"ל כספים; בתחתית — הכתובת והטלפון. פקס — לא רלוונטי.
- * ‎d‎: ‎{ company: { name, vat, logo, address, phone }, bank, ourAccount, date, approved, pct, wtax, net, supplier: { name, code },
- * supplierBank: { bank, bankName, branch, account, iban }, kind, preparedBy }‎
+ * ("עותק למשרדנו" שבטופס — הוסר); 4. פרטי העברה; הכינה, חתימות (מורשי החתימה; בלעדיהם — מנכ"ל ויו"ר); בתחתית — הכתובת והטלפון.
+ * עם לוגו — בלי השם והח.פ. מתחתיו (16.12.26). פקס — לא רלוונטי.
+ * ‎d‎: ‎{ company: { name, vat, logo, address, phone }, bank, ourAccount, attn, date, approved, pct, wtax, net, supplier: { name, code },
+ * supplierBank: { bank, bankName, branch, account, iban }, details, kind, preparedBy }‎
  */
 async function draw(doc, f, d) {
   const page = doc.addPage(A4);
@@ -181,11 +186,15 @@ async function draw(doc, f, d) {
     const hh = (w / img.width) * img.height;
     page.drawImage(img, { x: mid - w / 2, y: y - hh, width: w, height: hh });
     y -= hh + 14;
-  } else y -= 6;
-  T(company.name ?? '', { x: mid, y, size: 15, font: f.bold, align: 'center' });
-  y -= 16;
-  if (company.vat) T(`ח.פ. ${company.vat}`, { x: mid, y, size: 11, font: f.bold, align: 'center' });
-  y -= 34;
+    y -= 20;
+  } else {
+    // 🏷️ (16.12.26) עם לוגו — בלי שם החברה והח.פ. מתחתיו ("לא במקום": השם כבר ב"ע"ש" של החשבון שלנו); בלי לוגו — השם בראש
+    y -= 6;
+    T(company.name ?? '', { x: mid, y, size: 15, font: f.bold, align: 'center' });
+    y -= 16;
+    if (company.vat) T(`ח.פ. ${company.vat}`, { x: mid, y, size: 11, font: f.bold, align: 'center' });
+    y -= 34;
+  }
 
   // לכבוד
   U('לכבוד', { x: right, y });
@@ -194,7 +203,9 @@ async function draw(doc, f, d) {
   T(`תאריך: ${dmy(d.date)}`, { x: left + 40, y, align: 'left' });
   y -= 20;
   const lw = T('לידי:', { x: right, y });
-  line(right - lw - 140, right - lw - 6, y);
+  // ‎attn‎ — נכתב פעם אחת לכל חשבון שלנו, ונזכר (‎rememberAttn‎)
+  if (d.attn) T(fit(f.regular, d.attn, 11.5, 200), { x: right - lw - 8, y, font: f.bold });
+  line(right - lw - (d.attn ? 210 : 140), right - lw - 6, y);
   y -= 22;
   T('א.ג.נ.,', { x: right, y });
   y -= 28;
@@ -222,11 +233,13 @@ async function draw(doc, f, d) {
   y -= 22;
   const xn = ind - T('ע"ש', { x: ind, y }) - 6;
   box(xn, y, xn - left, d.supplier?.name ?? '', { font: f.bold });
-  y -= 22;
-  const xi = ind - T('IBAN:', { x: ind, y }) - 6;
-  if (sb?.iban) box(xi, y, 200, sb.iban);
-  else line(xi - 200, xi, y);
-  if (!sb?.account) { y -= 16; T('חשבון הבנק של הספק לא נמצא בכרטיס הספק בפריוריטי — להשלים לפני השליחה', { x: ind, y, size: 9.5, color: '#a33333' }); }
+  // IBAN (16.12.26) — רק כשסומן בחלון ("הוספת IBAN"); ברירת המחדל — מספר החשבון לבד, בלי שורת IBAN
+  if (sb?.iban) {
+    y -= 22;
+    const xi = ind - T('IBAN:', { x: ind, y }) - 6;
+    box(xi, y, 230, sb.iban.replace(/(.{4})(?=.)/g, '$1 '), { font: f.bold });
+  }
+  if (!sb?.account) { y -= 16; T('חשבון הבנק של הספק חסר — להשלים בחלון או בכרטיס הספק בפריוריטי', { x: ind, y, size: 9.5, color: '#a33333' }); }
   y -= 30;
 
   // 2. פרוט לרישום בהנה"ח (סעיף "עותק למשרדנו" שבטופס — הוסר, 07.12.26)
@@ -246,14 +259,23 @@ async function draw(doc, f, d) {
   // 3. סוג הפעולה
   num(y);
   box(ind, y, 110, d.kind === 'ch' ? 'המחאה' : 'העברה', { font: f.bold });
-  y -= 40;
+  y -= 30;
+
+  // 4. פרטי העברה (16.12.26) — מה שבחלון: תיאור המק"ט הראשון במסמך, מק"ט אחר מהרשימה או טקסט חופשי
+  if (d.details) {
+    num(y);
+    const xd = ind - T('פרטי העברה:', { x: ind, y, font: f.bold }) - 8;
+    T(fit(f.regular, d.details, 11.5, xd - left), { x: xd, y });
+    y -= 30;
+  }
+  y -= 10;
 
   // הכינה וחתימות
   const pw = T('הכינה', { x: right, y });
   if (d.preparedBy) U(d.preparedBy, { x: right - pw - 10, y });
   else line(right - pw - 130, right - pw - 8, y);
-  // חתימות: מורשי החתימה של החברה (בהגדרות), או מנכ"ל וסמנכ"ל כספים כמו בטופס. חתם — החתימה מעל הקו, השם והתאריך מתחת
-  const signers = d.signers?.length ? d.signers : [{ title: 'מנכ"ל' }, { title: 'סמנכ"ל כספים' }];
+  // חתימות: מורשי החתימה של החברה (בהגדרות), או מנכ"ל ויו"ר. חתם — החתימה מעל הקו, השם והתאריך מתחת
+  const signers = d.signers?.length ? d.signers : [{ title: 'מנכ"ל' }, { title: 'יו"ר' }];
   // החתימה מעל הקו, והחותמת (אם יש) עליה
   const per = Math.min(3, signers.length);
   const slot = (right - left) / per;
@@ -352,7 +374,49 @@ async function companyBanks(company, now = Date.now()) {
   return list ?? [];
 }
 
-const NO_BANK = 'אין חשבון בנק בכרטיס הספק בפריוריטי (ספקים - כספים ← חשבונות בנק). מעדכנים בכרטיס — ואז מפיקים.';
+const NO_BANK = 'אין חשבון בנק בכרטיס הספק בפריוריטי — לכתוב בחלון (בנק, סניף, חשבון) ולשמור בכרטיס, או לעדכן בכרטיס הספק.';
+
+// ---------------------------------------------------------------------------
+// ✉️ "לידי" — לכל חשבון שלנו (16.12.26: "כתיבה של פעם אחת בשיוך לחשבון בנק — ברירת מחדל לפעמים הבאות")
+// ---------------------------------------------------------------------------
+
+const ATTN_KEY = 'transfer_attn';   // { "חברה:חשבון": "שם" }
+const attnAll = () => D.getSetting(ATTN_KEY, {}) ?? {};
+/** ‎{ [cashname]: שם }‎ — של החברה */
+function attnOf(company) {
+  const out = {};
+  for (const [k, v] of Object.entries(attnAll())) if (k.startsWith(`${company}:`)) out[k.slice(company.length + 1)] = v;
+  return out;
+}
+function rememberAttn(company, cashname, attn) {
+  if (!cashname) return;
+  const map = attnAll();
+  const k = `${company}:${cashname}`;
+  const v = String(attn ?? '').trim().slice(0, 60);
+  if ((map[k] ?? '') === v) return;
+  if (v) map[k] = v; else delete map[k];
+  D.setSetting(ATTN_KEY, map);
+}
+
+const digits = (v) => String(v ?? '').replace(/\D/g, '');
+const ibanOf = (v) => String(v ?? '').replace(/\s+/g, '').toUpperCase();
+/** IBAN תקין: שתי אותיות, ספרות ביקורת (מודולו 97) ועוד 11–30 תווים; ישראלי — ‎IL‎ ו-23 תווים */
+function validIban(v) {
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(v) || (v.startsWith('IL') && v.length !== 23)) return false;
+  let r = 0;
+  for (const ch of `${v.slice(4)}${v.slice(0, 4)}`) for (const d of String(parseInt(ch, 36))) r = (r * 10 + Number(d)) % 97;
+  return r === 1;
+}
+
+/** 🧾 המק"טים של המסמך (‎Priority.payDocParts‎) — ל"פרטי העברה"; תקלה — רשימה ריקה */
+async function partsOf(row) {
+  try { return await Priority.payDocParts(row.company, row.type, row.docno); } catch (err) {
+    console.error(`[משימון] הוראת העברה — המק"טים של ${row.docno}:`, err.message);
+    return [];
+  }
+}
+/** ברירת המחדל ל"פרטי העברה": תיאור המק"ט הראשון במסמך; אין — "העברה ל<ספק>" */
+const detailsDefault = (parts, sup) => String(parts[0]?.des ?? '').slice(0, 120) || ToPayment.detailsOf('bt', sup.name || sup.code);
 
 /**
  * החלון: ‎{ company, supplier, approved, pct, supplierBank, bankFrom, blocked, banks: { list, cashname, asked }, date, details, preparedBy }‎.
@@ -363,9 +427,10 @@ async function options(actor, ref) {
   check(actor, row);
   const sup = row.it.supplier ?? {};
   // ⚡ שתי הקריאות לפריוריטי במקביל (עד 10.12.26 — אחת אחרי השנייה)
-  const [sb, list] = await Promise.all([
+  const [sb, list, parts] = await Promise.all([
     supplierBankOf(row.company, sup.code),
-    companyBanks(row.company).catch((err) => { console.error(`[משימון] הוראת העברה — חשבונות הבנק ב-${row.company}:`, err.message); return []; })
+    companyBanks(row.company).catch((err) => { console.error(`[משימון] הוראת העברה — חשבונות הבנק ב-${row.company}:`, err.message); return []; }),
+    partsOf(row)
   ]);
   const last = prefOf(actor.id, row.company).bt ?? '';
   const draft = ToPayment.made()[row.ref];
@@ -374,9 +439,12 @@ async function options(actor, ref) {
   return {
     ref: row.ref, company: row.company, companyName: companyOf(row.company).name, supplier: { code: sup.code ?? '', name: sup.name ?? '' }, docno: row.docno,
     approved: round2(draft?.amount ?? row.it.amount ?? 0), pct,
-    supplierBank: sb.bank, bankFrom: sb.card ? { at: sb.at, fresh: sb.fresh } : null, blocked: sb.bank?.account ? '' : NO_BANK,
+    // ✏️ (16.12.26) אין חשבון בכרטיס — לא חוסם: כותבים בחלון, ו"שמירה בכרטיס" (‎canSaveBank‎ — חברה פתוחה לכתיבה) שומרת בפריוריטי
+    supplierBank: sb.bank, bankFrom: sb.card ? { at: sb.at, fresh: sb.fresh } : null, missing: sb.bank?.account ? '' : NO_BANK, blocked: '',
+    canSaveBank: Boolean(sup.code) && Priority.allowed().includes(row.company) && Reports.available(),
     banks: { list: list.map(({ cashname, des }) => ({ cashname, des })), cashname: chosen || (list.length === 1 ? list[0].cashname : ''), asked: !chosen && list.length > 1 },
-    date: today(), details: ToPayment.detailsOf('bt', sup.name || sup.code), preparedBy: actor.name ?? ''
+    attn: attnOf(row.company), parts,
+    date: today(), details: detailsDefault(parts, sup), preparedBy: actor.name ?? ''
   };
 }
 
@@ -402,18 +470,49 @@ async function prepare(actor, b = {}) {
   if (!b.cashname) throw new LetterError('לבחור מאיזה בנק יוצאת ההעברה', { status: 400 });
   const sup = row.it.supplier ?? {};
   const card = SupplierCards.get(row.company, sup.code) ?? await SupplierCards.read(row.company, sup.code).catch(() => null);
-  const sb = SupplierCards.mainBank(card);
+  // החשבון מהכרטיס; אין בכרטיס — מה שנכתב בחלון (‎b.supplierBank‎, 16.12.26)
+  const typed = { bank: digits(b.supplierBank?.bank), branch: digits(b.supplierBank?.branch), account: digits(b.supplierBank?.account) };
+  const sb = SupplierCards.mainBank(card)?.account ? SupplierCards.mainBank(card) : typed.account ? typed : null;
   if (!sb?.account) throw new LetterError(NO_BANK, { status: 409 });
+  if (!sb.bank || !sb.branch) throw new LetterError('חסרים בנק או סניף בחשבון של הספק', { status: 400 });
+  // IBAN — רק כשסומן; מה שנכתב, ובלי — מהכרטיס
+  const iban = b.useIban ? ibanOf(b.iban) || ibanOf(sb.iban) : '';
+  if (b.useIban && !validIban(iban)) throw new LetterError('ה-IBAN לא תקין (בישראל: IL ועוד 21 ספרות)', { status: 400 });
   const date = /^\d{4}-\d{2}-\d{2}$/.test(String(b.date ?? '')) ? b.date : today();
   const ours = ourAccount(b.cashdes, b.cashname);
   const m = calc(approved, pct);
   const d = {
-    bank: ours.bank, ourAccount: ours.account, date, ...m,
-    supplier: { name: sup.name || sup.code, code: sup.code }, supplierBank: { bank: sb.bank, bankName: sb.bankName ?? '', branch: sb.branch, account: sb.account },
-    details: String(b.details ?? '').slice(0, 120), preparedBy: String(b.preparedBy ?? actor.name ?? '').slice(0, 40), kind: 'bt'
+    bank: ours.bank, ourAccount: ours.account, attn: String(b.attn ?? '').trim().slice(0, 60), date, ...m,
+    supplier: { name: sup.name || sup.code, code: sup.code },
+    supplierBank: { bank: sb.bank, bankName: sb.bankName ?? '', branch: sb.branch, account: sb.account, ...(iban ? { iban } : {}) },
+    details: String(b.details ?? '').trim().slice(0, 120), preparedBy: String(b.preparedBy ?? actor.name ?? '').slice(0, 40), kind: 'bt'
   };
   rememberBank(actor.id, row.company, b.cashname);
+  rememberAttn(row.company, b.cashname, d.attn);
   return { row, d, m, fileName: `הוראת העברה — ${sup.name || sup.code} — ${dmy(date)}.pdf` };
+}
+
+/**
+ * ✏️ "שמירה בכרטיס הספק" מהחלון (16.12.26): ‎b = { ref, bank, branch, account, iban }‎ ← חשבונות הבנק בכרטיס הספק בפריוריטי.
+ * ‎{ supplierBank, added, updated }‎ — החשבון כפי שנקרא מחדש מהכרטיס.
+ */
+async function saveSupplierBank(actor, b = {}) {
+  const row = rowOf(b.ref);
+  check(actor, row);
+  const sup = row.it.supplier ?? {};
+  if (!sup.code) throw new LetterError('לשורה אין קוד ספק', { status: 400 });
+  const x = { bank: digits(b.bank), branch: digits(b.branch), account: digits(b.account), iban: ibanOf(b.iban) };
+  if (!x.bank || !x.branch || !x.account) throw new LetterError('למלא בנק, סניף ומספר חשבון', { status: 400 });
+  if (x.iban && !validIban(x.iban)) throw new LetterError('ה-IBAN לא תקין (בישראל: IL ועוד 21 ספרות)', { status: 400 });
+  if (!Priority.allowed().includes(row.company)) throw new LetterError('החברה אינה פתוחה לכתיבה בפריוריטי — מעדכנים בכרטיס הספק', { status: 409 });
+  let r;
+  try { r = await SupplierCards.saveBank(row.company, sup.code, x); } catch (err) {
+    console.error(`[משימון] הוראת העברה — שמירת חשבון בכרטיס ${sup.code} ב-${row.company}:`, err.message);
+    throw new LetterError(`לא נשמר בכרטיס הספק בפריוריטי: ${err.message}`, { status: 502 });
+  }
+  const saved = (r.card?.banks ?? []).find((y) => y.account === x.account) ?? SupplierCards.mainBank(r.card) ?? x;
+  console.log(`[משימון] הוראת העברה — חשבון בנק ${r.added ? 'נוסף' : r.updated ? 'עודכן' : 'כבר היה'} בכרטיס ${sup.code} ב-${row.company} (משתמש ${actor.id})`);
+  return { supplierBank: saved, added: r.added, updated: r.updated };
 }
 
 /** המכתב מנתונים שנשמרו (‎prepare‎) — עם הלוגו והפרטים העדכניים של החברה, והחתימות (‎signers: [{ title, name, sig, at }]‎) */
@@ -426,7 +525,7 @@ async function build(actor, b = {}) {
   return { buf, fileName, ...m };
 }
 
-/** קווי החתימה לפי מורשי החתימה של החברה (בלי חתימות) — ‎null‎ כשלא הוגדרו (מנכ"ל וסמנכ"ל כספים) */
+/** קווי החתימה לפי מורשי החתימה של החברה (בלי חתימות) — ‎null‎ כשלא הוגדרו (מנכ"ל ויו"ר) */
 function defaultSigners(company) {
   const c = Settings.companies().find((x) => x.code === company);
   if (!c?.signers?.length) return null;
@@ -457,4 +556,4 @@ function missingBanks(items) {
   return [...m.values()].sort((a, b) => b.rows - a.rows || b.total - a.total);
 }
 
-module.exports = { prepare, render, defaultSigners, dmy, money, rowOf, letterFonts, missingBanks, inWords, ourAccount, calc, companyOf, logoFor, draw, pdf, options, build, supplierBankOf, companyBanks, CARD_FRESH_MS, _clearBanks: () => banksMemo.clear(), LetterError, NO_BANK, A4 };
+module.exports = { prepare, render, saveSupplierBank, attnOf, ATTN_KEY, detailsDefault, validIban, defaultSigners, dmy, money, rowOf, letterFonts, missingBanks, inWords, ourAccount, calc, companyOf, logoFor, draw, pdf, options, build, supplierBankOf, companyBanks, CARD_FRESH_MS, _clearBanks: () => banksMemo.clear(), LetterError, NO_BANK, A4 };

@@ -75,10 +75,34 @@ test('options — הסכום, אחוז הניכוי והלחן מכרטיס הס
   assert.equal(o.banks.cashname, '91012742');
   assert.equal(o.banks.asked, false);
   assert.equal(o.details, 'העברה לשוורץ אדריכלים');
-  // אין חשבון בכרטיס — לא מפיקים
+  // אין חשבון בכרטיס — לא חוסם (16.12.26): כותבים בחלון
   D.setSetting(SupplierCards.KEY, { 'raba:601308': { wtax: 6, banks: [], at: D.nowIso() } });
   o = await L.options(actor(admin), 'raba:receipt:GR1');
-  assert.match(o.blocked, /אין חשבון בנק בכרטיס הספק/);
+  assert.match(o.missing, /אין חשבון בנק בכרטיס הספק/);
+  assert.equal(o.blocked, '');
+  assert.equal(o.canSaveBank, false, 'raba אינה פתוחה לכתיבה בבדיקות');
+});
+
+test('🧾 options (16.12.26) — "פרטי העברה": המק"טים של המסמך, וברירת המחדל — התיאור של הראשון; "לידי" לפי החשבון שלנו', async (t) => {
+  D.run('DELETE FROM payment_items');
+  row('raba:receipt:GR1');
+  D.setSetting(SupplierCards.KEY, { 'raba:601308': { wtax: 0, banks: [{ bank: '11', branch: '58', account: '133584', main: true }], at: D.nowIso() } });
+  D.setSetting(L.ATTN_KEY, { 'raba:91012742': 'נורית אופל', 'kanyan1:91012742': 'אחר' });
+  const asked = [];
+  Fakes.priority(t, {
+    paymentBanks: async () => [{ cashname: '91012742', des: 'הבינלאומי 12742', n: 1 }],
+    payDocParts: async (...a) => { asked.push(a); return [{ part: 'A1', des: 'אלומיניום — חלונות' }, { part: 'B2', des: 'זיגוג' }]; }
+  });
+  let o = await L.options(actor(admin), 'raba:receipt:GR1');
+  assert.deepEqual(asked, [['raba', 'receipt', 'GR1']]);
+  assert.deepEqual(o.parts.map((x) => x.part), ['A1', 'B2']);
+  assert.equal(o.details, 'אלומיניום — חלונות');
+  assert.deepEqual(o.attn, { 91012742: 'נורית אופל' }, 'רק של החברה');
+  // המק"טים לא נקראו (תקלה) — "העברה ל<ספק>" כמו קודם
+  Fakes.priority(t, { paymentBanks: async () => [], payDocParts: async () => { throw new Error('תקלה'); } });
+  o = await L.options(actor(admin), 'raba:receipt:GR1');
+  assert.deepEqual(o.parts, []);
+  assert.equal(o.details, 'העברה לשוורץ אדריכלים');
 });
 
 test('⚡ options (10.12.26) — כרטיס שנקרא בדקות האחרונות לא נקרא שוב; ישן — נקרא; חשבונות הבנק של החברה — פעם אחת בחצי שעה; שתי הקריאות במקביל', async (t) => {
@@ -115,8 +139,14 @@ test('build — הלחן מהכרטיס (לא מהחלון); אין בכרטיס
   row('raba:receipt:GR1');
   D.setUserPref(admin.id, ToPayment.PREF, {});
   D.setSetting(SupplierCards.KEY, { 'raba:601308': { wtax: 6, banks: [], at: D.nowIso() } });
-  const body = { ref: 'raba:receipt:GR1', approved: 20000, pct: 6, cashname: '91012742', cashdes: 'הבינלאומי 12742', date: '2026-12-15', supplierBank: { account: '999' } };
+  const body = { ref: 'raba:receipt:GR1', approved: 20000, pct: 6, cashname: '91012742', cashdes: 'הבינלאומי 12742', date: '2026-12-15' };
   await assert.rejects(() => L.build(actor(admin), body), (e) => e.status === 409);
+  // (16.12.26) אין בכרטיס — מה שנכתב בחלון; חסרים בנק / סניף — 400
+  await assert.rejects(() => L.build(actor(admin), { ...body, supplierBank: { account: '999' } }), (e) => e.status === 400);
+  let p = await L.prepare(actor(admin), { ...body, supplierBank: { bank: '12', branch: '600', account: '999-114' } });
+  assert.deepEqual(p.d.supplierBank, { bank: '12', bankName: '', branch: '600', account: '999114' });
+  // יש בכרטיס — הכרטיס גובר על מה שנשלח מהחלון
+  body.supplierBank = { bank: '1', branch: '1', account: '1' };
   D.setSetting(SupplierCards.KEY, { 'raba:601308': { wtax: 6, banks: [{ bank: '11', branch: '58', account: '133584', main: true }], at: D.nowIso() } });
   await assert.rejects(() => L.build(actor(admin), { ...body, approved: 0 }), (e) => e.status === 400);
   await assert.rejects(() => L.build(actor(admin), { ...body, pct: 150 }), (e) => e.status === 400);
@@ -128,6 +158,54 @@ test('build — הלחן מהכרטיס (לא מהחלון); אין בכרטיס
   assert.equal(doc.getPageCount(), 1);
   assert.match(r.fileName, /15\.12\.2026/);
   assert.equal(D.userPrefs(admin.id)[ToPayment.PREF].raba.bt, '91012742');
+  p = await L.prepare(actor(admin), body);
+  assert.equal(p.d.supplierBank.account, '133584');
+});
+
+test('✏️ prepare (16.12.26) — IBAN רק כשסומן (ונבדק); "לידי" נזכר לחשבון שלנו; פרטי העברה', async () => {
+  D.run('DELETE FROM payment_items');
+  row('raba:receipt:GR1');
+  D.setSetting(L.ATTN_KEY, {});
+  D.setSetting(SupplierCards.KEY, { 'raba:601308': { wtax: 0, banks: [{ bank: '12', branch: '600', account: '999114', iban: 'IL530126000000000999114', main: true }], at: D.nowIso() } });
+  const body = { ref: 'raba:receipt:GR1', approved: 100, cashname: '91012742', cashdes: 'הבינלאומי 12742', attn: ' נורית אופל ', details: 'אלומיניום — חלונות' };
+  let p = await L.prepare(actor(admin), body);
+  assert.equal(p.d.supplierBank.iban, undefined, 'ברירת המחדל — מספר החשבון לבד');
+  assert.equal(p.d.attn, 'נורית אופל');
+  assert.equal(p.d.details, 'אלומיניום — חלונות');
+  assert.deepEqual(L.attnOf('raba'), { 91012742: 'נורית אופל' });
+  p = await L.prepare(actor(admin), { ...body, useIban: true });
+  assert.equal(p.d.supplierBank.iban, 'IL530126000000000999114', 'מהכרטיס');
+  p = await L.prepare(actor(admin), { ...body, useIban: true, iban: 'gb82 west 1234 5698 7654 32' });
+  assert.equal(p.d.supplierBank.iban, 'GB82WEST12345698765432');
+  await assert.rejects(() => L.prepare(actor(admin), { ...body, useIban: true, iban: 'IL540126000000000999114' }), (e) => e.status === 400 && /IBAN/.test(e.message));
+  assert.equal(L.validIban('IL530126000000000999114'), true);
+  assert.equal(L.validIban('IL5301260000000009991'), false);
+  // "לידי" שנמחק — נמחק גם מהזיכרון
+  await L.prepare(actor(admin), { ...body, attn: '' });
+  assert.deepEqual(L.attnOf('raba'), {});
+});
+
+test('✏️ saveSupplierBank (16.12.26) — לכרטיס הספק רק בחברה פתוחה לכתיבה; בנק, סניף וחשבון חובה; תקלה מפריוריטי — 502 עם ההודעה', async (t) => {
+  D.run('DELETE FROM payment_items');
+  row('test11:receipt:GR1', { company: 'test11' });
+  const { PriorityReports: Reports, Priority } = require('../../../server/integrations');
+  t.mock.method(Priority, 'allowed', () => ['test11']);
+  const calls = [];
+  t.mock.method(Reports, 'saveSupplierBank', async (...a) => { calls.push(a); return { added: true, updated: false }; });
+  t.mock.method(Reports, 'available', () => true);
+  t.mock.method(Reports, 'supplierCard', async () => ({ wtax: 0, banks: [{ bank: '12', branch: '600', account: '999114', main: true }] }));
+  await assert.rejects(() => L.saveSupplierBank(actor(plain), { ref: 'test11:receipt:GR1' }), (e) => e.status === 403);
+  await assert.rejects(() => L.saveSupplierBank(actor(admin), { ref: 'test11:receipt:GR1', bank: '12', account: '999114' }), (e) => e.status === 400);
+  const r = await L.saveSupplierBank(actor(admin), { ref: 'test11:receipt:GR1', bank: '12', branch: '600', account: '999114' });
+  assert.deepEqual(calls, [['test11', '601308', { bank: '12', branch: '600', account: '999114', iban: '' }]]);
+  assert.equal(r.added, true);
+  assert.equal(r.supplierBank.account, '999114');
+  assert.equal(SupplierCards.get('test11', '601308').banks[0].account, '999114', 'הכרטיס נקרא מחדש ונשמר');
+  t.mock.method(Reports, 'saveSupplierBank', async () => { throw new Error('אינו עומד בבדיקה חוקיות'); });
+  await assert.rejects(() => L.saveSupplierBank(actor(admin), { ref: 'test11:receipt:GR1', bank: '12', branch: '600', account: '999111' }), (e) => e.status === 502 && /בדיקה חוקיות/.test(e.message));
+  // חברה שאינה פתוחה לכתיבה
+  row('raba:receipt:GR1');
+  await assert.rejects(() => L.saveSupplierBank(actor(admin), { ref: 'raba:receipt:GR1', bank: '12', branch: '600', account: '999114' }), (e) => e.status === 409);
 });
 
 test('missingBanks — ספקים בלוח בלי חשבון בנק בכרטיס (או שלא נקרא), הרבים ראשונים', () => {
@@ -153,6 +231,33 @@ test('המכתב בפורמט הטופס, בגופן David: הסכומים, חש
   assert.match(f.regular.name, /David/);
   assert.match(f.bold.name, /David/);
   assert.equal('fax' in L.companyOf('a160226'), false);
+});
+
+test('🏷️ המכתב (16.12.26): עם לוגו — בלי השם והח.פ. מתחתיו; "לידי"; IBAN רק כשיש; סעיף 4 "פרטי העברה"; בלי מורשים — מנכ"ל ויו"ר', async (t) => {
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const base = { company: { name: 'אשל הירדן יזום ובנין', vat: '512061185', logo: PNG }, bank: 'הבינלאומי', ourAccount: '12742', date: '2026-12-16', ...L.calc(79500, 0),
+    supplier: { name: 'ש.שלמה מכירת רכב' }, supplierBank: { bank: '10', branch: '800', account: '51480017' }, kind: 'bt' };
+  const texts = [];
+  const orig = K.text;
+  t.mock.method(K, 'text', (page, str, o) => { texts.push(String(str)); return orig(page, str, o); });
+  const drawn = async (d) => { texts.length = 0; const doc = await K.L().PDFDocument.create(); return { r: await L.draw(doc, await L.letterFonts(doc), d), all: texts.join('\n') }; };
+  let { r, all } = await drawn(base);
+  assert.equal(r.sections, 3, 'בלי פרטים — בלי סעיף 4');
+  assert.doesNotMatch(all, /ח\.פ\. 512061185/, 'עם לוגו — בלי הח.פ. מתחתיו');
+  assert.doesNotMatch(all, /^אשל הירדן יזום ובנין$/m, 'עם לוגו — בלי השם מתחתיו');
+  assert.match(all, /ע"ש אשל הירדן יזום ובנין בע"מ/, 'השם — בשורת החשבון שלנו');
+  assert.doesNotMatch(all, /IBAN/);
+  assert.match(all, /^מנכ"ל$/m);
+  assert.match(all, /^יו"ר$/m);
+  assert.doesNotMatch(all, /סמנכ"ל/);
+  ({ r, all } = await drawn({ ...base, attn: 'נורית אופל', details: 'אלומיניום — חלונות', supplierBank: { ...base.supplierBank, iban: 'IL530126000000000999114' } }));
+  assert.equal(r.sections, 4);
+  assert.match(all, /^פרטי העברה:$/m);
+  assert.match(all, /^אלומיניום — חלונות$/m);
+  assert.match(all, /^נורית אופל$/m);
+  assert.match(all, /^IL53 0126 0000 0000 0999 114$/m);
+  ({ all } = await drawn({ ...base, company: { ...base.company, logo: null } }));
+  assert.match(all, /ח\.פ\. 512061185/, 'בלי לוגו — השם והח.פ. בראש');
 });
 
 test('הלוגו במכתב: מה שהועלה בהגדרות לחברה גובר על הלוגו מהבוט', () => {

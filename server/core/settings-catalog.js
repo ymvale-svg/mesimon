@@ -183,6 +183,7 @@ const INTERNAL = new Set([
   'po_pricelist_backfill', // 🔙 פריטים למחירון — הסריקה לאחור: מאיזה תאריך, של מי, מה נשאר לבדוק — po-pricelist.js
   'po_pricelist_morning_last', // ☀️ פריטים למחירון — באיזה יום נשלח מייל הבוקר למנהלת הרכש — po-pricelist.js
   'priority_waiting_found', // ✍️ המסכים עם סבב מאשרים שנמצאו בפריוריטי (פעם ביום) — priority-waiting.js
+  'transfer_attn', // ✉️ הוראת העברה — "לידי" שנכתב לכל חשבון בנק שלנו (חברה:חשבון), ברירת המחדל לפעם הבאה — transfer-letter.js
   'priority_supplier_cards', // 🏦 כרטיסי ספקים מפריוריטי — חשבון בנק וניכוי במקור, לאקסל התשלומים ול"מוכנות להעברה" — supplier-cards.js
   'payments_invoice_nag', // 🔗 סגירת חשבוניות — תזכורות לספקים: כמה נשלחו, מתי, לאן, הופסק (לפי חברה:ספק) — invoice-closing.js
   'payments_pay_day_moved', // 📅 שורות בלוח התשלומים שהכספים העבירו ל-15 אחר (מ→אל) — payments.js
