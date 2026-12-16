@@ -90,6 +90,7 @@
     doc: '<path d="M6 2h9l5 5v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M14 2v6h6M9 15l2 2 4-4"/>'
   };
   const UI = {
+    link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
     bot: '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9 17h6"/>',
     mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
     upload: '<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
@@ -1193,7 +1194,12 @@
     const payCell = (i) => {
       // 📅 הצעה (07.12.26): תשלום באותו סכום עד חודש לפני הוראת ההעברה — עוד לא "שולם"; 🏦 שולם מאשל — מחשבון של חברה אחרת
       const via = i.payVia ? `<div class="muted small">מ${esc(i.payViaName || i.payVia)}</div>` : '';
-      if (i.paidHow === 'guess' && i.paySuggest) return `<span class="pill p-warn" title="${i.payVia && !i.payOrder ? `תשלום ${esc(i.paymentRef)} מ${esc(i.payViaName || i.payVia)} באותו סכום לאותו ספק — לא חד-משמעי (כמה מסמכים / תשלומים), לבדוק ולאשר` : `תשלום ${esc(i.paymentRef)} באותו סכום לאותו ספק, עד חודש לפני הוראת ההעברה — לבדוק ולאשר`}">${ui('alert')} הצעה: שולם ${dm(i.paidAt)}?</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${via}${checkLine(i)}`;
+      // 💡 הצעה (16.12.26: "אסור שיהיה עמוס — כפתורים עם אייקונים, מינימום טקסט"): תווית אחת — סמל (אשל / ⚠) ותאריך עם "?";
+      //    מספר התשלום, מאיזו חברה ובמה — בריחוף
+      if (i.paidHow === 'guess' && i.paySuggest) {
+        const tip = `${i.payVia && !i.payOrder ? `נראה ששולם מחשבון ${esc(i.payViaName || company(i.payVia))}` : 'נראה ששולם'} · ${esc(i.paymentRef)} · ${dm(i.paidAt)} — באותו סכום לאותו ספק. לבדוק ולאשר`;
+        return `<span class="pill p-warn pay-sug" title="${tip}">${i.payVia ? '<img src="/img/eshel-mark.svg" alt="" width="14" height="14">' : ui('alert')}${dm(i.paidAt)}?</span>`;
+      }
       if (i.paidHow === 'guess') return `<span class="pill p-ok" title="תשלום ${esc(i.paymentRef)} באותו סכום לאותו ספק — עוד לא הותאם לחשבונית בפריוריטי">שולם ${dm(i.paidAt)}</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${via}${checkLine(i)}<div class="muted small">עוד בלי חשבונית ספק</div>`;
       if (i.paidHow === 'board') return `<span class="pill p-ok" title="התשלום נפתח מהלוח ונסגר בפריוריטי — מחכים לחשבונית המס">שולם ${dm(i.paidAt)}</span><div class="muted small ltr-inline">${esc(i.paymentRef)}</div>${checkLine(i)}<div class="muted small">עוד בלי חשבונית מס</div>`;
       if (vw(i) === 'paid' && i.paidHow === 'manual') return `<span class="pill p-ok">שולם ${dm(i.paidAt)}</span>${i.paymentRef ? `<div class="muted small ltr-inline">${esc(i.paymentRef)}</div>` : ''}<div class="muted small">${i.payOrder ? 'לפי הוראת העברה' : i.payNear ? 'לפי סכום ותאריך · עוד בלי חשבונית ספק' : i.payer || i.payVia ? '' : 'סומן ביד'}</div>${payerLine(i)}${r.canConfirm ? `<button type="button" class="btn small pay-unconfirm" data-ref="${esc(i.ref)}">${ui('undo')}<span>להחזיר לממתין</span></button>` : ''}`;
@@ -1221,8 +1227,11 @@
     const allCell = (i) => (i.stage === 'pending'
       ? `${i.paidHow === 'guess' || i.paidHow === 'board' ? payCell(i) : `<span class="pill p-warn">ממתין לתשלום</span><div class="muted small">${i.payDay ? `ב-${dm(i.payDay)}` : 'חסר תנאי תשלום'}</div>`}`
       : payCell(i));
+    // 💡 הצעה — שלושה כפתורי אייקון בלבד (16.12.26), ההסבר בריחוף: ✓ שולם · ✕ לא זה (לא יוצע שוב) · 🔗 שיוך לתשלום אחר
+    const icoBtn = (cls, icon, label, ref) => `<button type="button" class="btn small icon-only ${cls}" data-ref="${esc(ref)}" title="${label}" aria-label="${label}">${ui(icon)}</button>`;
+    const sugActs = (i) => `<div class="pay-acts">${icoBtn('pay-confirm ok', 'check', 'כן, שולם מזה', i.ref)}${icoBtn('ghost pay-notthis', 'x', 'לא זה — לא יוצע שוב לשורה', i.ref)}${icoBtn('ghost pay-link', 'link', 'שיוך לתשלום אחר', i.ref)}</div>`;
     const first = (i) => (r.view === 'all' ? allCell(i) : r.view === 'pending'
-      ? `${dayCell(i)}${i.paidHow === 'guess' || i.paidHow === 'board' ? `<div>${payCell(i)}</div>` : ''}${r.canConfirm ? `<div class="pay-acts">${i.paidHow === 'guess' || i.paidHow === 'board' ? `<button type="button" class="btn small pay-confirm" data-ref="${esc(i.ref)}" title="שולם בוודאות — להוציא מ'ממתין לתשלום'">${ui('check')}<span>שולם</span></button>` : ''}${i.paidHow === 'guess' && i.paySuggest ? `<button type="button" class="btn small ghost pay-notthis" data-ref="${esc(i.ref)}" title="זה לא התשלום של השורה — לא יוצע לה שוב">${ui('x')}<span>לא זה</span></button>` : ''}${i.paidHow === 'board' ? '' : `<button type="button" class="btn small ghost pay-link" data-ref="${esc(i.ref)}" title="${i.paidHow === 'guess' ? 'לא התשלום הזה? לשייך לתשלום אחר שיצא' : 'לשייך לתשלום שכבר יצא (העברה / המחאה)'}">${ui('link')}<span>${i.paidHow === 'guess' ? 'שיוך אחר' : 'שיוך לתשלום'}</span></button>`}</div>` : ''}`
+      ? `${dayCell(i)}${i.paidHow === 'guess' || i.paidHow === 'board' ? `<div>${payCell(i)}</div>` : ''}${r.canConfirm && i.paidHow === 'guess' && i.paySuggest ? sugActs(i) : r.canConfirm ? `<div class="pay-acts">${i.paidHow === 'guess' || i.paidHow === 'board' ? `<button type="button" class="btn small pay-confirm" data-ref="${esc(i.ref)}" title="שולם בוודאות — להוציא מ'ממתין לתשלום'">${ui('check')}<span>שולם</span></button>` : ''}${i.paidHow === 'board' ? '' : `<button type="button" class="btn small ghost pay-link" data-ref="${esc(i.ref)}" title="${i.paidHow === 'guess' ? 'לא התשלום הזה? לשייך לתשלום אחר שיצא' : 'לשייך לתשלום שכבר יצא (העברה / המחאה)'}">${ui('link')}<span>${i.paidHow === 'guess' ? 'שיוך אחר' : 'שיוך לתשלום'}</span></button>`}</div>` : ''}`
       : payCell(i));
     // 🧾 "חשבונית ספק" (כספים ומנהל מערכת): טיוטא שכבר נוצרה — קישור; אחרת כפתור (בינתיים — קבלות סחורה)
     // טיוטא שכבר נוצרה — מי יצר ומתי ("API VPLANS" בפריוריטי בלבל — 02.12.26)

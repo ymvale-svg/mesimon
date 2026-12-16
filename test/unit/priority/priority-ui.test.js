@@ -195,6 +195,12 @@ test('תשלומים — המועד: בלי "באיחור" / "לא שולם" מ�
   // ❌ "לא זה" (10.12.26) — להצעה; ‎POST …/not-this‎
   assert.match(pay, /pay-notthis/);
   assert.match(pay, /\/api\/priority\/payments\/not-this/);
+  // 💡 הצעה — לא עמוס (16.12.26): תווית אחת (סמל + תאריך) ושלושה כפתורי אייקון בלי טקסט, ההסבר בריחוף
+  const sug = pay.slice(pay.indexOf('const sugActs'), pay.indexOf('\n', pay.indexOf('const sugActs')));
+  assert.equal((sug.match(/icoBtn\(/g) || []).length, 3);
+  assert.match(pay, /const icoBtn = [^\n]*icon-only[^\n]*aria-label="\$\{label\}">\$\{ui\(icon\)\}<\/button>/);
+  assert.match(js, /const UI = \{[\s\S]*?\n    link: '/); // לכפתור השיוך היה ‎ui('link')‎ בלי אייקון
+  assert.match(pay, /class="pill p-warn pay-sug" title="\$\{tip\}"/);
   assert.match(pay, /כבר משויך ל-/);
   // נסגרת ב-Esc ובלחיצה בחוץ
   assert.match(pay, /ev\.key === 'Escape'/);
