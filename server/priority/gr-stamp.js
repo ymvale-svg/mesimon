@@ -45,7 +45,7 @@ async function draw(doc, page, { docno, date }, area) {
   PdfKit.roundRect(page, { x: at.x, y: at.y, width: sw, height: sh, radius: 5, color: '#ffffff', borderColor: BRAND, borderWidth: Math.max(1, sw / 120) });
   const cx = at.x + sw / 2;
   const t1 = String(docno);
-  page.drawText(t1, { x: cx - f.bold.widthOfTextAtSize(t1, big) / 2, y: at.y + sh - big * 1.25, size: big, font: f.bold, color: PdfKit.color(BRAND) });
+  PdfKit.text(page, t1, { x: cx, y: at.y + sh - big * 1.25, size: big, font: f.bold, color: BRAND, align: 'center' });
   PdfKit.text(page, `נקלט בפריוריטי · ${date}`, { x: cx, y: at.y + small * 0.9, size: small, font: f.regular, color: '#334155', align: 'center' });
   return at;
 }
