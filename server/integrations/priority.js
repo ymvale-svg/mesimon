@@ -1397,16 +1397,16 @@ const oneDoc = (field, docno) => (docno ? ` and ${field} eq '${q(docno)}'` : '')
 
 const payReceipts = async (company, docno = null) => rows(await call(company, 'GET',
   `DOCUMENTS_P?$filter=${enc(`STATDES eq '${PAY_STATUS.receipt}' and IVALL ne 'Y'${oneDoc('DOCNO', docno)}`)}`
-  + '&$select=DOCNO,CURDATE,SUPNAME,CDES,BOOKNUM,IVBOODNUM,PROJDOCNO,PROJDES,QPRICE,PERCENT,DISPRICE,VAT,TOTPRICE,CODE,MED_MXPAYCODE,USERLOGIN,OWNERLOGIN'
+  + '&$select=DOCNO,CURDATE,UDATE,SUPNAME,CDES,BOOKNUM,IVBOODNUM,PROJDOCNO,PROJDES,QPRICE,PERCENT,DISPRICE,VAT,TOTPRICE,CODE,MED_MXPAYCODE,USERLOGIN,OWNERLOGIN'
   + `&$expand=TRANSORDER_P_SUBFORM($select=KLINE,QPRICE,IVNUM)&$top=${PAY_TOP}`)).map(strip);
 
 const payPartials = async (company, docno = null) => rows(await call(company, 'GET',
   `MED_DOCUMENTS_P?$filter=${enc(`(${PARTIAL_STATUSES.map((x) => `STATDES eq '${x}'`).join(' or ')})${oneDoc('DOCNO', docno)}`)}`
-  + `&$select=DOCNO,CURDATE,SUPNAME,CDES,ORDNAME,BOOKNUM,PROJDOCNO,PROJDES,DISPRICE,TOTPRICE,CODE,MED_PAYCODE,USERLOGIN,OWNERLOGIN&$top=${PAY_TOP}`)).map(strip);
+  + `&$select=DOCNO,CURDATE,UDATE,SUPNAME,CDES,ORDNAME,BOOKNUM,PROJDOCNO,PROJDES,DISPRICE,TOTPRICE,CODE,MED_PAYCODE,USERLOGIN,OWNERLOGIN&$top=${PAY_TOP}`)).map(strip);
 
 const payDeals = async (company) => rows(await call(company, 'GET',
   `DINVOICES?$filter=${enc(`STATDES eq '${PAY_STATUS.deal}'`)}`
-  + `&$select=IVNUM,IVDATE,SUPNAME,SUPDES,BOOKNUM,PROJDOCNO,PROJDES,DISPRICE,TOTPRICE,CODE,PAYDATE,OWNERLOGIN&$top=${PAY_TOP}`)).map(strip);
+  + `&$select=IVNUM,IVDATE,TYPEDDATE,SUPNAME,SUPDES,BOOKNUM,PROJDOCNO,PROJDES,DISPRICE,TOTPRICE,CODE,PAYDATE,OWNERLOGIN&$top=${PAY_TOP}`)).map(strip);
 
 /**
  * 🧾 חשבוניות ספק פתוחות ללוח (07.12.26, הנהלת החשבונות: "חשבוניות ספק שטרם בוצע עליהן BT — יופיעו בלוח, כי צריך לסגור אותן").
@@ -1419,10 +1419,33 @@ async function payOpenInvoices(company, ivnums) {
   for (let i = 0; i < list.length; i += 20) {
     const part = list.slice(i, i + 20);
     out.push(...rows(await call(company, 'GET', `PINVOICES?$filter=${enc(`FINAL eq 'Y' and (${part.map((x) => `IVNUM eq '${q(x)}'`).join(' or ')})`)}`
-      + '&$select=IVNUM,IVDATE,SUPNAME,SUPDES,BOOKNUM,PROJDOCNO,PROJDES,DISPRICE,TOTPRICE,CODE,PAYDATE,OWNERLOGIN,STATDES'
+      + '&$select=IVNUM,IVDATE,TYPEDDATE,SUPNAME,SUPDES,BOOKNUM,PROJDOCNO,PROJDES,DISPRICE,TOTPRICE,CODE,PAYDATE,OWNERLOGIN,STATDES'
       + '&$expand=PIVDOC_SUBFORM($select=DOCNO)')).map(strip));
   }
   return out.filter((r) => !/מבוטל/.test(r.STATDES ?? ''));
+}
+
+/**
+ * 📥 תאריך הקליטה בפריוריטי (16.12.26) למסמכים שכבר בלוח מלפני שהשדה נוסף — בקבוצות של 20, קריאה בלבד.
+ * קבלה / חשבון חלקי — ‎UDATE‎ (מתי נקלט / עודכן לאחרונה); חשבון עסקה / חשבונית ספק — ‎TYPEDDATE‎ (תאריך ההקלדה).
+ * ‎Map(docno → 'YYYY-MM-DDTHH:MM…')‎.
+ */
+const ENTERED_SRC = {
+  receipt: ['DOCUMENTS_P', 'DOCNO', 'UDATE'], partial: ['MED_DOCUMENTS_P', 'DOCNO', 'UDATE'],
+  deal: ['DINVOICES', 'IVNUM', 'TYPEDDATE'], invoice: ['PINVOICES', 'IVNUM', 'TYPEDDATE']
+};
+async function payEntered(company, type, docnos) {
+  const src = ENTERED_SRC[type];
+  const out = new Map();
+  if (!src) return out;
+  const [entity, key, field] = src;
+  const list = [...new Set((docnos ?? []).map(String).filter(Boolean))];
+  for (let i = 0; i < list.length; i += 20) {
+    const part = list.slice(i, i + 20);
+    const got = rows(await call(company, 'GET', `${entity}?$filter=${enc(part.map((x) => `${key} eq '${q(x)}'`).join(' or '))}&$select=${key},${field}`));
+    for (const r of got) if (r[field]) out.set(String(r[key]), String(r[field]));
+  }
+  return out;
 }
 
 /*
@@ -1952,7 +1975,7 @@ module.exports = {
   receiptLines, finalOrders, ordersSince, ordersByName, orderForNotice, demandInitiator, demandForNotice, projectManager, priorityUser,
   readDialog, createReceipt, addOrderLine, addFreeLine, setLineQty, setLineDes, setHeader, attach, deleteAttachment, setDialog, finalizeReceipt, cancelReceipt, receiptStatus, deleteLines,
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
-  PAY_STATUS, PARTIAL_STATUSES, payReceipts, payPartials, payDeals, payOpenInvoices, payDocStatus, payInvoices, payLedger,
+  PAY_STATUS, PARTIAL_STATUSES, payReceipts, payPartials, payDeals, payOpenInvoices, payEntered, payDocStatus, payInvoices, payLedger,
   createSupplierInvoice, pullToInvoice, addInvoiceLine, supplierInvoice, attachToInvoice, setInvoiceAccount, lastExpenseAccount, suppliersIndex, supplierVat,
   paymentBanks, createPayment, paymentDoc, paymentDraft, setPaymentDate, paymentRefInfo, docFiles, attachFile, FILE_KEYS, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart, openPriceList, ordersOfOwner, priceListNames,

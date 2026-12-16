@@ -503,6 +503,9 @@ button.kpi:hover:not([aria-pressed="true"]) { background: var(--surface-2); }
   table.t.pay-t td.pay-amt { order: 2; flex: none; font-size: 15px; color: var(--text); text-align: end; }
   table.t.pay-t td.pay-amt .small { display: block; font-weight: 400; max-width: 120px; white-space: normal; }
   table.t.pay-t td.pay-amt .small::before { content: none; }
+  /* 16.12.26 — בטלפון בלי כותרות: מה זה התאריך הנוסף והסכום הנוסף */
+  table.t.pay-t td.pay-entered:not(:empty)::before { content: "נקלט "; }
+  table.t.pay-t td.pay-amt-ex:not(:empty)::before { content: "לפני מע״מ "; }
   table.t.pay-t td.pay-day::before { content: "תשלום "; color: var(--mute); }
   table.t.pay-t td[data-label="פרויקט"], table.t.pay-t td[data-label="יוזם"] { flex-basis: 100%; }
   table.t.pay-t td[data-label="פרויקט"] { margin-top: 2px; }
@@ -1016,3 +1019,7 @@ td[data-pl-row] .row-actions { margin-top: 4px; }
 .cf-pop .cf-list span:first-of-type { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cf-pop .cf-n, .cf-pop .cf-more { color: var(--mute); font-size: 12px; }
 .cf-pop .cf-acts { display: flex; gap: 6px; justify-content: flex-end; }
+.cf-sortable { cursor: pointer; user-select: none; }
+.cf-sortable:hover { color: var(--brand-ink); }
+.cf-sortable[aria-sort="ascending"]::after { content: ' ↑'; color: var(--brand-ink); }
+.cf-sortable[aria-sort="descending"]::after { content: ' ↓'; color: var(--brand-ink); }
