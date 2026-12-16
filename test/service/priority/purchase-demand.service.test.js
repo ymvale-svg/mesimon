@@ -2416,3 +2416,27 @@ test('דרישה שמחכה לתשובה על פריט: "תפסיק לכתוב �
     assert.equal(D.userPrefs(u.id)?.botPrefs?.tips, false, how);
   }
 });
+
+test('🏗️ עובד אלעד — דרישה רק לפרויקט שלו: הפרויקט היחיד נבחר לבד, בלי שאלה; "פרויקט נהריה" — לא קיים בשבילו (16.12.26)', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  H.D.run('INSERT OR IGNORE INTO departments (name, created_at) VALUES (?, ?)', 'אתר אלעד (דרישה)', H.D.nowIso());
+  const dept = H.D.get('SELECT id FROM departments WHERE name = ?', 'אתר אלעד (דרישה)').id;
+  H.D.run('INSERT OR REPLACE INTO priority_projects (org_id, company, code, name, department_id, updated_at) VALUES (1, ?, ?, ?, ?, ?)', 'test11', 'PR1', 'אלעד 49 צפון', dept, H.D.nowIso());
+  H.D.run('UPDATE users SET department_id = ? WHERE id = ?', dept, u.id);
+  priority(t);
+  ai(t);
+  const { say } = H.chat(t, u);
+  try {
+    let r = await say('דרישת רכש');
+    assert.doesNotMatch(r.text, /לאיזה פרויקט/, 'פרויקט אחד בהיקף — בלי שאלה');
+    assert.doesNotMatch(r.text, /נהריה/);
+    r = await say('אתרי');
+    assert.match(r.text, /פרויקט: \*אלעד 49 צפון\* \(PR1\)/);
+    r = await say('פרויקט נהריה');
+    assert.doesNotMatch(r.text, /פרויקט: \*נהריה מגרש 12\*/, 'פרויקט של אתר אחר — לא נבחר');
+  } finally {
+    H.D.run('DELETE FROM priority_projects');
+    H.D.run('UPDATE users SET department_id = NULL WHERE id = ?', u.id);
+  }
+});
