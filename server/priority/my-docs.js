@@ -17,6 +17,8 @@
  *
  * **מי רואה מה** — כמו במסך התשלומים: כל עובד — את שלו; מנהל מחלקה — גם של העובדים שלו (‎Access.teamOf‎);
  * הנהלה ומחלקת כספים (‎Access.can(actor, 'payments')‎) — הכל. "שלי" / "שעשיתי" — רק של השואל.
+ * 🏗️ **עובד פרויקט** (‎project-scope.js‎, 16.12.26) — כל המסמכים והתשלומים של הפרויקטים שלו, ורק שלהם (גם של אחרים בפרויקט);
+ * ההזמנות והדרישות — רק בפרויקטים שלו, ובלי שם פרויקט — בפרויקטים שלו.
  *
  * אין כאן וואטסאפ: ‎request‎ / ‎answer‎ מחזירים ‎{ text, buttons, draft, result }‎ — הבוט שולח (‎wa-flows.js‎).
  */
@@ -27,6 +29,8 @@ const Access = require('./priority-access');
 const Approvals = require('./priority-approvals');
 const Waiting = require('./priority-waiting');
 const Payments = require('./payments');
+const ProjectScope = require('./project-scope');
+const PriorityPrefs = require('./priority-prefs');
 
 const ORG = 1;
 const KIND = 'my_docs';
@@ -88,16 +92,20 @@ const KIND_RE = {
 };
 /** "הוזמן?" — שאלה על הזמנה בשפה חופשית: "הוזמנה מכולה למגרש 50?" (26.11.26) */
 const ORDERED = heWord('הוזמן|הוזמנה|הוזמנו|הזמינו|הזמנו|הזמנתם');
+/** "היה הזמנה של פחים שחורים", "יש כבר הזמנה לשקיות?" — גם זו שאלת "הוזמן?" (16.12.26, סרטון מאלעד) */
+const ORDER_Q = /(?<![\u0590-\u05FF])(?:ה|ו)?(?:היה|היתה|הייתה|יש|נעשתה|נפתחה|עשו|עשינו|פתחו|פתחנו)\s+(?:כבר\s+|פעם\s+)?(?:\S+\s+)?הזמנ(?:ה|ת|ות)(?![\u0590-\u05FF])/;
+/** המחאות / צ'קים / העברה בנקאית — תשלום (16.12.26) */
+const CHECK = /(?<![\u0590-\u05FF])(?:[הוש]|כש)?(?:המחא(?:ה|ות|ת)|צ['׳]?ק(?:ים)?|שיק(?:ים)?)(?![\u0590-\u05FF])|העבר(?:ה|ות)\s+(?:ה)?בנקאי/;
 /** מילים שאינן הפריט ("6 מטר") */
 const UNITS = new Set(['מטר', 'מטרים', 'מר', 'יח', 'יחידות', 'קוב', 'טון', 'ליטר', 'סמ', 'ממ', 'קג', 'למגרש', 'מגרש', 'בפרויקט', 'לפרויקט', 'פרויקט', 'לאתר', 'באתר']);
-const ANY_DOC = new RegExp(`חשבוני(?:ת|ות)|(?<![${HE}])(?:ה)?תשלומ`);
+const ANY_DOC = new RegExp(`חשבוני(?:ת|ות)|(?<![${HE}])(?:[הוש]|כש)?תשלומ`);
 const DOCNO = /(?:^|[^A-Za-z])([A-Za-z]{1,3})?\s*(\d{4,})/;
 
 const STOP = new Set(('של על את עם אם מה מתי איפה האם כבר עוד לא כן זה זו הוא היא שלי שלו שלה לי לו אני אנחנו הזה הזאת '
   + 'ששלחתי שלחתי שעשיתי עשיתי שפתחתי פתחתי שהעברתי העברתי שקלטתי קלטתי שהגשתי הגשתי רכש סחורה הסחורה משלוח '
   + 'חשבון החשבון חשבונית החשבונית חשבוניות המצב קורה קרה עומד עומדת נמצא נמצאת סטטוס ומתי מתי וכמה כמה נשאר יצא בכלל יש אין '
   + 'הפכה הפכו נפתחה נפתח נפתחו ממנה ממנו האם ספק עליה עליו נקלטה '
-  + 'קבלת תעודת תשלומים חוזים דרישות חשבונות '
+  + 'קבלת תעודת תשלומים חוזים דרישות חשבונות מגיע מגיעה מגיעים יגיע תגיע יגיעו הגיע הגיעה הגיעו היה היתה הייתה פעם עשו עשינו פתחו פתחנו פתוחה פתוחות פתוח האחרונה האחרונות אחרונה '
   + 'תגיד תגידי תבדוק תבדקי בדוק תראה תראי רוצה לדעת בבקשה היום אתמול בפריוריטי פריוריטי לתשלום ישולם כבר ואם או גם').split(' '));
 
 const FINALS = { 'ך': 'כ', 'ם': 'מ', 'ן': 'נ', 'ף': 'פ', 'ץ': 'צ' };
@@ -110,7 +118,7 @@ function variants(w) {
   for (let i = 0; i < 2 && x.length > 3 && 'הלבשומכ'.includes(x[0]); i++) { x = x.slice(1); out.push(x); }
   return out;
 }
-const isStop = (w) => variants(w).some((v) => STOP.has(v) || STOP_N.has(norm(v))) || PAID.test(w) || ORDERED.test(w) || APPROVED.test(w)
+const isStop = (w) => variants(w).some((v) => STOP.has(v) || STOP_N.has(norm(v))) || PAID.test(w) || ORDERED.test(w) || APPROVED.test(w) || CHECK.test(w)
   || Object.values(KIND_RE).some((re) => re.test(w));
 
 /**
@@ -121,15 +129,15 @@ function parse(text) {
   const t = String(text ?? '');
   let kinds = Object.keys(KIND_RE).filter((k) => KIND_RE[k].test(t));
   if (kinds.includes('partial')) kinds = kinds.filter((k) => k !== 'contract');   // "החשבון החלקי של החוזה" — החשבון
-  if (ORDERED.test(t) && !kinds.includes('order')) kinds.push('order');
+  if ((ORDERED.test(t) || ORDER_Q.test(t)) && !kinds.includes('order')) kinds.push('order');
   if (kinds.includes('order') && kinds.length > 1) kinds = kinds.filter((k) => k !== 'order');   // "הדרישה הפכה להזמנה?" — הדרישה
   const m = t.match(DOCNO);
   const number = m ? m[2] : '';
   const personWord = (t.match(new RegExp(`(?<![${HE}])של\\s+([${HE}]{2,})`, 'g')) ?? [])
     .map((x) => x.replace(/^של\s+/, '')).find((w) => !STOP.has(w) && !isStop(w)) ?? '';
-  const words = t.replace(/[^֐-׿a-zA-Z0-9\s]/g, ' ').split(/\s+/)
+  const words = t.replace(new RegExp(CHECK.source, 'g'), ' ').replace(/[^֐-׿a-zA-Z0-9\s]/g, ' ').split(/\s+/)
     .filter((w) => w.length >= 2 && !/^\d+$/.test(w) && !/^[A-Za-z]{1,3}$/.test(w) && !isStop(w)).map(norm);
-  const wantsPaid = PAID.test(t) || HOW_MUCH.test(t);
+  const wantsPaid = PAID.test(t) || HOW_MUCH.test(t) || CHECK.test(t);
   return {
     kinds, number, words, personWord: norm(personWord),
     wants: { paid: wantsPaid, approved: APPROVED.test(t) || (!wantsPaid && WHERE.test(t)), invoice: INVOICE_Q.test(t) },
@@ -145,10 +153,40 @@ function isRequest(text) {
   if (TASK_CMD.test(t)) return false;
   if (WAIT_ME.test(t) || SENT_Q.test(t)) return true;
   if (COMMAND.test(t)) return false;
-  if (ORDERED.test(t)) return true;
+  if (ORDERED.test(t) || ORDER_Q.test(t)) return true;
   const status = PAID.test(t) || APPROVED.test(t) || WHERE.test(t) || HOW_MUCH.test(t) || INVOICE_Q.test(t);
-  const doc = Object.values(KIND_RE).some((re) => re.test(t)) || ANY_DOC.test(t) || /[A-Za-z]{2,3}\s*\d{4,}/.test(t);
-  return status && doc;
+  return status && isDocWord(t);
+}
+
+const isDocWord = (t) => Object.values(KIND_RE).some((re) => re.test(t)) || ANY_DOC.test(t) || CHECK.test(t) || /[A-Za-z]{2,3}\s*\d{4,}/.test(t);
+
+/**
+ * 🚦 שער פריוריטי בבוט (16.12.26, ישראל: "כל ההטיות של דרישות רכש, הזמנות, תשלומים, חשבוניות, המחאות — בודק בפריוריטי ולא
+ * הולך לעוזר"): מילה של מסמך בפריוריטי, בכל הטיה, ואינה פקודה אחרת (מייל, משימה, תזכורת). פתיחת דרישה / קבלת סחורה —
+ * כבר נתפסה לפני כן בבוט (‎PurchaseDemand.opens‎, ‎GoodsReceipt‎). טהור.
+ */
+function isTopic(text) {
+  const t = String(text ?? '').trim();
+  if (!t || t.length > 300 || TASK_CMD.test(t) || COMMAND.test(t) || DESIGN.test(t)) return false;
+  return isRequest(t) || isDocWord(t);
+}
+/** "לעצב הזמנה לאירוע" — הזמנה שאינה הזמנת רכש (לאינסטינקט) */
+const DESIGN = /עצב|מעוצב|פלאייר|מודע(?:ה|ת)|(?:הזמנ(?:ה|ות))\s+(?:ל|של\s+)(?:ה)?(?:חתונה|בר\s*מצו|בת\s*מצו|ברית|אירוע|יום\s*הולדת|מסיבה|כנס|פגישה|ישיבה)/;
+
+/*
+ * ➕ הודעת המשך ("ושקיות זבל", "וגם חותמות למנהלים") עד 10 דקות אחרי שאלת "הוזמן?" — אותה שאלה, עם הפריט החדש
+ * ובאותו פרויקט (16.12.26: העובד שלח שלוש הודעות, ושתיים מהן הלכו לעוזר).
+ */
+const FOLLOW_MS = 10 * 60 * 1000;
+const lastOrderAsk = new Map();
+const FOLLOW = /^\P{L}*(?:וגם\s+|גם\s+|ו(?=[\u0590-\u05FF]{2}))(.+)$/u;
+function continuation(userId, text) {
+  const t = String(text ?? '').trim();
+  const last = lastOrderAsk.get(Number(userId));
+  if (!last || Date.now() - last.at > FOLLOW_MS) return null;
+  const m = t.match(FOLLOW);
+  if (!m || t.split(/\s+/).length > 6 || /[?？]/.test(t) || isTopic(t)) return null;
+  return `היה הזמנה של ${m[1].trim()}${last.project ? ` ב${last.project}` : ''}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -232,6 +270,11 @@ function scopeOf(actor, q) {
       return { all: false, ids: new Set([hit[0].id]), person: hit[0], companies: viaFinance ? new Set(Access.paymentCompanies(actor, realCompanies())) : null };
     }
   }
+  // 🏗️ עובד פרויקט — כל מה שבפרויקטים שלו (של כל העובדים בהם), ורק בחברות של הפרויקטים (16.12.26)
+  const proj = ProjectScope.of(actor);
+  if (!proj.all && !finance) {
+    return { all: true, proj, companies: new Set(ProjectScope.companies(proj, Access.filterCompanies(actor, realCompanies()))), ids: new Set([me, ...team]), person: null };
+  }
   // הנהלה וכספים — הכל, בחברות שלהם לפי המטריצה של משימון פריוריטי (כמו במסך התשלומים)
   return { all: finance, companies: finance ? new Set(Access.paymentCompanies(actor, realCompanies())) : null, ids: new Set([me, ...team]), person: null };
 }
@@ -313,7 +356,7 @@ async function gather(actor, q, { today } = {}) {
     const owners = d.owners ?? [];
     if (!mine(owners, row.company) && !botKeys.has(`${row.company}:${row.docno}`)) continue;
     const it = blank(row.type, row.company, row.docno);
-    it.about = d.supplier?.name || d.supplier?.code || ''; it.project = d.project?.name || ''; it.date = d.date || '';
+    it.about = d.supplier?.name || d.supplier?.code || ''; it.project = d.project?.name || ''; it.projectCode = d.project?.code || ''; it.date = d.date || '';
     it.owners = owners; it.contract = d.contract || '';
     it.pay = payOf(row, d, run);
     // ברשימת התשלומים = כבר אושר / סופי (קבלה סופית, חלקי "אושרה", עסקה "מאושרת")
@@ -350,7 +393,7 @@ async function gather(actor, q, { today } = {}) {
     if (!inCompany(w.company)) continue;
     if (!docs.has(key) && !(scope.all || ownerNames.has(w.owner))) continue;
     const it = blank(docs.get(key)?.kind ?? kind, w.company, w.docno);
-    it.about = w.party || ''; it.project = w.project || ''; it.date = isoDay(w.since);
+    it.about = w.party || ''; it.project = w.project || ''; it.projectCode = w.project_code || ''; it.date = isoDay(w.since);
     it.approval = { state: 'waiting', status: w.status, signer: w.signer_user_id ? userName(w.signer_user_id) : '', signerLogin: w.signer || '', since: isoDay(w.since), orders: [] };
     if (w.amount != null && !docs.get(key)?.pay) it.amountHint = Number(w.amount);
     put(it);
@@ -359,15 +402,20 @@ async function gather(actor, q, { today } = {}) {
   if (q.kinds.includes('contract')) await liveContracts(scope, q, put, live);
   // 5. דרישות שנפתחו ישר בפריוריטי (לא בבוט)
   if (q.kinds.includes('demand')) await liveDemands(scope, put, live);
+  if (q.kinds.includes('demand') && scope.proj) await projectDemandDocs(scope, put, live);
 
-  return { scope, docs: [...docs.values()], errors: live.errors, live };
+  // 🏗️ עובד פרויקט — רק מה שבפרויקטים שלו (ומה שהוא עצמו שלח)
+  const me = Number(actor.id);
+  const list = [...docs.values()].filter((d) => !scope.proj || d.owners.some((o) => Number(o) === me)
+    || ProjectScope.has(scope.proj, d.company, d.projectCode, d.project));
+  return { scope, docs: list, errors: live.errors, live };
 }
 
 const chunks = (xs, n) => { const out = []; for (let i = 0; i < xs.length; i += n) out.push(xs.slice(i, i + n)); return out; };
 
 /** דרישות של העובד מפריוריטי (‎INITUSERLOGIN‎ / ‎OWNERLOGIN‎), בכל החברות */
 async function liveDemands(scope, put, live) {
-  if (scope.all || !Priority.isEnabled()) return;
+  if ((scope.all && !scope.proj) || !Priority.isEnabled()) return;
   const pairs = await loginPairs(scope.ids);
   if (!pairs.length) return;
   const idOf = (login) => pairs.find((p) => p.login.toLowerCase() === String(login ?? '').toLowerCase())?.id;
@@ -384,6 +432,25 @@ async function liveDemands(scope, put, live) {
       const state = approvalOf(d.STATDES);
       it.approval = { state, status: d.STATDES || '', signerLogin: state === 'waiting' ? (Priority.nextSigner(d) || '') : '', signer: '', since: '', orders: [] };
       it.owners = [idOf(d.INITUSERLOGIN)].filter(Boolean);
+      put(it);
+    }
+  });
+}
+
+/** 🏗️ עובד פרויקט — הדרישות של הפרויקטים שלו מפריוריטי, של כל מי שפתח אותן (16.12.26) */
+async function projectDemandDocs(scope, put, live) {
+  if (!Priority.isEnabled()) return;
+  const since = new Date(Date.now() - DEMAND_DAYS * DAY).toISOString().slice(0, 10);
+  const projects = scope.proj.projects.filter((p) => !scope.companies || scope.companies.has(p.company)).slice(0, 8);
+  await pool(projects, async (p) => {
+    let list = [];
+    try { list = await Priority.projectDemands(p.company, p.code, since); } catch (err) { live.errors.push(`${p.company}: ${err.message}`); return; }
+    for (const d of list) {
+      const it = blank('demand', p.company, d.PRDNO);
+      it.project = d.PROJDES || p.name; it.about = d.PROJDES || p.name; it.date = isoDay(d.CURDATE);
+      it.note = itemsNote(d.PRDITEMS_SUBFORM); it.projectCode = d.PROJDOCNO || p.code; it.since = it.date;
+      const state = approvalOf(d.STATDES);
+      it.approval = { state, status: d.STATDES || '', signerLogin: state === 'waiting' ? (Priority.nextSigner(d) || '') : '', signer: '', since: '', orders: [] };
       put(it);
     }
   });
@@ -425,6 +492,16 @@ async function liveContracts(scope, q, put, live) {
 /** מי מחפש בהזמנות: מי שיש לו פריוריטי בבוט (מסמך כלשהו במטריצה), הנהלה וכספים, מנהלי מערכת */
 const mayOrders = (actor) => Access.of(actor).docs.length > 0;
 const stems = (w) => [...new Set(variants(w).flatMap((v) => (v.length >= 4 ? [v, v.slice(0, -1)] : [v])))];
+/** רבים ← יחיד: "שקיות" ← "שקית", "פחים" ← "פח" (מנורמל: ם ← מ) */
+const singular = (v) => (v.length >= 4 && v.endsWith('ות') ? [v.slice(0, -2) + 'ת', v.slice(0, -2)] : v.length >= 3 && v.endsWith('ימ') ? [v.slice(0, -2)] : []);
+/** האם מילה מהשאלה מופיעה בתיאור הפריט. מילה קצרה (2 אותיות, "פח") — רק כמילה שלמה, לא בתוך "פחית" */
+function hits(pdes, w) {
+  const words = norm(pdes).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const h = norm(pdes);
+  return [...new Set([...stems(w), ...variants(w).flatMap(singular)])].some((v) => (v.length <= 2
+    ? words.some((x) => x === v || x === `${v}ימ` || variants(x).includes(v))
+    : h.includes(v)));
+}
 const ORDER_DAYS = 365;
 
 /**
@@ -434,41 +511,99 @@ const ORDER_DAYS = 365;
 async function liveOrders(actor, q, put, live) {
   if (!mayOrders(actor)) { live.ordersDenied = true; return; }
   if (!Priority.isEnabled()) return;
+  // 🏗️ עובד פרויקט — רק הפרויקטים שלו (‎project-scope.js‎, 16.12.26)
+  const scope = ProjectScope.of(actor);
   // הפרויקט — רק מהמילים של השאלה (בלי "האם", "הוזמן", "מטר") ומהמספרים ("50"); מספר שמופיע בשם — קודם (‎כרמיאל ≠ מגרש 50‎)
+  // הזמנה לפי מספר ("מתי מגיע הברזל מ-PO26000123?") — ההזמנה עצמה, בחברות שבהיקף
+  const po = String(q.text).match(/PO\s*\d{6,}/i)?.[0]?.replace(/\s+/g, '').toUpperCase();
+  if (po) {
+    for (const c of ProjectScope.companies(scope, Access.filterCompanies(actor, realCompanies()))) {
+      const o = await Priority.orderForNotice(c, po).catch(() => null);
+      if (!o?.ORDNAME) continue;
+      if (!ProjectScope.has(scope, c, o.PROJDOCNO, o.PROJDES)) { live.outOfScope = [o.PROJDES || o.PROJDOCNO || po]; return; }
+      const it = blank('order', c, o.ORDNAME);
+      it.about = o.CDES || ''; it.project = o.PROJDES || ''; it.date = isoDay(o.CURDATE); it.score = 0;
+      it.note = (o.lines ?? []).slice(0, 4).map((l) => `${l.PDES} ${Number(l.TQUANT ?? 0).toLocaleString('he-IL')} ${l.TUNITNAME ?? ''}`.trim()
+        + (isoDay(l.DUEDATE) ? ` · אספקה ${dmy(isoDay(l.DUEDATE))}` : '')).join(' | ');
+      it.approval = { state: approvalOf(o.STATDES), status: o.STATDES || '', signer: '', signerLogin: '', since: '', orders: [] };
+      put(it);
+      live.projects = [o.PROJDES || o.PROJDOCNO || ''].filter(Boolean); live.itemWords = []; live.byNumber = po;
+      return;
+    }
+  }
   const nums = String(q.text).match(/\d{2,}/g) ?? [];
   const ptext = [...q.words.filter((w) => !UNITS.has(w)), ...nums].join(' ');
   const found = [];
-  // רק בחברות שהעובד מורשה בהן במטריצה
-  await pool(Access.filterCompanies(actor, realCompanies()), async (c) => {
+  // רק בחברות שהעובד מורשה בהן במטריצה, ושבהיקף שלו
+  const cos = ProjectScope.companies(scope, Access.filterCompanies(actor, realCompanies()));
+  const allCos = Access.filterCompanies(actor, realCompanies());
+  await pool(allCos, async (c) => {
     const list = await Priority.projects(c).catch(() => []);
     for (const p of Priority.matchProjects(list, ptext)) {
       const numHits = nums.filter((n) => new RegExp(`(^|\\D)${n}(\\D|$)`).test(p.des)).length;
-      found.push({ c, p, rank: numHits * 100 + p.score });
+      found.push({ c, p, rank: numHits * 100 + p.score, ok: cos.includes(c) && ProjectScope.has(scope, c, p.code, p.des) });
     }
   });
-  const best = Math.max(0, ...found.map((x) => x.rank));
-  const projects = found.filter((x) => x.rank === best).slice(0, 4);
+  const inside = found.filter((x) => x.ok);
+  const best = Math.max(0, ...inside.map((x) => x.rank));
+  let projects = inside.filter((x) => x.rank === best).slice(0, 4);
+  // פרויקט שנאמר במפורש (המספר שלו בשאלה) ואינו שלו — לא מחפשים בו, ולא מחליפים אותו בפרויקט אחר
+  const outside = found.filter((x) => !x.ok && x.rank >= 100 && x.rank > best);
+  if (outside.length) { live.outOfScope = [...new Set(outside.map((x) => x.p.des))].slice(0, 2); return; }
+  if (!projects.length) {
+    if (!scope.all) {
+      // בלי שם פרויקט — הפרויקטים שלו
+      projects = scope.projects.filter((p) => cos.includes(p.company)).slice(0, 6).map((p) => ({ c: p.company, p: { code: p.code, des: p.name || p.code } }));
+      live.defaulted = 'scope';
+    } else {
+      // מטה — הבחירה האחרונה שלו (דרישת רכש / קבלת סחורה)
+      const c = PriorityPrefs.lastCompany(actor.id);
+      const last = c && cos.includes(c) ? PriorityPrefs.of(actor.id, c)?.project : null;
+      if (last?.code) { projects = [{ c, p: { code: last.code, des: last.des || last.code } }]; live.defaulted = 'last'; }
+    }
+  }
   if (!projects.length) { live.needProject = true; return; }
   live.projects = [...new Set(projects.map((x) => x.p.des))];
-  const inProject = (w) => projects.some((x) => stems(w).some((v) => norm(x.p.des).includes(v)));
+  const inProject = (w) => live.defaulted ? false : projects.some((x) => stems(w).some((v) => norm(x.p.des).includes(v)));
   const itemWords = q.words.filter((w) => !UNITS.has(w) && !inProject(w));
   live.itemWords = itemWords;
   const since = new Date(Date.now() - ORDER_DAYS * DAY).toISOString().slice(0, 10);
+  const scoreOf = (lines) => {
+    const scored = lines.map((l) => ({ l, n: itemWords.filter((w) => hits(l.PDES, w)).length }));
+    return { scored, score: itemWords.length ? Math.max(0, ...scored.map((x) => x.n)) : 0 };
+  };
+  const lineText = (l) => `${l.PDES} ${Number(l.TQUANT ?? 0).toLocaleString('he-IL')} ${l.TUNITNAME ?? ''}`.trim()
+    + (isoDay(l.DUEDATE) ? ` · אספקה ${dmy(isoDay(l.DUEDATE))}` : '');
   await pool(projects, async ({ c, p }) => {
     let orders = [];
     try { orders = await Priority.projectOrders(c, p.code, since); } catch (err) { live.errors.push(`${c}: ${err.message}`); return; }
     for (const o of orders.filter((x) => approvalOf(x.STATDES) !== 'cancelled')) {
-      const lines = o.PORDERITEMS_SUBFORM ?? [];
-      const scored = lines.map((l) => ({ l, n: itemWords.filter((w) => stems(w).some((v) => norm(l.PDES).includes(v))).length }));
-      const score = itemWords.length ? Math.max(0, ...scored.map((x) => x.n)) : 0;
+      const { scored, score } = scoreOf(o.PORDERITEMS_SUBFORM ?? []);
       if (itemWords.length && !score) continue;
       // "משאבת בטון" — רק ההזמנות עם הכי הרבה מילים מהפריט (לא כל הזמנת בטון)
-      const shown = (itemWords.length ? scored.filter((x) => x.n === score).map((x) => x.l) : lines).slice(0, 2);
+      const shown = (itemWords.length ? scored.filter((x) => x.n === score).map((x) => x.l) : (o.PORDERITEMS_SUBFORM ?? [])).slice(0, 2);
       const it = blank('order', c, o.ORDNAME);
       it.about = o.CDES || ''; it.project = o.PROJDES || p.des; it.date = isoDay(o.CURDATE); it.score = score;
-      it.note = shown.map((l) => `${l.PDES} ${Number(l.TQUANT ?? 0).toLocaleString('he-IL')} ${l.TUNITNAME ?? ''}`.trim()
-        + (isoDay(l.DUEDATE) ? ` · אספקה ${dmy(isoDay(l.DUEDATE))}` : '')).join(' | ');
+      it.note = shown.map(lineText).join(' | ');
       it.approval = { state: approvalOf(o.STATDES), status: o.STATDES || '', signer: '', signerLogin: '', since: '', orders: [] };
+      put(it);
+    }
+  });
+  // 🛒 גם בדרישות הרכש של הפרויקט — "שקיות זבל — בדרישה PD…, טיוטא" (16.12.26). רק כשיש פריט
+  if (!itemWords.length) return;
+  const dsince = new Date(Date.now() - DEMAND_DAYS * DAY).toISOString().slice(0, 10);
+  await pool(projects, async ({ c, p }) => {
+    let list = [];
+    try { list = await Priority.projectDemands(c, p.code, dsince); } catch (err) { live.errors.push(`${c}: ${err.message}`); return; }
+    for (const d of list.filter((x) => approvalOf(x.STATDES) !== 'cancelled')) {
+      const { scored, score } = scoreOf(d.PRDITEMS_SUBFORM ?? []);
+      if (!score) continue;
+      const it = blank('demand', c, d.PRDNO);
+      it.project = d.PROJDES || p.des; it.about = d.PROJDES || p.des; it.date = isoDay(d.CURDATE); it.since = it.date;
+      it.projectCode = d.PROJDOCNO || p.code; it.score = score; it.lineHit = true;
+      it.note = scored.filter((x) => x.n === score).slice(0, 2).map((x) => lineText(x.l)).join(' | ');
+      const state = approvalOf(d.STATDES);
+      it.approval = { state, status: d.STATDES || '', signerLogin: state === 'waiting' ? (Priority.nextSigner(d) || '') : '', signer: '', since: '', orders: [] };
       put(it);
     }
   });
@@ -755,15 +890,18 @@ async function sentByMe(actor, { onlyOpen = false } = {}) {
   return { text: lines.join('\n').trim(), buttons: [], result: `ששלחתי לאישור: ${open.length} ממתינים, ${ok.length} אושרו, ${bad.length} נדחו` };
 }
 
-async function requestInner(actor, text, { today } = {}) {
+async function requestInner(actor, text, { today, topic = false } = {}) {
   const t = String(text ?? '').trim();
-  if (actor?.type !== 'user' || !isRequest(t)) return null;
+  if (actor?.type !== 'user' || !(isRequest(t) || (topic && isTopic(t)))) return null;
   if (MINE_LIST.test(t)) return mineSummary(actor, { today });
   if (WAIT_ME.test(t)) return waitingForMe(actor);
   if (SENT_Q.test(t)) return sentByMe(actor, { onlyOpen: NOT_YET.test(t) });
   let q = parse(t);
   const { docs, scope, errors, live } = await gather(actor, q, { today });
-  if (q.kinds.includes('order')) return { ...(await ordersAnswer(docs, live)), errors };
+  if (q.kinds.includes('order')) {
+    lastOrderAsk.set(Number(actor.id), { at: Date.now(), project: live.defaulted ? '' : (live.projects?.length === 1 ? live.projects[0] : '') });
+    return { ...(await ordersAnswer(docs, live)), errors };
+  }
   // "של יוסי" — השם אינו מילת חיפוש
   if (scope.person) q = { ...q, words: q.words.filter((w) => w !== q.personWord) };
   const list = match(docs, q);
@@ -788,21 +926,30 @@ const ORDER_SHOWN = 5;
 /** "הוזמן?" — כן / לא, ואז ההזמנות שנמצאו (עד 5): ספק, השורות, הסטטוס, ואצל מי מחכה */
 async function ordersAnswer(docs, live) {
   if (live.ordersDenied) return { text: 'חיפוש בהזמנות הרכש פתוח רק למי שעובד עם פריוריטי בבוט. אם צריך — פנו למנהל המערכת.', buttons: [], result: 'הזמנות — אין הרשאה' };
+  if (live.outOfScope) {
+    return { text: `🔒 אין לך גישה ל${live.outOfScope.join(' / ')} — אפשר לבדוק רק בפרויקטים שלך.\nאם צריך גישה — פנו למנהל המערכת.`, buttons: [], result: `הזמנות — פרויקט מחוץ להיקף: ${live.outOfScope.join(', ')}` };
+  }
   if (live.needProject) return { text: 'לאיזה פרויקט? כתבו את שם הפרויקט או המגרש, למשל "הוזמנה מכולה למגרש 50?"', buttons: [], result: 'הזמנות — בלי פרויקט' };
   const fin = (w) => w.replace(/[כמנפצ]$/, (c) => ({ 'כ': 'ך', 'מ': 'ם', 'נ': 'ן', 'פ': 'ף', 'צ': 'ץ' })[c]);
-  const what = live.itemWords?.length ? `"${live.itemWords.map(fin).join(' ')}"` : 'הזמנות';
+  const what = live.byNumber ? `הזמנה ${live.byNumber}` : live.itemWords?.length ? `"${live.itemWords.map(fin).join(' ')}"` : 'הזמנות';
   const where = (live.projects ?? []).join(', ');
+  // בלי שם פרויקט — אומרים איפה חיפשנו
+  const whereNote = live.defaulted === 'scope' ? ' (הפרויקטים שלך)' : live.defaulted === 'last' ? ' (הבחירה האחרונה שלך — לפרויקט אחר כתבו את שמו)' : '';
   const top = Math.max(0, ...docs.filter((d) => d.kind === 'order').map((d) => d.score ?? 0));
   const orders = docs.filter((d) => d.kind === 'order' && (d.score ?? 0) === top)
     .sort((a, b) => String(b.date).localeCompare(String(a.date)));
-  if (!orders.length) {
-    return { text: `❌ *לא מצאתי הזמנה* של ${what} ב${where} בשנה האחרונה.`, buttons: [], result: `הזמנות — לא נמצא: ${what} / ${where}` };
+  const dtop = Math.max(0, ...docs.filter((d) => d.lineHit).map((d) => d.score ?? 0));
+  const demands = docs.filter((d) => d.lineHit && (d.score ?? 0) === dtop && (!orders.length || dtop >= top))
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  if (!orders.length && !demands.length) {
+    return { text: `❌ *לא מצאתי הזמנה* של ${what} ב${where}${whereNote} בשנה האחרונה — וגם לא בדרישות הרכש.`, buttons: [], result: `הזמנות — לא נמצא: ${what} / ${where}` };
   }
   await enrich(orders.slice(0, ORDER_SHOWN));
   const st = orders.map((o) => o.approval.state);
-  const head = st.includes('approved') ? '✅ *כן, הוזמן*'
-    : st.includes('waiting') ? '⏳ *יש הזמנה — עוד לא אושרה*' : '📝 *יש טיוטת הזמנה — עוד לא אושרה*';
-  const lines = [`${head} — ${what} ב${where}`];
+  const head = !orders.length ? '🛒 *עוד לא הוזמן — יש דרישת רכש*'
+    : st.includes('approved') ? '✅ *כן, הוזמן*'
+      : st.includes('waiting') ? '⏳ *יש הזמנה — עוד לא אושרה*' : '📝 *יש טיוטת הזמנה — עוד לא אושרה*';
+  const lines = [`${head} — ${what} ב${where}${whereNote}`];
   for (const o of orders.slice(0, ORDER_SHOWN)) {
     const a = o.approval;
     const status = a.state === 'waiting' ? `מחכה לאישור${a.signer ? ` של ${a.signer}` : ''}` : a.status;
@@ -810,7 +957,17 @@ async function ordersAnswer(docs, live) {
     if (o.note) lines.push(`   ${o.note}`);
   }
   if (orders.length > ORDER_SHOWN) lines.push(`ועוד ${orders.length - ORDER_SHOWN} הזמנות.`);
-  return { text: lines.join('\n'), buttons: [], result: `הזמנות: ${orders.length} (${what} / ${where})` };
+  if (demands.length) {
+    for (const d of demands.slice(0, 3)) if (!d.approval.signer && d.approval.signerLogin) d.approval.signer = await nameOfLogin(d.approval.signerLogin);
+    if (orders.length) lines.push('', '🛒 *בדרישות הרכש:*');
+    for (const d of demands.slice(0, 3)) {
+      const a = d.approval;
+      const status = a.state === 'draft' ? 'טיוטא — עוד לא נשלחה לאישור' : a.state === 'waiting' ? `מחכה לאישור${a.signer ? ` של ${a.signer}` : ''}` : a.status;
+      lines.push(`🛒 *${d.docno}* · ${status}${d.date ? ` · ${dmy(d.date)}` : ''}`);
+      if (d.note) lines.push(`   ${d.note}`);
+    }
+  }
+  return { text: lines.join('\n'), buttons: [], result: `הזמנות: ${orders.length}, דרישות: ${demands.length} (${what} / ${where})` };
 }
 
 /**
@@ -847,6 +1004,6 @@ function alertErrors(errors) {
   Approvals.alertAdmins('"מה קרה עם המסמך שלי" — קריאה מפריוריטי נכשלה', `העובד קיבל את המצב האחרון שידוע במשימון. הפרטים: ${errors.slice(0, 3).join(' | ')}`.slice(0, 600));
 }
 
-const _reset = () => { prUsers = null; };
+const _reset = () => { prUsers = null; lastOrderAsk.clear(); };
 
-module.exports = { WAIT_ME, SENT_Q, KIND, KINDS, MINE_BTN, isRequest, parse, request, answer, itemsNote, approvalOf, match, gather, render, _reset };
+module.exports = { WAIT_ME, SENT_Q, KIND, KINDS, MINE_BTN, isRequest, isTopic, continuation, parse, request, answer, itemsNote, approvalOf, match, gather, render, _reset };
