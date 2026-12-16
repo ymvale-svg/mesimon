@@ -631,6 +631,12 @@ table.defs td.ltr { text-align: right; direction: ltr; unicode-bidi: isolate; }
 .pay-close-l li:first-child { border-top: 0; padding-top: 0; }
 .pay-close-l .btn { margin-top: 4px; }
 .pay-inv-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+/* ✉️ הוראת העברה (16.12.26): עמודה לא מתרחבת לפי הטקסט הארוך ברשימה; בנק / סניף / חשבון בשורה אחת; בחירה בין חשבון ל-IBAN */
+.pay-inv-row > * { min-width: 0; }
+.pay-inv-f select, .pay-inv-row input:not([type=radio]):not([type=checkbox]) { width: 100%; min-width: 0; box-sizing: border-box; }
+.pay-inv-row.three { grid-template-columns: 1fr 1fr 2fr; }
+.pay-inv-f label.chk { display: flex; align-items: center; gap: 6px; font-weight: 400; }
+.pay-inv-f label.chk input { width: auto; margin: 0; }
 .pay-inv-checks .note { margin: 0; }
 .pay-inv-twin .btn { margin-inline-start: 6px; }
 @media (max-width: 520px) { .pay-inv-row { grid-template-columns: 1fr; } }

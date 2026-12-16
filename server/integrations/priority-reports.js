@@ -251,7 +251,7 @@ function bankChecks(company, from) {
 }
 
 // ---------------------------------------------------------------------------
-// 🏦 כרטיס ספק — הכספים (‎FNCSUP‎): חשבונות הבנק והניכוי במקור. קריאה בלבד (06.12.26)
+// 🏦 כרטיס ספק — הכספים (‎FNCSUP‎): חשבונות הבנק והניכוי במקור. קריאה (06.12.26), והוספת חשבון בנק (16.12.26)
 // ---------------------------------------------------------------------------
 
 /*
@@ -270,7 +270,8 @@ async function supplierCardNow(company, supname) {
     const sub = await form.startSubForm('ACCOUNTBANK', () => {}, () => {});
     try {
       banks = Object.values((await sub.getRows(1))?.ACCOUNTBANK ?? {}).map((b) => ({
-        bank: String(b.BANKCODE ?? ''), bankName: String(b.BANKNAME ?? ''), branch: String(b.BRANCH ?? ''), account: String(b.PAYACCOUNT ?? ''), main: b.DEFAULTFLAG === 'Y'
+        bank: String(b.BANKCODE ?? ''), bankName: String(b.BANKNAME ?? ''), branch: String(b.BRANCH ?? ''), account: String(b.PAYACCOUNT ?? ''),
+        iban: String(b.IBAN ?? '').replace(/\s+/g, ''), main: b.DEFAULTFLAG === 'Y'
       })).filter((b) => b.account);
     } finally {
       await sub.endCurrentForm?.().catch(() => {});
@@ -281,11 +282,85 @@ async function supplierCardNow(company, supname) {
   }
 }
 
-/** הכרטיס של ספק: ‎{ supname, wtax (%), wtaxUntil, banks: [{ bank, bankName, branch, account, main }] }‎, או ‎null‎ — אין כזה */
+/** הכרטיס של ספק: ‎{ supname, wtax (%), wtaxUntil, banks: [{ bank, bankName, branch, account, iban, main }] }‎, או ‎null‎ — אין כזה */
 function supplierCard(company, supname) {
   if (!available()) return Promise.reject(new ReportError('ה-Web SDK של פריוריטי אינו זמין'));
   return serial(() => withTimeout(supplierCardNow(company, supname), TIMEOUT_MS, 'FNCSUP').catch((e) => { session = null; throw errorOf(e); }));
 }
+
+/*
+ * ✏️ חשבון בנק לכרטיס הספק (16.12.26 — מהחלון "הוראת העברה": "אין חשבון בכרטיס — לכתוב בחלון, ו'שמירה' שומרת בכרטיס הספק").
+ * הכתיבה היחידה במסך הזה: שורה ב"חשבונות בנק" (‎ACCOUNTBANK‎). כבר יש שורה עם אותו חשבון (ובנק) — רק ה-IBAN שלה מתעדכן; אחרת —
+ * שורה חדשה, ברירת מחדל כשאין אחרת. רק לחברה שפתוחה לכתיבה (‎PRIORITY_COMPANIES‎).
+ */
+async function setField(form, field, value) {
+  if (value === undefined || value === null || value === '') return;
+  await form.fieldUpdate(field, String(value));
+}
+
+async function saveSupplierBankNow(company, supname, b) {
+  await ensureLogin(company);
+  const msgs = [];
+  const form = await loadSdk().formStart('FNCSUP', () => {}, () => {}, company, 1);
+  try {
+    await form.setSearchFilter({ or: 0, ignorecase: 1, QueryValues: [{ field: 'SUPNAME', fromval: String(supname), op: '=', sort: 0, isdesc: 0 }] });
+    const row = (await form.getRows(1))?.FNCSUP?.[1];
+    if (!row || String(row.SUPNAME) !== String(supname)) throw new ReportError(`הספק ${supname} לא נמצא בספקים - כספים`);
+    await form.setActiveRow(1);
+    // ⚠️ אזהרה (נבדק ב-test11, 16.12.26: "בנק 12, סניף 600, מספר חשבון 999111 אינו עומד בבדיקה חוקיות") — מחכה לתשובה, ובלעדיה
+    // השמירה נתקעת. **לא מאשרים** אזהרה: עוצרים, והעובד רואה מה פריוריטי אמרה. הודעת מידע — מאשרים
+    let sub = null;
+    let warned = '';
+    const onMsg = (m) => {
+      const text = String(m?.message ?? '').trim();
+      if (text) msgs.push(text);
+      if (m?.type === 'warning') { warned = warned || text; sub?.warningConfirm(0); } else if (m?.type === 'information') sub?.infoMsgConfirm();
+    };
+    sub = await form.startSubForm('ACCOUNTBANK', onMsg, () => {});
+    const save = async () => {
+      try { await sub.saveRow(0); } catch (e) { throw new ReportError(String(warned || e?.message || msgs.at(-1) || 'השמירה נכשלה').slice(0, 300)); }
+      if (warned) throw new ReportError(warned.slice(0, 300));
+    };
+    try {
+      const rows = Object.entries((await sub.getRows(1))?.ACCOUNTBANK ?? {});
+      const same = rows.find(([, x]) => String(x.PAYACCOUNT ?? '') === b.account && (!b.bank || String(x.BANKCODE ?? '') === b.bank));
+      if (same) {
+        if (!b.iban || String(same[1].IBAN ?? '').replace(/\s+/g, '') === b.iban) return { added: false, updated: false };
+        await sub.setActiveRow(Number(same[0]));
+        await setField(sub, 'IBAN', b.iban);
+        await save();
+        return { added: false, updated: true };
+      }
+      await sub.newRow();
+      await setField(sub, 'BANKCODE', b.bank);
+      await setField(sub, 'BRANCH', b.branch);
+      await setField(sub, 'PAYACCOUNT', b.account);
+      await setField(sub, 'IBAN', b.iban);
+      if (!rows.length) await setField(sub, 'DEFAULTFLAG', 'Y');
+      await save();
+      return { added: true, updated: false };
+    } catch (e) {
+      await sub.undo?.().catch(() => {});
+      throw e instanceof ReportError ? e : new ReportError(String(e?.message ?? msgs.at(-1) ?? e).slice(0, 300));
+    } finally {
+      await sub.endCurrentForm?.().catch(() => {});
+    }
+  } finally {
+    await form.endCurrentForm?.().catch(() => {});
+  }
+}
+
+/**
+ * שומר חשבון בנק בכרטיס הספק: ‎b = { bank, branch, account, iban }‎ (ספרות; IBAN — אותיות וספרות). ‎{ added, updated }‎.
+ */
+function saveSupplierBank(company, supname, b = {}) {
+  const clean = { bank: digits(b.bank), branch: digits(b.branch), account: digits(b.account), iban: String(b.iban ?? '').replace(/\s+/g, '').toUpperCase() };
+  if (!clean.account) return Promise.reject(new ReportError('חסר מספר חשבון'));
+  if (!Priority.allowed().includes(company)) return Promise.reject(new ReportError(`החברה ${company} אינה פתוחה לכתיבה`));
+  if (!available()) return Promise.reject(new ReportError('ה-Web SDK של פריוריטי אינו זמין'));
+  return serial(() => withTimeout(saveSupplierBankNow(company, String(supname), clean), TIMEOUT_MS, 'FNCSUP').catch((e) => { session = null; throw errorOf(e); }));
+}
+const digits = (v) => String(v ?? '').replace(/\D/g, '');
 
 // ---------------------------------------------------------------------------
 // פענוח — טבלת הדוח (‎HTML‎) לשורות
@@ -331,4 +406,4 @@ function isoDate(s) {
   return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
 }
 
-module.exports = { REPORTS, ACTIONS, available, run, activate, bankChecks, checkOfLine, supplierCard, table, number, isoDate, ReportError, _setSdk: (s) => { sdk = s; session = null; }, _fromDataUri: fromDataUri };
+module.exports = { REPORTS, ACTIONS, available, run, activate, bankChecks, checkOfLine, supplierCard, saveSupplierBank, table, number, isoDate, ReportError, _setSdk: (s) => { sdk = s; session = null; }, _fromDataUri: fromDataUri };

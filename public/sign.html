@@ -43,7 +43,7 @@
     .big { font-size: 1.5rem; font-weight: 700; color: var(--brand); }
     .num { direction: ltr; unicode-bidi: embed; }
     .pad { position: relative; margin-top: 8px; border: 2px dashed var(--line); border-radius: 10px; background: #fff; touch-action: none; }
-    .pad canvas { display: block; width: 100%; height: 180px; }
+    .pad canvas { display: block; width: 100%; height: 220px; }
     .pad .hint { position: absolute; inset: auto 0 8px; text-align: center; color: #94a3b8; font-size: .85rem; pointer-events: none; }
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
     button.ghost { background: transparent; color: var(--fg); border: 1px solid var(--line); }
@@ -114,21 +114,74 @@
     if (v.can === 'sign') pad();
   }
 
+  /**
+   * ✍️ גבולות הדיו של החתימה (16.12.26 — "החתימות יוצאות חתוכות"): הקווים נשמרים כנקודות, וגם מה שיצא מהמסגרת
+   * (באצבע — בדרך כלל מעל) נשמר. התמונה שנשלחת — רק סביב הדיו, עם שוליים, בלי הרווח הריק של המסגרת.
+   */
+  function inkBox(strokes, lw = 2.4, m = 6) {
+    let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity;
+    for (const st of strokes) for (const [x, y] of st) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    if (x0 === Infinity) return null;
+    const e = lw / 2 + m;
+    return { x: x0 - e, y: y0 - e, w: x1 - x0 + 2 * e, h: y1 - y0 + 2 * e };
+  }
+
   function pad() {
     const c = $('#pad');
     const ctx = c.getContext('2d');
-    let drawing = false; let empty = true;
-    const fit = () => { const r = c.getBoundingClientRect(); const k = window.devicePixelRatio || 1; c.width = r.width * k; c.height = r.height * k; ctx.scale(k, k); ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#0b2a6b'; };
+    const LW = 2.4;
+    const strokes = []; let cur = null;
+    const pen = (g) => { g.lineWidth = LW; g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = '#0b2a6b'; g.fillStyle = '#0b2a6b'; };
+    const trace = (g, st) => {
+      if (st.length === 1) { g.beginPath(); g.arc(st[0][0], st[0][1], g.lineWidth / 2, 0, Math.PI * 2); g.fill(); return; }
+      g.beginPath(); g.moveTo(st[0][0], st[0][1]); for (const [x, y] of st.slice(1)) g.lineTo(x, y); g.stroke();
+    };
+    // גודל הקנבס לפי מה שמוצג — ובכל שינוי גודל (סיבוב הטלפון, חלון) מציירים מחדש מהנקודות, בלי למחוק ובלי למתוח
+    const fit = () => {
+      const r = c.getBoundingClientRect(); const k = window.devicePixelRatio || 1;
+      if (!r.width) return;
+      c.width = Math.round(r.width * k); c.height = Math.round(r.height * k);
+      ctx.setTransform(k, 0, 0, k, 0, 0); pen(ctx);
+      for (const st of strokes) trace(ctx, st);
+    };
     fit();
+    if (window.ResizeObserver) new ResizeObserver(fit).observe(c); else window.addEventListener('resize', fit);
     const at = (e) => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-    c.addEventListener('pointerdown', (e) => { drawing = true; c.setPointerCapture(e.pointerId); const [x, y] = at(e); ctx.beginPath(); ctx.moveTo(x, y); });
-    c.addEventListener('pointermove', (e) => { if (!drawing) return; const [x, y] = at(e); ctx.lineTo(x, y); ctx.stroke(); if (empty) { empty = false; $('#hint').hidden = true; } });
-    c.addEventListener('pointerup', () => { drawing = false; });
-    $('#clear').addEventListener('click', () => { ctx.clearRect(0, 0, c.width, c.height); empty = true; $('#hint').hidden = false; });
+    c.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); c.setPointerCapture(e.pointerId);
+      cur = [at(e)]; strokes.push(cur); trace(ctx, cur);
+      $('#hint').hidden = true;
+    });
+    // גם מחוץ למסגרת (‎setPointerCapture‎) — הנקודה נשמרת ותיכנס לתמונה
+    c.addEventListener('pointermove', (e) => {
+      if (!cur) return;
+      const pts = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+      for (const p of pts.length ? pts : [e]) cur.push(at(p));
+      ctx.beginPath(); const a = cur[Math.max(0, cur.length - pts.length - 1)]; ctx.moveTo(a[0], a[1]);
+      for (const [x, y] of cur.slice(-pts.length)) ctx.lineTo(x, y);
+      ctx.stroke();
+    });
+    const up = () => { cur = null; };
+    c.addEventListener('pointerup', up);
+    c.addEventListener('pointercancel', up);
+    $('#clear').addEventListener('click', () => { strokes.length = 0; cur = null; ctx.clearRect(0, 0, c.width, c.height); $('#hint').hidden = false; });
+    // התמונה לשליחה — סביב הדיו בלבד (עד 1200 פיקסלים ברוחב)
+    const image = () => {
+      // במכתב החתימה מוקטנת לגובה ~44 נקודות — קו עבה יותר בחתימה גדולה, כדי שלא תצא דקה מדי
+      const lw = Math.max(LW, inkBox(strokes, 0, 0).h / 40);
+      const b = inkBox(strokes, lw);
+      const k = Math.min(3, 1200 / b.w, 600 / b.h);
+      const o = document.createElement('canvas');
+      o.width = Math.max(1, Math.round(b.w * k)); o.height = Math.max(1, Math.round(b.h * k));
+      const g = o.getContext('2d');
+      g.setTransform(k, 0, 0, k, -b.x * k, -b.y * k); pen(g); g.lineWidth = lw;
+      for (const st of strokes) trace(g, st);
+      return o.toDataURL('image/png');
+    };
     $('#no').addEventListener('click', () => { $('#why').hidden = false; $('#reason').focus(); });
     $('#send').addEventListener('click', async () => {
-      if (empty) { $('#msg').textContent = 'צריך לחתום קודם'; $('#msg').className = 'err'; return; }
-      await post('', { image: c.toDataURL('image/png') }, $('#send'));
+      if (!strokes.length) { $('#msg').textContent = 'צריך לחתום קודם'; $('#msg').className = 'err'; return; }
+      await post('', { image: image() }, $('#send'));
     });
     $('#reject').addEventListener('click', () => post('/reject', { reason: $('#reason').value }, $('#reject')));
   }

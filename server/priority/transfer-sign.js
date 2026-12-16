@@ -3,15 +3,15 @@
  * ✍️ הוראת העברה לחתימה (07.12.26; "אפיון — רשימת תשלומים ל-15.md").
  *
  * מהחלון "הוראת העברה" בלוח — "שליחה לחתימה": לכל מורשה חתימה של החברה (בהגדרות פריוריטי) נשלח **קישור משלו**, בוואטסאפ או במייל:
- * "הוראת העברה לשם <המוטב> — לחתימתך". בקישור (‎/sign.html?t=…‎, בלי התחברות — מוגן באסימון) — המסמך, למי מעבירים, איך (בנק / סניף /
+ * "הוראת העברה לחתימתך בגין <פרטי העברה> — <המוטב>" (‎askSubject‎). בקישור (‎/sign.html?t=…‎, בלי התחברות — מוגן באסימון) — המסמך, למי מעבירים, איך (בנק / סניף /
  * חשבון), כמה (מאושר, ניכוי, נטו), למה (המסמך, הפרויקט, הפרטים), ומקום לחתימה (קנבס).
  *   • נשלח לכל מורשי החתימה **במקביל** (07.12.26). ‎all‎ — כולם חותמים, כל אחד בקישור שלו ובזמן שלו; ההוראה מאושרת כשהאחרון
  *     חתם, וה-PDF המאוחד (כל החתימות) יוצא. ‎any‎ — הראשון שחותם סוגר.
  *   • מורשה חתימה נוסף מחוץ למשימון (שם, טלפון / מייל בהגדרות) — מקבל קישור כמו כולם.
  *   • בסוף — מי ששלח, ומקבל/ת ההוראה (‎signNotify‎ בהגדרות), מקבלים מייל "<החברה> - הוראת העברה ל<המוטב> מאושרת" עם ה-PDF החתום.
  *   • נפתח מקבלת סחורה, חשבון חלקי או חשבונית ספק — ה-PDF החתום נכנס גם לנספחים של המסמך בפריוריטי (חברה פתוחה לכתיבה בלבד).
- *   • **חותמת החברה** (הגדרות ← מורשי חתימה; אין תמונה — השם וח.פ.) — **על חתימת המנכ"ל, מרגע שחתם** (10.12.26). אין מנכ"ל —
- *     בסוף הסבב, על החותם ("אחד מהם") או על הראשון שחתם (‎stampAt‎).
+ *   • **חותמת החברה** (הגדרות ← מורשי חתימה; אין תמונה — השם וח.פ.) — **על חתימת המנכ"ל, מרגע שחתם** (10.12.26), **וגם על חתימת
+ *     היו"ר** (16.12.26). אין מנכ"ל ויו"ר — בסוף הסבב, על החותם ("אחד מהם") או על הראשון שחתם (‎stampsAt‎).
  *   • 💰 **מנהל/ת מחלקת הכספים** (10.12.26) — מקבל/ת קישור לחתימה בכל הוראה, **לא חוסם/ת**: ההוראה מאושרת לפי מורשי החתימה, והחתימה
  *     של הכספים נכנסת למסמך גם אחרי (‎optional‎). כבר מורשה חתימה — לא פעמיים.
  *   • 📎 **הנספחים של המסמך** (10.12.26) — ה-PDF שהחותם רואה (ומקבל במייל): המכתב, ואחריו כל הנספחים של המסמך ושל החשבוניות שלו
@@ -109,11 +109,20 @@ function card(r, intro, link, linkText) {
   return { html, text };
 }
 
+/**
+ * הנושא לחתימה (16.12.26): "הוראת העברה לחתימתך בגין <פרטי העברה> — <המוטב>"; בלי פרטים — "הוראת העברה לשם <המוטב> — לחתימתך".
+ * אותו נושא במייל ובוואטסאפ
+ */
+function askSubject(r) {
+  const det = String(r.letter?.details ?? '').trim();
+  return det ? `הוראת העברה לחתימתך בגין ${det} — ${r.supplier}` : `הוראת העברה לשם ${r.supplier} — לחתימתך`;
+}
+
 /** הקישור למורשה החתימה ‎i‎ — בערוץ שנבחר; במייל — גם ה-PDF עם הנספחים (‎pdf‎). מחזיר באילו ערוצים יצא */
 async function ask(r, i, pdf = null) {
   const s = r.signers[i];
   const u = contactOf(s);
-  const subject = `הוראת העברה לשם ${r.supplier} — לחתימתך`;
+  const subject = askSubject(r);
   const link = linkOf(s.token);
   const via = [];
   if (r.channel !== 'mail' && await wa(u, `✍️ *${subject}*\n${nis(r.letter.net)} · ${r.info.companyName}\n\nלצפייה ולחתימה:\n${link}`)) via.push('wa');
@@ -261,27 +270,35 @@ const isCeo = (title) => {
   if (/סמנכ|משנה ל|סג(ן|נית) /.test(t)) return false;
   return /מנכ["״'׳]?ל/.test(t) || /מנהל(ת)? כללי/.test(t);
 };
+/** יו"ר / יושב ראש (הדירקטוריון) — לא "סגן יו"ר" */
+const isChair = (title) => {
+  const t = String(title ?? '');
+  if (/סג(ן|נית) /.test(t)) return false;
+  return /(^|[^א-ת])יו["״'׳]?ר($|[^א-ת])/.test(t) || /יושב(ת)?[\s-]+ראש/.test(t);
+};
 
 /**
- * ✍️ על איזו חתימה החותמת: **על חתימת המנכ"ל** (לפי התפקיד בהגדרות) — מרגע שחתם (10.12.26: "היא אמורה להיות על החתימה הידנית של
- * המנכ"ל"). אין מנכ"ל שחתם — רק כשהסבב הסתיים: "אחד מהם" — על החותם; "כולם" — על הראשון שחתם. מנהל/ת הכספים (‎optional‎) — לא.
- * ‎-1‎ — בלי חותמת
+ * ✍️ על אילו חתימות החותמת: **על חתימת המנכ"ל** (10.12.26: "היא אמורה להיות על החתימה הידנית של המנכ"ל") **ועל חתימת היו"ר**
+ * (16.12.26) — לפי התפקיד בהגדרות, כל אחד מרגע שחתם. אין מנכ"ל ואין יו"ר שחתמו — רק כשהסבב הסתיים: "אחד מהם" — על החותם;
+ * "כולם" — על הראשון שחתם. מנהל/ת הכספים (‎optional‎) — לא. ‎[]‎ — בלי חותמת
  */
-function stampAt(r) {
-  if (r.status === 'rejected' || r.status === 'cancelled') return -1;
+function stampsAt(r) {
+  if (r.status === 'rejected' || r.status === 'cancelled') return [];
   const signed = r.signers.map((y, i) => [y, i]).filter(([y]) => y.state === 'signed' && !y.optional);
-  const ceo = signed.find(([y]) => isCeo(y.title));
-  if (ceo) return ceo[1];
-  if (r.status !== 'approved' || !signed.length) return -1;
-  return signed[0][1];
+  const heads = signed.filter(([y]) => isCeo(y.title) || isChair(y.title)).map(([, i]) => i);
+  if (heads.length) return heads;
+  if (r.status !== 'approved' || !signed.length) return [];
+  return [signed[0][1]];
 }
+/** הראשונה מ-‎stampsAt‎ (‎-1‎ — בלי) */
+const stampAt = (r) => stampsAt(r)[0] ?? -1;
 
 function signedOf(r) {
-  const at = stampAt(r);
-  const stamp = at >= 0 ? Settings.stampOf(r.company)?.buf ?? null : null;
-  const co = at >= 0 && !stamp ? Letter.companyOf(r.company) : null;
+  const at = stampsAt(r);
+  const stamp = at.length ? Settings.stampOf(r.company)?.buf ?? null : null;
+  const co = at.length && !stamp ? Letter.companyOf(r.company) : null;
   return r.signers.map((y, i) => ({ title: y.title || y.name, name: y.name, at: y.at ?? null, sig: y.state === 'signed' && y.sig ? Buffer.from(y.sig, 'base64') : null,
-    stamp: i === at ? stamp : null, stampText: i === at && co ? { name: co.name, vat: co.vat } : null }));
+    stamp: at.includes(i) ? stamp : null, stampText: at.includes(i) && co ? { name: co.name, vat: co.vat } : null }));
 }
 
 /** המכתב עם החתימות עד עכשיו, ואחריו הנספחים של המסמך */
@@ -437,4 +454,4 @@ async function complete(r) {
   return result;
 }
 
-module.exports = { stampAt, isCeo, start, statusOf, statusesOf, signedPdf, cancel, view, pdfOf, sign, reject, complete, SignError, TTL_DAYS, ATTACH_KINDS, _byToken: byToken };
+module.exports = { stampAt, stampsAt, isCeo, isChair, askSubject, start, statusOf, statusesOf, signedPdf, cancel, view, pdfOf, sign, reject, complete, SignError, TTL_DAYS, ATTACH_KINDS, _byToken: byToken };
