@@ -291,12 +291,30 @@ async function collect(companies) {
 // שמירה — ‎payment_items‎
 // ---------------------------------------------------------------------------
 
+/*
+ * 📥 נקלט אחרי ה-15 שלו (16.12.26, GR26000472: תאריך 25.11 + שוטף ← 15.12, אבל נקלט בפריוריטי אחרי 15.12) — עובר ל-15 הבא
+ * אחרי יום הקליטה, ולא נראה "באיחור". יום הקליטה — הפעם הראשונה שהלוח ראה את המסמך (‎first_seen‎; הרענון רץ כל יום עבודה).
+ * רק מסמכים שנראו לראשונה מ-‎LATE_ENTRY_FROM‎ — מה שכבר היה בלוח לפני הכלל באמת באיחור. לא לחשבונית ספק: היא נולדת מקבלה /
+ * חשבון שכבר היו בלוח, ומועד התשלום שלהם נשאר. ‎calcDay‎ — המועד לפי התנאים (לשמור עליו בין רענונים).
+ */
+const LATE_ENTRY_FROM = '2026-12-15';
+function lateEntryDay(type, calc, firstSeen) {
+  if (!calc || type === 'invoice' || !firstSeen) return calc;
+  const day = todayIL(new Date(firstSeen));
+  if (day < LATE_ENTRY_FROM || day <= calc) return calc;
+  return nextRun(day);
+}
+
 /** שומר את מה שנקרא; חוב פתוח שלא חזר (בחברה ובסוג שנקראו בהצלחה) — יצא מהרשימה (‎gone‎) */
 function persist(items, read, now = D.nowIso()) {
   const seen = new Set();
   const moved = movedMap();
   for (const it of items) {
     seen.add(it.ref);
+    const first = D.get('SELECT first_seen FROM payment_items WHERE ref = ?', it.ref)?.first_seen ?? now;
+    const calc = it.calcDay || it.payDay;
+    const late = lateEntryDay(it.type, calc, first);
+    if (late !== calc) { it.calcDay = calc; it.payDay = late; it.lateEntry = todayIL(new Date(first)); } else { delete it.calcDay; delete it.lateEntry; it.payDay = calc; }
     // 📅 הכספים העבירו את השורה ל-15 אחר — המועד שלהם גובר על החישוב (גם ל"לא שולם ב-15")
     if (moved[it.ref]) { it.movedFrom = it.payDay; it.payDay = moved[it.ref].to; }
     const row = D.get('SELECT stage FROM payment_items WHERE ref = ?', it.ref);
@@ -964,7 +982,7 @@ function toXlsx(r, { banks = false } = {}) {
 
 module.exports = {
   TYPES, STAGES, SOURCES, RESOLVERS,
-  payDay, addRuns, nextRun, bucketOf, todayIL,
+  payDay, addRuns, nextRun, bucketOf, todayIL, lateEntryDay, LATE_ENTRY_FROM,
   dueToday, fromReceipt, fromPartial, fromDeal, fromInvoice, readOpenInvoices, dropCovered, inheritFromDocs, fromStage, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx, moneyOf, moneyRows, payText, typeLabel,
   attachOwners, hasMine, start, reload, stage2, VIEWS, confirmPaid, movePayDay, MOVED, linkOptions, linkPayment,
   _reset
