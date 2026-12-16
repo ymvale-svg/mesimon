@@ -989,6 +989,55 @@ test('אין תקציב, ולפרויקט אין מנהל פרויקט בפרי�
   assert.equal(mails.length, 0);
 });
 
+test('📝 שורה שלא נקלטה — הטיוטא נשארת פתוחה בשיחה: מתקנים כאן, והטיוטא בפריוריטי מתעדכנת — בלי דרישה חדשה (PD26000085, 16.12.26)', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const pr = rejecting(t, { 'M-1': CODING_ERR }, { projectManager: async () => null });
+  ai(t);
+  const { say } = H.chat(t, u);
+  await toItems(say);
+  await toReview(say);
+  let r = await say(BTN.done);
+  assert.match(r.text, /דרישת רכש PRD26000007\* נשארה \*טיוטא\* ולא נשלחה לאישור/);
+  assert.match(r.text, /"שק מלט" \(M-1\): \*אין תקציב בפרויקט\* לתת פרק 20 שלד \/ 20-10 בטון/);
+  assert.match(r.text, /שורה 1 הסרה/, 'אומרים לעובד איך לתקן');
+  assert.doesNotMatch(r.text, /מצב מהיר/, 'העובד בתהליך הרגיל');
+  H.assertButtons(r.buttons, [BTN.done, BTN.cancel]);
+
+  // "סיום" עם השורה שלא נקלטה — לא לאישור
+  r = await say(BTN.done);
+  assert.match(r.text, /קודם — לתקן או להסיר/);
+  assert.equal(pr.wrote('submitDemand').length, 0);
+
+  // תיקון — באותה טיוטא, לא דרישה חדשה
+  r = await say('שורה 1 הסרה');
+  assert.match(r.text, /PRD26000007\* — נפתחה בפריוריטי כ\*טיוטא\*/);
+  assert.doesNotMatch(r.text, /לא נקלטה/);
+  assert.equal(pr.wrote('createDemand').length, 1, 'לא נפתחה דרישה נוספת');
+  r = await say(BTN.done);
+  assert.match(r.text, /PRD26000007\* נפתחה ועברה \*לאישור\*/);
+  assert.deepEqual(pr.wrote('submitDemand').map((w) => w.args), [['test11', 'PRD26000007']]);
+  assert.equal(pr.wrote('cancelDemand').length, 0);
+});
+
+test('📝 שורה שלא נקלטה — ביטול מבטל את הטיוטא בפריוריטי (אחרי שאלה), ולא "לא נכתב דבר"', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const pr = rejecting(t, { 'M-1': CODING_ERR }, { projectManager: async () => null });
+  ai(t);
+  const { say } = H.chat(t, u);
+  await toItems(say);
+  await toReview(say);
+  await say(BTN.done);
+  let r = await say(BTN.cancel);
+  assert.match(r.text, /לבטל את דרישת הרכש \*PRD26000007\*/);
+  assert.equal(pr.wrote('cancelDemand').length, 0);
+  r = await say(BTN.confirmCancel);
+  assert.match(r.text, /PRD26000007 בוטלה בפריוריטי/);
+  assert.doesNotMatch(r.text, /לא נכתב דבר/);
+  assert.deepEqual(pr.wrote('cancelDemand').map((w) => w.args), [['test11', 'PRD26000007']]);
+});
+
 test('שורה שנדחתה מסיבה אחרת — גם כן טיוטא בלי 000; מנהלת הרכש לא הוגדרה — מנהל המערכת', async (t) => {
   H.companies(t, 'test11');
   const u = H.worker();
@@ -1519,6 +1568,64 @@ test('📍 פרויקט שלא עובד לפי אזורים (בקבלות שלו
   assert.doesNotMatch(r.text, /לאיזה משאב/);
   await say(BTN.done);
   assert.deepEqual(pr.wrote('addDemandLine')[1].args[2], { part: 'M-1', qty: 10, chapter: '20', topic: '20-10' });
+});
+
+test('📍 פרויקט שהוחלף — השורות עוברות לתת הפרק של הפרויקט החדש, לא נשארות על הישן (PD26000085, 16.12.26)', async (t) => {
+  H.at(t);
+  H.companies(t, 'test11');
+  const u = buyerWorker();
+  Prefs.set(u.id, 'test11', 'demandCode', '01');
+  const Reports = require('../../../server/integrations/priority-reports');
+  const row = (des, code) => `<tr><td></td><td></td><td>${des}</td><td>${code}</td></tr>`;
+  const html = '<table><tr><th>תאור עץ מרכזי רווח</th><th>קוד עץ מרכזי רווח</th><th>תאור מרכז רווח</th><th>מרכז רווח</th></tr>'
+    + '<tr><td>חתך: 3</td></tr>' + row('שלד', '20') + row('כללי', '101') + row('מטה', '150') + '<tr><td>חתך: 4</td></tr>' + row('בטון', '20-10') + '</table>';
+  t.mock.method(Reports, 'available', () => true);
+  t.mock.method(Reports, 'run', async (c, name) => { if (name === 'PROFITCENTERS') return { html, empty: false }; throw new Error('לא בבדיקה'); });
+  t.mock.method(console, 'error', () => {});
+  const gl = (ch, tp) => ({ PARTNAME: 'X-1', PDES: 'פריט', BUD_SUBCHAPTERNAME: ch, BUD_SUBCHAPTERDES: '', BUD_SUBTOPICNAME: tp });
+  const pr = priority(t, { projectChapters: async () => null,
+    receiptLines: async () => [{ DOC: 1, DOCNO: 'GR1', PROJDOCNO: 'PR2', lines: [gl('150', '98-10')] }, { DOC: 2, DOCNO: 'GR2', PROJDOCNO: 'PR1', lines: [gl('101', '98-10')] }] });
+  H.claude(t, {
+    edit: () => ({ action: 'add', adds: [{ description: 'שק מלט', qty: 10, unit: 'שק', note: '' }], updates: [], removes: [], question: '' }),
+    match: (input) => ({ results: input.items.map((it) => ({ line: it.line, kind: 'exact', codes: ['M-1'], chapter: '', topic: '', why: '' })) })
+  });
+  const { say } = H.chat(t, u);
+  await say('דרישת רכש');
+  await say('נהריה מגרש 12');
+  let r = await say('10 שקי מלט');
+  assert.match(r.text, /📍 תת פרק: \*מטה\* \(150\)/);
+  assert.match(r.text, /✅ M-1 שק מלט · מטה \/ /);
+  r = await say('פרויקט אלעד 49 צפון');
+  assert.match(r.text, /📍 תת פרק: \*כללי\* \(101\)/);
+  assert.match(r.text, /✅ M-1 שק מלט · כללי \/ /, 'השורה על תת הפרק של הפרויקט החדש');
+  assert.doesNotMatch(r.text, /מטה/);
+  await say(BTN.done);
+  assert.deepEqual(pr.wrote('addDemandLine')[0].args[2], { part: 'M-1', qty: 10, chapter: '101', topic: '20-10' });
+});
+
+test('📁 הבקשה מתאימה לכמה פרויקטים ("לאלעד סנטר") — שאלה ביניהם, לא הבחירה האחרונה מפרויקט אחר (16.12.26)', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const projects = [{ code: 'PR1', des: 'אלעד סנטר מגרש 49 דרום' }, { code: 'PR2', des: 'אלעד סנטר מגרש 50' }, { code: 'PR3', des: 'מטה- כללי' }, { code: 'PR4', des: 'נהריה' }];
+  priority(t, { projects: async () => projects });
+  ai(t);
+  Prefs.remember(u.id, { company: 'test11', project: projects[2], warehouse: 'Main' });
+  Prefs.set(u.id, 'test11', 'demandCode', '01');
+  const { say } = H.chat(t, u);
+  let r = await say('דרישת רכש, גנרטור KVA 150 לאלעד סנטר');
+  assert.match(r.text, /לאיזה מהם\?/);
+  assert.doesNotMatch(r.text, /פרויקט: \*מטה/);
+  H.assertButtons(r.buttons, ['אלעד סנטר מגרש 49 ד…', 'אלעד סנטר מגרש 50', BTN.cancel]);
+  await say('אלעד סנטר מגרש 50');
+  const PD = require('../../../server/priority/purchase-demand');
+  assert.equal(PD._load(u.id).project.code, 'PR2');
+
+  // הבחירה האחרונה היא אחד מהם — היא, בלי שאלה
+  await say(BTN.cancel);
+  Prefs.remember(u.id, { company: 'test11', project: projects[0], warehouse: 'Main' });
+  r = await say('דרישת רכש לאלעד סנטר');
+  assert.doesNotMatch(r.text, /לאיזה מהם/);
+  assert.equal(PD._load(u.id).project.code, 'PR1');
 });
 
 test('📍 חלק אחד בפרויקט — בלי שאלה; בלי תתי פרקים — כמו קודם', async (t) => {
