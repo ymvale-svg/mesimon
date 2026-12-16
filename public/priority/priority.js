@@ -1058,7 +1058,7 @@
    */
   async function transfers(refresh = false) {
     if (!main.querySelector('.pay')) main.innerHTML = loading();
-    if (!payViews) await api('GET', '/api/priority/payments').then((r) => { payViews = { labels: { all: 'הכל', pending: 'ממתין לתשלום', invoiced: 'בחשבונית', ...(r.viewCounts && 'closing' in r.viewCounts ? { closing: 'סגירת חשבוניות' } : {}), transfers: 'מוכנות להעברה' }, counts: { ...r.viewCounts, transfers: r.transfers ?? 0 } }; }).catch(() => {});
+    if (!payViews) await api('GET', '/api/priority/payments').then((r) => { payViews = { labels: { all: 'הכל', pending: 'ממתין לתשלום', ...(r.viewCounts && 'closing' in r.viewCounts ? { closing: 'סגירת חשבוניות' } : {}), transfers: 'מוכנות להעברה' }, counts: { ...r.viewCounts, transfers: r.transfers ?? 0 } }; }).catch(() => {});
     let t;
     try { t = await api('GET', `/api/priority/payments/transfers${refresh ? '?refresh=1' : ''}`); } catch (err) { main.innerHTML = `<div class="note">${esc(err.message)}</div>`; return; }
     if (payViews) payViews.counts.transfers = t.items.length;
@@ -1127,7 +1127,7 @@
   }
   // ‎?view=closing‎ — קישור ישיר ללשונית סגירת חשבוניות
   const urlView = new URLSearchParams(location.search).get('view');
-  if (['all', 'pending', 'invoiced', 'closing', 'transfers'].includes(urlView)) payFilter.view = urlView;
+  if (['all', 'pending', 'closing', 'transfers'].includes(urlView)) payFilter.view = urlView;
   // ✅ הלשונית "שולם" בוטלה (16.12.26) — קישור ישן נפתח באריח "שולם"
   if (urlView === 'paid') Object.assign(payFilter, { view: 'pending', bucket: 'paid' });
   // ✅ "שולם" (‎paid-list.js‎): החודש (ריק — הנוכחי / האחרון שיש; ‎all‎ — כל החודשים), חיפוש על כל החודשים, וסינון
@@ -1154,7 +1154,7 @@
         return `<button type="button" class="pill ${p.cleared === true ? 'p-ok' : p.cleared === false ? 'p-bad' : ''} paid-how" data-key="${esc(p.key)}" title="המחאה${p.checkNo ? ` ${esc(p.checkNo)}` : ''} — לחיצה לפרטים">${ui('cheque')}<span>${st}</span></button>`;
       }
       if (p.kind === 'BT') return `<button type="button" class="btn small ghost paid-how" data-key="${esc(p.key)}" title="העברה — חשבון הבנק והאסמכתא">${ui('transfer')}<span>העברה</span></button>`;
-      return `<span class="pay-how">${ui('calendar')}${esc(p.kindLabel)}</span>`;
+      return `<button type="button" class="btn small ghost paid-how" data-key="${esc(p.key)}" title="${esc(p.kindLabel)} — האסמכתא בבנק">${ui('calendar')}<span>${esc(p.kindLabel)}</span></button>`;
     };
     const many = pd.facets.companies.length > 1;
     const docsLine = (p) => [many ? esc(p.companyName) : '', p.docs.map((d) => `${esc(d.typeLabel)} <span class="ltr-inline">${esc(d.docno)}</span>`).join(', ')].filter(Boolean).join(' · ');
@@ -1166,7 +1166,7 @@
         <td class="num" data-label="תאריך תשלום">${dm(p.date)}</td>
         <td class="num" data-label="סכום לפני מע״מ">${money(p.beforeVat)}</td>
         <td class="num" data-label="סכום אחרי מע״מ">${money(p.gross)}${p.wtax ? `<div class="muted small">ניכוי ₪${shekel(p.wtax)}</div>` : ''}</td>
-        <td data-label="איך שולם">${how(p)}<div class="muted small">${p.checkNo ? `צ'ק <span class="ltr-inline">${esc(p.checkNo)}</span> · ` : ''}<span class="ltr-inline">${esc(p.ref)}</span></div></td></tr>`;
+        <td data-label="איך שולם">${how(p)}<div class="muted small">${p.checkNo ? `צ'ק <span class="ltr-inline">${esc(p.checkNo)}</span> · ` : ''}<span class="ltr-inline">${esc(p.ref)}</span></div>${p.bank ? `<div class="muted small" title="השורה בדף הבנק: ${esc(p.bank.details)}">${ui('building')} בבנק ${dm(p.bank.date)}${p.bank.ref ? ` · <span class="ltr-inline">${esc(p.bank.ref)}</span>` : ''}</div>` : ''}</td></tr>`;
     const body = pd.groups.map((g) => `<tr class="paid-mh"><th scope="rowgroup" colspan="7">${esc(monthName(g.month))} · ${pays(g.count)} · ₪${shekel(g.ils)}</th></tr>${pd.items.filter((p) => p.month === g.month).map(row).join('')}`).join('');
     const f = pd.facets;
     return `<div class="grid-form pay-f paid-f">
@@ -1191,12 +1191,13 @@
     let d;
     try { d = await api('GET', `/api/priority/payments/paid/detail?key=${encodeURIComponent(btn.dataset.key)}`); } catch (err) { toast(err.message, true); return; }
     const line = (k, v) => (v ? `<div class="paid-dl"><span class="muted">${k}</span><b>${v}</b></div>` : '');
-    const bank = d.bank ? `${line('בנק', `${esc(d.bank.bank)}${d.bank.bankName ? ` · ${esc(d.bank.bankName)}` : ''}`)}${line('סניף', `<span class="ltr-inline">${esc(d.bank.branch)}</span>`)}${line('חשבון', `<span class="ltr-inline">${esc(d.bank.account)}</span>`)}${line('IBAN', d.bank.iban ? `<span class="ltr-inline">${esc(d.bank.iban)}</span>` : '')}
-        <div class="muted small">${d.bankFrom === 'letter' ? 'מהוראת ההעברה' : 'מכרטיס הספק בפריוריטי (החשבון הראשי — לא בהכרח זה שאליו יצאה)'}</div>`
-      : d.kind === 'BT' && d.canBank ? '<div class="muted small">חשבון הבנק — לא נמצא (אין הוראת העברה מהלוח, ואין חשבון בכרטיס הספק)</div>' : '';
+    // 🏦 הצד שלנו — השורה בדף הבנק (האסמכתא בבנק); הצד של הספק — החשבון שאליו (מהוראת ההעברה, ובלעדיה מכרטיס הספק)
+    const bl = d.bankLine;
+    const ours = bl ? `<div class="pay-pop-sub">${ui('building')} יצא מהבנק</div>${line('תאריך בבנק', dm(bl.date))}${line('אסמכתא בבנק', bl.ref ? `<span class="ltr-inline">${esc(bl.ref)}</span>` : '—')}${line('מחשבון', `${esc(bl.bankName)} <span class="ltr-inline">${esc(bl.account)}</span>`)}${line('בדף הבנק', esc(bl.details))}` : '';
+    const bank = d.bank ? `<div class="pay-pop-sub">${ui('transfer')} לחשבון הספק</div>${line('בנק', `${esc(d.bank.bank)}${d.bank.bankName ? ` · ${esc(d.bank.bankName)}` : ''}`)}${line('סניף', `<span class="ltr-inline">${esc(d.bank.branch)}</span>`)}${line('חשבון', `<span class="ltr-inline">${esc(d.bank.account)}</span>`)}${line('IBAN', d.bank.iban ? `<span class="ltr-inline">${esc(d.bank.iban)}</span>` : '')}` : '';
     const html = `<div class="pay-pop-h">${ui(d.kind === 'CH' ? 'cheque' : 'transfer')} ${esc(d.kindLabel)} · ${esc(d.supplier.name)}</div>
       ${line('אסמכתא בפריוריטי', `<span class="ltr-inline">${esc(d.ref)}</span>`)}${line('תאריך', dm(d.date))}${line('סכום', `₪${shekel(d.gross)}`)}${d.wtax ? line('ניכוי במקור', `₪${shekel(d.wtax)}`) : ''}
-      ${d.kind === 'CH' ? `${line('מספר צ\'ק', `<span class="ltr-inline">${esc(d.checkNo || '—')}</span>`)}${d.cleared === true ? line('נפרעה', `<span class="pill p-ok">${dm(d.clearedOn) || 'כן'}</span>`) : d.cleared === false ? line('מצב', '<span class="pill p-bad">טרם נפרעה</span>') : ''}` : bank}
+      ${d.kind === 'CH' ? `${line('מספר צ\'ק', `<span class="ltr-inline">${esc(d.checkNo || '—')}</span>`)}${d.cleared === true ? line('נפרעה', `<span class="pill p-ok">${dm(d.clearedOn) || 'כן'}</span>`) : d.cleared === false ? line('מצב', '<span class="pill p-bad">טרם נפרעה</span>') : ''}` : `${ours}${bank}`}
       ${d.letter?.signed ? `<a class="btn small" download href="/api/priority/payments/letter/signed?ref=${encodeURIComponent(d.letter.ref)}">${ui('download')}<span>הוראת ההעברה החתומה</span></a>` : ''}
       <div class="row-actions"><button type="button" class="btn small ghost paid-pop-x">סגירה</button></div>`;
     const { pop, close } = popAt(btn, html, `${d.kindLabel} ${d.ref}`);
@@ -1260,7 +1261,8 @@
     // 💰 שלב 2: ממתין לתשלום · בחשבונית (יצא מהרשימה של פריוריטי, עוד לא שולם) · שולם (120 הימים האחרונים)
     // 🔗 סגירת חשבוניות — רק לכספים (שולם ועוד בלי חשבונית ספק; תזכורות לספק)
     // ✅ "שולם" — לא לשונית (בוטלה 16.12.26): אריח רביעי בממתין לתשלום, עם כל התשלומים לספקים (‎paidBoard‎)
-    const VIEW_LABEL = { all: 'הכל', pending: 'ממתין לתשלום', invoiced: 'בחשבונית', ...(r.viewCounts && 'closing' in r.viewCounts ? { closing: 'סגירת חשבוניות' } : {}), ...(r.transfers !== null && r.transfers !== undefined ? { transfers: 'מוכנות להעברה' } : {}) };
+    // 🧾 "בחשבונית" — בוטלה (16.12.26, ישראל: "לא מעניין אותי — אני רואה ומסנן ב'הכל'"); "סגירת חשבוניות" — נשארת
+    const VIEW_LABEL = { all: 'הכל', pending: 'ממתין לתשלום', ...(r.viewCounts && 'closing' in r.viewCounts ? { closing: 'סגירת חשבוניות' } : {}), ...(r.transfers !== null && r.transfers !== undefined ? { transfers: 'מוכנות להעברה' } : {}) };
     payViews = { labels: VIEW_LABEL, counts: { ...r.viewCounts, transfers: r.transfers ?? 0 } };
     const segBtn = (cls, attr, k, on, label, n, icon = '') => `<button type="button" role="radio" class="seg-o ${cls}" ${attr}="${k}" aria-checked="${on}" tabindex="${on ? 0 : -1}">${icon ? ui(icon) : ''}<span>${label}</span><span class="seg-n num">${n}</span></button>`;
     const views = Object.entries(VIEW_LABEL).map(([k, label]) => segBtn('pay-v', 'data-v', k, r.view === k, esc(label), payViews.counts[k] ?? 0)).join('');

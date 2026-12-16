@@ -244,6 +244,42 @@ async function bankChecksNow(company, from) {
   return out;
 }
 
+/**
+ * 🏦 כל שורות החובה בדפי הבנק (16.12.26 — "יש לך אסמכתא מהבנק, מדפי הבנק"): העברות ("העברה מהחשבון" / "העברה לבנק אחר"),
+ * הוראות קבע, המחאות שנפרעו ועמלות — לכל שורה התאריך, התיאור, הסכום והאסמכתא בבנק. נבדק ב-a160226 (16.12.26): כל העברה
+ * היא שורה משלה בסכום שלה (האסמכתא — קוד הפעולה בבנק, משותפת לכל ההעברות של היום); הוראת קבע — האסמכתא היא זו שבכרטיס הספק.
+ * מסונן בפריוריטי: דפים מ-‎from‎, ובכל דף רק שורות חובה (‎DEBIT > 0‎). קריאה בלבד.
+ * ‎[{ date, details, amount, ref, account, bankName, check }]‎ — ‎check‎: מספר ההמחאה בשורת "משיכת שק" (אחרת ריק).
+ */
+async function bankLinesNow(company, from) {
+  await ensureLogin(company);
+  const page = await loadSdk().formStart('BANKPAGES', () => {}, () => {}, company, 0);
+  const out = [];
+  try {
+    await page.setSearchFilter({ or: 0, ignorecase: 1, QueryValues: [{ field: 'CURDATE', fromval: from, op: '>=', sort: 1, isdesc: 0 }] });
+    for (const [i, p] of await allRows(page, 'BANKPAGES')) {
+      await page.setActiveRow(Number(i));
+      const lines = await page.startSubForm('BANKLINES', () => {}, () => {});
+      try {
+        await lines.setSearchFilter({ or: 0, ignorecase: 1, QueryValues: [{ field: 'DEBIT', fromval: '0', op: '>', sort: 0, isdesc: 0 }] });
+        for (const [, l] of await allRows(lines, 'BANKLINES')) {
+          const amount = number(l.DEBIT);
+          if (!(amount > 0)) continue;
+          out.push({ date: String(l.CURDATE || p.CURDATE || '').slice(0, 10), details: String(l.DETAILS ?? '').trim(), amount, ref: String(l.REF ?? '').trim(),
+            account: String(p.CASHNAME ?? ''), bankName: String(p.BANKNAME ?? '').trim(), check: checkOfLine(l) });
+        }
+      } finally { await lines.endCurrentForm?.().catch(() => {}); }
+    }
+  } finally { await page.endCurrentForm?.().catch(() => {}); }
+  return out;
+}
+
+/** כל שורות החובה בדפי הבנק של החברה מ-‎from‎ (‎YYYY-MM-DD‎) — ‎bankLinesNow‎ */
+function bankLines(company, from) {
+  if (!available()) return Promise.reject(new ReportError('ה-Web SDK של פריוריטי אינו זמין'));
+  return serial(() => withTimeout(bankLinesNow(company, String(from)), 3 * TIMEOUT_MS, 'דפי הבנק').catch((e) => { session = null; throw errorOf(e); }));
+}
+
 /** ההמחאות שנפרעו בכל חשבונות הבנק של החברה, מדפי הבנק מ-‎from‎ (‎YYYY-MM-DD‎). ‎[{ check, date, amount, account }]‎ */
 function bankChecks(company, from) {
   if (!available()) return Promise.reject(new ReportError('ה-Web SDK של פריוריטי אינו זמין'));
@@ -406,4 +442,4 @@ function isoDate(s) {
   return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
 }
 
-module.exports = { REPORTS, ACTIONS, available, run, activate, bankChecks, checkOfLine, supplierCard, saveSupplierBank, table, number, isoDate, ReportError, _setSdk: (s) => { sdk = s; session = null; }, _fromDataUri: fromDataUri };
+module.exports = { REPORTS, ACTIONS, available, run, activate, bankChecks, bankLines, checkOfLine, supplierCard, saveSupplierBank, table, number, isoDate, ReportError, _setSdk: (s) => { sdk = s; session = null; }, _fromDataUri: fromDataUri };

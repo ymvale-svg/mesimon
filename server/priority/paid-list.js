@@ -1,7 +1,10 @@
 'use strict';
 /**
  * ✅ "שולם" בלוח התשלומים (16.12.26, ישראל): **כל תשלום שיצא לספק**, ולא רק מה שהתחיל במסמך בלוח: העברות והמחאות (מהדוח
- * "תשלומים לספקים — פירוט", ‎supplier_payments‎, מתחילת 2026) והוראות קבע (מ"חשבוניות פתוחות", ‎unbilled_payments‎ ‎kind = ST‎).
+ * "תשלומים לספקים — פירוט", ‎supplier_payments‎, מתחילת 2026) והוראות קבע — **כל** "הת" בכרטיסי הספקים, גם מה שכבר הותאם
+ * לחשבונית (‎standing_payments‎).
+ *   • **האסמכתא בבנק** — מדפי הבנק (‎bank_debits‎): כל העברה והוראת קבע מוצמדת לשורת החובה שלה (אותו סכום, עד 3 ימים לפני
+ *     ו-10 אחרי; הוראת קבע — קודם לפי האסמכתא שבכרטיס הספק). המחאה — נפרעה / טרם נפרעה (‎bank_checks‎).
  * החליף את הלשונית "שולם" (120 יום, רשימה של מסמכים) — עכשיו אריח רביעי בלוח, ליד "טרם שולם · לתשלום ב-15 · הכל".
  *
  *   • **חלוקה לחודשים — לפי תאריך התשלום בפועל.** האריח — החודש הנוכחי (אין בו — האחרון שיש), לחיצה — חודש אחורה.
@@ -27,7 +30,7 @@ const SupplierCards = require('./supplier-cards');
 const ORG = 1;
 const ILS = 'ש"ח';
 const VAT = 0.18;
-const KIND_LABEL = { BT: 'העברה', CH: 'המחאה', ST: 'הוראת קבע' };
+const KIND_LABEL = { BT: 'העברה', CH: 'המחאה', ST: 'הוראת קבע' };   // הוראת קבע — כל "הת" בכרטיס הספק (גם חיוב ישיר)
 const TYPE_LABEL = { receipt: 'קבלת סחורה', partial: 'חשבון חלקי', deal: 'חשבון עסקה', invoice: 'חשבונית ספק' };
 
 const round2 = (v) => Math.round(v * 100) / 100;
@@ -70,6 +73,35 @@ function beforeVatOf(gross, docs) {
   return tot ? round2(gross * (bv / tot)) : null;
 }
 
+/**
+ * 🏦 השורה בדף הבנק של כל תשלום (העברה / הוראת קבע): אותו סכום (מה שיצא בפועל — אחרי הניכוי), מ-3 ימים לפני ועד 10 אחרי;
+ * הוראת קבע — קודם שורה עם אותה אסמכתא. כל שורה בבנק — לתשלום אחד (הקרוב בתאריך קודם). ‎(p) → שורה | null‎
+ */
+const BANK_BEFORE = 3;
+const BANK_AFTER = 10;
+const dayN = (d) => Date.parse(`${d}T12:00:00Z`) / 86400000;
+const refKey = (r) => String(r ?? '').replace(/\D/g, '').replace(/^0+/, '');
+function bankMatcher(payments) {
+  const lines = D.all("SELECT rowid AS id, company, account, bank_name, line_date, details, amount, ref FROM bank_debits WHERE check_no = ''");
+  if (!lines.length) return () => null;
+  const byAmt = new Map();
+  for (const l of lines) { const k = `${l.company}:${round2(l.amount).toFixed(2)}`; if (!byAmt.has(k)) byAmt.set(k, []); byAmt.get(k).push(l); }
+  const used = new Set();
+  const out = new Map();
+  const want = payments.filter((p) => p.kind === 'BT' || p.kind === 'ST').map((p) => ({ p, amt: round2(num(p.net) || num(p.gross)) }));
+  // הוראות קבע עם אסמכתא — קודם (הן הכי ודאיות), אחר כך לפי התאריך
+  want.sort((a, b) => (b.p.kind === 'ST' && b.p.bank_ref ? 1 : 0) - (a.p.kind === 'ST' && a.p.bank_ref ? 1 : 0) || a.p.pay_date.localeCompare(b.p.pay_date));
+  for (const { p, amt } of want) {
+    const cands = (byAmt.get(`${p.company}:${amt.toFixed(2)}`) ?? []).filter((l) => !used.has(l.id) && dayN(l.line_date) - dayN(p.pay_date) >= -BANK_BEFORE && dayN(l.line_date) - dayN(p.pay_date) <= BANK_AFTER);
+    if (!cands.length) continue;
+    const rk = p.kind === 'ST' ? refKey(p.bank_ref) : '';
+    cands.sort((a, b) => (rk ? (refKey(b.ref) === rk) - (refKey(a.ref) === rk) : 0) || Math.abs(dayN(a.line_date) - dayN(p.pay_date)) - Math.abs(dayN(b.line_date) - dayN(p.pay_date)));
+    used.add(cands[0].id);
+    out.set(`${p.company}:${p.kind}:${p.ref}`, cands[0]);
+  }
+  return (p) => out.get(`${p.company}:${p.kind}:${p.ref}`) ?? null;
+}
+
 /** כל התשלומים (לפני הרשאות): ‎[{ key, company, ref, kind, checkNo, cleared, clearedOn, date, month, supplier, gross, wtax, net, beforeVat, docs, projects, initiators }]‎ */
 function allPayments() {
   const names = new Map(D.all('SELECT company, supname, des FROM priority_suppliers').map((r) => [`${r.company}:${r.supname}`, r.des]));
@@ -78,18 +110,21 @@ function allPayments() {
   const rows = [
     ...D.all('SELECT company, ref, supname, kind, check_no, gross, wtax, net, pay_date, cleared, cleared_on FROM supplier_payments WHERE pay_date >= ?', from)
       .map((p) => ({ ...p, supdes: '' })),
-    // הוראות קבע — רק מה שעוד לא הותאם לחשבונית (זה מה שנקרא היום מפריוריטי)
-    ...D.all("SELECT company, ref, supname, supdes, amount, pay_date FROM unbilled_payments WHERE kind = 'ST' AND pay_date >= ?", from)
+    // 🔁 הוראות קבע — כל "הת" בכרטיסי הספקים, גם מה שכבר הותאם לחשבונית (16.12.26)
+    ...D.all('SELECT company, ref, supname, supdes, amount, pay_date, bank_ref FROM standing_payments WHERE pay_date >= ?', from)
       .map((p) => ({ ...p, kind: 'ST', check_no: '', gross: p.amount, wtax: 0, net: p.amount, cleared: null, cleared_on: '' }))
   ];
+  const bank = bankMatcher(rows);
   return rows.filter((p) => p.pay_date && num(p.gross) > 0).map((p) => {
     const docs = byPay.get(`${p.company}:${p.ref}`) ?? [];
+    const bl = bank(p);
     const supName = names.get(`${p.company}:${p.supname}`) || clean(p.supdes) || docs.find((d) => d.supplier?.name)?.supplier.name || p.supname;
     return {
       key: `${p.company}:${p.kind}:${p.ref}`, company: p.company, companyName: companyName(p.company), ref: p.ref, kind: p.kind, kindLabel: KIND_LABEL[p.kind] ?? p.kind,
       checkNo: p.kind === 'CH' ? clean(p.check_no) : '', cleared: p.kind === 'CH' && p.cleared !== null && p.cleared !== undefined ? Boolean(p.cleared) : null, clearedOn: p.cleared_on || '',
       date: p.pay_date, month: p.pay_date.slice(0, 7), supplier: { code: p.supname, name: supName },
       gross: round2(num(p.gross)), wtax: round2(num(p.wtax)), net: round2(num(p.net) || num(p.gross)), beforeVat: beforeVatOf(num(p.gross), docs),
+      bank: bl ? { date: bl.line_date, ref: bl.ref, account: bl.account, bankName: bl.bank_name, details: bl.details } : null,
       docs: docs.map((d) => ({ ref: d.ref, company: d.company, type: d.type, typeLabel: TYPE_LABEL[d.type] ?? d.type, docno: d.docno, booknum: d.booknum, project: clean(d.project?.name) || clean(d.project?.code), initiator: d.initiatorName })),
       projects: uniq(docs.map((d) => clean(d.project?.name) || clean(d.project?.code))), initiators: uniq(docs.map((d) => d.initiatorName)),
       _docs: docs
@@ -108,7 +143,7 @@ const digits = (s) => String(s ?? '').replace(/[^\d.]/g, '');
 function matches(p, q) {
   const words = clean(q).toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return true;
-  const hay = [p.supplier.name, p.supplier.code, p.ref, p.checkNo, p.companyName, p.kindLabel, ...p.projects, ...p.initiators,
+  const hay = [p.supplier.name, p.supplier.code, p.ref, p.checkNo, p.bank?.ref ?? '', p.companyName, p.kindLabel, ...p.projects, ...p.initiators,
     ...p.docs.flatMap((d) => [d.docno, d.booknum])].join(' ').toLowerCase();
   return words.every((w) => {
     if (hay.includes(w)) return true;
@@ -166,7 +201,7 @@ async function detail(actor, key) {
   const p = visibleTo(actor, allPayments()).find((x) => x.key === key);
   if (!p) return null;
   const out = { key: p.key, kind: p.kind, kindLabel: p.kindLabel, ref: p.ref, date: p.date, checkNo: p.checkNo, cleared: p.cleared, clearedOn: p.clearedOn,
-    supplier: p.supplier, companyName: p.companyName, gross: p.gross, wtax: p.wtax, net: p.net, bank: null, bankFrom: '', letter: null, canBank: ToPayment.allowed(actor) };
+    supplier: p.supplier, companyName: p.companyName, gross: p.gross, wtax: p.wtax, net: p.net, bankLine: p.bank, bank: null, bankFrom: '', letter: null, canBank: ToPayment.allowed(actor) };
   if (p.kind !== 'BT' || !ToPayment.allowed(actor)) return out;
   // הוראת ההעברה (החתומה האחרונה) של אחד המסמכים ששולמו בתשלום הזה
   const refs = p._docs.map((d) => d.ref);
@@ -193,15 +228,15 @@ function howText(p) {
 }
 
 // הספק — העמודה הראשונה (הימנית בגיליון מימין לשמאל), כמו במסך
-const HEAD = ['ספק', 'פרויקט', 'יוזם', 'תאריך תשלום', 'חודש', 'סכום לפני מע"מ', 'סכום אחרי מע"מ', 'ניכוי במקור', 'לתשלום', 'איך שולם', 'מספר תשלום', 'חברה', 'מסמכים'];
-const WIDTHS = [30, 24, 18, 13, 14, 16, 16, 13, 14, 28, 16, 20, 40];
+const HEAD = ['ספק', 'פרויקט', 'יוזם', 'תאריך תשלום', 'חודש', 'סכום לפני מע"מ', 'סכום אחרי מע"מ', 'ניכוי במקור', 'לתשלום', 'איך שולם', 'מספר תשלום', 'חברה', 'מסמכים', 'יצא מהבנק', 'אסמכתא בבנק', 'חשבון הבנק'];
+const WIDTHS = [30, 24, 18, 13, 14, 16, 16, 13, 14, 28, 16, 20, 40, 12, 14, 14];
 const MONEY = [5, 6, 7, 8];
 
 /** אקסל — מה שמוצג (החודש / תוצאות החיפוש), סה"כ בנוסחה, וגיליון לכל חודש כשיש כמה */
 function toXlsx(r) {
   const row = (p) => [p.supplier.name, p.projects.join(', ') || '—', p.initiators.join(', ') || '—', dmy(p.date), monthLabel(p.month),
     p.beforeVat === null ? '—' : { n: p.beforeVat }, { n: p.gross }, { n: p.wtax }, { n: p.net }, howText(p), p.ref, p.companyName,
-    p.docs.map((d) => `${d.typeLabel} ${d.docno}`).join(', ')];
+    p.docs.map((d) => `${d.typeLabel} ${d.docno}`).join(', '), p.bank ? dmy(p.bank.date) : '', p.bank?.ref ?? '', p.bank ? [p.bank.bankName, p.bank.account].filter(Boolean).join(' ') : ''];
   const sheet = (name, items) => {
     const data = items.map(row);
     const last = data.length + 1;

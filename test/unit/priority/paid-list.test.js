@@ -45,8 +45,17 @@ function doc(docno, payRef, o = {}) {
   '2026-12-14', payRef, o.how ?? 'recon', JSON.stringify(o.info ?? {}));
 }
 
+/** הוראת קבע ("הת" בכרטיס הספק) — גם כשכבר הותאמה לחשבונית */
+function standing(ref, sup, amount, date, bankRef = '') {
+  D.run(`INSERT INTO standing_payments (company, ref, supname, supdes, amount, pay_date, entry_date, bank_ref, details, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+    CO(), ref, sup, 'חברת החשמל', amount, date, date, bankRef, 'חח"י הוראת קבע', D.nowIso());
+}
+function bankLine(date, amount, ref, details = 'העברה מהחשבון') {
+  D.run('INSERT INTO bank_debits (company, account, bank_name, line_date, details, amount, ref, check_no) VALUES (?,?,?,?,?,?,?,?)', CO(), '91012742', 'הבינלאומי', date, details, amount, ref, '');
+}
+
 function reset() {
-  for (const t of ['supplier_payments', 'unbilled_payments', 'payment_items', 'priority_projects', 'priority_suppliers', 'transfer_signs']) D.run(`DELETE FROM ${t}`);
+  for (const t of ['supplier_payments', 'standing_payments', 'bank_debits', 'payment_items', 'priority_projects', 'priority_suppliers', 'transfer_signs']) D.run(`DELETE FROM ${t}`);
   D.run('INSERT INTO priority_suppliers (company, supname, des, updated_at) VALUES (?,?,?,?)', CO(), '601', 'אפקון בקרה', D.nowIso());
   D.run('INSERT INTO priority_suppliers (company, supname, des, updated_at) VALUES (?,?,?,?)', CO(), '700', 'חברת החשמל', D.nowIso());
   const haifa = dept('אתר חיפה (שולם)', tangiz);
@@ -64,7 +73,7 @@ function seed() {
   doc('GR1', 'BT1', { owners: [worker.id], initiator: 'עובד ש' });
   pay('BT2', { gross: 2360, date: '2026-12-10' });
   doc('GR2', 'BT2', { proj: 'P208', projName: 'מבואות 208', amount: 2360, beforeVat: 2000, initiator: 'גלעד' });
-  D.run(`INSERT INTO unbilled_payments (company, kind, ref, supname, supdes, amount, pay_date, updated_at) VALUES (?,?,?,?,?,?,?,?)`, CO(), 'ST', 'J55', '700', 'חברת החשמל', 830.5, '2026-12-02', D.nowIso());
+  standing('J55', '700', 830.5, '2026-12-02', '0028746');
   pay('CH5', { kind: 'CH', check: '31492', gross: 5900, date: '2026-11-20', cleared: 1, clearedOn: '2026-11-25' });
   doc('PC5', 'CH5', { type: 'partial', amount: 5900, beforeVat: 5000, initiator: 'עובד ש', owners: [worker.id] });
   pay('BT9', { gross: 590, date: '2026-09-03' });
@@ -178,4 +187,37 @@ test('אקסל: העמודות שביקש ישראל, "—" בלי מסמך, ו�
     PaidList.toXlsx(PaidList.report(actor(exec), { today: TODAY, q: 'אפקון' }));
     assert.deepEqual(seen.map((s) => s.name), ['הכל', 'דצמבר 2026', 'נובמבר 2026', 'ספטמבר 2026']);
   } finally { Xlsx.buildBook = orig; }
+});
+
+test('🏦 האסמכתא בבנק (16.12.26): העברה — שורת החובה באותו סכום (נטו) סמוך לתאריך; הוראת קבע — לפי האסמכתא שבכרטיס; כל שורה — לתשלום אחד', async () => {
+  seed();
+  bankLine('2026-12-16', 1180, '0099400');             // BT1 (14.12) — יומיים אחרי
+  bankLine('2026-12-01', 830.5, '0011111', 'אחר');     // אותו סכום, אסמכתא אחרת
+  bankLine('2026-12-02', 830.5, '0028746', 'חברת החשמל');
+  bankLine('2026-11-01', 2360, '0099400');            // BT2 (10.12) — רחוק מדי
+  const r = PaidList.report(actor(exec), { today: TODAY });
+  const by = Object.fromEntries(r.items.map((p) => [p.ref, p.bank && [p.bank.date, p.bank.ref, p.bank.account]]));
+  assert.deepEqual(by.BT1, ['2026-12-16', '0099400', '91012742']);
+  assert.deepEqual(by.J55, ['2026-12-02', '0028746', '91012742'], 'הוראת קבע — לפי האסמכתא, לא הראשונה באותו סכום');
+  assert.equal(by.BT2, null, 'שורה מלפני חודש — לא');
+  assert.deepEqual(PaidList.report(actor(exec), { today: TODAY, q: '0028746' }).items.map((p) => p.ref), ['J55'], 'חיפוש גם לפי האסמכתא בבנק');
+  const d = await PaidList.detail(actor(worker), `${CO()}:BT:BT1`);
+  assert.equal(d.bankLine.ref, '0099400', 'האסמכתא בבנק — גם לעובד (בלי פרטי החשבון של הספק)');
+});
+
+test('🔁 הוראות קבע — גם מה שכבר הותאם לחשבונית: ‎syncStanding‎ קורא את כל "הת" מכרטיסי הספקים; אחר כך — 10 ימים אחורה', async (t) => {
+  reset();
+  const SP = require('../../../server/priority/supplier-payments');
+  const Priority = require('../../../server/integrations/priority');
+  const calls = [];
+  t.mock.method(Priority, 'standingPayments', async (c, from) => { calls.push(from); return [
+    { supplier: '602041', supdes: 'בזק בינלאומי', ref: '26007209', bankRef: '0028746', amount: 389.4, date: '2026-11-01', entered: '2026-11-01', details: 'בזק בינלאומי ב' },
+    { supplier: '602010', supdes: 'בזק', ref: '26008014', bankRef: '0000703', amount: 1208.46, date: '2026-11-15', entered: '2026-11-15', details: 'בזק-הוראות קבע' }
+  ]; });
+  D.setSetting(SP.STATE, {});
+  assert.equal(await SP.syncStanding(CO(), '2026-12-16T08:00:00Z'), 2);
+  await SP.syncStanding(CO(), '2026-12-17T08:00:00Z');
+  assert.deepEqual(calls, ['2026-01-01', '2026-12-06']);
+  const r = PaidList.report(actor(exec), { today: TODAY, month: '2026-11' });
+  assert.deepEqual(r.items.map((p) => [p.ref, p.kind, p.supplier.name, p.gross]), [['26008014', 'ST', 'בזק', 1208.46], ['26007209', 'ST', 'בזק בינלאומי', 389.4]]);
 });

@@ -101,7 +101,8 @@ test('תשלומים בטלפון: הטבלה הופכת לכרטיסים, וה�
   assert.match(js, /<table class="t pay-t"><thead>/);
   for (const l of ['ישולם ב-', 'סוג', 'ספק', 'סכום', 'פרויקט', 'יוזם']) assert.match(js, new RegExp(`data-label="${l}"`));
   // 💰 שלב 2: ממתין לתשלום · בחשבונית — והעמודה הראשונה מתחלפת לפי התצוגה. הלשונית "שולם" בוטלה (16.12.26) — אריח
-  assert.match(js, /pending: 'ממתין לתשלום', invoiced: 'בחשבונית', \.\.\./);
+  assert.match(js, /pending: 'ממתין לתשלום', \.\.\./);
+  assert.doesNotMatch(js, /pending: 'ממתין לתשלום', invoiced: 'בחשבונית'/, 'בלי הלשונית "בחשבונית" (16.12.26)');
   assert.doesNotMatch(js, /pending: 'ממתין לתשלום', invoiced: 'בחשבונית', paid: 'שולם'/, 'בלי הלשונית "שולם"');
   assert.match(js, /נראה ששולם/);
   const mob = css.slice(css.indexOf('/* האריחים: טרם שולם'));
