@@ -298,7 +298,7 @@ function signedOf(r) {
   const stamp = at.length ? Settings.stampOf(r.company)?.buf ?? null : null;
   const co = at.length && !stamp ? Letter.companyOf(r.company) : null;
   return r.signers.map((y, i) => ({ title: y.title || y.name, name: y.name, at: y.at ?? null, sig: y.state === 'signed' && y.sig ? Buffer.from(y.sig, 'base64') : null,
-    stamp: at.includes(i) ? stamp : null, stampText: at.includes(i) && co ? { name: co.name, vat: co.vat } : null }));
+    stamp: at.includes(i) ? stamp : null, stampText: at.includes(i) && co ? { name: co.legal || co.name, vat: co.vat } : null }));
 }
 
 /** המכתב עם החתימות עד עכשיו, ואחריו הנספחים של המסמך */

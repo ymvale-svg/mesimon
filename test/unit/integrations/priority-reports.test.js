@@ -231,3 +231,19 @@ test('סגירת העברה / המחאה ברשימת הפעולות המותר�
   assert.ok(Reports.ACTIONS['QINVOICES:CLOSEQIV']);
   assert.ok(Reports.ACTIONS['HINVOICES:CLOSEHIV']);
 });
+
+// ---------------------------------------------------------------- 🏢 פרטי החברה (16.12.26)
+test('companyData — "פרטי חברה" (COMPDATA): השם המלא, הח.פ. (WTAXNUM — לא העוסק המורשה), הכתובת והטלפון; קריאה בלבד', async (t) => {
+  connected(t);
+  const log = { forms: [] };
+  const form = {
+    getRows: async () => ({ COMPDATA: { 1: { COMPDES: 'אשל הירדן יזום ובנין בע"מ', ADDRESS: 'רחוב התעשייה 51', STATE: 'נשר', ZIP: '3660102', PHONE: '04-8217171', WTAXNUM: '512061185', VATNUM: '557124203' } } }),
+    endCurrentForm: async () => {}, saveRow: async () => { throw new Error('קריאה בלבד'); }
+  };
+  Reports._setSdk({ login: async () => {}, formStart: async (name) => { log.forms.push(name); return form; } });
+  const c = await Reports.companyData('a160226');
+  assert.deepEqual(log.forms, ['COMPDATA']);
+  assert.equal(c.name, 'אשל הירדן יזום ובנין בע"מ');
+  assert.equal(c.vat, '512061185');
+  assert.deepEqual([c.address, c.city, c.phone], ['רחוב התעשייה 51', 'נשר', '04-8217171']);
+});

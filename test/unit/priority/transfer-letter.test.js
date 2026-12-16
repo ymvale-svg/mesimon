@@ -289,7 +289,9 @@ test('✍️ עם לוגו — בלי שם החברה וח.פ. מתחתיו (ה�
   assert.ok(!withLogo.includes('אשל הירדן') && !withLogo.includes('ח.פ. 511234567'), 'לא מתחת ללוגו');
   assert.ok(withLogo.includes('הכין/ה') && !withLogo.includes('הכינה'));
   const noLogo = await drawn({ ...base, company: { name: 'אשל הירדן', vat: '511234567' } });
-  assert.ok(noLogo.includes('אשל הירדן'), 'בלי לוגו — השם בראש');
+  assert.ok(noLogo.includes('אשל הירדן בע"מ'), 'בלי לוגו — השם המלא בראש');
+  const full = await drawn({ ...base, company: { name: 'אשל הירדן', legal: 'אשל הירדן יזום ובנין בע"מ', vat: '512061185' } });
+  assert.ok(full.includes('אשל הירדן יזום ובנין בע"מ'), 'השם המלא מפריוריטי — בראש');
   const stamped = await drawn({ ...base, company: { name: 'אשל הירדן', vat: '511234567', logo: PNG },
     signers: [{ title: 'מנכ"ל', name: 'גלעד', sig: PNG, stampText: { name: 'אשל הירדן', vat: '511234567' } }, { title: 'סמנכ"ל כספים' }] });
   assert.ok(stamped.includes('אשל הירדן') && stamped.includes('ח.פ. 511234567'), 'החותמת — על החתימה');
