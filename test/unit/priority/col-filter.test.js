@@ -68,3 +68,15 @@ test('מיון בדף: לחיצה על הכותרת (גם במקלדת), בלי 
   assert.match(js, /if \(next\.some\(\(r, i\) => r !== rows\[i\]\)\) tb\.append/);
   assert.match(js, /aria-sort/);
 });
+
+test('כותרות קבועות (16.12.26): שורת הכותרות נצמדת מתחת לפס העליון בכל הטבלאות; טבלה רחבה — בתוך המסגרת שלה', () => {
+  const js = fs.readFileSync(path.join(__dirname, '../../../public/priority/col-filter.js'), 'utf8');
+  assert.match(js, /head\.classList\.add\('cf-head'\)/);
+  assert.match(js, /setProperty\('--top-h'/);
+  assert.match(js, /classList\.toggle\('cf-fit', !wide\)/);
+  const css = fs.readFileSync(path.join(__dirname, '../../../public/priority/priority.css'), 'utf8');
+  assert.match(css, /table\.t tr\.cf-head > th \{ position: sticky; top: var\(--top-h, 0px\)/);
+  assert.match(css, /\.scroll\.cf-box:not\(\.cf-fit\) \{ overflow: auto; max-height:/);
+  // מסגרת עם overflow: hidden מבטלת את ההצמדה — clip במקומו
+  assert.match(css, /\.appr \{[^}]*overflow: clip;/);
+});

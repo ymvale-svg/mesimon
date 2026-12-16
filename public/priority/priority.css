@@ -350,7 +350,7 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: flex; flex-directio
 /* ✍️ ממתין לאישורך — בראש הבית (האפיון: "אפיון — מסך אישורים במשימון פריוריטי.md"). אין ממתינים — האזור לא קיים */
 .stack { display: flex; flex-direction: column; gap: 16px; }
 #waiting:empty { display: none; }
-.appr { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; min-width: 0; }
+.appr { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; overflow: clip; min-width: 0; }
 .appr-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 14px 18px; border-bottom: 1px solid var(--border); }
 .appr-head h2 { font-size: 18px; display: flex; align-items: center; gap: 8px; }
 .appr .badge { background: var(--brand); color: var(--on-brand); border-radius: 999px; min-width: 26px; height: 24px; padding: 0 8px; display: inline-grid; place-items: center; font-size: 13px; font-weight: 700; }
@@ -885,7 +885,7 @@ th[aria-sort="ascending"] .pay-sort span, th[aria-sort="descending"] .pay-sort s
 .pl-count { margin-inline-start: auto; align-self: center; padding: 2px 10px; border-radius: 999px; background: var(--brand-light); color: var(--brand-ink); font-size: 13px; font-weight: 700; }
 .pl-count:empty { display: none; }
 
-.pl-offer { padding: 0; overflow: hidden; }
+.pl-offer { padding: 0; overflow: hidden; overflow: clip; }
 .pl-head { display: flex; gap: 12px; align-items: flex-start; padding: 16px 18px 12px; }
 .pl-tile { width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; flex: none; background: var(--brand-light); color: var(--brand-ink); }
 .pl-tile svg { width: 20px; height: 20px; }
@@ -1034,6 +1034,11 @@ td[data-pl-row] .row-actions { margin-top: 4px; }
 .cf-pop .cf-list span:first-of-type { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cf-pop .cf-n, .cf-pop .cf-more { color: var(--mute); font-size: 12px; }
 .cf-pop .cf-acts { display: flex; gap: 6px; justify-content: flex-end; }
+/* 📌 (16.12.26) שורת הכותרות קבועה בגלילה, בכל הטבלאות (‎col-filter.js‎ מסמן ‎tr.cf-head‎ ומודד את ‎--top-h‎) */
+table.t tr.cf-head > th { position: sticky; top: var(--top-h, 0px); z-index: 3; background: var(--surface); box-shadow: inset 0 -1px 0 var(--border); }
+.scroll.cf-box:not(.cf-fit) { overflow: auto; max-height: calc(100dvh - var(--top-h, 0px) - 16px); }
+.scroll.cf-box:not(.cf-fit) table.t tr.cf-head > th { top: 0; }
+.scroll.cf-box.cf-fit { overflow: visible; }
 .cf-sortable { cursor: pointer; user-select: none; }
 .cf-sortable:hover { color: var(--brand-ink); }
 .cf-sortable[aria-sort="ascending"]::after { content: ' ↑'; color: var(--brand-ink); }
