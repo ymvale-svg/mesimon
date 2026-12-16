@@ -2547,3 +2547,27 @@ test('🏗️ עובד אלעד — דרישה רק לפרויקט שלו: הפ�
     H.D.run('UPDATE users SET department_id = NULL WHERE id = ?', u.id);
   }
 });
+
+test('📝 טיוטא שנשארה אחרי שורה שלא נקלטה — "תשנה ל…" ו"תשנה את הפרויקט של דרישת הרכש" משנים את הפרויקט שלה, בלי לאבד את הפריטים (סקירה 16.12.26)', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const pr = rejecting(t, { 'M-1': CODING_ERR }, { projectManager: async () => null });
+  ai(t);
+  const { say } = H.chat(t, u);
+  await toItems(say);
+  await toReview(say);
+  let r = await say(BTN.done);
+  assert.match(r.text, /נשארה \*טיוטא\*/);
+
+  // "תשנה את הפרויקט של דרישת הרכש" — שואלים לאיזה פרויקט, והטיוטא נשארת
+  r = await say('תשנה את הפרויקט של דרישת רכש');
+  assert.doesNotMatch(r.text, /הרשימה הנוכחית ריקה|לא הבנתי/);
+  assert.match(r.text, /פרויקט/);
+
+  // "תשנה ל<פרויקט>" — אותה טיוטא, באותם פריטים, על הפרויקט החדש
+  r = await say('תשנה לאלעד 49 צפון');
+  assert.match(r.text, /PRD26000007\* — נפתחה בפריוריטי כ\*טיוטא\*/);
+  assert.match(r.text, /אלעד/);
+  assert.match(r.text, /שק מלט/, 'הפריטים נשארו');
+  assert.equal(pr.wrote('createDemand').length, 1, 'לא נפתחה דרישה נוספת');
+});
