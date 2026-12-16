@@ -1869,7 +1869,12 @@ async function fastDrive(user, s0, out, allow) {
   return out;
 }
 
-const FAST_OTHER = /^\s*(?:(?:לשנות|שנה|תשנה)\s+)?(?:ה)?(?:פרו+י+קט|פרוקט|תת\s*פרק|אזור|מחסן|מחסנים|רשימת\s*מחסנים)(?=[\s:\-–]|$)/;
+/*
+ * 📍 "אזור …" / "איזור בפרויקט …" / "תת פרק …" — שינוי האזור (סקירה 15.12.26: "איזור בפרויקט כללי" נקרא כחיפוש מק"ט, והקבלה
+ * נסגרה על האזור הקודם). ‎[1]‎ — מה שאחרי (שם האזור).
+ */
+const AREA_CMD = /^\s*(?:(?:לשנות|שנה|תשנה|תחליף|להחליף)\s+(?:את\s+)?)?(?:ה)?(?:תת\s*פרק|אי?זור)(?:\s+(?:אחר|ב?פרו+י+קט|של\s+הפרו+י+קט))?(?=[\s:\-–]|$)\s*(?:ל(?=\S))?[:\-–]?\s*([\s\S]*)$/;
+const FAST_OTHER = /^\s*(?:(?:לשנות|שנה|תשנה|תחליף|להחליף)\s+(?:את\s+)?)?(?:ה)?(?:פרו+י+קט|פרוקט|תת\s*פרק|אי?זור|מחסן|מחסנים|רשימת\s*מחסנים)(?=[\s:\-–]|$)/;
 const FAST_PART = /מק"?ט|מקט|(?:^|\s)כללי(?:\s|$)|000/;
 
 /** שינוי בטיוטא לבדיקה (לפני הכתיבה). ‎null‎ — לא שינוי שזוהה כאן (הלאה: פרויקט / אזור / מחסן, ובן השיח) */
@@ -1887,6 +1892,8 @@ async function fastPreviewEdit(user, s, t) {
     await codeLines(s);
     return fastAgain(s, '🧾 עודכן: בלי הזמנה');
   }
+  // פרויקט / אזור / מחסן — לפני המק"ט: "פרויקט כללי", "אזור כללי" אינם "מק"ט כללי" (סקירה 15.12.26)
+  if (FAST_OTHER.test(t)) return null;
   if (FAST_PART.test(t) && /שורה|שורות|כל/.test(t)) {
     const lm = t.match(/שורה\s*(\d+)/);
     const l = lm && s.lines.find((x) => x.n === Number(lm[1]));
@@ -1895,7 +1902,6 @@ async function fastPreviewEdit(user, s, t) {
     s.step = 'parts';
     return stepCore(user, s, t, null);
   }
-  if (FAST_OTHER.test(t)) return null;
   return fastLineEdit(user, s, t);
 }
 
@@ -3695,7 +3701,7 @@ async function stepCore(user, s, t, file, allow = { gr: true, pd: false }) {
       if (s.fast) { const r = await fastPreviewEdit(user, s, t); if (r) return r; }
       if (/^(מחסן|מחסנים|שנה מחסן|לשנות מחסן|החלף מחסן|פירוט מחסנים|רשימת מחסנים)([\s,.!?]|$)/.test(t.trim())) return listWarehouses(s);
       // 📍 "תת פרק …" / "אזור …" — לפני הטיוטא (קבלה בלי הזמנה)
-      const am = !s.order && (s.areas ?? []).length ? t.match(/^\s*(?:(?:לשנות|שנה|תשנה)\s+)?(?:תת\s*פרק|אזור)(?:\s+אחר)?(?=[\s:\-–]|$)\s*[:\-–]?\s*([\s\S]*)$/) : null;
+      const am = !s.order && (s.areas ?? []).length ? t.match(AREA_CMD) : null;
       if (am) {
         const what = am[1].replace(/\s+/g, ' ').trim();
         if (!what || /^אחר$/.test(what)) return askArea(s, '📍 *לאיזה תת פרק?*');
