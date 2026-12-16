@@ -1397,7 +1397,7 @@ const oneDoc = (field, docno) => (docno ? ` and ${field} eq '${q(docno)}'` : '')
 
 const payReceipts = async (company, docno = null) => rows(await call(company, 'GET',
   `DOCUMENTS_P?$filter=${enc(`STATDES eq '${PAY_STATUS.receipt}' and IVALL ne 'Y'${oneDoc('DOCNO', docno)}`)}`
-  + '&$select=DOCNO,CURDATE,UDATE,SUPNAME,CDES,BOOKNUM,IVBOODNUM,PROJDOCNO,PROJDES,QPRICE,PERCENT,DISPRICE,VAT,TOTPRICE,CODE,MED_MXPAYCODE,USERLOGIN,OWNERLOGIN'
+  + '&$select=DOCNO,CURDATE,UDATE,SUPNAME,CDES,BOOKNUM,IVBOODNUM,PROJDOCNO,PROJDES,QPRICE,PERCENT,DISPRICE,VAT,TOTPRICE,CODE,MED_MXPAYCODE,USERLOGIN,OWNERLOGIN,DETAILS'
   + `&$expand=TRANSORDER_P_SUBFORM($select=KLINE,QPRICE,IVNUM)&$top=${PAY_TOP}`)).map(strip);
 
 const payPartials = async (company, docno = null) => rows(await call(company, 'GET',
@@ -1444,6 +1444,21 @@ async function payEntered(company, type, docnos) {
     const part = list.slice(i, i + 20);
     const got = rows(await call(company, 'GET', `${entity}?$filter=${enc(part.map((x) => `${key} eq '${q(x)}'`).join(' or '))}&$select=${key},${field}`));
     for (const r of got) if (r[field]) out.set(String(r[key]), String(r[field]));
+  }
+  return out;
+}
+
+/**
+ * "פרטים" (‎DETAILS‎) של קבלות סחורה — שם עובד משימון שקלט ומספר התעודה (‎goods-receipt.js‎, ‎receiverDetails‎). למסמך שכבר
+ * בלוח בלי השדה (16.12.26). ‎Map(docno → details)‎
+ */
+async function payDetails(company, docnos) {
+  const out = new Map();
+  const list = [...new Set((docnos ?? []).map(String).filter(Boolean))];
+  for (let i = 0; i < list.length; i += 20) {
+    const part = list.slice(i, i + 20);
+    const got = rows(await call(company, 'GET', `DOCUMENTS_P?$filter=${enc(part.map((x) => `DOCNO eq '${q(x)}'`).join(' or '))}&$select=DOCNO,DETAILS`));
+    for (const r of got) out.set(String(r.DOCNO), String(r.DETAILS ?? ''));
   }
   return out;
 }
@@ -1975,7 +1990,7 @@ module.exports = {
   receiptLines, finalOrders, ordersSince, ordersByName, orderForNotice, demandInitiator, demandForNotice, projectManager, priorityUser,
   readDialog, createReceipt, addOrderLine, addFreeLine, setLineQty, setLineDes, setHeader, attach, deleteAttachment, setDialog, finalizeReceipt, cancelReceipt, receiptStatus, deleteLines,
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
-  PAY_STATUS, PARTIAL_STATUSES, payReceipts, payPartials, payDeals, payOpenInvoices, payEntered, payDocStatus, payInvoices, payLedger,
+  PAY_STATUS, PARTIAL_STATUSES, payReceipts, payPartials, payDeals, payOpenInvoices, payEntered, payDetails, payDocStatus, payInvoices, payLedger,
   createSupplierInvoice, pullToInvoice, addInvoiceLine, supplierInvoice, attachToInvoice, setInvoiceAccount, lastExpenseAccount, suppliersIndex, supplierVat,
   paymentBanks, createPayment, paymentDoc, paymentDraft, setPaymentDate, paymentRefInfo, docFiles, attachFile, FILE_KEYS, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart, openPriceList, ordersOfOwner, priceListNames,
