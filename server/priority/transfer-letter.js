@@ -307,11 +307,13 @@ async function draw(doc, f, d) {
     if (s.sig && s.name) T(fit(f.regular, `${s.name}${s.at ? ` · ${dmy(s.at)}` : ''}`, 9, lineW), { x: cx, y: ys - 26, size: 9, color: GRAY, align: 'center' });
   }
 
-  // תחתית: הכתובת
-  const foot = [company.address ? `כתובתנו: ${company.address}` : '', company.phone ? `טל: ${company.phone}` : ''].filter(Boolean);
+  // תחתית (16.12.26): השם המלא והח.פ. | הכתובת והטלפון
+  const who = [company.name ? legal : '', company.vat ? `ח.פ. ${company.vat}` : ''].filter(Boolean).join(' ');
+  const where = [company.address ? `כתובתנו: ${company.address}` : '', company.phone ? `טל: ${company.phone}` : ''].filter(Boolean).join('   ');
+  const foot = [who, where].filter(Boolean);
   if (foot.length) {
     page.drawLine({ start: { x: left, y: M + 22 }, end: { x: right, y: M + 22 }, thickness: 0.5, color: K.color(GRAY) });
-    T(fit(f.regular, foot.join('   '), 10, right - left), { x: mid, y: M + 8, size: 10, color: GRAY, align: 'center' });
+    T(fit(f.regular, foot.join('  |  '), 10, right - left), { x: mid, y: M + 8, size: 10, color: GRAY, align: 'center' });
   }
   return { page, y, sections: n };
 }

@@ -235,7 +235,7 @@ test('המכתב בפורמט הטופס, בגופן David: הסכומים, חש
 
 test('🏷️ המכתב (16.12.26): עם לוגו — בלי השם והח.פ. מתחתיו (נראו כמו חותמת); "לידי"; IBAN רק כשיש; סעיף 4 "פרטי העברה"; בלי מורשים — מנכ"ל ויו"ר', async (t) => {
   const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
-  const base = { company: { name: 'אשל הירדן יזום ובנין', vat: '512061185', logo: PNG }, bank: 'הבינלאומי', ourAccount: '12742', date: '2026-12-16', ...L.calc(79500, 0),
+  const base = { company: { name: 'אשל הירדן יזום ובנין', vat: '512061185', logo: PNG, address: 'התעשייה 51 נשר', phone: '04-8217171' }, bank: 'הבינלאומי', ourAccount: '12742', date: '2026-12-16', ...L.calc(79500, 0),
     supplier: { name: 'ש.שלמה מכירת רכב' }, supplierBank: { bank: '10', branch: '800', account: '51480017' }, kind: 'bt' };
   const texts = [];
   const orig = K.text;
@@ -243,9 +243,11 @@ test('🏷️ המכתב (16.12.26): עם לוגו — בלי השם והח.פ. 
   const drawn = async (d) => { texts.length = 0; const doc = await K.L().PDFDocument.create(); return { r: await L.draw(doc, await L.letterFonts(doc), d), all: texts.join('\n') }; };
   let { r, all } = await drawn(base);
   assert.equal(r.sections, 3, 'בלי פרטים — בלי סעיף 4');
-  assert.doesNotMatch(all, /ח\.פ\. 512061185/, 'עם לוגו — בלי הח.פ. מתחתיו');
+  assert.doesNotMatch(all, /^ח\.פ\. 512061185$/m, 'עם לוגו — בלי הח.פ. מתחתיו');
   assert.doesNotMatch(all, /^אשל הירדן יזום ובנין$/m, 'עם לוגו — בלי השם מתחתיו');
   assert.match(all, /ע"ש אשל הירדן יזום ובנין בע"מ/, 'השם — בשורת החשבון שלנו');
+  // תחתית: השם המלא והח.פ. | הכתובת (רווחים כפולים — מתכווצים לאחד)
+  assert.match(all, /^אשל הירדן יזום ובנין בע"מ ח\.פ\. 512061185 \| כתובתנו: התעשייה 51 נשר טל: 04-8217171$/m);
   assert.doesNotMatch(all, /IBAN/);
   assert.match(all, /^מנכ"ל$/m);
   assert.match(all, /^יו"ר$/m);
@@ -257,7 +259,7 @@ test('🏷️ המכתב (16.12.26): עם לוגו — בלי השם והח.פ. 
   assert.match(all, /^נורית אופל$/m);
   assert.match(all, /^IL53 0126 0000 0000 0999 114$/m);
   ({ all } = await drawn({ ...base, company: { ...base.company, logo: null } }));
-  assert.match(all, /ח\.פ\. 512061185/, 'בלי לוגו — השם והח.פ. בראש');
+  assert.match(all, /^ח\.פ\. 512061185$/m, 'בלי לוגו — השם והח.פ. בראש');
 });
 
 test('הלוגו במכתב: מה שהועלה בהגדרות לחברה גובר על הלוגו מהבוט', () => {
