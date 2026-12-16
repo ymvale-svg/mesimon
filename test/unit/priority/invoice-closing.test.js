@@ -302,6 +302,8 @@ test('🔒 סגירת הרשימה ל-15: מה שכבר בה נשאר; כל מס
   item(`${CO}:receipt:GR1`, { payDay: '2027-01-15' });
   item(`${CO}:partial:PC1`, { payDay: '2026-12-15' });          // באיחור — גם הוא ברשימה
   item(`${CO}:receipt:GR9`, { payDay: '2027-02-15' });          // כבר בחודש הבא — לא ברשימה
+  // בלוח מלפני הכלל "נקלט אחרי ה-15 שלו" (‎LATE_ENTRY_FROM‎) — המועד שלהם כמו שהוא
+  D.run("UPDATE payment_items SET first_seen = '2026-12-01T08:00:00.000Z'");
   await assert.rejects(Payments.closeRun(actor(plain), { today: TODAY }), (e) => e.status === 403);
   const c = await Payments.closeRun(actor(admin), { today: TODAY });
   assert.deepEqual(c, { run: '2027-01-15', count: 2 });
@@ -312,12 +314,13 @@ test('🔒 סגירת הרשימה ל-15: מה שכבר בה נשאר; כל מס
     it('receipt', 'GR1', '2027-01-15'),                         // היה ברשימה — נשאר
     it('partial', 'PC1', '2026-12-15'),                         // היה ברשימה (באיחור) — נשאר
     it('receipt', 'GR2', '2027-01-15'),                         // חדש — נדחה
-    it('partial', 'PC2', '2026-11-15'),                         // חדש ובאיחור — נדחה גם הוא
+    it('partial', 'PC2', '2026-11-15'),                         // חדש ובאיחור ("נקלט אחרי ה-15 שלו" ← 15.01) — נדחה גם הוא
     it('deal', 'T5', '2027-03-15'),                             // חדש, אחרי ה-15 שנסגר — לא נוגעים
     it('invoice', 'GI7', '2027-01-15', { docs: ['GR1'] }),      // חשבונית ספק על קבלה שהייתה ברשימה — נשארת
     it('receipt', 'GR3', '2027-01-15')                          // חדש, והכספים החזירו אותו ביד
   ];
   item(`${CO}:receipt:GR3`, { payDay: '2027-02-15' });
+  D.run("UPDATE payment_items SET first_seen = '2026-12-01T08:00:00.000Z' WHERE docno = 'GR3'");
   await Payments.movePayDay(actor(admin), `${CO}:receipt:GR3`, '2027-01-15');
   Payments.persist(items, new Set([`${CO}:receipt`, `${CO}:partial`, `${CO}:deal`, `${CO}:invoice`]), NOW);
   const day = (docno) => items.find((i) => i.docno === docno).payDay;
@@ -359,9 +362,11 @@ test('🔒 הסגירה חלה רק על אותו 15 — אחריו נגמרת �
   const it = { ref: `${CO}:receipt:GR2`, company: CO, type: 'receipt', docno: 'GR2', amount: 1, currency: 'ש"ח', payDay: '2027-01-15', invoices: [], supplier: { code: 'S' }, project: {} };
   Payments.persist([it], new Set(), '2027-01-15T08:00:00.000Z');
   assert.equal(it.payDay, '2027-02-15', 'ב-15 עצמו — עוד סגורה');
-  const late = { ...it, ref: `${CO}:receipt:GR3`, docno: 'GR3', payDay: '2027-01-15' };
+  const { closedRun, deferredFrom, ...fresh } = it;
+  const late = { ...fresh, ref: `${CO}:receipt:GR3`, docno: 'GR3', payDay: '2027-01-15' };
   Payments.persist([late], new Set(), '2027-01-16T08:00:00.000Z');
-  assert.equal(late.payDay, '2027-01-15', 'אחרי ה-15 — לא סגורה');
+  assert.equal(late.payDay, '2027-02-15', 'נקלט אחרי ה-15 שלו — לפי הכלל ההוא');
+  assert.equal(late.closedRun, undefined, 'אחרי ה-15 — לא בגלל הסגירה');
   assert.equal(Payments.closeInfo('2027-01-16'), null);
 });
 

@@ -1204,9 +1204,11 @@
     const dayCell = (i) => {
       const day = i.payDay ? dm(i.payDay) : '<span class="pill p-warn">חסר</span>';
       // 🔒 הגיע אחרי שהרשימה ל-15 נסגרה — מנעול עם הסבר בריחוף (בלי שורת טקסט מתחת לתאריך — 06.12.26)
-      const late = i.closedRun ? `<span class="pay-late-lock" title="הגיע אחרי שהרשימה ל-${dmy15(i.closedRun)} נסגרה — עבר ל-15 הבא" aria-label="הגיע אחרי שהרשימה ל-${dmy15(i.closedRun)} נסגרה">${ui('lock')}</span>` : '';
+      const lock = i.closedRun ? `<span class="pay-late-lock" title="הגיע אחרי שהרשימה ל-${dmy15(i.closedRun)} נסגרה — עבר ל-15 הבא" aria-label="הגיע אחרי שהרשימה ל-${dmy15(i.closedRun)} נסגרה">${ui('lock')}</span>` : '';
       // הועבר ל-15 אחר — רק התאריך החדש, בלי שורה מתחת (06.12.26: מיותר); המועד המקורי — רק בחלונית ("חזרה למועד המקורי")
-      return r.canConfirm ? `<button type="button" class="pay-date num" data-ref="${esc(i.ref)}" data-day="${esc(i.payDay || '')}" data-orig="${esc(i.movedFrom || '')}" aria-haspopup="true" title="להזיז לחודש אחר">${day}${ui('chevD')}</button>${late}` : `${day}${late}`;
+      // 📥 נקלט אחרי ה-15 שלו (16.12.26) — עבר ל-15 הבא; המועד לפי התנאים בריחוף
+      const late = i.lateEntry && i.calcDay ? `<div class="muted small" title="לפי התנאים — ${esc(dm(i.calcDay))}; נקלט ב-${esc(dm(i.lateEntry))}, ולכן עבר ל-15 הבא">נקלט אחרי ${esc(dm(i.calcDay))}</div>` : '';
+      return (r.canConfirm ? `<button type="button" class="pay-date num" data-ref="${esc(i.ref)}" data-day="${esc(i.payDay || '')}" data-orig="${esc(i.movedFrom || '')}" aria-haspopup="true" title="להזיז לחודש אחר">${day}${ui('chevD')}</button>${lock}` : `${day}${lock}`) + late;
     };
     // העמודה הראשונה: ממתין — המועד (ו"נראה ששולם"); בחשבונית — החשבונית; שולם — מתי ובמה
     const firstCol = { all: 'איפה זה', pending: 'ישולם ב-', invoiced: 'בחשבונית', paid: 'שולם', closing: 'שולם' }[r.view];
