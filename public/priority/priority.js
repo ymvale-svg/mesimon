@@ -113,6 +113,8 @@
     // 🎨 סבב עיצוב 02.12.26: אייקונים לכפתורי לוח התשלומים
     invoice: '<path d="M6 2h9l5 5v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M14 2v6h6M9 13h6M9 17h6"/>',
     transfer: '<path d="M4 8h14M14 4l4 4-4 4"/><path d="M20 16H6M10 12l-4 4 4 4"/>',
+    // 🔁 הוראת קבע (16.12.26) — "repeat" של Lucide (סט האייקונים של רכיבי 21st.dev)
+    standing: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
     cheque: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 14c1.5-2 2.5-2 3.5 0s2 2 3.5 0M15 10h3"/>',
     page: '<path d="M6 2h9l5 5v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M14 2v6h6M9 12h6M9 16h6M9 20h3"/>',
     undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
@@ -1298,19 +1300,20 @@
     };
     // 🔗 סגירת חשבוניות (03.12.26): תשלום · סוג · ספק · מסמך · סכום · פרויקט · חברה · חשבונית במייל · תזכורת לספק · חשבונית ספק.
     // חשבונית שהגיעה במייל — כפתור שפותח את חלון "חשבונית ספק" מלא; גרירת קובץ לשורה — נקרא, והחלון נפתח מלא עם הקובץ בנספחים
+    // 🧾 (16.12.26 — "שיהיה יותר בגדול האייקון של החשבונית", בלי גלילה לרוחב): כפתור אחד — אייקון חשבונית גדול ירוק והמספר; ההסבר בריחוף
     const mailCell = (i) => (i.mailInvoice
-      ? `<span class="pill p-ok pay-hit-pill">${ui('invoice')} יש חשבונית — סוגרת</span><button type="button" class="btn small pay-mail-go" data-mail="${i.mailInvoice.id}" title="לפתוח את חלון חשבונית ספק עם החשבונית הזו">${ui('invoice')}<span>חשבונית <span class="ltr-inline">${esc(i.mailInvoice.number || '—')}</span></span></button>`
+      ? `<button type="button" class="pay-mail-go pay-mail-big" data-mail="${i.mailInvoice.id}" title="יש חשבונית במייל שסוגרת את התשלום — לפתוח את חלון חשבונית ספק איתה" aria-label="חשבונית ${esc(i.mailInvoice.number || '')} במייל — לפתוח את חלון חשבונית ספק">${ui('invoice')}<span class="ltr-inline">${esc(i.mailInvoice.number || '—')}</span></button>`
       : '<span class="muted small">—</span>');
     const nagCell = (i) => {
       const n = i.nag;
       if (!n.on) return '<span class="muted small">—</span>';
       const k = esc(n.key);
-      if (n.missing) return `<span class="pill p-warn">${ui('alert')} אין מייל בכרטיס</span><button type="button" class="btn small pay-nag-mail" data-key="${k}" data-sup="${esc(i.supplier.name || i.supplier.code)}">להוסיף מייל</button>`;
-      const status = n.stopped === 'max' ? `<span class="pill p-bad">${ui('alert')} ${n.count} בלי תשובה — לטפל ביד</span>`
-        : n.count ? `<span class="small">נשלחו ${n.count} · אחרונה ${dm(n.last)}</span>` : n.next ? `<span class="muted small">תצא ב-${dm(n.next)}</span>` : '<span class="muted small">עוד לא נשלחה</span>';
-      return `${status}<button type="button" class="btn small pay-nag" data-key="${k}" data-a="send" title="מייל לספק עכשיו: טרם התקבלה חשבונית מס">${ui('mail')}<span>לשלוח תזכורת</span></button>`;
+      if (n.missing) return `<span class="pay-nag-row"><span class="pill p-warn" title="אין מייל בכרטיס הספק">${ui('alert')} אין מייל</span><button type="button" class="pay-ico pay-nag-mail" data-key="${k}" data-sup="${esc(i.supplier.name || i.supplier.code)}" title="להוסיף מייל לכרטיס הספק" aria-label="להוסיף מייל לכרטיס הספק">${ui('plus')}</button></span>`;
+      const status = n.stopped === 'max' ? `<span class="pill p-bad" title="${n.count} תזכורות בלי תשובה — לטפל ביד">${ui('alert')} ${n.count} בלי תשובה</span>`
+        : n.count ? `<span class="small" title="נשלחו ${n.count} תזכורות · האחרונה ב-${dm(n.last)}">נשלחו ${n.count} · ${dm(n.last)}</span>` : n.next ? `<span class="muted small">תצא ב-${dm(n.next)}</span>` : '<span class="muted small">עוד לא נשלחה</span>';
+      return `<span class="pay-nag-row">${status}<button type="button" class="pay-ico pay-nag" data-key="${k}" data-a="send" title="לשלוח תזכורת עכשיו — מייל לספק: טרם התקבלה חשבונית מס" aria-label="לשלוח תזכורת לספק עכשיו">${ui('mail')}</button></span>`;
     };
-    const COLS = [['pay', 'תשלום'], ['type', 'סוג'], ['sup', 'ספק'], ['doc', 'מסמך'], ['amount', 'סכום'], ['project', 'פרויקט'], ['company', 'חברה'], ['mail', 'חשבונית במייל'], ['nag', 'תזכורת לספק']];
+    const COLS = [['pay', 'תשלום'], ['type', 'סוג'], ['sup', 'ספק'], ['doc', 'מסמך'], ['amount', 'סכום'], ['project', 'פרויקט'], ['company', 'חברה'], ['mail', 'במייל'], ['nag', 'תזכורת']];
     const sortVal = {
       pay: (i) => i.paidAt || '', type: (i) => typeLabel(i.type), sup: (i) => i.supplier.name || i.supplier.code, doc: (i) => i.docno,
       amount: (i) => Number(i.amount) || 0, project: (i) => i.project?.name ?? '', company: (i) => company(i.company),
@@ -1329,16 +1332,21 @@
     // 🧾 תשלום בלי חשבונית (סעיף 15, 10.12.26): הוראת קבע / העברה / המחאה שאין עליה מסמך בלוח. "יש כבר חשבונית" — חשבונית ספק פתוחה
     // באותו סכום (רק לשייך); "לבדיקה" — הוראת קבע ועוד העברה באותו סכום (אולי שולם פעמיים)
     const PAY_KIND = { ST: 'הוראת קבע', BT: 'העברה', CH: 'המחאה' };
-    const unbilledCell = (i) => `${(i.existing ?? []).map((x) => `<div><span class="pill p-ok" title="חשבונית ספק פתוחה של הספק באותו סכום — אין צורך בחדשה">${ui('invoice')} יש כבר <span class="ltr-inline">${esc(x.ivnum)}</span></span> <button type="button" class="btn small pay-link-ex" data-ref="${esc(i.ref)}" data-iv="${esc(x.ivnum)}" title="לסמן את התשלום ב'תשלומים לחשבונית' של ${esc(x.ivnum)}">${ui('link')}<span>רק לשייך</span></button></div>`).join('')}${(i.twins ?? []).length ? `<div><span class="pill p-warn" title="עוד תשלום לאותו ספק באותו סכום, קרוב בזמן">${ui('alert')} לבדיקה — אולי שולם פעמיים (<span class="ltr-inline">${esc(i.twins.join(', '))}</span>)</span></div>` : ''}`;
+    // 🔁 (16.12.26) הסוג — אייקון ומילה קצרה: הו"ק (הוראת קבע) · העברה · המחאה; "בלי חשבונית" — בריחוף
+    const KIND_SHORT = { ST: 'הו״ק', BT: 'העברה', CH: 'המחאה' };
+    const KIND_ICON = { ST: 'standing', BT: 'transfer', CH: 'cheque' };
+    const kindPill = (i) => `<span class="pill p-warn pay-kind" title="${esc(PAY_KIND[i.payKind] ?? '')} בלי חשבונית">${KIND_ICON[i.payKind] ? ui(KIND_ICON[i.payKind]) : ''}<span>${esc(KIND_SHORT[i.payKind] ?? '')}</span></span>`;
+    // 🔗 (16.12.26 — "במקום רק לשייך, אייקון של הקישור"): החשבונית הקיימת — אייקון ומספר, והשיוך — כפתור אייקון; ההסבר בריחוף
+    const unbilledCell = (i) => `${(i.existing ?? []).map((x) => `<div class="pay-ex"><span class="pay-ex-iv" title="יש כבר חשבונית ספק פתוחה של הספק באותו סכום — אין צורך בחדשה">${ui('invoice')}<span class="ltr-inline">${esc(x.ivnum)}</span></span><button type="button" class="pay-ico pay-link-ex" data-ref="${esc(i.ref)}" data-iv="${esc(x.ivnum)}" title="רק לשייך — לסמן את התשלום ב'תשלומים לחשבונית' של ${esc(x.ivnum)}" aria-label="רק לשייך ל-${esc(x.ivnum)}">${ui('link')}</button></div>`).join('')}${(i.twins ?? []).length ? `<div><span class="pill p-warn" title="לבדיקה — אולי שולם פעמיים: עוד תשלום לאותו ספק באותו סכום, קרוב בזמן (${esc(i.twins.join(', '))})">${ui('alert')} לבדיקה</span></div>` : ''}`;
     const closingRow = (i) => `<tr class="pay-paid pay-close-r${i.proposal ? ' pay-prop' : ''}${i.mailInvoice ? ' pay-hit' : ''}" data-ref="${esc(i.ref)}" data-co="${esc(i.company)}" data-sup="${esc(i.supplier.code)}">
-        <td class="num pay-day" data-label="תשלום"><b class="ltr-inline">${esc(i.paymentRef || (i.unbilled ? PAY_KIND[i.payKind] : '') || '—')}</b>${i.checkNo ? `<div class="muted small">המחאה ${esc(i.checkNo)}</div>` : ''}<div class="muted small">${dm(i.paidAt)}</div>${proposalCell(i)}</td>
-        <td class="pay-type" data-label="סוג"><span class="pill ${i.unbilled ? 'p-warn' : 'p-brand'}">${esc(i.unbilled ? `${PAY_KIND[i.payKind] ?? ''} בלי חשבונית` : typeLabel(i.type))}</span></td>
+        <td class="num pay-day" data-label="תשלום">${i.paymentRef ? `<b class="ltr-inline">${esc(i.paymentRef)}</b><div class="muted small">${dm(i.paidAt)}</div>` : `<b>${dm(i.paidAt) || '—'}</b>`}${i.checkNo ? `<div class="muted small">המחאה ${esc(i.checkNo)}</div>` : ''}${proposalCell(i)}</td>
+        <td class="pay-type" data-label="סוג">${i.unbilled ? kindPill(i) : `<span class="pill p-brand">${esc(typeLabel(i.type))}</span>`}</td>
         <td class="pay-sup" data-label="ספק">${esc(i.supplier.name || i.supplier.code)}${i.unbilled && i.details ? `<div class="muted small">${esc(i.details)}</div>` : ''}</td>
         <td data-label="מסמך">${i.unbilled ? (i.payKind === 'ST' ? `<span class="muted small">תנועה <span class="ltr-inline">${esc(i.docno)}</span></span>` : '<span class="muted small">—</span>') : `<span class="ltr-inline">${esc(i.docno)}</span>`}${i.unbilled ? unbilledCell(i) : ''}</td>
         <td class="num pay-amt" data-label="סכום">${i.currency && i.currency !== 'ש"ח' ? `${shekel(i.amount)} ${esc(i.currency)}` : `₪${shekel(i.amount)}`}</td>
         <td data-label="פרויקט">${esc(i.project?.name ?? '')}</td>
         <td data-label="חברה">${esc(company(i.company))}</td>
-        <td data-label="חשבונית במייל">${mailCell(i)}</td>
+        <td data-label="חשבונית במייל" class="pay-mail-c">${mailCell(i)}</td>
         <td data-label="תזכורת לספק" class="pay-nag-c">${nagCell(i)}</td>
         <td class="pay-inv" data-label="חשבונית ספק" data-ref="${esc(i.ref)}">${i.draft ? invLink(i.draft) : invCell(i)}</td>
       </tr>`;
