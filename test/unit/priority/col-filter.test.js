@@ -53,9 +53,18 @@ test('מיון (16.12.26): מספרים לפי הגודל, תאריכים לפי
   assert.equal(CF.sortKey(''), null);
 });
 
-test('מיון בדף: כפתורי מיון בחלונית, והסדר משתנה רק כשצריך (בלי לולאה מול ה-MutationObserver)', () => {
+test('מיון בלחיצה על הכותרת: עולה ← יורד ← בלי; עמודה אחרת — מתחילה בעולה', () => {
+  assert.deepEqual(CF.nextSort(undefined, 2), { col: 2, dir: 'asc' });
+  assert.deepEqual(CF.nextSort({ col: 2, dir: 'asc' }, 2), { col: 2, dir: 'desc' });
+  assert.equal(CF.nextSort({ col: 2, dir: 'desc' }, 2), null);
+  assert.deepEqual(CF.nextSort({ col: 2, dir: 'desc' }, 5), { col: 5, dir: 'asc' });
+});
+
+test('מיון בדף: לחיצה על הכותרת (גם במקלדת), בלי כפתורי מיון בחלונית, והסדר משתנה רק כשצריך', () => {
   const js = fs.readFileSync(path.join(__dirname, '../../../public/priority/col-filter.js'), 'utf8');
-  assert.match(js, /class="btn small cf-sort" data-dir/);
+  assert.match(js, /closest\('th\.cf-sortable'\)/);
+  assert.match(js, /e\.key !== 'Enter'/);
+  assert.ok(!js.includes('cf-sort"'), 'כפתורי המיון עדיין בחלונית');
   assert.match(js, /if \(next\.some\(\(r, i\) => r !== rows\[i\]\)\) tb\.append/);
   assert.match(js, /aria-sort/);
 });

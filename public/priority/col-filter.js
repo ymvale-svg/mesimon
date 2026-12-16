@@ -5,7 +5,8 @@
  * עובד לבד על כל ‎table.t‎ במסך (גם טבלה שנבנית מחדש אחרי רענון — ‎MutationObserver‎ על ‎#main‎), בלי לגעת בקוד של כל מסך.
  * הסינון נשמר לכל טבלה ועמודה (לפי הכותרות) עד שעוזבים את המסך — רענון של הלוח לא מאבד אותו.
  * שורה שמספר התאים שלה לא כמו הכותרות (שורת סיכום, ‎colspan‎) — לא מסוננת. עמודה בלי כותרת או עם תיבת סימון — בלי כפתור.
- * ↕️ מיון (16.12.26 — "צריך להיות פה גם מיון וגם סינון"): בראש אותה חלונית — "מהקטן לגדול" / "מהגדול לקטן" (לחיצה שנייה מבטלת).
+ * ↕️ מיון (16.12.26 — "המיון יהיה בלחיצה על כותרת העמודה"): לחיצה על הכותרת — מהקטן לגדול ↑, עוד לחיצה — מהגדול לקטן ↓,
+ * ושלישית — בלי מיון. גם במקלדת (‎Enter‎ / רווח). המשפך — רק סינון.
  * מספרים (₪, פסיקים) לפי הגודל, תאריכים (‎dd.mm.yy‎) לפי הזמן, טקסט לפי הא"ב; ריק — תמיד בסוף. נשמר כמו הסינון.
  * החלק בלי הדפדפן (‎match‎, ‎valueOf‎, ‎distinct‎, ‎sortKey‎, ‎compare‎) — גם ב-Node, לבדיקות.
  */
@@ -54,7 +55,8 @@
     return sign * x.s.localeCompare(y.s, 'he', { numeric: true });
   }
 
-  const api = { match, valueOf, distinct, active, sortKey, compare, EMPTY };
+  const nextSortOf = (cur, col) => (cur?.col !== col ? { col, dir: 'asc' } : cur.dir === 'asc' ? { col, dir: 'desc' } : null);
+  const api = { match, valueOf, distinct, active, sortKey, compare, nextSort: nextSortOf, EMPTY };
   if (typeof module === 'object' && module.exports) { module.exports = api; return; }
   root.ColFilter = api;
   const doc = root.document;
@@ -89,8 +91,7 @@
     if (so) sortRows(table, head, so);
     for (const b of head.querySelectorAll('.cf-btn')) {
       const col = Number(b.dataset.col);
-      b.classList.toggle('on', active(fs.get(col)) || so?.col === col);
-      b.dataset.sort = so?.col === col ? so.dir : '';
+      b.classList.toggle('on', active(fs.get(col)));
       b.parentElement.setAttribute('aria-sort', so?.col === col ? (so.dir === 'asc' ? 'ascending' : 'descending') : 'none');
     }
   }
@@ -117,7 +118,10 @@
     [...head.cells].forEach((th, col) => {
       const name = headText(th);
       if (!name || th.querySelector('.cf-btn') || th.querySelector('input, select, button')) return;
-      th.insertAdjacentHTML('beforeend', `<button type="button" class="cf-btn" data-col="${col}" aria-haspopup="dialog" aria-expanded="false" title="מיון וסינון" aria-label="מיון וסינון: ${esc(name)}">${ICON}</button>`);
+      th.insertAdjacentHTML('beforeend', `<button type="button" class="cf-btn" data-col="${col}" aria-haspopup="dialog" aria-expanded="false" title="סינון" aria-label="סינון: ${esc(name)}">${ICON}</button>`);
+      th.classList.add('cf-sortable');
+      th.tabIndex = 0;
+      if (!th.title) th.title = 'לחיצה — מיון';
     });
     apply(table);
   }
@@ -150,10 +154,7 @@
     el.className = 'cf-pop';
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-label', `סינון: ${headText(btn.parentElement)}`);
-    const so = sorts.get(table.dataset.cfKey);
-    const sortBtn = (dir, label) => `<button type="button" class="btn small cf-sort" data-dir="${dir}" aria-pressed="${so?.col === col && so.dir === dir}">${dir === 'asc' ? '↑' : '↓'} ${label}</button>`;
-    el.innerHTML = `<div class="cf-sorts" role="group" aria-label="מיון">${sortBtn('asc', 'מהקטן לגדול')}${sortBtn('desc', 'מהגדול לקטן')}</div>
-      <input type="search" class="cf-q" placeholder="חיפוש בעמודה" value="${esc(f.q)}" aria-label="חיפוש בעמודה">
+    el.innerHTML = `<input type="search" class="cf-q" placeholder="חיפוש בעמודה" value="${esc(f.q)}" aria-label="חיפוש בעמודה">
       <label class="cf-all"><input type="checkbox" ${f.out.length ? '' : 'checked'}> <b>הכל</b></label>
       <div class="cf-list">${values.map((v, i) => `<label><input type="checkbox" data-i="${i}" ${f.out.includes(v.value) ? '' : 'checked'}> <span>${esc(v.value)}</span> <span class="cf-n">${v.count}</span></label>`).join('')}
         ${all.length > values.length ? `<p class="cf-more">ועוד ${all.length - values.length} — לחפש למעלה</p>` : ''}</div>
@@ -175,15 +176,6 @@
       el.querySelector('.cf-all input').checked = !out.length;
       apply(table);
     };
-    for (const b of el.querySelectorAll('.cf-sort')) {
-      b.addEventListener('click', () => {
-        const cur = sorts.get(table.dataset.cfKey);
-        const off = cur?.col === col && cur.dir === b.dataset.dir;
-        if (off) sorts.delete(table.dataset.cfKey); else sorts.set(table.dataset.cfKey, { col, dir: b.dataset.dir });
-        for (const x of el.querySelectorAll('.cf-sort')) x.setAttribute('aria-pressed', String(!off && x === b));
-        apply(table);
-      });
-    }
     el.querySelector('.cf-q').addEventListener('input', save);
     el.querySelector('.cf-list').addEventListener('change', save);
     el.querySelector('.cf-all input').addEventListener('change', (e) => { for (const b of boxes()) b.checked = e.target.checked; save(); });
@@ -193,8 +185,26 @@
     el.querySelector('.cf-q').focus();
   }
 
+  /** הכיוון הבא בלחיצה על הכותרת: בלי ← עולה ← יורד ← בלי */
+  const nextSort = nextSortOf;
+  function sortBy(th) {
+    const table = th.closest('table');
+    const col = Number(th.querySelector('.cf-btn')?.dataset.col ?? th.cellIndex);
+    const n = nextSort(sorts.get(table.dataset.cfKey), col);
+    if (n) sorts.set(table.dataset.cfKey, n); else sorts.delete(table.dataset.cfKey);
+    close();
+    apply(table);
+  }
+  doc.addEventListener('keydown', (e) => {
+    const th = e.target.classList && e.target.classList.contains('cf-sortable') ? e.target : null;
+    if (!th || (e.key !== 'Enter' && e.key !== ' ')) return;
+    e.preventDefault();
+    sortBy(th);
+  });
   doc.addEventListener('click', (e) => {
     const b = e.target.closest && e.target.closest('.cf-btn');
+    const th = !b && e.target.closest && e.target.closest('th.cf-sortable');
+    if (th && !e.target.closest('a, input, select, label')) { sortBy(th); return; }
     if (!b) return;
     e.preventDefault();
     e.stopPropagation();

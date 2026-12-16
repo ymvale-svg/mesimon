@@ -47,7 +47,10 @@ test('תאריך קליטה: מסמך שכבר בלוח בלעדיו — קרי�
 test('במסך: "ישולם ב-" בלי השורה מתחת, תאריך קליטה, סכום לפני מע"מ ואחרי מע"מ', () => {
   const js = fs.readFileSync(path.join(__dirname, '../../../public/priority/priority.js'), 'utf8');
   assert.ok(!js.includes('${firstCol}<div class="muted small">${PAY_DAY_HINT}</div>'), 'השורה "לפי תנאי התשלום" עדיין מתחת לכותרת');
-  assert.match(js, /<th scope="col" title="מתי נקלט בפריוריטי">תאריך קליטה<\/th><th scope="col">סכום לפני מע״מ<\/th><th scope="col">סכום אחרי מע״מ<\/th>/);
+  // תאריך הקליטה — מיד אחרי "ישולם ב-" (16.12.26)
+  assert.match(js, /\$\{firstTh\}<th scope="col" title="מתי נקלט בפריוריטי">תאריך קליטה<\/th><th scope="col">סוג<\/th>/);
+  assert.match(js, /\$\{first\(i\)\}<\/td>`\}\n\s*<td class="num pay-entered"/);
+  assert.match(js, /<th scope="col">סכום לפני מע״מ<\/th><th scope="col">סכום אחרי מע״מ<\/th>/);
   assert.match(js, /data-label="תאריך קליטה"[^>]*>\$\{dm\(i\.entered\)\}/);
   assert.match(js, /data-label="סכום לפני מע״מ">\$\{exVatCell\(i\)\}/);
   const pr = fs.readFileSync(path.join(__dirname, '../../../server/integrations/priority.js'), 'utf8');

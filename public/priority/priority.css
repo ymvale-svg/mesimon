@@ -1007,9 +1007,7 @@ td[data-pl-row] .row-actions { margin-top: 4px; }
 .cf-pop .cf-list span:first-of-type { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cf-pop .cf-n, .cf-pop .cf-more { color: var(--mute); font-size: 12px; }
 .cf-pop .cf-acts { display: flex; gap: 6px; justify-content: flex-end; }
-.cf-pop .cf-sorts { display: flex; gap: 6px; }
-.cf-pop .cf-sort { flex: 1; justify-content: center; }
-.cf-pop .cf-sort[aria-pressed="true"] { background: var(--brand-light); color: var(--brand-ink); border-color: var(--brand-ink); }
-.cf-btn[data-sort="asc"], .cf-btn[data-sort="desc"] { width: auto; padding: 0 3px; gap: 2px; }
-.cf-btn[data-sort="asc"]::after { content: '↑'; font-size: 11px; }
-.cf-btn[data-sort="desc"]::after { content: '↓'; font-size: 11px; }
+.cf-sortable { cursor: pointer; user-select: none; }
+.cf-sortable:hover { color: var(--brand-ink); }
+.cf-sortable[aria-sort="ascending"]::after { content: ' ↑'; color: var(--brand-ink); }
+.cf-sortable[aria-sort="descending"]::after { content: ' ↓'; color: var(--brand-ink); }
