@@ -37,6 +37,7 @@ module.exports = {
   get TransferLetter() { return require('./transfer-letter'); },
   get TransferSign() { return require('./transfer-sign'); },
   get SupplierCards() { return require('./supplier-cards'); },
+  get CompanyData() { return require('./company-data'); },
   get InvoiceScan() { return require('./invoice-scan'); },
   get SupplierIndex() { return require('./supplier-index'); },
   get SupplierRequest() { return require('./supplier-request'); },
