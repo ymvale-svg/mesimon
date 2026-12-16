@@ -1067,3 +1067,18 @@ table.t tr.cf-head > th { position: sticky; top: var(--top-h, 0px); z-index: 3; 
 .cf-sortable:hover { color: var(--brand-ink); }
 .cf-sortable[aria-sort="ascending"]::after { content: ' ↑'; color: var(--brand-ink); }
 .cf-sortable[aria-sort="descending"]::after { content: ' ↓'; color: var(--brand-ink); }
+
+/* ⓘ הסבר באייקון (16.12.26, ‎info-tip.js‎) — במקום פסקת הסבר; ההסבר בחלונית במעבר עכבר / מקלדת / נגיעה */
+.info-i { all: unset; box-sizing: border-box; display: inline-grid; place-items: center; width: 22px; height: 22px; margin-inline-start: 4px; border-radius: 50%; color: var(--mute); font-size: 17px; font-weight: 400; line-height: 1; vertical-align: middle; cursor: help; }
+.info-i:hover, .info-i[aria-expanded="true"] { color: var(--brand-ink, var(--brand)); background: var(--brand-light); }
+.info-i:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.info-pop { position: fixed; z-index: 80; width: max-content; max-width: min(420px, calc(100vw - 16px)); padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.06), 0 12px 32px -10px rgba(15,23,42,.3); font-size: 13.5px; font-weight: 400; line-height: 1.55; white-space: normal; }
+@media (pointer: coarse) { .info-i { width: 32px; height: 32px; } }
+
+/* 📏 סגירת חשבוניות (16.12.26): הסיכום — שורה דקה אחת במקום שלוש קופסאות; התזכורות — שורה קטנה עם ⓘ */
+.pay-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; margin-bottom: 8px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2, var(--surface)); font-size: 13.5px; color: var(--mute); }
+.pay-strip b { color: var(--text); font-size: 15px; margin-inline-start: 4px; }
+.pay-nagline { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--soft); }
+.pay-nagline .ico { width: 15px; height: 15px; }
+.pay-proj { display: flex; align-items: center; justify-content: center; gap: 3px; }
+.pay-proj .ico { width: 12px; height: 12px; }

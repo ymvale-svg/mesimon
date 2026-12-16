@@ -60,3 +60,23 @@ test('CSS: הטבלה יורדת שורה (גובר על nowrap), ו-.sr-only ל
   assert.match(css, /\.scroll, \.sticky-wrap \{ position: relative; \}/);
   assert.match(css, /@media \(max-width: 1279px\) \{\s*\.pay-close-wrap/, 'האינבויס בצד מ-1280 פיקסלים');
 });
+
+// 📏 (16.12.26) החלק העליון קצר: הסיכום בשורה אחת; שם קצר לחברה; הפרויקט מתחת לספק (בלי עמודה)
+const shortName = new Function(`${grab(/const shortName = \(name, all\) => \{[\s\S]*?\n {2}\};/, 'shortName')} return shortName;`)();
+
+test('שם קצר לחברה — המילים הראשונות שמבדילות אותה', () => {
+  const all = ['אשל הירדן יזום ובניין', 'גשם הירדן נהריה', 'אשל הירדן נכסים'];
+  assert.equal(shortName('גשם הירדן נהריה', all), 'גשם');
+  assert.equal(shortName('אשל הירדן יזום ובניין', all), 'אשל הירדן יזום');
+  assert.equal(shortName('אשל', ['אשל']), 'אשל');
+});
+
+test('סגירת חשבוניות: בלי עמודת פרויקט (מתחת לספק), החברה בשם קצר, הסיכום בשורה אחת עם מצב התזכורות', () => {
+  assert.doesNotMatch(grab(/const COLS = \[.*\];/, 'COLS'), /'project'/);
+  const row = grab(/const closingRow = \(i\) => `[\s\S]*?<\/tr>`;/, 'closingRow');
+  assert.match(row, /pay-proj" title="פרויקט">\$\{ui\('building'\)\}/);
+  assert.match(row, /<td data-label="חברה" title="\$\{esc\(company\(i\.company\)\)\}">\$\{esc\(coShort\(i\.company\)\)\}<\/td>/);
+  assert.match(js, /<div class="pay-strip">/);
+  assert.doesNotMatch(js, /class="pay-stats/);
+  assert.match(js, /תזכורות לספקים: <b>\$\{c\.enabled \? 'פעילות' : 'כבויות'\}<\/b><span data-info>/);
+});
