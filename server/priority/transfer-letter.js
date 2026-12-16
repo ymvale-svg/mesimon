@@ -344,7 +344,7 @@ function titleLines(title) {
 }
 
 /** גופן David (‎David Libre‎) */
-const letterFonts = async (doc) => ({ regular: await K.embed(doc, 'DavidLibre-Regular'), bold: await K.embed(doc, 'DavidLibre-Bold') });
+const letterFonts = (doc) => K.fonts(doc);   // גופן המסמכים — דוד (16.12.26)
 
 /** המכתב לבד — ‎Buffer‎ */
 async function pdf(d) {

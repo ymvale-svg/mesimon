@@ -1,6 +1,6 @@
 'use strict';
 /**
- * עזרים ל-pdf-lib (‎server/vendor‎) בעברית: גופן Liberation (‎server/fonts‎), כתיבה מימין
+ * עזרים ל-pdf-lib (‎server/vendor‎) בעברית: גופן המסמכים — דוד (‎server/fonts‎, ‎Pdf.docFonts‎), כתיבה מימין
  * לשמאל בסדר תצוגה (‎pdf.visual‎), שבירת שורות לפי רוחב, ותמונות (לוגו).
  *
  * למה גם pdf-lib ולא רק ‎pdf.js‎ שלנו: ‎pdf.js‎ יוצר PDF חדש בלבד ובלי תמונות. כאן — מילוי
@@ -9,7 +9,7 @@
 const fs = require('node:fs');
 const Paths = require('./paths');
 const path = require('node:path');
-const { visual } = require('./pdf');
+const { visual, docFonts, FAKE_BOLD } = require('./pdf');
 
 let lib = null;
 /** הספרייה נטענת רק כשצריך — 1.3MB שאין טעם לטעון בכל הפעלה */
@@ -22,13 +22,16 @@ const FONT_DIR = Paths.FONTS;
 const fontCache = {};
 const fontBytes = (name) => (fontCache[name] ??= fs.readFileSync(path.join(FONT_DIR, name)));
 
-/** הגופנים (רגיל ומודגש) בתוך המסמך */
+/**
+ * הגופנים (רגיל ומודגש) בתוך המסמך — גופן המסמכים של המערכת (דוד, 16.12.26). אין קובץ מודגש — המודגש הוא אותו גופן
+ * מסומן ‎fakeBold‎, ו-‎drawVisual‎ מוסיף לו קו מתאר.
+ */
 async function fonts(doc) {
   doc.registerFontkit(L().fontkit);
-  return {
-    regular: await doc.embedFont(fontBytes('LiberationSans-Regular.ttf'), { subset: true }),
-    bold: await doc.embedFont(fontBytes('LiberationSans-Bold.ttf'), { subset: true })
-  };
+  const spec = docFonts();
+  const bold = await doc.embedFont(fontBytes(spec.bold.file), { subset: true });
+  if (spec.bold.fake) bold.fakeBold = true;
+  return { regular: await doc.embedFont(fontBytes(spec.regular.file), { subset: true }), bold };
 }
 
 /** גופן אחד מ-‎server/fonts‎ לפי שם הקובץ בלי הסיומת ("Heebo-Black") — לעיצוב המודעות */
@@ -92,7 +95,12 @@ function drawVisual(page, v, { x, y, size, font, color: c }) {
   let left = x;
   for (const seg of segments(v)) {
     const out = HEB.test(seg) ? [...seg].reverse().join('') : seg;
-    page.drawText(out, { x: left, y, size, font, color: color(c) });
+    if (font.fakeBold) {
+      const P = L();
+      page.pushOperators(P.pushGraphicsState(), P.setStrokingColor(color(c)), P.setLineWidth(size * FAKE_BOLD), P.setTextRenderingMode(P.TextRenderingMode.FillAndOutline));
+      page.drawText(out, { x: left, y, size, font, color: color(c) });
+      page.pushOperators(P.popGraphicsState());
+    } else page.drawText(out, { x: left, y, size, font, color: color(c) });
     left += width(font, seg, size);
   }
 }

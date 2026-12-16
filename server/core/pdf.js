@@ -3,7 +3,7 @@
  * מחולל PDF קטן, בלי תלויות — טקסט (גם עברית), קווים ומלבנים.
  *
  * למשימון אין חבילות חיצוניות, ובשרת אין דפדפן. לכן ה-PDF נכתב כאן ישירות:
- * גופן TrueType מוטמע (‎server/fonts‎, Liberation Sans, רישיון OFL) כ-CIDFont
+ * גופן TrueType מוטמע (‎server/fonts‎ — גופן המסמכים, ‎docFonts()‎: דוד) כ-CIDFont
  * עם קידוד ‎Identity-H‎, כך שכל תו נכתב לפי מספר הגליף שלו. ‎ToUnicode‎ — כדי
  * שהעתקה וחיפוש בקובץ יחזירו עברית תקינה.
  *
@@ -84,6 +84,19 @@ function parseTTF(buf) {
   return { upm, bbox, ascent, descent, map, adv };
 }
 
+/*
+ * 🔤 גופן המסמכים (16.12.26: "בכל המסמכים שיוצאים מהמערכת — פונט דוד"): ‎David-Regular.ttf‎ (הקובץ שהמשתמש צירף; מיקרוסופט,
+ * ‎fsType 8‎ — מותר להטמיע). לדוד המצורף אין משקל מודגש: כשאין ‎David-Bold.ttf‎ ב-‎server/fonts‎ — "מודגש" הוא אותו גופן עם קו
+ * מתאר (‎fake‎); מניחים שם את הקובץ — והוא בשימוש מיד.
+ */
+const DOC_FONT = 'David-Regular.ttf';
+const DOC_FONT_BOLD = 'David-Bold.ttf';
+const FAKE_BOLD = 0.03;    // עובי קו המתאר — חלק מגודל הגופן
+function docFonts() {
+  const bold = fs.existsSync(path.join(FONTS_DIR, DOC_FONT_BOLD));
+  return { regular: { file: DOC_FONT }, bold: bold ? { file: DOC_FONT_BOLD } : { file: DOC_FONT, fake: true } };
+}
+
 const fontCache = new Map();
 function loadFont(file) {
   if (!fontCache.has(file)) {
@@ -146,8 +159,11 @@ const rgb = (c) => {
 };
 
 class Pdf {
-  constructor({ fonts = { regular: 'LiberationSans-Regular.ttf', bold: 'LiberationSans-Bold.ttf' } } = {}) {
-    this.fonts = Object.fromEntries(Object.entries(fonts).map(([k, f]) => [k, { key: k, ...loadFont(f), used: new Map() }]));
+  constructor({ fonts = docFonts() } = {}) {
+    this.fonts = Object.fromEntries(Object.entries(fonts).map(([k, f]) => {
+      const spec = typeof f === 'string' ? { file: f } : f;
+      return [k, { key: k, ...loadFont(spec.file), file: spec.file, fake: Boolean(spec.fake), used: new Map() }];
+    }));
     this.pages = [];
     this.addPage();
   }
@@ -180,7 +196,9 @@ class Pdf {
     }
     const w = this.measure(str, { size, font });
     const left = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x;
-    this.page.push(`BT ${rgb(color)} rg /F${f.key} ${num(size)} Tf ${num(left)} ${num(A4.h - y)} Td <${hex}> Tj ET`);
+    const op = `BT ${rgb(color)} rg /F${f.key} ${num(size)} Tf ${num(left)} ${num(A4.h - y)} Td <${hex}> Tj ET`;
+    // מודגש מלאכותי — מילוי וקו מתאר באותו צבע (‎2 Tr‎), בתוך ‎q … Q‎ כדי שלא יימשך לטקסט שאחריו
+    this.page.push(f.fake ? `q ${rgb(color)} RG ${num(size * FAKE_BOLD)} w 2 Tr ${op} Q` : op);
     return w;
   }
 
@@ -222,7 +240,7 @@ class Pdf {
     for (const f of Object.values(this.fonts)) {
       if (!f.used.size && f.key !== 'regular') continue;
       const scale = 1000 / f.upm;
-      const name = `MSM${f.key === 'bold' ? 'B' : 'R'}+LiberationSans${f.key === 'bold' ? '-Bold' : ''}`;
+      const name = `MSM${f.key === 'bold' ? 'B' : 'R'}+${path.basename(f.file, '.ttf').replace(/[^A-Za-z0-9-]/g, '')}`;
       const file = add(stream(`<< /Length1 ${f.buf.length}`, f.buf));
       objs[file - 1].dict += ' >>';
       const desc = add(`<< /Type /FontDescriptor /FontName /${name} /Flags 32 /FontBBox [${f.bbox.map((v) => Math.round(v * scale)).join(' ')}] /ItalicAngle 0 /Ascent ${Math.round(f.ascent * scale)} /Descent ${Math.round(f.descent * scale)} /CapHeight ${Math.round(f.ascent * scale)} /StemV 80 /FontFile2 ${file} 0 R >>`);
@@ -269,4 +287,4 @@ class Pdf {
   }
 }
 
-module.exports = { Pdf, visual, parseTTF, A4 };
+module.exports = { Pdf, visual, parseTTF, docFonts, FAKE_BOLD, A4 };
