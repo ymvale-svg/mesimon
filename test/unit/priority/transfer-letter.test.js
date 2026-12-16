@@ -161,3 +161,67 @@ test('הלוגו במכתב: מה שהועלה בהגדרות לחברה גוב�
   Settings.setLogo('a160226', PNG);
   try { assert.ok(L.companyOf('a160226').logo.equals(PNG)); } finally { Settings.clearLogo('a160226'); }
 });
+
+// 10.12.26: "למה הוא שם את החותמת מתחת ללוגו? היא אמורה להיות על החתימה הידנית של המנכ"ל" · "הכין/ה" במקום "הכינה"
+test('✍️ עם לוגו — בלי שם החברה וח.פ. מתחתיו (החותמת על חתימת המנכ"ל); בלי לוגו — השם בראש; "הכין/ה"; חותמת בלי תמונה — השם וח.פ. על החתימה', async (t) => {
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const base = { bank: 'הבינלאומי', ourAccount: '12742', date: '2026-12-07', ...L.calc(20000, 6), supplier: { name: 'שרית' },
+    supplierBank: { bank: '11', branch: '58', account: '133584' }, kind: 'bt', preparedBy: 'ישראל' };
+  const drawn = async (d) => {
+    const out = [];
+    const orig = K.text;
+    const m = t.mock.method(K, 'text', (page, str, o) => { out.push(String(str)); return orig(page, str, o); });
+    const doc = await K.L().PDFDocument.create();
+    await L.draw(doc, await L.letterFonts(doc), d);
+    m.mock.restore();
+    return out;
+  };
+  const withLogo = await drawn({ ...base, company: { name: 'אשל הירדן', vat: '511234567', logo: PNG } });
+  assert.ok(!withLogo.includes('אשל הירדן') && !withLogo.includes('ח.פ. 511234567'), 'לא מתחת ללוגו');
+  assert.ok(withLogo.includes('הכין/ה') && !withLogo.includes('הכינה'));
+  const noLogo = await drawn({ ...base, company: { name: 'אשל הירדן', vat: '511234567' } });
+  assert.ok(noLogo.includes('אשל הירדן'), 'בלי לוגו — השם בראש');
+  const stamped = await drawn({ ...base, company: { name: 'אשל הירדן', vat: '511234567', logo: PNG },
+    signers: [{ title: 'מנכ"ל', name: 'גלעד', sig: PNG, stampText: { name: 'אשל הירדן', vat: '511234567' } }, { title: 'סמנכ"ל כספים' }] });
+  assert.ok(stamped.includes('אשל הירדן') && stamped.includes('ח.פ. 511234567'), 'החותמת — על החתימה');
+});
+
+test('✍️ תפקיד כפול — "סמנכ"ל כספים ומשנה למנכ"ל": השני בשורה מתחת (10.12.26)', async (t) => {
+  assert.deepEqual(L.titleLines('סמנכ"ל כספים ומשנה למנכ"ל'), ['סמנכ"ל כספים', 'ומשנה למנכ"ל']);
+  assert.deepEqual(L.titleLines('מנכ"ל'), ['מנכ"ל']);
+  assert.deepEqual(L.titleLines('מנהל/ת מחלקת כספים'), ['מנהל/ת מחלקת כספים']);
+  const out = [];
+  const orig = K.text;
+  t.mock.method(K, 'text', (page, str, o) => { out.push(String(str)); return orig(page, str, o); });
+  const doc = await K.L().PDFDocument.create();
+  await L.draw(doc, await L.letterFonts(doc), { company: { name: 'אשל הירדן' }, bank: 'הבינלאומי', ourAccount: '1', date: '2026-12-10', ...L.calc(100, 0),
+    supplier: { name: 'ספק' }, supplierBank: {}, kind: 'bt', signers: [{ title: 'מנכ"ל' }, { title: 'סמנכ"ל כספים ומשנה למנכ"ל' }] });
+  assert.ok(out.includes('סמנכ"ל כספים') && out.includes('ומשנה למנכ"ל'));
+});
+
+// 10.12.26: "השדות 'לידי' ו-IBAN יהיו זמינים למילוי בדו-שיח; ללא מילוי הם לא יופיעו במסמך"
+test('לידי ו-IBAN — מהחלון; ריקים — לא במכתב; IBAN לא תקין — 400; עם רווחים — מנוקה', async (t) => {
+  D.run('DELETE FROM payment_items');
+  row('raba:receipt:GR1');
+  D.setSetting(SupplierCards.KEY, { 'raba:601308': { wtax: 6, banks: [{ bank: '11', branch: '58', account: '133584', main: true }], at: D.nowIso() } });
+  const body = { ref: 'raba:receipt:GR1', approved: 20000, pct: 6, cashname: '91012742', cashdes: 'הבינלאומי 12742', date: '2026-12-15' };
+  await assert.rejects(() => L.prepare(actor(admin), { ...body, iban: '12345' }), (e) => e.status === 400);
+  const full = await L.prepare(actor(admin), { ...body, attn: 'מחלקת העברות', iban: 'il62 0108 0000 0009 9999 999' });
+  assert.equal(full.d.attn, 'מחלקת העברות');
+  assert.equal(full.d.supplierBank.iban, 'IL620108000000099999999');
+  const empty = await L.prepare(actor(admin), body);
+  assert.deepEqual([empty.d.attn, empty.d.supplierBank.iban], ['', '']);
+  const drawn = async (d) => {
+    const out = [];
+    const orig = K.text;
+    const m = t.mock.method(K, 'text', (page, str, o) => { out.push(String(str)); return orig(page, str, o); });
+    const doc = await K.L().PDFDocument.create();
+    await L.draw(doc, await L.letterFonts(doc), { ...d, company: { name: 'אשל' } });
+    m.mock.restore();
+    return out;
+  };
+  const a = await drawn(full.d);
+  assert.ok(a.includes('לידי:') && a.includes('מחלקת העברות') && a.includes('IBAN:') && a.includes('IL620108000000099999999'));
+  const b = await drawn(empty.d);
+  assert.ok(!b.includes('לידי:') && !b.includes('IBAN:'), 'ריקים — לא במכתב');
+});
