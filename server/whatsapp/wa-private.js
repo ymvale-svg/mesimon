@@ -21,7 +21,7 @@ const { nameOf } = require('./wa-groups');
 // שיחה פרטית — הפעולות
 // ---------------------------------------------------------------------------
 
-const INTENTS = ['create_task', 'my_tasks', 'complete', 'comment', 'project_tasks', 'send_email', 'mail_insights', 'mail_ask', 'solve', 'contact', 'recording', 'today', 'today_email', 'menu', 'help', 'instinct', 'cancel', 'other'];
+const INTENTS = ['create_task', 'my_tasks', 'complete', 'comment', 'project_tasks', 'send_email', 'mail_insights', 'mail_ask', 'solve', 'contact', 'recording', 'today', 'today_email', 'menu', 'help', 'instinct', 'cancel', 'purchase_list', 'other'];
 
 const INSIGHT_ACTIONS = ['list', 'detail', 'reply', 'task', 'follow'];
 
@@ -170,9 +170,11 @@ function draftText(draft, user) {
     draft.priority !== 'normal' ? `⚡ עדיפות: ${PRIORITY[draft.priority]}` : null,
     draft.templateId && draft.templateName ? `📋 תבנית: ${draft.templateName}` : null,
     checklist.length ? `☑ ${checklist.map((c, i) => `${i + 1}. ${c}`).join('\n')}` : null,
+    // 📝📅 "וגם ליומן" — מה ייכנס ליומן עם האישור
+    draft.calendar?.line ?? null,
     ...(draft.warnings ?? []).map((w) => `⚠️ ${w}`),
     '',
-    'לפתוח? השיבו *כן*, או כתבו מה לתקן.'
+    draft.calendar?.event || draft.calendar?.ask ? 'לפתוח ולשים ביומן? השיבו *כן*, או כתבו מה לתקן.' : 'לפתוח? השיבו *כן*, או כתבו מה לתקן.'
   ].filter((l) => l !== null).join('\n');
 }
 
@@ -492,7 +494,9 @@ async function understand(user, actor, state, text, projects, myOpen, { file = n
   const d = out.draft ?? {};
   return {
     // 🤖 בקשה כללית ממי שאינסטינקט לא פתוח לו — כמו קודם: "אחר"
-    intent: !INTENTS.includes(out.intent) || (out.intent === 'instinct' && !WaActions.allowed(actor, 'instinct')) ? 'other'
+    intent: !INTENTS.includes(out.intent) || (out.intent === 'instinct' && !WaActions.allowed(actor, 'instinct'))
+      // 🛒 רשימת מוצרים ממי שדרישת רכש לא פתוחה לו — "אחר", עם התשובה של ה-AI
+      || (out.intent === 'purchase_list' && !WaActions.allowed(actor, 'purchase_demand')) ? 'other'
       // 🌐 "תבדוק ברשת" — לאינסטינקט, גם כשה-AI סיווג כשאלה (באג 22.11.26: "✨ העוזר" ענה "אין לי גישה לרשת")
       : ['mail_ask', 'other'].includes(out.intent) && WEB_ASK.test(String(text ?? '')) && WaActions.allowed(actor, 'instinct') ? 'instinct' : out.intent,
     ready: Boolean(out.ready),

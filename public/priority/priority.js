@@ -76,6 +76,7 @@
   }
 
   const ICONS = {
+    lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
     demand: '<path d="M9 4h6a1 1 0 0 1 1 1v1H8V5a1 1 0 0 1 1-1z"/><path d="M8 6H6a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1h-2"/><path d="M9 12h6M9 16h4"/>',
     order: '<path d="M3 4h2l2.4 11.2a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 8H6.2"/><circle cx="9" cy="20" r="1.3"/><circle cx="17" cy="20" r="1.3"/>',
     receipt: '<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>',
@@ -1160,6 +1161,12 @@
         ${runs.length > 1 ? `<span class="kpi-dots" aria-hidden="true">${runs.map((x, k) => `<i${k === ri ? ' class="on"' : ''}></i>`).join('')}</span>` : ''}</button>
       <button type="button" class="kpi" data-b="" aria-pressed="${r.bucket === ''}">${kpiBody('', 'mute', 'הכל')}</button>
     </div>`;
+    // 🔒 סגירת הרשימה ל-15 (16.12.26): המועד האחרון להעברה — בין ה-6 ל-10. סגורה — כל מה שמגיע אחר כך עובר ל-15 הבא.
+    //    הכפתור — רק לכספים; שאר העובדים רואים רק שהרשימה סגורה
+    const rc = r.runClose;
+    const closeBar = r.view !== 'pending' || (!rc && !r.canConfirm) ? '' : rc
+      ? `<div class="pay-closed" role="status">${ui('lock')}<span><b>הרשימה ל-${dmy15(rc.run)} סגורה</b>${rc.at ? ` · נסגרה ב-${dm(rc.at)}${rc.by ? ` על ידי ${esc(rc.by)}` : ''}` : ''}${rc.deferred !== undefined ? ` · ${rc.deferred === 1 ? 'מסמך אחד נדחה' : `${rc.deferred} מסמכים נדחו`} ל-${dmy15(run15(rc.run, 1))}` : ' · מה שמגיע עכשיו — ל-15 הבא'}</span>${r.canConfirm ? `<button type="button" class="btn small ghost pay-run-open">${ui('undo')}<span>פתיחה מחדש</span></button>` : ''}</div>`
+      : `<div class="pay-closed open"><span class="muted small">כל מסמך שמגיע עד הסגירה נכנס ל-${dmy15(r.run)}.</span><button type="button" class="btn small pay-run-close">${ui('lock')}<span>סגירת הרשימה ל-${dmy15(r.run)}</span></button></div>`;
     const opt = (v, label, cur) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(label)}</option>`;
     // 💰 שלב 2: ממתין לתשלום · בחשבונית (יצא מהרשימה של פריוריטי, עוד לא שולם) · שולם (120 הימים האחרונים)
     // 🔗 סגירת חשבוניות — רק לכספים (שולם ועוד בלי חשבונית ספק; תזכורות לספק)
@@ -1198,11 +1205,18 @@
     //    לחיצה ← להזיז את התשלום לחודש אחר (נדחה / הוקדם; רק החודש, היום תמיד ה-15)
     const dayCell = (i) => {
       const day = i.payDay ? dm(i.payDay) : '<span class="pill p-warn">חסר</span>';
+      // 🔒 הגיע אחרי שהרשימה ל-15 נסגרה — מנעול עם הסבר בריחוף (בלי שורת טקסט מתחת לתאריך — 06.12.26)
+      const lock = i.closedRun ? `<span class="pay-late-lock" title="הגיע אחרי שהרשימה ל-${dmy15(i.closedRun)} נסגרה — עבר ל-15 הבא" aria-label="הגיע אחרי שהרשימה ל-${dmy15(i.closedRun)} נסגרה">${ui('lock')}</span>` : '';
       // הועבר ל-15 אחר — רק התאריך החדש, בלי שורה מתחת (06.12.26: מיותר); המועד המקורי — רק בחלונית ("חזרה למועד המקורי")
-      return r.canConfirm ? `<button type="button" class="pay-date num" data-ref="${esc(i.ref)}" data-day="${esc(i.payDay || '')}" data-orig="${esc(i.movedFrom || '')}" aria-haspopup="true" title="להזיז לחודש אחר">${day}${ui('chevD')}</button>` : day;
+      // 📥 נקלט אחרי ה-15 שלו (16.12.26) — עבר ל-15 הבא; המועד לפי התנאים בריחוף
+      const late = i.lateEntry && i.calcDay ? `<div class="muted small" title="לפי התנאים — ${esc(dm(i.calcDay))}; נקלט ב-${esc(dm(i.lateEntry))}, ולכן עבר ל-15 הבא">נקלט אחרי ${esc(dm(i.calcDay))}</div>` : '';
+      return (r.canConfirm ? `<button type="button" class="pay-date num" data-ref="${esc(i.ref)}" data-day="${esc(i.payDay || '')}" data-orig="${esc(i.movedFrom || '')}" aria-haspopup="true" title="להזיז לחודש אחר">${day}${ui('chevD')}</button>${lock}` : `${day}${lock}`) + late;
     };
     // העמודה הראשונה: ממתין — המועד (ו"נראה ששולם"); בחשבונית — החשבונית; שולם — מתי ובמה
-    const firstCol = { all: 'איפה זה', pending: 'מועד', invoiced: 'בחשבונית', paid: 'שולם', closing: 'שולם' }[r.view];
+    const firstCol = { all: 'איפה זה', pending: 'ישולם ב-', invoiced: 'בחשבונית', paid: 'שולם', closing: 'שולם' }[r.view];
+    // 📅 "ישולם ב-" (15.12.26, נעמה: "לא ברור לי המועד שרשום צד ימין") — הכותרת אומרת מה התאריך, וההסבר בריחוף ובשורה מתחתיה
+    const PAY_DAY_HINT = 'לפי תנאי התשלום, ב-15 שאחרי';
+    const firstTh = r.view === 'pending' ? `<th scope="col" title="${PAY_DAY_HINT}">${firstCol}<div class="muted small">${PAY_DAY_HINT}</div></th>` : `<th scope="col">${firstCol}</th>`;
     // "הכל": ממתין — התווית והמועד (בלי הכפתורים של כספים — הם בלשונית "ממתין לתשלום"); בחשבונית / שולם — כמו בלשונית שלהם
     const allCell = (i) => (i.stage === 'pending'
       ? `${i.paidHow === 'guess' || i.paidHow === 'board' ? payCell(i) : `<span class="pill p-warn">ממתין לתשלום</span><div class="muted small">${i.payDay ? `ב-${dm(i.payDay)}` : 'חסר תנאי תשלום'}</div>`}`
@@ -1321,7 +1335,7 @@
     const ilsOf = (xs) => xs.reduce((s, i) => s + (i.currency === 'ש"ח' && !(r.view === 'pending' && (i.paidHow === 'guess' || i.paidHow === 'board')) ? Number(i.amount) || 0 : 0), 0);
     const paidOutNote = r.paidOut?.count ? ` <span class="muted small">(מתוכם ${r.paidOut.count === 1 ? 'אחד שולם' : `${r.paidOut.count} שולמו`} — ₪${shekel(r.paidOut.ils)}, לא בסכום)</span>` : '';
     const rows = r.view === 'closing' ? sortClosing(r.items).map(closingRow).join('') : shown.map((i) => `<tr class="${isPaid(i) ? 'pay-paid' : 'pay-unpaid'}">
-        ${r.view === 'pending' ? `<td class="num pay-day" data-label="מועד">${first(i)}</td>` : `<td class="num pay-day" data-label="${firstCol}">${first(i)}</td>`}
+        ${r.view === 'pending' ? `<td class="num pay-day" data-label="ישולם ב-" title="${PAY_DAY_HINT}">${first(i)}</td>` : `<td class="num pay-day" data-label="${firstCol}">${first(i)}</td>`}
         <td class="pay-type" data-label="סוג"><span class="pill p-brand">${esc(typeLabel(i.type))}</span></td>
         <td class="pay-sup" data-label="ספק">${esc(i.supplier.name || i.supplier.code)}${me.companies.length > 1 || r.scope === 'mine' ? `<div class="muted small">${esc(company(i.company))}</div>` : ''}</td>
         <td data-label="מסמך"><span class="ltr-inline">${esc(i.docno)}</span>${i.booknum ? `<div class="muted small">אסמכתא ${esc(i.booknum)}</div>` : ''}</td>
@@ -1336,7 +1350,7 @@
     const intro = r.view === 'closing'
       ? 'כל תשלום שיצא ועדיין אין עליו חשבונית ספק — מהלוח, וגם הוראות קבע, העברות והמחאות בלי מסמך (מכרטיסי הספקים בפריוריטי). משמאל — החשבוניות מתיבת האינבויס: לגרור חשבונית לשורה, או ללחוץ על השורה. "הצעה" — נמצאה העברה / המחאה מתחילת 2026 באותו סכום לאותו ספק: "שולם" מאשר, "שיוך אחר" מתקן. חשבונית שהגיעה במייל — בכפתור בשורה. אפשר גם לגרור לשורה קובץ של החשבונית (סריקה, PDF או צילום מסך).'
       : r.scope === 'all'
-      ? 'כל מה שמחכה לתשלום: קבלות סחורה סופיות (רק מה שעוד לא בחשבונית ספק), חשבונות חלקיים מאושרים וחשבונות עסקה מאושרים. מועד התשלום — ה-15 שאחרי סוף החודש ועוד ימי התנאי.'
+      ? `מה נכלל: קבלות סחורה סופיות (רק מה שעוד לא בחשבונית ספק), חשבונות חלקיים מאושרים, חשבונות עסקה מאושרים וחשבוניות ספק שעוד לא שולמו. "ישולם ב-" — ${PAY_DAY_HINT} (סוף החודש ועוד ימי התנאי).${r.canConfirm ? ' תשלום שיוצא ב-15 אחר — לוחצים על התאריך בשורה ומזיזים לחודש אחר.' : ''}`
       : r.scope === 'team' ? 'מה שאתה והעובדים במחלקה שלך העברתם לתשלום (קבלות סחורה, חשבונות חלקיים, חשבונות עסקה) — ומתי צפוי התשלום.'
       : r.items.length ? 'מה שהעברת לתשלום (קבלות סחורה, חשבונות חלקיים, חשבונות עסקה) — ומתי צפוי התשלום.'
         : 'אין כרגע מסמכים שהעברת לתשלום ומחכים לתשלום. אם יש ולא מופיעים — כנראה שם המשתמש שלך בפריוריטי לא מקושר למשימון; פנו למנהל המערכת.';
@@ -1344,7 +1358,7 @@
       <div class="chain-h pay-head"><div><h1>${{ all: 'תשלומים', team: 'תשלומים — המחלקה שלי' }[r.scope] ?? 'התשלומים שלי'}</h1><p class="muted">${esc(intro)}</p></div>
         <div class="row-actions"><button class="btn pay-refresh" type="button">${ui('refresh')}<span>רענון מפריוריטי</span></button><a class="btn" download href="/api/priority/payments?${new URLSearchParams([...q].filter(([k]) => k !== 'refresh'))}&format=xlsx" title="מה שמוצג עכשיו — גיליון לכל חברה">${ui('download')}<span>ייצוא לאקסל</span></a>${r.toPayment ? `<button class="btn pay-nobank" type="button" title="ספקים בלוח שאין להם חשבון בנק בכרטיס הספק בפריוריטי — להשלים שם (המקור היחיד להוראת העברה)">ספקים בלי חשבון בנק</button>` : ''}${r.toPayment ? `<a class="btn" download href="/api/priority/payments?${new URLSearchParams([...q].filter(([k]) => k !== 'refresh'))}&format=pdf" title="לבנק המלווה / לשותפים: מה שמוצג עכשיו — הטבלה, ולכל שורה דף חוצץ (העברה מספר N) וכל הסריקות מפריוריטי. נאסף מפריוריטי — יכול לקחת כמה דקות">${ui('download')}<span>ייצוא עם נספחים (PDF)</span></a>` : ''}</div></div>
       <div class="pay-bar"><div class="seg pay-views" role="radiogroup" aria-label="סטטוס">${views}</div>${r.view !== 'closing' ? stBoard : ''}</div>
-      ${r.view === 'pending' ? kpis : r.view === 'closing' ? nagNote(r.closing) : `<p class="muted small">${r.view === 'all' ? 'הכל במקום אחד: מה שממתין לתשלום, מה שכבר בחשבונית ספק (GI) ועוד לא שולם, ומה ששולם ב-120 הימים האחרונים. הלשוניות — סינון.' : r.view === 'paid' ? 'מה ששולם ב-120 הימים האחרונים. "זוהה לפי סכום" — התשלום עוד לא הותאם לחשבונית בכרטיס הספק בפריוריטי.' : 'מסמכים שהפכו לחשבונית ספק (GI) ועוד לא שולמו.'}</p>`}
+      ${r.view === 'pending' ? closeBar + kpis : r.view === 'closing' ? nagNote(r.closing) : `<p class="muted small">${r.view === 'all' ? 'הכל במקום אחד: מה שממתין לתשלום, מה שכבר בחשבונית ספק (GI) ועוד לא שולם, ומה ששולם ב-120 הימים האחרונים. הלשוניות — סינון.' : r.view === 'paid' ? 'מה ששולם ב-120 הימים האחרונים. "זוהה לפי סכום" — התשלום עוד לא הותאם לחשבונית בכרטיס הספק בפריוריטי.' : 'מסמכים שהפכו לחשבונית ספק (GI) ועוד לא שולמו.'}</p>`}
       <div class="grid-form pay-f">
         <label>סוג<select data-f="type">${opt('', 'הכל', payFilter.type)}${r.types.map((t) => opt(t.key, t.label, payFilter.type)).join('')}</select></label>
         ${r.facets.companies.length > 1 || payFilter.company ? `<label>חברה<select data-f="company">${opt('', 'כל החברות', payFilter.company)}${r.facets.companies.map((c) => opt(c, company(c), payFilter.company)).join('')}</select></label>` : ''}
@@ -1355,7 +1369,7 @@
       <div class="pay-body">
         <section class="panel"><div class="panel-h"><h2>${payState === 'all' ? `${r.items.length} מסמכים · ${money(r.totals.all)}${paidOutNote}` : `${shown.length} מתוך ${r.items.length} מסמכים · ₪${shekel(ilsOf(shown))}`}</h2><p>כולל מע״מ. עודכן ${fmtAt(r.at)}${r.refreshing ? ' · <span class="pill p-brand">מתעדכן מפריוריטי ברקע…</span>' : ''}.</p></div>
           ${rows && r.view === 'closing' ? `${closingStats(r.items)}<div class="pay-close-wrap"><div class="scroll"><table class="t pay-t pay-close-t"><thead>${closingHead}</thead><tbody>${rows}</tbody></table></div><aside class="pay-inbox" aria-label="חשבוניות מהאינבויס"><h3>${ui('mail')} מהאינבויס</h3><p class="muted small">חשבוניות שעוד לא נפתחה מהן חשבונית ספק. לגרור לשורה של אותו ספק.</p><ul class="pay-inbox-l"><li class="muted small">טוען…</li></ul></aside></div>`
-            : rows ? `<div class="scroll"><table class="t pay-t"><thead><tr><th scope="col">${firstCol}</th><th scope="col">סוג</th><th scope="col">ספק</th><th scope="col">מסמך</th><th scope="col">תאריך · תנאי</th><th scope="col">סכום</th><th scope="col">פרויקט</th><th scope="col">יוזם</th>${r.toInvoice ? '<th scope="col">חשבונית ספק</th>' : ''}${r.toPayment ? '<th scope="col">תשלום</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="muted">${r.view === 'pending' ? 'אין מסמכים במועד הזה.' : r.view === 'closing' ? 'אין כרגע תשלום שמחכה לחשבונית ספק.' : 'אין מסמכים כאן.'}</p>`}
+            : rows ? `<div class="scroll"><table class="t pay-t"><thead><tr>${firstTh}<th scope="col">סוג</th><th scope="col">ספק</th><th scope="col">מסמך</th><th scope="col">תאריך · תנאי</th><th scope="col">סכום</th><th scope="col">פרויקט</th><th scope="col">יוזם</th>${r.toInvoice ? '<th scope="col">חשבונית ספק</th>' : ''}${r.toPayment ? '<th scope="col">תשלום</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="muted">${r.view === 'pending' ? 'אין מסמכים במועד הזה.' : r.view === 'closing' ? 'אין כרגע תשלום שמחכה לחשבונית ספק.' : 'אין מסמכים כאן.'}</p>`}
         </section>
       </div></div>`;
 
@@ -1945,6 +1959,17 @@
         api('POST', '/api/priority/payments/not-this', { ref: nt.dataset.ref })
           .then(() => { toast('ההצעה הוסרה — התשלום הזה לא יוצע שוב לשורה'); return payments(); })
           .catch((err) => { nt.disabled = false; toast(err.message, true); });
+        return;
+      }
+      // 🔒 סגירת הרשימה ל-15 / פתיחה מחדש
+      const rcb = e.target.closest('.pay-run-close, .pay-run-open');
+      if (rcb) {
+        const reopen = rcb.classList.contains('pay-run-open');
+        if (!confirm(reopen ? 'לפתוח מחדש את הרשימה? מה שנדחה יחזור ל-15 המקורי.' : `לסגור את הרשימה ל-${dmy15(r.run)}? מה שכבר ברשימה נשאר, וכל מסמך שיגיע מעכשיו (גם קבלת סחורה או חשבון חלקי) יעבור ל-15 הבא.`)) return;
+        rcb.disabled = true;
+        api('POST', '/api/priority/payments/close-run', { reopen })
+          .then((res) => { toast(reopen ? `הרשימה נפתחה — ${res.back} מסמכים חזרו` : `הרשימה ל-${dmy15(res.run)} נסגרה · ${res.count} מסמכים`); return payments(); })
+          .catch((err) => { rcb.disabled = false; toast(err.message, true); });
       }
       // ✅ "שולם" ביד / להחזיר
       const cf = e.target.closest('.pay-confirm, .pay-unconfirm');
@@ -2162,7 +2187,7 @@
   }
 
   // 🧾 יומן הפעולות הכספיות (#376) — מנהלי מערכת
-  const FIN_ACTIONS = { 'payment-draft': 'טיוטת תשלום', 'mark-paid': 'סומן "שולם"', 'unmark-paid': 'הוחזר לממתין', 'supplier-invoice': 'חשבונית ספק', 'export-xlsx': 'ייצוא לאקסל' };
+  const FIN_ACTIONS = { 'payment-draft': 'טיוטת תשלום', 'mark-paid': 'סומן "שולם"', 'unmark-paid': 'הוחזר לממתין', 'supplier-invoice': 'חשבונית ספק', 'export-xlsx': 'ייצוא לאקסל', 'close-run': 'סגירת הרשימה ל-15', 'reopen-run': 'פתיחת הרשימה ל-15' };
   async function financeLogPanel(box) {
     let r;
     try { r = await api('GET', '/api/priority/finance-log'); } catch (e) { box.innerHTML = `<p class="note warn">${ui('alert')} ${esc(e.message)}</p>`; return; }

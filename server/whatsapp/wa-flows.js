@@ -455,6 +455,22 @@ async function flowMyDocsRequest({ actor, dry, out, t }) {
   return out(r.text, { draft: r.draft ?? null, awaiting: Boolean(r.draft) }, { action: 'doc_status', status: r.error ? 'error' : 'ok', result: String(r.result ?? '').slice(0, 300), buttons: r.buttons });
 }
 
+/*
+ * 🚦 שער פריוריטי (16.12.26, ישראל): כל הטיה של דרישה, הזמנה, קבלת סחורה, חשבונית, תשלום, המחאה, חוזה — נבדקת בפריוריטי
+ * ולא הולכת ל"✨ שאל" או לאינסטינקט, גם כשלא נמצא כלום. רץ אחרי הזרימות המפורשות (תפריט, תשובות לשאלות, אינסטינקט
+ * בשמו) ולפני הבנת הבקשה. הודעת המשך ("ושקיות זבל") אחרי "הוזמן?" — אותה שאלה. מי שאינו מורשה למצב מסמכים — כמו קודם.
+ */
+async function flowPriorityTopic({ actor, dry, out, t }) {
+  if (!docStatusAllowed(actor)) return NEXT;
+  const asked = MyDocs.continuation(actor.id, t) || t;
+  if (!MyDocs.isTopic(asked)) return NEXT;
+  if (dry) return out('(בדיקה) הייתי בודק בפריוריטי.', {}, { action: 'doc_status', status: 'ok', result: 'בדיקה — שער פריוריטי' });
+  const r = await MyDocs.request(actor, asked, { topic: true }).catch((err) => ({ text: 'לא הצלחתי לבדוק בפריוריטי כרגע. נסו שוב בעוד רגע 🙏', result: `שגיאה: ${err.message}`, buttons: [], error: true }));
+  if (!r) return NEXT;
+  const note = asked !== t ? ` (המשך: "${asked}")` : '';
+  return out(r.text, { draft: r.draft ?? null, awaiting: Boolean(r.draft) }, { action: 'doc_status', status: r.error ? 'error' : 'ok', result: `🚦 ${String(r.result ?? '')}${note}`.slice(0, 300), buttons: r.buttons });
+}
+
 // 🔕 "לא להקפיץ יותר מיילים של X?" (‎mail-push.js‎)
 async function flowOnMailMuteSender(ctx) {
   let { actor, dry, keep, out, state, t } = ctx;
@@ -820,6 +836,8 @@ const calendarOut = (out, r, action) => out(r.text, { draft: r.draft ?? null, aw
 async function flowCalendarChatRequest({ actor, out, state, t }) {
   if (actor?.type !== 'user' || !WaActions.allowed(actor, 'calendar_chat') || (state.awaiting && state.draft && state.draft.kind !== 'menu')) return NEXT;
   if (!CalendarChat.isAbout(t)) return NEXT;
+  // 📝📅 "תוסיף לי משימה וגם ליומן" — משימה (והיומן מצטרף אליה), לא קביעה ביומן לבד
+  if (/משימה/.test(t) && CAL_WISH.test(t)) return NEXT;
   const r = await CalendarChat.answer(actor, t, { searchContacts: hooks.mail?.searchContacts })
     .catch((err) => ({ text: 'לא הצלחתי להגיע ליומן כרגע. נסו שוב בעוד כמה דקות 🙏', result: err.message, error: true }));
   return r ? calendarOut(out, r, 'calendar_chat') : NEXT;
@@ -888,12 +906,45 @@ async function flowAlertNo({ actor, dry, out, state, t }) {
 const SEND_NOW = /^(?:שלח|תשלח|תשלחי|שלחי|לשלוח)(?:\s+(?:את\s+)?(?:זה|אותו|אותה|ה?מייל|ה?תשובה|ה?הודעה))?(?:[\s.,!-]+(?:אל\s+תוסיף[^\n]{0,40}|בלי\s+(?:ה?תוספות|ה?הצעות|מה\s+שהצעת)[^\n]{0,20}|כמו\s+שה(?:וא|יא)|ככה|עכשיו))?[\s.!👍]*$/;
 const SEND_KINDS = ['email', 'mail_reply'];
 
+/**
+ * 📝📅 "משימה וגם ליומן" (סקירה 8.12.26): בקשה למשימה שמזכירה יומן ("וגם ליומן", "ותכניס ליומן").
+ * ‎CAL_ADD‎ — אותו דבר כתשובה על טיוטת משימה שממתינה ("תתאם ביומן", סקירה 1.12.26: הבוט ענה שאין לו אפשרות).
+ */
+const CAL_WISH = /(?:^|[\s,])(?:ו?גם|ו?תכניס[יו]?|ו?תוסיף|ו?תוסיפי|ו?תשים|ו?תשימי|ו?תרשום|ו?תרשמי|ו?תתאם|ו?תקבע)(?:\s+(?:לי|גם|את\s+זה|אותה|אותו|את\s+המשימה))*\s+(?:ב|ל)יומן(?=$|[\s,.!?])/;
+const CAL_ADD = /^(?:ו?(?:תתאם|תתאמי|תקבע|תקבעי|תכניס|תכניסי|תוסיף|תוסיפי|תשים|תשימי|תרשום|תרשמי|לתאם|לקבוע|להכניס|להוסיף|לשים|שים|הכנס|קבע)(?:\s+(?:לי|גם|את\s+זה|אותה|אותו|את\s+המשימה))*\s+|ו?גם\s+)(?:ב|ל)יומן(?=$|[\s,.!?])/;
+
+/** הטיוטה עם האירוע ביומן (או ההסבר למה לא) — ‎CalendarChat.forTask‎ */
+async function taskWithCalendar(actor, draft, text) {
+  const calendar = await CalendarChat.forTask(actor, { text, title: draft.title, dueDate: draft.dueDate })
+    .catch(() => ({ line: '⚠️ לא הצלחתי להגיע ליומן כרגע — אפתח רק את המשימה. אפשר לבקש ממני לקבוע ביומן אחר כך.' }));
+  return { ...draft, calendar };
+}
+
+/** "תתאם ביומן" / "גם ליומן" על טיוטת משימה שממתינה — היומן מצטרף לטיוטה, ו"כן" פותח וקובע */
+async function flowOnTaskCalendar({ actor, dry, out, state, t, user }) {
+  if (!(state.awaiting && state.draft?.kind === 'task' && CAL_ADD.test(t.trim()))) return NEXT;
+  if (!WaActions.allowed(actor, 'calendar_chat')) {
+    return out('קביעה ביומן אינה זמינה לך בוואטסאפ — אפשר לפתוח את המשימה (*כן*), ולקבוע ביומן ידנית.', { draft: state.draft, awaiting: true },
+      { action: 'create_task', status: 'denied', result: 'יומן למשימה — אין הרשאה' });
+  }
+  const draft = dry ? state.draft : await taskWithCalendar(actor, state.draft, `${state.draft.title}\n${t}`);
+  return out(draftText(draft, user), { draft, awaiting: true },
+    { action: 'create_task', status: 'ok', result: `טיוטה + יומן: ${draft.title}`, buttons: [WaUi.BTN.yes, WaUi.BTN.no] });
+}
+
 async function flowApproval({ actor, cancelYes, dry, isAbout, out, state, t }) {
   const sendNow = SEND_KINDS.includes(state.draft?.kind) && SEND_NOW.test(t);
   const approval = state.awaiting && state.draft && (cancelYes || sendNow || (YES.test(t)
     && (!switchCancels() || t.split(/\s+/).filter(Boolean).length <= 3 || await isAbout())));
   if (approval) {
     const r = await confirmPending(actor, state.draft, dry);
+    // 📝📅 המשימה נפתחה — והיומן שביקשו איתה: נקבע עכשיו, או שאלה על השעה
+    const cal = state.draft.kind === 'task' && r.status === 'ok' && !dry ? await CalendarChat.afterTask(actor, state.draft.calendar) : null;
+    if (cal) {
+      const { reply, ...meta } = r;
+      return out(`${reply}\n\n${cal.text}`, { draft: cal.draft ?? null, awaiting: Boolean(cal.awaiting) },
+        { ...meta, result: `${r.result} · ${cal.result}`.slice(0, 300) });
+    }
     return out(r.reply, { draft: r.keep ? state.draft : null, awaiting: Boolean(r.keep) }, r);
   }
   return NEXT;
@@ -1207,8 +1258,46 @@ async function flowGreeting({ actor, firstToday, t, todayReply, u, user }) {
 // התשובה מזמינה לאשר את הטיוטה שמחכה: "(השב *כן*)", "השיבו כן", "כתבו כן"
 const INVITES_YES = /(?:השב|השיבו|תשיב|תשיבי|כתוב|כתבו|תכתוב|תכתבי|ענה|ענו)\s+\*?כן\*?/;
 
-async function flowIntentOther({ actor, out, state, u }) {
+/*
+ * 🛒 רשימת פריטים / בקשה לדרישת רכש שלא זוהתה (16.12.26: רשימה ממוספרת בלי "דרישת רכש", ואחריה "דריכת רכש" — ה-AI
+ * ענה "שלח בהודעה אחת שמתחילה ב'דרישת רכש'" ואחר כך "לא פתוח לך בבוט", והעובד היה מורשה). למי שמורשה — הצעה קבועה עם
+ * כפתור "דרישת רכש 🛒". הכיתוב פותח דרישה, וההודעה הזו נכנסת אליה (‎chatItems‎ — התשובה מזכירה "דרישת רכש").
+ */
+const BTN_PD = 'דרישת רכש 🛒';
+const PD_OFFER = '🛒 נראה כמו רשימת פריטים להזמנה. לפתוח דרישת רכש עם הפריטים האלה?';
+const BULLET = /^\s*(?:\d+\s*[.)\-–]|[-•*▪])\s*/;
+/** רשימה (שתי שורות או יותר) ששתיים מהשורות בה לפחות כוללות כמות / מידה — לא רשימת מטלות ("1. להתקשר לדני") */
+const looksLikeItems = (t) => {
+  const lines = String(t ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+  return lines.length >= 2 && lines.filter((l) => /\d/.test(l.replace(BULLET, ''))).length >= 2;
+};
+// ה-AI ענה על דרישת רכש בניחוש — "לא פתוח לך", "אין הרשאה", "שלח בהודעה שמתחילה ב'דרישת רכש'". שאלה על דרישה קיימת — לא כאן
+const PD_GUESS = /(?:לא\s+(?:פתוח|פתוחה|נפתחה|זמינה)|הרשאה|גישה|שמתחיל(?:ה)?\s+ב|כתב(?:ו|י)?\s+['"״*]?דרישת)/;
+// "תפתח משימות: 1. לבדוק 3 הצעות…" — משימות, לא דרישת רכש
+const TASK_WORDS = /משימ|תזכיר|תזכורת|לעשות|תבדוק|לבדוק|תתקשר|להתקשר/;
+const itemList = (t) => looksLikeItems(t) && !TASK_WORDS.test(String(t ?? ''));
+const pdOffer = (t, reply) => itemList(t) || (/דריש(?:ת|ות)\s*ה?רכש/.test(String(reply ?? '')) && PD_GUESS.test(String(reply ?? '')));
+
+/*
+ * 🛒 רשימת פריטים עם כמויות ממי שמורשה — הצעה לדרישת רכש לפני ה-AI (16.12.26: ה-AI הפך את הרשימה של נחמן לטיוטת
+ * משימה "להזמין חומרים לאתר אלעד" עם צ'קליסט). לא כשיש טיוטה שמחכה לתשובה — אז הרשימה היא תיקון שלה.
+ */
+async function flowPdList({ actor, out, state, t }) {
+  if (!WaActions.allowed(actor, 'purchase_demand') || state?.awaiting || !itemList(t)) return NEXT;
+  return out(PD_OFFER, {}, { action: 'other', status: 'unclear', result: 'הצעה: דרישת רכש מהרשימה', buttons: [BTN_PD] });
+}
+
+/** 🛒 ה-AI הבין מההקשר שזו רשימת מוצרים להזמנה (‎purchase_list‎, 16.12.26) — הצעה לדרישת רכש, לעולם לא משימה */
+async function flowIntentPurchase({ actor, out, u }) {
+  if (u.intent !== 'purchase_list' || !WaActions.allowed(actor, 'purchase_demand')) return NEXT;
+  return out(PD_OFFER, {}, { action: 'other', status: 'unclear', result: 'הצעה: דרישת רכש (רשימת מוצרים לפי ה-AI)', buttons: [BTN_PD] });
+}
+
+async function flowIntentOther({ actor, out, state, t, u }) {
   if (u.intent === 'other') {
+    if (WaActions.allowed(actor, 'purchase_demand') && pdOffer(t, u.reply)) {
+      return out(PD_OFFER, {}, { action: 'other', status: 'unclear', result: 'הצעה: דרישת רכש מהרשימה', buttons: [BTN_PD] });
+    }
     // יש תשובה — רק היא, בלי התפריט (באג 15.11.26, ישראל: "למה אני מקבל את כל התפריט עוד הפעם ועוד הפעם?")
     // טיוטה שחיכתה ל"כן", והתשובה מזמינה "השב כן" — ממשיכה לחכות, ו"כן" פותח אותה (סקירה 1.12.26: "כן" הציג שוב את הטיוטה)
     const still = Boolean(state?.awaiting && state.draft && INVITES_YES.test(u.reply ?? ''));
@@ -1491,5 +1580,6 @@ const switchCancels = () => Boolean(D.getSetting('wa_topic_switch_cancels', true
 const DRAFT_ONLY = /(?:(?:בלי|לא\s+משנה|אין\s+לי\s+(?:את\s+)?|עזוב(?:\s+את)?)\s*ה?(?:כתובת|מייל|נמען)|רק\s+ת?(?:נסח|כתוב)|ת?נסח\s+(?:לי\s+)?(?:רק\s+)?(?:את\s+)?ה?(?:מלל|טקסט|נוסח))/;
 
 module.exports = {
-  SEND_NOW, DRAFT_ONLY, BOQ_REQUEST, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowTelegramSetup, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels
+  CAL_WISH, taskWithCalendar, flowOnTaskCalendar,
+  SEND_NOW, DRAFT_ONLY, BOQ_REQUEST, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowPriorityTopic, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowTelegramSetup, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowIntentPurchase, flowPdList, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels
 };

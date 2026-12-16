@@ -384,6 +384,17 @@ function register(router) {
       sendJson(res, err.status, { error: err.message });
     }
   });
+  // 🔒 סגירת הרשימה ל-15 (כספים ומנהל מערכת): ‎{ reopen }‎ — ‎true‎: פתיחה מחדש
+  router.post('/api/priority/payments/close-run', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, b?.reopen ? await Payments.reopenRun(actor) : await Payments.closeRun(actor));
+    } catch (err) {
+      if (!err.status) throw err;
+      sendJson(res, err.status, { error: err.message });
+    }
+  });
   // 🔗 סגירת חשבוניות — תזכורת לספק: ‎{ key: "חברה:ספק", action: send | stop | resume | email, email }‎
   router.post('/api/priority/payments/closing/nag', async (req, res, ctx) => {
     const actor = userOnly(ctx);

@@ -293,14 +293,35 @@ async function collect(companies) {
 // שמירה — ‎payment_items‎
 // ---------------------------------------------------------------------------
 
+/*
+ * 📥 נקלט אחרי ה-15 שלו (16.12.26, GR26000472: תאריך 25.11 + שוטף ← 15.12, אבל נקלט בפריוריטי אחרי 15.12) — עובר ל-15 הבא
+ * אחרי יום הקליטה, ולא נראה "באיחור". יום הקליטה — הפעם הראשונה שהלוח ראה את המסמך (‎first_seen‎; הרענון רץ כל יום עבודה).
+ * רק מסמכים שנראו לראשונה מ-‎LATE_ENTRY_FROM‎ — מה שכבר היה בלוח לפני הכלל באמת באיחור. לא לחשבונית ספק: היא נולדת מקבלה /
+ * חשבון שכבר היו בלוח, ומועד התשלום שלהם נשאר. ‎calcDay‎ — המועד לפי התנאים (לשמור עליו בין רענונים).
+ */
+const LATE_ENTRY_FROM = '2026-12-15';
+function lateEntryDay(type, calc, firstSeen) {
+  if (!calc || type === 'invoice' || !firstSeen) return calc;
+  const day = todayIL(new Date(firstSeen));
+  if (day < LATE_ENTRY_FROM || day <= calc) return calc;
+  return nextRun(day);
+}
+
 /** שומר את מה שנקרא; חוב פתוח שלא חזר (בחברה ובסוג שנקראו בהצלחה) — יצא מהרשימה (‎gone‎) */
 function persist(items, read, now = D.nowIso()) {
   const seen = new Set();
   const moved = movedMap();
+  const closed = activeClose(todayIL(new Date(now)));
   for (const it of items) {
     seen.add(it.ref);
+    const first = D.get('SELECT first_seen FROM payment_items WHERE ref = ?', it.ref)?.first_seen ?? now;
+    const calc = it.calcDay || it.payDay;
+    const late = lateEntryDay(it.type, calc, first);
+    if (late !== calc) { it.calcDay = calc; it.payDay = late; it.lateEntry = todayIL(new Date(first)); } else { delete it.calcDay; delete it.lateEntry; it.payDay = calc; }
     // 📅 הכספים העבירו את השורה ל-15 אחר — המועד שלהם גובר על החישוב (גם ל"לא שולם ב-15")
     if (moved[it.ref]) { it.movedFrom = it.payDay; it.payDay = moved[it.ref].to; }
+    // 🔒 הרשימה ל-15 נסגרה — מסמך שלא היה בה עובר ל-15 הבא
+    else deferIfClosed(it, closed);
     const row = D.get('SELECT stage FROM payment_items WHERE ref = ?', it.ref);
     const data = JSON.stringify(it);
     const invoices = JSON.stringify(it.invoices ?? []);
@@ -752,6 +773,8 @@ async function report(actor, f = {}) {
     toPayment: ToPayment.allowed(actor) && view === 'pending' ? { kinds: ToPayment.KINDS, made: ToPayment.paymentsFor(shown.map((i) => i.ref)) } : null,
     // ✅ "שולם" ביד / להחזיר — לכספים ולמנהל המערכת; 📅 להעביר שורה ל-15 אחר — גם
     canConfirm: ToInvoice.allowed(actor),
+    // 🔒 סגירת הרשימה ל-15 — המצב (לכולם, בלי מי סגר למי שלא כספים) והכפתור (רק לכספים)
+    runClose: (() => { const c = closeInfo(f.today ?? todayIL(), data.items); return c && !ToInvoice.allowed(actor) ? { run: c.run } : c; })(),
     // 🔗 סגירת חשבוניות — ההגדרות של התזכורת לספקים (פעילה, מאיזו תיבה, מאיזה יום, כל כמה ימים)
     closing: closer && view === 'closing' ? Closing.nagInfo() : null
   };
@@ -837,14 +860,91 @@ async function movePayDay(actor, ref, to = '') {
   D.setSetting(MOVED, all);
   const day = all[row.ref]?.to ?? calc;
   const data = { ...json(row.data, {}), payDay: day };
-  if (all[row.ref]) data.movedFrom = calc; else delete data.movedFrom;
+  // 🔒 נדחה בסגירת הרשימה והכספים הזיזו ביד — ההעברה שלהם במקום הדחייה (גם חזרה ל-15 שנסגר)
+  if (all[row.ref]) { data.movedFrom = calc; delete data.deferredFrom; delete data.closedRun; } else delete data.movedFrom;
   D.run('UPDATE payment_items SET pay_day = ?, data = ? WHERE ref = ?', day, JSON.stringify(data), row.ref);
-  if (cache) cache.items = cache.items.map((it) => (it.ref === row.ref ? { ...it, payDay: day, movedFrom: all[row.ref] ? calc : undefined } : it));
+  if (cache) cache.items = cache.items.map((it) => (it.ref === row.ref ? { ...it, payDay: day, movedFrom: all[row.ref] ? calc : undefined, deferredFrom: all[row.ref] ? undefined : it.deferredFrom, closedRun: all[row.ref] ? undefined : it.closedRun } : it));
   console.log(`[משימון] תשלומים: ${row.ref} הועבר ל-${day} (משתמש ${actor.id})`);
   return { ref: row.ref, payDay: day, movedFrom: all[row.ref] ? calc : '' };
 }
 
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
+
+/**
+ * 🔒 סגירת הרשימה ל-15 (16.12.26): המועד האחרון להעברת התשלומים ל-15 הוא בין ה-6 ל-10. אחרי שהכספים סוגרים — מה שכבר ברשימה
+ * (באיחור ול-15 הקרוב) נשאר, וכל מסמך שמגיע אחר כך (קבלת סחורה, חשבון חלקי, חשבון עסקה, חשבונית ספק — גם כזה שהמועד שלו כבר
+ * עבר) עובר ל-15 הבא. ‎payments_run_closed‎: ‎{ run, at, by, keys }‎ — ‎keys‎: המסמכים שהיו ברשימה ברגע הסגירה (‎חברה:מספר‎,
+ * וגם החשבוניות והמסמכים שלהם — כך חשבונית ספק שנפתחה על קבלה שהייתה ברשימה לא נדחית). העברה ידנית (‎movePayDay‎) גוברת.
+ * חל רק על אותו 15 — אחריו נגמר לבד. "פתיחה מחדש" — הכל חוזר למועד המחושב. רק כספים ומנהל המערכת.
+ */
+const CLOSED = 'payments_run_closed';
+const closedSetting = () => D.getSetting(CLOSED, null);
+/** הסגירה, אם היא עוד בתוקף (ה-15 שנסגר עוד לא עבר) */
+function activeClose(today = todayIL()) {
+  const c = closedSetting();
+  return c && c.run && c.run >= nextRun(today) ? c : null;
+}
+const docKeys = (it) => [it.docno, ...(it.invoices ?? []), ...(it.docs ?? [])].filter(Boolean).map((d) => `${it.company}:${d}`);
+/** מסמך שלא היה ברשימה ומועדו ב-15 שנסגר או לפניו — ל-15 הבא (משנה את ‎it‎) */
+function deferIfClosed(it, closed) {
+  if (!closed || !it.payDay || it.payDay > closed.run) return it;
+  const keys = new Set(closed.keys ?? []);
+  if (docKeys(it).some((k) => keys.has(k))) return it;
+  it.deferredFrom = it.payDay;
+  it.closedRun = closed.run;
+  it.payDay = addRuns(closed.run, 1);
+  return it;
+}
+
+/** מצב הסגירה למסך: ‎{ run, at, by, deferred }‎, או ‎null‎ */
+function closeInfo(today = todayIL(), items = cache?.items ?? []) {
+  const c = activeClose(today);
+  if (!c) return null;
+  const deferred = items.filter((i) => i.closedRun === c.run);
+  return { run: c.run, at: String(c.at ?? ''), by: D.get('SELECT full_name FROM users WHERE id = ?', c.by)?.full_name ?? '', deferred: deferred.length };
+}
+
+/**
+ * 🔒 סגירה: קודם רענון מפריוריטי (מה שאושר הבוקר — עוד נכנס), ואז רושמים מה ברשימה. ‎today‎ — לבדיקות.
+ */
+async function closeRun(actor, { today = todayIL() } = {}) {
+  if (!ToInvoice.allowed(actor)) throw httpErr(403, 'רק מחלקת כספים ומנהל המערכת');
+  const run = nextRun(today);
+  const cur = activeClose(today);
+  if (cur && cur.run === run) throw httpErr(409, `הרשימה ל-${run.slice(8, 10)}.${run.slice(5, 7)} כבר סגורה`);
+  const data = await load({ force: true });
+  const moved = movedMap();
+  const inList = (data.items ?? []).filter((i) => i.payDay && (moved[i.ref]?.to ?? i.payDay) <= run);
+  const keys = [...new Set(inList.flatMap(docKeys))];
+  D.setSetting(CLOSED, { run, at: D.nowIso(), by: actor.id, keys });
+  FinanceAudit.record({ actor, action: 'close-run', doc: run, amount: round2(inList.reduce((s, i) => s + num(i.amount), 0)) });
+  console.log(`[משימון] תשלומים: הרשימה ל-${run} נסגרה — ${inList.length} מסמכים (משתמש ${actor.id})`);
+  return { run, count: inList.length };
+}
+
+/** 🔓 פתיחה מחדש — מה שנדחה חוזר למועד המחושב (במסד ובזיכרון) */
+async function reopenRun(actor, { today = todayIL() } = {}) {
+  if (!ToInvoice.allowed(actor)) throw httpErr(403, 'רק מחלקת כספים ומנהל המערכת');
+  const c = activeClose(today);
+  if (!c) throw httpErr(409, 'הרשימה לא סגורה');
+  D.setSetting(CLOSED, null);
+  let back = 0;
+  for (const r of D.all("SELECT ref, data FROM payment_items WHERE org_id = ? AND stage = 'open'", ORG)) {
+    const d = json(r.data, {});
+    if (!d.deferredFrom) continue;
+    const day = d.deferredFrom;
+    delete d.deferredFrom;
+    delete d.closedRun;
+    d.payDay = day;
+    D.run('UPDATE payment_items SET pay_day = ?, data = ? WHERE ref = ?', day, JSON.stringify(d), r.ref);
+    back += 1;
+  }
+  if (cache) cache.items = cache.items.map((it) => { if (!it.deferredFrom) return it; const { deferredFrom, closedRun, ...x } = it; return { ...x, payDay: deferredFrom }; });
+  FinanceAudit.record({ actor, action: 'reopen-run', doc: c.run });
+  console.log(`[משימון] תשלומים: הרשימה ל-${c.run} נפתחה מחדש — ${back} מסמכים חזרו (משתמש ${actor.id})`);
+  return { run: c.run, back };
+}
+
 
 /**
  * 🔗 שיוך רטרואקטיבי — הוראת תשלום (השורה בלוח) ← העברה / המחאה שכבר יצאה (06.12.26: "אפשרות לתקן העברות"). ‎linkOptions‎ —
@@ -1033,8 +1133,9 @@ function toXlsx(r, { banks = false } = {}) {
 
 module.exports = {
   TYPES, STAGES, SOURCES, RESOLVERS,
-  payDay, addRuns, nextRun, bucketOf, todayIL,
+  payDay, addRuns, nextRun, bucketOf, todayIL, lateEntryDay, LATE_ENTRY_FROM,
   dueToday, fromReceipt, fromPartial, fromDeal, fromInvoice, readOpenInvoices, dropCovered, inheritFromDocs, fromStage, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx, moneyOf, moneyRows, payText, typeLabel,
   attachOwners, hasMine, start, reload, stage2, VIEWS, confirmPaid, rejectGuess, movePayDay, MOVED, linkOptions, linkPayment,
+  closeRun, reopenRun, closeInfo, CLOSED,
   _reset, _idle
 };

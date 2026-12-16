@@ -186,6 +186,7 @@ const INTERNAL = new Set([
   'priority_supplier_cards', // 🏦 כרטיסי ספקים מפריוריטי — חשבון בנק וניכוי במקור, לאקסל התשלומים ול"מוכנות להעברה" — supplier-cards.js
   'payments_invoice_nag', // 🔗 סגירת חשבוניות — תזכורות לספקים: כמה נשלחו, מתי, לאן, הופסק (לפי חברה:ספק) — invoice-closing.js
   'payments_not_this',      // ❌ "לא זה" — תשלום שהכספים דחו לשורה בלוח התשלומים, לא יוצע לה שוב — payments-paid.js
+  'payments_run_closed', // 🔒 הרשימה ל-15 נסגרה: איזה 15, מי ומתי, ומה היה בה — מה שמגיע אחר כך עובר ל-15 הבא (payments.js)
   'payments_pay_day_moved', // 📅 שורות בלוח התשלומים שהכספים העבירו ל-15 אחר (מ→אל) — payments.js
   'payments_notify_from', // 💰 מאיזה יום שולחים "שולם" / "לא שולם ב-15" — payments-notify.js
   'priority_waiting_state', // ✍️ מתי רץ הסבב האחרון של "ממתין לאישורך", ומה נכשל
@@ -234,6 +235,7 @@ const PERSONAL = {
   mailClient: { tab: 'view', label: 'פתיחת מייל מהאלפון — Gmail / Outlook' },
   mailDose: { label: '📉 מינון המייל — מתי השתמש לאחרונה, מדרגה (‎mail-dose.js‎)', ui: false },
   priorityPrefs: { label: 'פריוריטי — הבחירה האחרונה (סביבה, פרויקט, מחסן)', ui: false },
+  noDeptAlerted: { label: '🏗️ מתי נשלחה למנהלים התראה שאין לעובד מחלקה (‎project-scope.js‎)', ui: false },
   priorityFast: { label: '⚡ קבלת סחורה / דרישת רכש — מהירה או רגילה (‎fast-mode.js‎)', ui: false },
   paymentPrefs: { label: '💸 תשלום מלוח התשלומים — חשבון הבנק האחרון לכל חברה (‎to-payment.js‎)', ui: false },
   boardFilters: { ui: false }, boardView: { ui: false }, projectScope: { ui: false }, sidebar: { ui: false }, mobileFilter: { ui: false },
