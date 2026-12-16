@@ -249,6 +249,7 @@ test('🏷️ המכתב (16.12.26): עם לוגו — בלי השם והח.פ. 
   // תחתית: השם המלא והח.פ. | הכתובת (רווחים כפולים — מתכווצים לאחד)
   assert.match(all, /^אשל הירדן יזום ובנין בע"מ ח\.פ\. 512061185 \| כתובתנו: התעשייה 51 נשר טל: 04-8217171$/m);
   assert.doesNotMatch(all, /IBAN/);
+  assert.doesNotMatch(all, /לידי/, 'בלי "לידי" — בלי השורה בכלל');
   assert.match(all, /^מנכ"ל$/m);
   assert.match(all, /^יו"ר$/m);
   assert.doesNotMatch(all, /סמנכ"ל/);
@@ -257,6 +258,7 @@ test('🏷️ המכתב (16.12.26): עם לוגו — בלי השם והח.פ. 
   assert.match(all, /^פרטי העברה:$/m);
   assert.match(all, /^אלומיניום — חלונות$/m);
   assert.match(all, /^נורית אופל$/m);
+  assert.match(all, /^לידי:$/m);
   assert.match(all, /^IL53 0126 0000 0000 0999 114$/m);
   ({ all } = await drawn({ ...base, company: { ...base.company, logo: null } }));
   assert.match(all, /^ח\.פ\. 512061185$/m, 'בלי לוגו — השם והח.פ. בראש');

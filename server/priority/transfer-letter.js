@@ -202,11 +202,13 @@ async function draw(doc, f, d) {
   T(`בנק: ${d.bank || ''}`, { x: right, y, font: f.bold });
   T(`תאריך: ${dmy(d.date)}`, { x: left + 40, y, align: 'left' });
   y -= 20;
-  const lw = T('לידי:', { x: right, y });
-  // ‎attn‎ — נכתב פעם אחת לכל חשבון שלנו, ונזכר (‎rememberAttn‎)
-  if (d.attn) T(fit(f.regular, d.attn, 11.5, 200), { x: right - lw - 8, y, font: f.bold });
-  line(right - lw - (d.attn ? 210 : 140), right - lw - 6, y);
-  y -= 22;
+  // ‎attn‎ — נכתב פעם אחת לכל חשבון שלנו, ונזכר (‎rememberAttn‎). אין — בלי השורה בכלל: בלי "לידי:" ובלי קו (16.12.26)
+  if (d.attn) {
+    const lw = T('לידי:', { x: right, y });
+    T(fit(f.regular, d.attn, 11.5, 200), { x: right - lw - 8, y, font: f.bold });
+    line(right - lw - 210, right - lw - 6, y);
+    y -= 22;
+  }
   T('א.ג.נ.,', { x: right, y });
   y -= 28;
   U(`הנדון: ${d.kind === 'ch' ? 'המחאה' : 'העברה בנקאית'}`, { x: mid, y, size: 13, font: f.bold, align: 'center' });
