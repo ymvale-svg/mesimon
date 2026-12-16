@@ -474,7 +474,6 @@ async function liveDemands(scope, put, live) {
     let list = [];
     try { list = await Priority.myDemands(c, logins, since); } catch (err) { live.errors.push(`${c}: ${err.message}`); return; }
     for (const d of list) {
-      demandKeys.push(`${c}:${d.PRDNO}`);
       const it = blank('demand', c, d.PRDNO);
       it.project = d.PROJDES || ''; it.about = d.PROJDES || ''; it.date = isoDay(d.CURDATE);
       it.note = itemsNote(d.PRDITEMS_SUBFORM);
@@ -650,6 +649,7 @@ async function liveOrders(actor, q, put, live) {
       for (const d of list.filter((x) => approvalOf(x.STATDES) !== 'cancelled' && inRange(q, isoDay(x.CURDATE)))) {
         const { scored, score } = scoreOf(d.PRDITEMS_SUBFORM ?? []);
         if (!score) continue;
+        demandKeys.push(`${c}:${d.PRDNO}`);
         const it = blank('demand', c, d.PRDNO);
         it.project = d.PROJDES || p.des; it.about = d.PROJDES || p.des; it.date = isoDay(d.CURDATE); it.since = it.date;
         it.projectCode = d.PROJDOCNO || p.code; it.score = score; it.lineHit = true;
