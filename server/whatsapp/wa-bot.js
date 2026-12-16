@@ -1999,7 +1999,7 @@ async function sendFiles(chatId, files, { user = null, base = {}, action = '', f
       log({ ...base, text: `[📄 ${f.fileName}]`, action, status: 'error', result: err.message });
       await sendText(chatId, fallback || `📄 הקובץ "${f.fileName}" לא עבר בוואטסאפ — תקלה זמנית. ההמשך כאן לא נפגע; אפשר לבקש אותו שוב בעוד כמה דקות.`).catch(() => {});
       try {
-        notifyAdmins('📄 קובץ לא נשלח בוואטסאפ', [`עובד: ${user?.full_name ?? ''}`, `קובץ: ${f.fileName}`, `זרימה: ${action}`, `שגיאה (אחרי 3 ניסיונות): ${err.message}`].join('\n'));
+        notifyAdmins('📄 קובץ לא נשלח בוואטסאפ', [`עובד: ${user?.full_name ?? ''}`, `קובץ: ${f.fileName}`, `זרימה: ${action}`, `שגיאה (אחרי 3 ניסיונות): ${err.message}`, err.host ? `שרת: ${err.host}` : null].filter(Boolean).join('\n'));
       } catch (e) { console.error('[משימון] התראה על קובץ שלא נשלח:', e.message); }
     }
   }
