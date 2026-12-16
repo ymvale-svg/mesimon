@@ -89,3 +89,25 @@ test('שאלה על דרישה קיימת — תשובת ה-AI נשארת, בל�
   await say(u.phone, 'אוקיי, ומה עכשיו');
   assert.deepEqual(wa.texts(), ['דרישת הרכש האחרונה שלך מחכה לאישור של המנהל.']);
 });
+
+test('ה-AI היה מסווג את רשימת הפריטים כמשימות — ההצעה לדרישת רכש קודמת, בלי AI ובלי טיוטת משימות', async (t) => {
+  const wa = Fakes.whatsapp(t);
+  const ai = Fakes.claude(t, () => ({ intent: 'create_task', ready: true, reply: '', draft: { title: '' }, tasks: LIST.split('\n').map((l) => ({ title: l.replace(/^\d+\.\s*/, '') })) }));
+  const u = user({ full_name: 'עובד מורשה 6', phone: '972507810006', role: 'manager' });
+  greeted(u);
+  await say(u.phone, LIST);
+  const all = wa.texts().join('\n');
+  assert.match(all, /לפתוח דרישת רכש עם הפריטים האלה/);
+  assert.doesNotMatch(all, /משימות/);
+  assert.equal(ai.calls.filter((c) => c.kind === 'json').length, 0, 'בלי AI');
+  assert.notEqual(Bot._internal.chatOf(u.id).draft?.kind, 'task_batch');
+});
+
+test('"תפתח משימות:" עם רשימה עם מספרים — נשאר משימות (לא הצעה לדרישת רכש)', async (t) => {
+  const wa = Fakes.whatsapp(t);
+  Fakes.claude(t, () => ({ intent: 'other', reply: 'אין לי פעולה לזה.', ready: false }));
+  const u = user({ full_name: 'עובד מורשה 7', phone: '972507810007', role: 'manager' });
+  greeted(u);
+  await say(u.phone, 'תפתח משימות:\n1. לבדוק 3 הצעות מחיר\n2. להזמין 2 מנופים');
+  assert.doesNotMatch(wa.texts().join('\n'), /לפתוח דרישת רכש/);
+});
