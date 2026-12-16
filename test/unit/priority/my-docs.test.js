@@ -139,6 +139,31 @@ test('🔒 הגיע אחרי שהרשימה ל-15 נסגרה — הבוט אומ
   assert.match(r.text, /ישולם ב-\*15\.01\.27\*.*הרשימה ל-15\.12\.26 כבר נסגרה/);
 });
 
+test('"נפתחה חשבונית על הקבלה?" — לא / בחלקה / כן, מרשימת התשלומים; ובכל תשובה על קבלה פתוחה — שאין עליה חשבונית (16.12.26)', async (t) => {
+  reset(); fake(t);
+  const u = user({ role: 'employee' });
+  pay('receipt', 'GR26000393', [u.id], { pay_day: '2026-11-15' }, { supplier: { name: 'קצב ציוד משרדי' } });
+  pay('receipt', 'GR26000394', [u.id], { invoices: ['PIV26000010'] }, { supplier: { name: 'אפקון' } });
+  pay('receipt', 'GR26000395', [u.id], { stage: 'invoiced', invoices: ['PIV26000011'] }, { supplier: { name: 'כלי עבודה' } });
+
+  for (const q of ['האם נפתחה חשבונית על תעודה 6000393GR2?', 'יש חשבונית ספק על הקבלה 6000393?', 'נקלטה חשבונית על GR26000393?']) {
+    assert.equal(MyDocs.isRequest(q), true, q);
+    assert.equal(MyDocs.parse(q).wants.invoice, true, q);
+  }
+  let r = await ask(u, 'האם נפתחה חשבונית על תעודה 6000393GR2?');
+  assert.match(r.text, /^❌ \*לא\* — עוד לא נפתחה עליה חשבונית ספק/);
+  assert.match(r.text, /קבלת סחורה GR26000393/);
+  r = await ask(u, 'נפתחה חשבונית על הקבלה של אפקון?');
+  assert.match(r.text, /^🟡 \*בחלקה\*/);
+  assert.match(r.text, /כבר בחשבונית PIV26000010/);
+  r = await ask(u, 'נפתחה חשבונית על הקבלה של כלי עבודה?');
+  assert.match(r.text, /^✅ \*כן\* — נפתחה עליה חשבונית ספק/);
+  // שאלה על תשלום — גם השורה על החשבונית, כדי שהסוכן לא יגיד "אני לא יכול לראות"
+  r = await ask(u, 'שולמה הקבלה של קצב ציוד משרדי?');
+  assert.match(r.text, /באיחור/);
+  assert.match(r.text, /🧾 עוד לא נפתחה עליה חשבונית ספק/);
+});
+
 test('חשבון עסקה — מתי ישולם', async (t) => {
   reset(); fake(t);
   const u = user({ role: 'employee' });
@@ -461,7 +486,8 @@ function ordersFake(t) {
   const asked = [];
   fake(t, {
     projects: async (c) => (c === 'a160226' ? [{ code: 'PR4', des: 'אלעד סנטר מגרש 50' }, { code: 'PR5', des: 'כרמיאל טרסה' }, { code: 'PR6', des: 'מבואות מגרש 500' }] : []),
-    projectOrders: async (c, code) => { asked.push(code); return code === 'PR4' ? ORDERS : []; }
+    projectOrders: async (c, code) => { asked.push(code); return code === 'PR4' ? ORDERS : []; },
+    projectDemands: async () => []
   });
   return asked;
 }
@@ -612,4 +638,159 @@ test('בבוט: "מה שלחתי לאישור אך טרם אושר" — עונה
   await Bot._internal.handleDirect({ phone: u.phone, chatId: `${u.phone}@c.us`, text: 'מה ממתין לאישורי?', id: 'md-wait-1' });
   assert.match(wa.texts().join('\n'), /ממתינים לאישור שלך — 1[\s\S]*CO26000050/);
   assert.equal(ai.calls.filter((c) => c.kind === 'json').length, 0, 'בלי AI');
+});
+
+// ---------------------------------------------------------------- 🏗️ עובד פרויקט — רק הפרויקטים שלו (16.12.26, הסרטון מאלעד)
+
+const BINS = [
+  { ORDNAME: 'PO26000140', STATDES: 'התקבלה', CURDATE: '2026-08-02T00:00:00Z', CDES: 'ניקיון בע"מ', PROJDES: 'אלעד סנטר מגרש 50',
+    PORDERITEMS_SUBFORM: [{ PDES: 'פח אשפה שחור 120 ליטר', TQUANT: 6, TUNITNAME: "יח'" }] }
+];
+const BAGS_PD = [
+  { PRDNO: 'PD26000069', STATDES: 'טיוטא', CURDATE: '2026-11-26T00:00:00Z', PROJDOCNO: 'PR4', PROJDES: 'אלעד סנטר מגרש 50', PDUSER_SUBFORM: [],
+    PRDITEMS_SUBFORM: [{ PDES: 'שקית זבל גדולה', TQUANT: 10, TUNITNAME: 'חבילה' }] }
+];
+function scoped(t) {
+  const asked = [];
+  fake(t, {
+    projects: async (c) => (c === 'a160226' ? [{ code: 'PR4', des: 'אלעד סנטר מגרש 50' }, { code: 'PR7', des: 'חיפה מבואות' }] : []),
+    projectOrders: async (c, code) => { asked.push(code); return code === 'PR4' ? BINS : []; },
+    projectDemands: async (c, code) => { asked.push(`PD:${code}`); return code === 'PR4' ? BAGS_PD : []; },
+    myDemands: async () => []
+  });
+  return asked;
+}
+function siteWorker(deptName, code, name) {
+  D.run('DELETE FROM priority_projects');
+  D.run('INSERT OR IGNORE INTO departments (name, created_at) VALUES (?, ?)', deptName, now());
+  const id = D.get('SELECT id FROM departments WHERE name = ?', deptName).id;
+  D.run('INSERT INTO priority_projects (org_id, company, code, name, department_id, updated_at) VALUES (1, ?, ?, ?, ?, ?)', 'a160226', code, name, id, now());
+  const u = user({ role: 'employee' });
+  D.run('UPDATE users SET department_id = ? WHERE id = ?', id, u.id);
+  return u;
+}
+
+test('"היה הזמנה של פחים שחורים" מעובד אלעד — בלי שם פרויקט: רק בפרויקט שלו, הזמנה שהתקבלה (לא רק פתוחה), יחיד / רבים', async (t) => {
+  reset();
+  const asked = scoped(t);
+  const u = siteWorker('אתר אלעד (מסמכים)', 'PR4', 'אלעד סנטר מגרש 50');
+  try {
+    assert.equal(MyDocs.isTopic('היה הזמנה של פחים שחורים'), true);
+    const r = await ask(u, 'היה הזמנה של פחים שחורים');
+    assert.deepEqual(asked.filter((x) => !x.startsWith('PD:')), ['PR4'], 'רק הפרויקט שלו');
+    assert.match(r.text, /^✅ \*כן, הוזמן\* — "פחים שחורים" באלעד סנטר מגרש 50 \(הפרויקטים שלך\)/);
+    assert.match(r.text, /PO26000140/);
+    const bags = await ask(u, 'יש הזמנה של שקיות זבל?');
+    assert.match(bags.text, /^🛒 \*עוד לא הוזמן — יש דרישת רכש\*/);
+    assert.match(bags.text, /PD26000069\* · טיוטא — עוד לא נשלחה לאישור/);
+    assert.match(bags.text, /שקית זבל גדולה 10 חבילה/);
+    const none = await ask(u, 'היה הזמנה של חותמות למנהלים');
+    assert.match(none.text, /❌ \*לא מצאתי הזמנה\* של "חותמות למנהלים" באלעד סנטר מגרש 50 \(הפרויקטים שלך\) בשנה האחרונה — וגם לא בדרישות הרכש/);
+  } finally { D.run('DELETE FROM priority_projects'); }
+});
+
+test('עובד חיפה ששואל על מגרש 50 — 🔒 אין גישה, ולא מחפש בו ולא בפרויקט אחר', async (t) => {
+  reset();
+  const asked = scoped(t);
+  const u = siteWorker('אתר חיפה (מסמכים)', 'PR7', 'חיפה מבואות');
+  try {
+    const r = await ask(u, 'הוזמנו פחים שחורים למגרש 50?');
+    assert.match(r.text, /^🔒 אין לך גישה לאלעד סנטר מגרש 50/);
+    assert.deepEqual(asked, []);
+  } finally { D.run('DELETE FROM priority_projects'); }
+});
+
+test('עובד פרויקט רואה את התשלומים של כל הפרויקט שלו (גם של אחרים), ולא של פרויקט אחר', async (t) => {
+  reset();
+  fake(t, { myDemands: async () => [] });
+  const u = siteWorker('אתר הגפן (מסמכים)', 'PR1', 'הגפן');
+  const other = user({ role: 'employee' });
+  try {
+    pay('receipt', 'GR26000901', [other.id], { stage: 'paid', paid_at: '2026-11-15', payment_ref: 'BT1' });
+    pay('receipt', 'GR26000902', [other.id], { stage: 'paid', paid_at: '2026-11-15' }, { supplier: { code: 'S2', name: 'ברזל הדרום' }, project: { code: 'PR9', name: 'כרמיאל' } });
+    const r = await ask(u, 'שולמה קבלת הסחורה של ברזל הצפון?');
+    assert.match(r.text, /✅ \*כן, שולם\*/);
+    const no = await ask(u, 'שולמה קבלת הסחורה של ברזל הדרום?');
+    assert.doesNotMatch(no.text, /GR26000902/, 'הפרויקט של כרמיאל — לא שלו');
+  } finally { D.run('DELETE FROM priority_projects'); }
+});
+
+test('המחאות / צ\'קים — שאלת תשלום; המילה אינה מילת חיפוש', () => {
+  const q = MyDocs.parse("שולם הצ'ק לברזל הצפון?");
+  assert.equal(q.wants.paid, true);
+  assert.deepEqual(q.words, ['לברזל', 'הצפונ']);
+  assert.equal(MyDocs.isTopic('מה עם ההמחאות של פולק'), true);
+  assert.equal(MyDocs.isTopic('שלח מייל לספק שהצ\'ק יצא'), false);
+  assert.equal(MyDocs.isTopic('תפתח משימה לבדוק את ההזמנה'), false);
+});
+
+test('בבוט: הסרטון מאלעד — "היה הזמנה של פחים שחורים" / "ושקיות זבל" / "וחותמות למנהלים": שלושתן מפריוריטי, בלי "✨ שאל" ובלי AI', async (t) => {
+  reset();
+  const Bot = require('../../../server/whatsapp/wa-bot');
+  const Agents = require('../../../server/agents/agents');
+  Bot.save({ apiUrl: 'http://localhost:9', instanceId: '1', apiToken: 'tok', phone: '0509999999' });
+  D.setSetting('wa_actions', { goods_receipt: { enabled: true, audience: 'all' }, purchase_demand: { enabled: true, audience: 'all' }, doc_status: { enabled: true, audience: 'all' }, mail_ask: { enabled: true, audience: 'all' } });
+  const wa = Fakes.whatsapp(t);
+  const ai = Fakes.claude(t, () => ({ intent: 'mail_ask', request: 'x', reply: '', ready: false }));
+  const asked = [];
+  t.mock.method(Agents, 'ask', async (...a) => { asked.push(a); return { agent: { text: 'תשובה מאוחדת' } }; });
+  scoped(t);
+  const u = siteWorker('אתר אלעד (בבוט)', 'PR4', 'אלעד סנטר מגרש 50');
+  D.run('UPDATE users SET phone = ? WHERE id = ?', '972507711077', u.id);
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' });
+  Bot._internal.saveChat(u.id, { ...Bot._internal.chatOf(u.id), greetedOn: today });
+  try {
+    const send = (text, id) => Bot._internal.handleDirect({ phone: '972507711077', chatId: '972507711077@c.us', text, id });
+    await send('היה הזמנה של פחים שחורים', 'el1');
+    await send('ושקיות זבל', 'el2');
+    await send('וחותמות למנהלים', 'el3');
+    const sent = wa.texts();
+    assert.match(sent.join('\n'), /✅ \*כן, הוזמן\* — "פחים שחורים"/);
+    assert.match(sent.join('\n'), /🛒 \*עוד לא הוזמן — יש דרישת רכש\* — "שקיות זבל"/);
+    assert.match(sent.join('\n'), /❌ \*לא מצאתי הזמנה\* של "חותמות למנהלים"/);
+    assert.doesNotMatch(sent.join('\n'), /תשובה מאוחדת/);
+    assert.equal(asked.length, 0, 'לא הגיע ל"✨ שאל"');
+    assert.equal(ai.calls.filter((c) => c.kind === 'json').length, 0, 'בלי AI');
+  } finally { D.run('DELETE FROM priority_projects'); }
+});
+
+test('🏗️ הסוכן "🗂 רכש ופריוריטי" — עובד אלעד: רק הפרויקטים שלו; פרויקט / הזמנה של חיפה — אין גישה', async (t) => {
+  reset();
+  fake(t, {
+    projects: async () => [{ code: 'PR4', des: 'אלעד סנטר מגרש 50' }, { code: 'PR7', des: 'חיפה מבואות' }],
+    ordersByProject: async () => [{ ORDNAME: 'PO1', PROJDOCNO: 'PR4', lines: [] }],
+    orderForNotice: async (c, ordname) => ({ ORDNAME: ordname, PROJDOCNO: ordname === 'PO7' ? 'PR7' : 'PR4', PROJDES: '', STATDES: 'אושרה', lines: [] })
+  });
+  D.setSetting('wa_actions', { goods_receipt: { enabled: true, audience: 'all' }, purchase_demand: { enabled: true, audience: 'all' } });
+  const u = siteWorker('אתר אלעד (סוכן)', 'PR4', 'אלעד סנטר מגרש 50');
+  try {
+    const Agents = require('../../../server/agents/agents');
+    const { toolsFor, manifest } = Agents._internal;
+    const def = manifest().agents['priority-data'];
+    const { run } = await toolsFor(def, 'priority-data', u, actor(u), { sources: new Set(), proposed: [], question: '' });
+    assert.deepEqual((await run('priority_find_project', { text: 'מבואות' })).projects, [], 'חיפה — לא ברשימה שלו');
+    assert.equal((await run('priority_find_project', { text: 'אלעד' })).projects[0].code, 'PR4');
+    assert.match((await run('priority_open_orders', { project_code: 'PR7' })).error, /אין לך גישה/);
+    assert.equal((await run('priority_open_orders', { project_code: 'PR4' })).count, 1);
+    assert.match((await run('priority_order', { ordname: 'PO7' })).error, /אין לך גישה/);
+    assert.equal((await run('priority_order', { ordname: 'PO4' })).order, 'PO4');
+  } finally { D.run('DELETE FROM priority_projects'); }
+});
+
+test('"מתי מגיע הברזל מ-PO26000123?" — ההזמנה עצמה לפי המספר, עם תאריך האספקה; של פרויקט אחר — אין גישה', async (t) => {
+  reset();
+  fake(t, {
+    orderForNotice: async (c, ordname) => (ordname === 'PO26000123'
+      ? { ORDNAME: ordname, CDES: 'ברזל הצפון', STATDES: 'נשלחה לספק', CURDATE: '2026-12-01T00:00:00Z', PROJDOCNO: 'PR4', PROJDES: 'אלעד סנטר מגרש 50',
+        lines: [{ PDES: 'ברזל 12', TQUANT: 3, TUNITNAME: 'טון', DUEDATE: '2026-12-20T00:00:00Z' }] }
+      : { ORDNAME: ordname, PROJDOCNO: 'PR7', PROJDES: 'חיפה מבואות', STATDES: 'אושרה', lines: [] })
+  });
+  const u = siteWorker('אתר אלעד (מספר)', 'PR4', 'אלעד סנטר מגרש 50');
+  try {
+    const topic = (text) => MyDocs.request(actor(u), text, { today: TODAY, topic: true });   // דרך שער פריוריטי, כמו בבוט
+    const r = await topic('מתי מגיע הברזל מ-PO26000123?');
+    assert.match(r.text, /^✅ \*כן, הוזמן\* — הזמנה PO26000123 באלעד סנטר מגרש 50/);
+    assert.match(r.text, /ברזל 12 3 טון · אספקה 20\.12\.26/);
+    assert.match((await topic('מה עם הזמנה PO26000777?')).text, /^🔒 אין לך גישה לחיפה מבואות/);
+  } finally { D.run('DELETE FROM priority_projects'); }
 });

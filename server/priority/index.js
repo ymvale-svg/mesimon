@@ -46,6 +46,7 @@ module.exports = {
   get Unbilled() { return require('./unbilled'); },
   get PriorityWaiting() { return require('./priority-waiting'); },
   get ProjectDepts() { return require('./project-depts'); },
+  get ProjectScope() { return require('./project-scope'); },
   get ProjectLists() { return require('./project-lists'); },
   get PriorityUsage() { return require('./priority-usage'); },
   get MyDocs() { return require('./my-docs'); },

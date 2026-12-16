@@ -31,6 +31,7 @@ const Prefs = require('./priority-prefs');
 const Lists = require('./priority-lists');
 const ProjectLists = require('./project-lists');
 const Access = require('./priority-access');
+const ProjectScope = require('./project-scope');
 const Chain = require('./priority-chain');
 const LineCmd = require('./line-commands');
 const Approvals = require('./priority-approvals');
@@ -53,7 +54,9 @@ const FILES_DIR = () => path.join(D.UPLOADS_DIR, 'purchase-demand');
 // שגיאות הקלדה ליד "רכש" (סקירה 9.12.26: "דרשת רכש" נענה "כתוב 'דרישת רכש'"): "דרשת", "דריש", "דרישה", "ר כש", "רכשת".
 // "דרשת" / "דריש" — רק עם "רכש" אחריהן ("דרשת ממנו?" היא מילה רגילה)
 const RAKASH = 'ר\\s?כ[שס](?:ת(?=[\\s,.!:\\-–]|$))?(?!ים)';
-const TRIGGER = new RegExp(`(?:דרישת|דרישות|דרישה|דרשת|דריש)\\s*${RAKASH}`, 'u');
+// אות אחת שגויה ב"דרישת" (16.12.26: "דריכת רכש" לא זוהה, וה-AI ענה "לא פתוח לך בבוט") — רק עם "רכש" אחריה
+const TYPO = String.raw`(?:\p{L}רישת|ד\p{L}ישת|דר\p{L}שת|דרי\p{L}ת|דריש\p{L})`;
+const TRIGGER = new RegExp(`(?:דרישת|דרישות|דרישה|דרשת|דריש|${TYPO})\\s*${RAKASH}`, 'u');
 const GR_TRIGGER = /קבלת\s*סחורה/;
 // רק כשזו כל ההודעה — "שלח גם 3 שקי מלט" הוא פריט, לא סיום
 // "שלח את ההזמנה לכאן" / "תשלח את הדרישה" (סקירה 14.12.26: הפך לשם הפריט בשאלה "התכוונת ל…") — גם סיום
@@ -132,7 +135,7 @@ const docId = (userId) => { const s = load(userId); return fresh(s) ? String(s.p
  * "דרישה" בתחילת הבקשה — תמיד דרישת רכש (הוחלט 20.11.26, ישראל: "כל עוד מופיעה המילה דרישה לפני — הכוונה לרכש"):
  * "דרישה", "דרישת מלט 10 שקים", "בוקר טוב, אני רוצה לעשות דרישה", "תפתח לי דרישה". באמצע משפט ("יש דרישה של העירייה…") — לא
  */
-const ASK = new RegExp(String.raw`^\P{L}*(?:(?:בוקר טוב|ערב טוב|צהריים טובים|היי|שלום|אהלן)\P{L}*)?(?:(?:אני\s+)?(?:רוצה|צריך|צריכה|מבקש|מבקשת)\s+(?:ל(?:עשות|פתוח|הוציא|בצע|הגיש)\s+)?|(?:ת?פתח|תפתחי|ת?עשה|תעשי|תוציא|תוציאי|לפתוח|לעשות|להוציא|לבצע)\s+(?:לי\s+)?)?(?:בבקשה\s+)?(?:עוד\s+)?(?:דריש(?:ה|ת|ות)(?:\s*${RAKASH})?|(?:דרשת|דריש)\s*${RAKASH})(?=[\s,.!:\-–]|$)`, 'u');
+const ASK = new RegExp(String.raw`^\P{L}*(?:(?:בוקר טוב|ערב טוב|צהריים טובים|היי|שלום|אהלן)\P{L}*)?(?:(?:אני\s+)?(?:רוצה|צריך|צריכה|מבקש|מבקשת)\s+(?:ל(?:עשות|פתוח|הוציא|בצע|הגיש)\s+)?|(?:ת?פתח|תפתחי|ת?עשה|תעשי|תוציא|תוציאי|לפתוח|לעשות|להוציא|לבצע)\s+(?:לי\s+)?)?(?:בבקשה\s+)?(?:עוד\s+)?(?:דריש(?:ה|ת|ות)(?:\s*${RAKASH})?|(?:דרשת|דריש|${TYPO})\s*${RAKASH})(?=[\s,.!:\-–]|$)`, 'u');
 const isTrigger = (text) => { const t = String(text ?? ''); return TRIGGER.test(t) || ASK.test(t); };
 /** הבקשה בלי מילות הפתיחה: "דרישת מלט 10 שקים" ← "מלט 10 שקים" */
 const afterTrigger = (t) => (ASK.test(t) ? t.replace(ASK, '') : t.replace(TRIGGER, ''));
@@ -1087,7 +1090,11 @@ async function startRebuild(user, rb) {
 
 // רק קודים של חברות מוכרות — ערך אחר ב-PRIORITY_COMPANIES (שגיאת הקלדה, ‎__none__‎) אינו סביבה
 // ועם ‎uid‎ — רק החברות שהעובד משויך אליהן (מטריצת ההרשאות, ‎priority-access.js‎)
-const writable = (uid = null) => Access.filterForUser(uid, Priority.allowed().filter((c) => Priority.COMPANIES.some((x) => x.code === c)));
+// 🏗️ ועובד פרויקט — רק החברות של הפרויקטים שלו (אלעד: אשל הירדן ואלעד סנטר; חיפה: אשל הירדן — 16.12.26)
+const writable = (uid = null) => {
+  const list = Access.filterForUser(uid, Priority.allowed().filter((c) => Priority.COMPANIES.some((x) => x.code === c)));
+  return uid ? ProjectScope.companies(ProjectScope.of(uid), list) : list;
+};
 
 /**
  * באיזו סביבה (חברה)? כשפתוחות הרבה חברות — כפתורים לשלוש: החברות שבהן העובד פתח דרישות לאחרונה (לפי שם המשתמש שלו
@@ -1138,7 +1145,7 @@ async function afterCompany(s, pre = []) {
     // 📁 הסדר (הוחלט 26.11.26): חברה ← פרויקט (מגרש) ← תת פרק ← מק"ט ← משאב. הפרויקט (שונה 13.12.26): הבקשה
     // ("דרישת רכש לנהריה") ← פרויקט יחיד ← הבחירה האחרונה, בלי לעצור — מוצגת בשלב הפריטים עם "פרויקט …" לשינוי;
     // אין אף אחד מהם — שאלה
-    const all = await projectsOf(s.company);
+    const all = await projectsFor(s);
     const hinted = s.partHint ? projectFromText(all, s.partHint) : null;
     const lastCode = s.noPref ? null : Prefs.of(s.uid, s.company)?.project?.code;
     const last = lastCode ? all.find((p) => p.code === lastCode) : null;
@@ -1334,6 +1341,10 @@ function pickCode(s, t, codes) {
 
 const GR = require('./goods-receipt');
 const projectsOf = (company, opts) => GR._projectsOf(company, opts);
+/** 🏗️ הפרויקטים שהעובד יכול לפתוח להם דרישה — עובד פרויקט: רק שלו (‎project-scope.js‎, 16.12.26); מטה — כולם */
+async function projectsFor(s, opts) {
+  return ProjectScope.filter(ProjectScope.of(s.uid), s.company, await projectsOf(s.company, opts));
+}
 
 /**
  * 📁 הפרויקט מתוך הבקשה ("דרישת רכש לנהריה — 10 שקי מלט"): קוד (PR…), השם המלא, או מילה בשם (לא מספר, 3 אותיות
@@ -1447,7 +1458,7 @@ async function headerCommand(s, t) {
   if (pm) {
     s.project = null; s.warehouse = null; s.noPref = true; s.building = undefined;
     const what = pm[1].replace(/\s+/g, ' ').trim();
-    const all = await projectsOf(s.company);
+    const all = await projectsFor(s);
     if (!what || /^אחר$/.test(what)) return askProject(s, all);
     return projectAnswer(s, what, all);
   }
@@ -1501,7 +1512,7 @@ async function projectByName(s, t) {
   if (!PROJECT_NAME_STEPS.includes(s.step) || !s.project) return null;
   const n = normalize(t).toLowerCase();
   if (!n || n.length < 3) return null;
-  const all = await projectsOf(s.company).catch(() => []);
+  const all = await projectsFor(s).catch(() => []);
   const p = all.find((x) => x.des && normalize(x.des).toLowerCase() === n) ?? all.find((x) => x.code && x.code.toLowerCase() === n);
   if (!p) return null;
   if (p.code === s.project.code) return back(s, `📁 הפרויקט כבר *${p.des}* (${p.code}).`);
@@ -1522,7 +1533,7 @@ async function projectAnswer(s, t, all) {
     let found = await GR._findProjects(all, t);
     // 📋 לא נמצא ברשימה השמורה — אולי פרויקט חדש: הרשימה מפריוריטי עכשיו, ומחפשים שוב
     if (!found.list.length) {
-      const newer = await projectsOf(s.company, { fresh: true }).catch(() => all);
+      const newer = await projectsFor(s, { fresh: true }).catch(() => all);
       if (newer.length !== all.length || newer.some((x) => !all.some((y) => y.code === x.code && y.des === x.des))) {
         all = newer;
         found = await GR._findProjects(all, t);
@@ -2614,7 +2625,7 @@ async function talkCatalogs(s, buttons = s.lastButtons) {
   const comps = writable(s.uid);
   if (comps.length > 1 || !s.company) put('company', comps, (c) => c, (c) => companyName(c).replace(/^🧪\s*/, ''));
   if (!s.company) return { cats, raw };
-  put('project', (await safe(() => projectsOf(s.company))) ?? [], (p) => p.code, (p) => p.des);
+  put('project', (await safe(() => projectsFor(s))) ?? [], (p) => p.code, (p) => p.des);
   put('building', s.buildings ?? [], (b) => b.chapter, buildingName);
   const codes = (await safe(() => codesOf(s))) ?? [];
   if (codes.length > 1) put('code', codes, (c) => c.code, (c) => c.des);
@@ -2917,7 +2928,7 @@ async function stepCore(user, s, t, file, { reaction, stale = false }) {
         s.greetedAt = Date.now();
         return reply(s, again ? 'אני כאן 🙂 מחכה לפרויקט.' : '⏳ מחכה לפרויקט — בחרו בכפתור, או כתבו את שם הפרויקט.', s.lastButtons ?? []);
       }
-      const all = await projectsOf(s.company);
+      const all = await projectsFor(s);
       return projectAnswer(s, t, all);
     }
     case 'code': {
@@ -2926,7 +2937,7 @@ async function stepCore(user, s, t, file, { reaction, stale = false }) {
       // "לא" על שאלת הדרישה — הכוונה לפרויקט שהוצג מעליה ("📁 פרויקט: …"), לא לרשימת המאשרים: חוזרים לפרויקט
       if (!c && NO.test(t)) {
         s.project = null; s.projectFrom = null; s.warehouse = null; s.demandCode = undefined;
-        return askProject(s, await projectsOf(s.company), [], null, '📁 לאיזה פרויקט, אם כך?');
+        return askProject(s, await projectsFor(s), [], null, '📁 לאיזה פרויקט, אם כך?');
       }
       if (!c) return t.split(/\s+/).length >= 6 ? null : { ...askCode(s, codes), miss: true };
       s.demandCode = c; s.codeFrom = 'user';
