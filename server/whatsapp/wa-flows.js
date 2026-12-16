@@ -455,6 +455,22 @@ async function flowMyDocsRequest({ actor, dry, out, t }) {
   return out(r.text, { draft: r.draft ?? null, awaiting: Boolean(r.draft) }, { action: 'doc_status', status: r.error ? 'error' : 'ok', result: String(r.result ?? '').slice(0, 300), buttons: r.buttons });
 }
 
+/*
+ * 🚦 שער פריוריטי (16.12.26, ישראל): כל הטיה של דרישה, הזמנה, קבלת סחורה, חשבונית, תשלום, המחאה, חוזה — נבדקת בפריוריטי
+ * ולא הולכת ל"✨ שאל" או לאינסטינקט, גם כשלא נמצא כלום. רץ אחרי הזרימות המפורשות (תפריט, תשובות לשאלות, אינסטינקט
+ * בשמו) ולפני הבנת הבקשה. הודעת המשך ("ושקיות זבל") אחרי "הוזמן?" — אותה שאלה. מי שאינו מורשה למצב מסמכים — כמו קודם.
+ */
+async function flowPriorityTopic({ actor, dry, out, t }) {
+  if (!docStatusAllowed(actor)) return NEXT;
+  const asked = MyDocs.continuation(actor.id, t) || t;
+  if (!MyDocs.isTopic(asked)) return NEXT;
+  if (dry) return out('(בדיקה) הייתי בודק בפריוריטי.', {}, { action: 'doc_status', status: 'ok', result: 'בדיקה — שער פריוריטי' });
+  const r = await MyDocs.request(actor, asked, { topic: true }).catch((err) => ({ text: 'לא הצלחתי לבדוק בפריוריטי כרגע. נסו שוב בעוד רגע 🙏', result: `שגיאה: ${err.message}`, buttons: [], error: true }));
+  if (!r) return NEXT;
+  const note = asked !== t ? ` (המשך: "${asked}")` : '';
+  return out(r.text, { draft: r.draft ?? null, awaiting: Boolean(r.draft) }, { action: 'doc_status', status: r.error ? 'error' : 'ok', result: `🚦 ${String(r.result ?? '')}${note}`.slice(0, 300), buttons: r.buttons });
+}
+
 // 🔕 "לא להקפיץ יותר מיילים של X?" (‎mail-push.js‎)
 async function flowOnMailMuteSender(ctx) {
   let { actor, dry, keep, out, state, t } = ctx;
@@ -1527,5 +1543,5 @@ const DRAFT_ONLY = /(?:(?:בלי|לא\s+משנה|אין\s+לי\s+(?:את\s+)?|ע
 
 module.exports = {
   CAL_WISH, taskWithCalendar, flowOnTaskCalendar,
-  SEND_NOW, DRAFT_ONLY, BOQ_REQUEST, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowTelegramSetup, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels
+  SEND_NOW, DRAFT_ONLY, BOQ_REQUEST, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowPriorityTopic, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowTelegramSetup, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels
 };

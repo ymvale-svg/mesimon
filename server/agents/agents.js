@@ -53,6 +53,7 @@ const P = require('../integrations').Priority;
 const MailAsk = require('../mail').MailAsk;
 const PriorityPrefs = require('../priority').PriorityPrefs;
 const MyDocs = require('../priority').MyDocs;
+const ProjectScope = require('../priority').ProjectScope;
 const WaActions = require('../whatsapp').WaActions;
 
 // ---------------------------------------------------------------------------
@@ -330,7 +331,13 @@ async function toolsFor(def, key, user, actor, state) {
   }
   // 🗂 נתוני רכש מפריוריטי — קריאה בלבד, רק למי שמורשה לרכש בבוט (‎priorityAllowed‎)
   if (def.priority && priorityAllowed(actor)) {
-    const companyOf = (name) => (name && P.companiesByName(name)[0]?.code) || PriorityPrefs.lastCompany(user.id) || P.COMPANIES[0].code;
+    // 🏗️ עובד פרויקט — רק הפרויקטים שלו והחברות שלהם (‎project-scope.js‎, 16.12.26): גם הסוכן אינו דלת אחורית
+    const scope = ProjectScope.of(actor);
+    const scoped = (c) => scope.all || scope.companies.includes(c);
+    const companyOf = (name) => [(name && P.companiesByName(name)[0]?.code), PriorityPrefs.lastCompany(user.id), ...(scope.all ? [] : scope.companies), P.COMPANIES[0].code]
+      .find((c) => c && scoped(c)) ?? null;
+    const inScope = (c, o) => ProjectScope.has(scope, c, o.PROJDOCNO, o.PROJDES);
+    const denied = { error: 'אין לך גישה לפרויקט הזה — אפשר לבדוק רק בפרויקטים שלך' };
     const short = (o) => ({
       order: o.ORDNAME, supplier: o.CDES ?? o.SUPNAME, date: String(o.CURDATE ?? '').slice(0, 10), project: o.PROJDES ?? o.PROJDOCNO,
       lines: (o.lines ?? []).slice(0, 15).map((l) => ({ item: l.PDES, ordered: l.TQUANT, still_to_receive: l.TBALANCE, unit: l.TUNITNAME, due: String(l.DUEDATE ?? '').slice(0, 10) || null }))
@@ -339,18 +346,23 @@ async function toolsFor(def, key, user, actor, state) {
     handlers.set('priority_find_project', async (i) => {
       state.sources.add('🗂 פריוריטי');
       const c = companyOf(i.company);
-      return { company: c, projects: P.matchProjects(await P.projects(c), String(i.text ?? '')).slice(0, 5).map((p) => ({ code: p.code, name: p.des })) };
+      if (!c) return denied;
+      const list = ProjectScope.filter(scope, c, await P.projects(c));
+      return { company: c, projects: P.matchProjects(list, String(i.text ?? '')).slice(0, 5).map((p) => ({ code: p.code, name: p.des })) };
     });
     handlers.set('priority_open_orders', async (i) => {
       state.sources.add('🗂 פריוריטי');
       const c = companyOf(i.company);
+      if (!c) return denied;
       let orders = [];
+      if (i.project_code && !ProjectScope.has(scope, c, i.project_code)) return denied;
       if (i.project_code) orders = await P.ordersByProject(c, i.project_code, { item: i.item ?? '' });
       else if (i.supplier) {
         const found = await P.findSuppliers(c, { name: i.supplier });
         for (const sup of (found.list ?? []).slice(0, 2)) orders.push(...(await P.openOrders(c, sup.SUPNAME)).map((o) => ({ ...o, CDES: sup.SUPDES })));
         if (i.item) orders = orders.map((o) => ({ ...o, lines: o.lines.filter((l) => String(l.PDES ?? '').includes(i.item)) })).filter((o) => o.lines.length);
       } else return { error: 'צריך פרויקט (project_code) או ספק (supplier)' };
+      orders = orders.filter((o) => inScope(c, o));
       return { company: c, count: orders.length, orders: orders.slice(0, 15).map(short) };
     });
     handlers.set('priority_my_docs', async (i) => {
@@ -362,7 +374,10 @@ async function toolsFor(def, key, user, actor, state) {
     });
     handlers.set('priority_order', async (i) => {
       state.sources.add('🗂 פריוריטי');
-      const o = await P.orderForNotice(companyOf(i.company), String(i.ordname ?? '').trim());
+      const c = companyOf(i.company);
+      if (!c) return denied;
+      const o = await P.orderForNotice(c, String(i.ordname ?? '').trim());
+      if (!inScope(c, o)) return denied;
       return { ...short(o), status: o.STATDES, total: o.TOTPRICE };
     });
   }
@@ -718,7 +733,8 @@ async function askInner(user, actor, question, opts = {}) {
   const team = runKeys.length + (withHouse ? 1 : 0) + (mailOn ? 1 : 0) > 1;
   const titleOf = (k) => (k ? manifest().agents[k]?.title : houseTitle());
   const agentRuns = [...runKeys, ...(withHouse ? [null] : [])].map((k) =>
-    runAgent(k, user, actor, q, { ...opts, simple: routed.simple, team })
+    // 📌 בוואטסאפ הבוט לא מציע משימות מעצמו (CLAUDE.md, ו-16.12.26 — "הצעתי 3 משימות" בתשובה בלבל את העובד)
+    runAgent(k, user, actor, q, { ...opts, simple: routed.simple, team, propose: opts.channel !== 'whatsapp' })
       .catch((err) => ({ error: err.message, key: k ?? 'general', title: titleOf(k) })));
   // הכול במקביל — המיילים וכל הסוכנים יחד, לא אחד אחרי השני
   const [mail, ...parts] = await Promise.all([
