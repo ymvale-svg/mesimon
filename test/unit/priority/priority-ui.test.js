@@ -180,8 +180,8 @@ test('תשלומים — המועד: בלי "באיחור" / "לא שולם" מ�
   // בלי "נדחה / הוקדם מ-…" מתחת לתאריך (06.12.26) — המקורי רק בחלונית
   assert.doesNotMatch(dayCell, /נדחה|הוקדם|pay-moved/);
   assert.match(dayCell, /data-orig="\$\{esc\(i\.movedFrom \|\| ''\)\}"/);
-  // החלונית: מה-15 הקודם ועד חצי שנה; חזרה למקור; ‎POST /move‎ (‎movePayDay‎ — מי העביר ומתי, לכולם)
-  assert.match(pay, /for \(let m = from; m <= last; m = run15\(m, 1\)\)/);
+  // החלונית: 8 חודשים מה-15 הקרוב; חזרה למקור; ‎POST /move‎ (‎movePayDay‎ — מי העביר ומתי, לכולם)
+  assert.match(pay, /const months = move15s\(\);/); // 8 חודשים מה-15 הקרוב, לא מועד שעבר (16.12.26)
   assert.doesNotMatch(pay, /class="pay-move small"/, 'במקום הרשימה הנפתחת — לחיצה על התאריך');
   assert.match(pay, /חזרה למועד המקורי/);
   assert.match(pay, /api\('POST', '\/api\/priority\/payments\/move', \{ ref: b\.dataset\.ref, to: m\.dataset\.m \}\)/);

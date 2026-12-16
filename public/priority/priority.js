@@ -1130,6 +1130,12 @@
   if (['all', 'pending', 'invoiced', 'paid', 'closing', 'transfers'].includes(urlView)) payFilter.view = urlView;
   // ה-15 שלפני / אחרי (‎n‎ חודשים)
   const run15 = (d, n) => { const x = new Date(`${d.slice(0, 7)}-15T12:00:00Z`); x.setUTCMonth(x.getUTCMonth() + n); return x.toISOString().slice(0, 10); };
+  // 📅 החודשים להזזת תשלום (16.12.26): תמיד 8, מה-15 הקרוב — אחרי ה-15 של החודש כבר ה-15 הבא; לא מועד שעבר
+  const move15s = (today = new Date()) => {
+    const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-15`;
+    const first = today.getDate() > 15 ? run15(iso, 1) : iso;
+    return Array.from({ length: 8 }, (_, i) => run15(first, i));
+  };
   async function payments(refresh = false) {
     main.classList.add('full');   // לכל רוחב המסך — הטבלה בלי גלילה לרוחב
     if (payFilter.view === 'transfers') return transfers(refresh);
@@ -1880,16 +1886,11 @@
       pop.querySelector('button')?.focus();
       return { pop, close };
     };
-    // 📅 להזיז לחודש אחר: מה-15 הקרוב ועד חצי שנה אחרי המועד; המועד הנוכחי מסומן; "חזרה למועד המקורי" — כשהוזז
+    // 📅 להזיז לחודש אחר: 8 חודשים מה-15 הקרוב (לא מועד שעבר — 16.12.26); המועד הנוכחי מסומן; "חזרה למועד המקורי" — כשהוזז
     const openMove = (b) => {
       const cur = b.dataset.day;
       const orig = b.dataset.orig;
-      // מה-15 הקודם (לפעמים התשלום שייך לו — ישיבה 03.12.26) ועד חצי שנה אחרי המועד
-      const from = (r.run || r.runs?.[0] || cur) ? run15(r.run || r.runs?.[0] || cur, -1) : '';
-      if (!from) return;
-      const last = run15(cur && cur > r.run ? cur : r.run || from, 6);
-      const months = [];
-      for (let m = from; m <= last; m = run15(m, 1)) months.push(m);
+      const months = move15s();
       const mon = (m) => new Date(`${m}T00:00:00Z`).toLocaleDateString('he-IL', { month: 'short', timeZone: 'UTC' });
       const { pop, close } = popAt(b, `<div class="pay-pop-h">להזיז את התשלום לחודש</div>
         <div class="pay-months">${months.map((m) => `<button type="button" class="pay-month${m === cur ? ' on' : ''}${m === orig ? ' orig' : ''}" data-m="${m}" aria-pressed="${m === cur}"><b class="num">${dmy15(m)}</b><span>${mon(m)}</span></button>`).join('')}</div>
