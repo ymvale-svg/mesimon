@@ -154,8 +154,27 @@ const STYLES = `${XML_HEAD}
 <fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
 <borders count="1"><border/></borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>
+<cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="4" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyNumberFormat="1"/></cellXfs>
 </styleSheet>`;
+
+/**
+ * תא: מחרוזת (נכתבת כטקסט), או ‎{ n }‎ — מספר אמיתי (מעוצב ‎#,##0.00‎), או ‎{ f, v }‎ — נוסחה (‎SUM(I2:I9)‎, בלי ‎=‎)
+ * עם הערך המחושב. נוסחה — כדי שהקובץ "יתנהג כמו אקסל" (07.12.26): מוחקים שורה והסה"כ מתעדכן. ‎{ f, v, text: true }‎ — נוסחה שתוצאתה טקסט.
+ */
+function cellXml(value, ref, strong) {
+  if (value !== null && typeof value === 'object') {
+    if (value.f) {
+      const f = `<f>${esc(value.f)}</f>`;
+      if (value.text) return `<c r="${ref}" t="str"${strong ? ' s="1"' : ''}>${f}<v>${esc(value.v ?? '')}</v></c>`;
+      return `<c r="${ref}" s="${strong ? 3 : 2}">${f}${Number.isFinite(value.v) ? `<v>${value.v}</v>` : ''}</c>`;
+    }
+    if (!Number.isFinite(value.n)) return '';
+    return `<c r="${ref}" s="${strong ? 3 : 2}"><v>${value.n}</v></c>`;
+  }
+  const text = String(value ?? '');
+  if (!text) return '';   // תא ריק אינו נכתב כלל — קובץ קטן וקריא יותר
+  return `<c r="${ref}" t="inlineStr"${strong ? ' s="1"' : ''}><is><t xml:space="preserve">${esc(text)}</t></is></c>`;
+}
 
 /** XML של גיליון אחד. השורה הראשונה מודגשת ומוקפאת; ‎bold‎ — עוד שורות מודגשות (סיכום) */
 function sheetXml(rows, { widths = [], bold = [] } = {}) {
@@ -164,12 +183,7 @@ function sheetXml(rows, { widths = [], bold = [] } = {}) {
     : '';
   const strong = new Set([0, ...bold]);
   const body = rows.map((cells, r) => {
-    const style = strong.has(r) ? ' s="1"' : '';
-    const tags = cells.map((value, c) => {
-      const text = String(value ?? '');
-      if (!text) return '';   // תא ריק אינו נכתב כלל — קובץ קטן וקריא יותר
-      return `<c r="${colLetter(c)}${r + 1}" t="inlineStr"${style}><is><t xml:space="preserve">${esc(text)}</t></is></c>`;
-    }).join('');
+    const tags = cells.map((value, c) => cellXml(value, `${colLetter(c)}${r + 1}`, strong.has(r))).join('');
     return `<row r="${r + 1}">${tags}</row>`;
   }).join('');
 
@@ -200,9 +214,9 @@ function sheetNames(names) {
  * חוברת עבודה עם כמה גיליונות: ‎[{ name, rows, widths, bold }]‎.
  *
  * ‎rows‎ הוא מערך של מערכי תאים. השורה הראשונה מודגשת ומוקפאת — דוח שנגלל
- * ומאבד את הכותרות אינו קריא. כל הערכים נכתבים כמחרוזות בכוונה: תאריך
+ * ומאבד את הכותרות אינו קריא. ערך רגיל נכתב כמחרוזת בכוונה: תאריך
  * שנכתב כמספר סידורי תלוי בהגדרות האזור, ובדוח בקרה חשוב יותר שמה שמופיע
- * במסך יופיע גם בקובץ.
+ * במסך יופיע גם בקובץ. סכומים — ‎{ n }‎ / ‎{ f }‎ (‎cellXml‎), כדי שאפשר יהיה לחשב איתם.
  */
 function buildBook(sheets) {
   const list = sheets.length ? sheets : [{ name: 'גיליון1', rows: [] }];
@@ -210,7 +224,7 @@ function buildBook(sheets) {
   const workbook = `${XML_HEAD}
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
           xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-<sheets>${names.map((n, i) => `<sheet name="${esc(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`;
+<sheets>${names.map((n, i) => `<sheet name="${esc(n)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets><calcPr fullCalcOnLoad="1"/></workbook>`;
   const styleId = list.length + 1;
 
   return zip([

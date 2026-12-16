@@ -47,3 +47,14 @@ test('הקובץ נשלח — בלי הודעה ובלי התראה', async (t) 
   assert.equal(wa.calls.filter((c) => c.method === 'sendFile').length, 1);
   assert.equal(texts(wa).length, 0);
 });
+
+test('🌐 ההתראה למנהלים אומרת לאיזה שרת עלה הקובץ — בלי המפתח של ה-Instance', async (t) => {
+  Fakes.whatsapp(t);
+  t.mock.method(WhatsApp, 'sendFile', async () => { throw Object.assign(new Error('The operation was aborted due to timeout'), { host: '7105.media.greenapi.com' }); });
+  const admin = user({ role: 'superadmin' });
+  const worker = user();
+  await Bot._internal.sendFiles('972500000001@c.us', [{ buf: Buffer.from('x'), fileName: 'host.pdf' }], { user: worker, base: { userId: worker.id }, action: 'goods_receipt' });
+  const n = D.get("SELECT body FROM notifications WHERE target_id = ? AND body LIKE '%host.pdf%'", admin.id);
+  assert.match(n.body, /שרת: 7105\.media\.greenapi\.com/);
+  assert.doesNotMatch(n.body, /tok/);
+});

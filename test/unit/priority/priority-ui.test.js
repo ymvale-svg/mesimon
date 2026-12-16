@@ -186,9 +186,29 @@ test('תשלומים — המועד: בלי "באיחור" / "לא שולם" מ�
   assert.match(pay, /חזרה למועד המקורי/);
   assert.match(pay, /api\('POST', '\/api\/priority\/payments\/move', \{ ref: b\.dataset\.ref, to: m\.dataset\.m \}\)/);
   // שיוך לתשלום — לכספים, גם "שיוך אחר" ל"נראה ששולם"
-  assert.match(pay, /class="btn small ghost pay-link"/);
-  assert.match(pay, /'שיוך אחר' : 'שיוך לתשלום'/);
-  assert.match(pay, /api\('POST', '\/api\/priority\/payments\/link', \{ ref: b\.dataset\.ref, payment: x\.dataset\.p \}\)/);
+  // מתחת למועד — כפתורי אייקון בלבד, כמו שאר הלוח (16.12.26); ההסבר בריחוף
+  assert.match(pay, /icoBtn\('ghost pay-link', 'link', i\.paidHow === 'guess' \? 'לא התשלום הזה\? לשייך לתשלום אחר שיצא' : 'שיוך לתשלום שכבר יצא/);
+  assert.match(pay, /icoBtn\('pay-confirm ok', 'check', 'שולם בוודאות/);
+  assert.doesNotMatch(pay, /<span>שיוך לתשלום<\/span>|<span>שיוך אחר<\/span>/);
+  assert.match(pay, /api\('POST', '\/api\/priority\/payments\/link', \{ ref: b\.dataset\.ref, payment: x\.dataset\.p, payer: x\.dataset\.payer \|\| '' \}\)/);
+  // 🏢 גם התשלומים של אשל (09.12.26) — עם הסמל של אשל; "שולם מחשבון אשל" בלשונית "שולם"
+  assert.match(pay, /o\.fromPayer/);
+  assert.match(pay, /\/img\/eshel-mark\.svg/);
+  // ❌ "לא זה" (10.12.26) — להצעה; ‎POST …/not-this‎
+  assert.match(pay, /pay-notthis/);
+  assert.match(pay, /\/api\/priority\/payments\/not-this/);
+  // 💡 הצעה — לא עמוס (16.12.26): תווית אחת (סמל + תאריך) ושלושה כפתורי אייקון בלי טקסט, ההסבר בריחוף
+  const sug = pay.slice(pay.indexOf('const sugActs'), pay.indexOf('\n', pay.indexOf('const sugActs')));
+  assert.equal((sug.match(/icoBtn\(/g) || []).length, 3);
+  assert.match(pay, /const icoBtn = [^\n]*class="pay-ico \$\{cls\}"[^\n]*aria-label="\$\{label\}">\$\{ui\(icon\)\}<\/button>/);
+  // באותה שורה עם התאריך / עם ההצעה — לא בשורה נפרדת מתחת (16.12.26: "פרופורציונלי, לא בשתי שורות")
+  assert.match(pay, /\$\{dayCell\(i, dayActs\(i\)\)\}/);
+  assert.match(pay, /<div class="pay-dayrow">\$\{r\.canConfirm \? `<button type="button" class="pay-date num"[\s\S]*?\$\{tail\}<\/div>/);
+  assert.match(pay, /<div class="pay-dayrow">\$\{payCell\(i\)\}\$\{r\.canConfirm \? sugActs\(i\) : ''\}<\/div>/);
+  assert.match(css, /\.pay-dayrow \{[^}]*display: flex[^}]*align-items: center/);
+  assert.match(css, /\.pay-ico \{[^}]*width: 24px; height: 24px/);
+  assert.match(js, /const UI = \{[\s\S]*?\n    link: '/); // לכפתור השיוך היה ‎ui('link')‎ בלי אייקון
+  assert.match(pay, /class="pill p-warn pay-sug" title="\$\{tip\}"/);
   assert.match(pay, /כבר משויך ל-/);
   // נסגרת ב-Esc ובלחיצה בחוץ
   assert.match(pay, /ev\.key === 'Escape'/);
@@ -404,4 +424,14 @@ test('לוח התשלומים (10.12.26): העברה / המחאה / הוראת �
   assert.match(css, /\.prio-p \{[^}]*background: #fff;/, 'רקע לבן');
   assert.match(css, /\.prio-p \{[^}]*border: 7\.5px solid/, 'טבעת עבה — פי 3 מ-2.5px (15.12.26)');
   assert.match(css, /\.prio-p\.pp-bad \{ border-color: var\(--bad\); \}/);
+});
+
+test('🔒 סגירת הרשימה ל-15: כפתור לכספים בממתין לתשלום, אישור לפני, פתיחה מחדש, וסימון "נדחה" בשורה', () => {
+  assert.match(js, /class="btn small pay-run-close"/);
+  assert.match(js, /class="btn small ghost pay-run-open"/);
+  assert.match(js, /!rc && !r\.canConfirm/, 'בלי הרשאה ובלי סגירה — כלום');
+  assert.match(js, /api\('POST', '\/api\/priority\/payments\/close-run', \{ reopen \}\)/);
+  assert.match(js, /if \(!confirm\(reopen \?/);
+  assert.match(js, /class="pay-late-lock" title="הגיע אחרי שהרשימה ל-\$\{dmy15\(i\.closedRun\)\} נסגרה/);
+  assert.match(css, /\.pay-closed \{/);
 });

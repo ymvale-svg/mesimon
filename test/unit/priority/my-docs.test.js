@@ -131,6 +131,14 @@ test('לא שולם: ישולם ב-15 · בחשבונית · באיחור · ל�
   assert.doesNotMatch(r.text, /נראה/);
 });
 
+test('🔒 הגיע אחרי שהרשימה ל-15 נסגרה — הבוט אומר שעבר ל-15 הבא ולמה', async (t) => {
+  reset(); fake(t);
+  const u = user({ role: 'employee' });
+  pay('receipt', 'GR77', [u.id], { pay_day: '2027-01-15' }, { supplier: { name: 'אלומיניום הדר' }, closedRun: '2026-12-15', deferredFrom: '2026-12-15' });
+  const r = await ask(u, 'שולמה הקבלה של אלומיניום הדר?');
+  assert.match(r.text, /ישולם ב-\*15\.01\.27\*.*הרשימה ל-15\.12\.26 כבר נסגרה/);
+});
+
 test('"נפתחה חשבונית על הקבלה?" — לא / בחלקה / כן, מרשימת התשלומים; ובכל תשובה על קבלה פתוחה — שאין עליה חשבונית (16.12.26)', async (t) => {
   reset(); fake(t);
   const u = user({ role: 'employee' });
@@ -323,6 +331,31 @@ test('בבוט: "שולמה קבלת הסחורה של ברזל הצפון" — 
   assert.match(sent, /כן, שולם/);
   assert.match(sent, /GR80/);
   assert.doesNotMatch(sent, /צלמו|תעודת משלוח או חשבונית/, 'לא נפתחה קבלת סחורה');
+  assert.equal(ai.calls.filter((c) => c.kind === 'json').length, 0, 'בלי AI');
+});
+
+test('בבוט: "אתמול בלבד" אחרי תשובה על הזמנות — מצמצם אותה, ולא "אני לא יכול לסנן" (סקירה 15.12.26)', async (t) => {
+  reset();
+  const Bot = require('../../../server/whatsapp/wa-bot');
+  Bot.save({ apiUrl: 'http://localhost:9', instanceId: '1', apiToken: 'tok', phone: '0509999999' });
+  D.setSetting('wa_actions', { doc_status: { enabled: true, audience: 'all' } });
+  const wa = Fakes.whatsapp(t);
+  const ai = Fakes.claude(t, () => ({ intent: 'other', reply: 'את הסינון לפי תאריך אני לא יכול לעשות מכאן', ready: false }));
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' });
+  const yesterday = new Date(Date.parse(`${today}T12:00:00Z`) - 86400000).toISOString().slice(0, 10);
+  fake(t, {
+    projects: async (c) => (c === 'a160226' ? [{ code: 'PR4', des: 'אלעד סנטר מגרש 50' }] : []),
+    projectOrders: async (c, code) => (code === 'PR4' ? [{ ...YESTERDAY_ORDER, CURDATE: `${yesterday}T00:00:00Z` }, ...ORDERS] : [])
+  });
+  const u = user({ role: 'admin', phone: '972507711015' });
+  Bot._internal.saveChat(u.id, { ...Bot._internal.chatOf(u.id), greetedOn: today });
+  await Bot._internal.handleDirect({ phone: u.phone, chatId: `${u.phone}@c.us`, text: 'הוזמנה הזמנה באלעד סנטר מגרש 50', id: 'od1' });
+  assert.match(wa.texts().join('\n'), /PO26000107/);
+  const before = wa.texts().length;
+  await Bot._internal.handleDirect({ phone: u.phone, chatId: `${u.phone}@c.us`, text: 'אתמול בלבד', id: 'od2' });
+  const reply = wa.texts().slice(before).join('\n');
+  assert.match(reply, /PO26000150/);
+  assert.doesNotMatch(reply, /PO26000107|לא יכול/);
   assert.equal(ai.calls.filter((c) => c.kind === 'json').length, 0, 'בלי AI');
 });
 
@@ -531,6 +564,64 @@ test('"הוזמן?" — לא נמצא · בלי פרויקט — שואל לאי
   Access.save([{ id: emp.id, docs: [], companies: null }]);
   assert.match((await ask(emp, 'הוזמנה מכולה למגרש 50?')).text, /פתוח רק למי שעובד עם פריוריטי בבוט/);
   Access.save([]);
+});
+
+// 📅 סקירה 15.12.26: "יש הזמנה מאתמול באלעד סנטר?" הציג את כל ההזמנות של השנה, ו"אתמול בלבד" נענה "את הסינון לפי
+// תאריך אני לא יכול לעשות". ודרישה שמהנדס פתח אתמול בבוט — לא נמצאה ("איפה ההזמנה שהוא הוציא בבוט?")
+const YESTERDAY_ORDER = { ORDNAME: 'PO26000150', STATDES: 'נשלחה לספק', CURDATE: '2026-11-25T00:00:00Z', CDES: 'טובול חומרי בניין', PROJDES: 'אלעד סנטר מגרש 50',
+  PORDERITEMS_SUBFORM: [{ PDES: 'עצר מים מתנפח', TQUANT: 100, TUNITNAME: "יח'" }] };
+function datedOrdersFake(t, more = {}) {
+  fake(t, {
+    projects: async (c) => (c === 'a160226' ? [{ code: 'PR4', des: 'אלעד סנטר מגרש 50' }] : []),
+    projectOrders: async (c, code) => (code === 'PR4' ? [YESTERDAY_ORDER, ...ORDERS] : []),
+    ...more
+  });
+}
+
+test('📅 "הוזמנה הזמנה מאתמול באלעד סנטר?" — רק ההזמנות מאתמול; "14.12" אינו מספר מגרש', async (t) => {
+  reset(); datedOrdersFake(t);
+  const u = user({ role: 'admin' });
+  const r = await ask(u, 'הוזמנה הזמנה מאתמול באלעד סנטר מגרש 50');
+  assert.match(r.text, /PO26000150/);
+  assert.doesNotMatch(r.text, /PO26000107|PO26000082/, 'הזמנות מתאריכים אחרים — לא');
+  assert.match(r.text, /מ-25\.11/);
+  const d = await ask(u, 'הוזמן משהו מה-25.11 באלעד סנטר מגרש 50?');
+  assert.match(d.text, /PO26000150/);
+  assert.doesNotMatch(d.text, /PO26000107/);
+});
+
+test('📅 "אתמול בלבד" אחרי תשובה על הזמנות — אותה שאלה, רק מאתמול (ולא "אני לא יכול לסנן")', async (t) => {
+  reset(); datedOrdersFake(t);
+  const u = user({ role: 'admin' });
+  const all = await ask(u, 'הוזמנה הזמנה באלעד סנטר מגרש 50');
+  assert.match(all.text, /PO26000107/);
+  assert.equal(MyDocs.isRefine(u.id, 'אתמול בלבד'), true);
+  assert.equal(MyDocs.isRefine(u.id, 'תודה'), false);
+  const r = await ask(u, 'אתמול בלבד');
+  assert.match(r.text, /PO26000150/);
+  assert.doesNotMatch(r.text, /PO26000107/);
+  // בלי שאלה קודמת — לא שלנו
+  const other = user({ role: 'admin' });
+  assert.equal(MyDocs.isRefine(other.id, 'אתמול בלבד'), false);
+});
+
+test('🛒 "הוזמן?" — גם דרישת רכש שעובד אחר פתח בבוט בפרויקט: מי פתח ומה המצב', async (t) => {
+  reset();
+  datedOrdersFake(t, { readDemand: async () => ({ PRDNO: 'PD26000200', STATDES: 'מחכה לאישור', PROJDOCNO: 'PR4', PROJDES: 'אלעד סנטר מגרש 50', CURDATE: '2026-11-25T00:00:00Z', PDUSER_SUBFORM: [] }) });
+  const Access = require('../../../server/priority/priority-access');
+  const asker = user({ role: 'employee' });
+  const eng = user({ role: 'employee', full_name: 'מהנדס ביצוע' });
+  Access.save([{ id: asker.id, docs: ['receipt'], companies: null }]);
+  D.run(`INSERT INTO priority_docs (org_id, user_id, doc, source, supplier, stage, docno, company, note, created_at, updated_at)
+    VALUES (1, ?, 'demand', 'whatsapp', 'אלעד סנטר מגרש 50', 'waiting', 'PD26000200', 'a160226', 'קרשים, דיקט', '2026-11-25T08:00:00Z', '2026-11-25T08:00:00Z')`, eng.id);
+  try {
+    const r = await ask(asker, 'הוזמנה הזמנה מאתמול באלעד סנטר מגרש 50');
+    assert.match(r.text, /PD26000200/);
+    assert.match(r.text, /דרישת רכש/);
+    assert.match(r.text, /מהנדס ביצוע/, 'מי פתח');
+    assert.match(r.text, /מחכה לאישור/);
+    assert.match(r.text, /קרשים, דיקט/);
+  } finally { Access.save([]); }
 });
 
 test('"הדרישה על הפטישים הפכה להזמנה?" — שאלה על הדרישה; ההזמנות לפי הפרויקט ותאריך הדרישה', async (t) => {

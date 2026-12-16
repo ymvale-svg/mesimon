@@ -302,3 +302,61 @@ test('📁 הפרויקט לא חזר גם אחרי התיקון — הטיוט�
   assert.match(r.text, /הקבלה נרשמה בפריוריטי על פרויקט \*נהריה מגרש 12\* \(PR2\) ולא על \*אלעד 49 צפון\* \(PR1\), ולא הצלחתי לתקן/);
   assert.match(r.text, /📁 פרויקט: \*נהריה מגרש 12\* \(PR2\)/);
 });
+
+/*
+ * 📍 באג (סקירה 15.12.26): בטיוטא המהירה "פרויקט כללי", "איזור בפרויקט כללי" ו"אזור בפרויקט כללי" נקראו כחיפוש מק"ט
+ * ("לא מצאתי מק"ט שמתאים בדיוק ל…") — "כללי" מכיל "כל", והמילה "כללי" — מק"ט כללי. האזור נשאר "בדק", והקבלה נסגרה עליו.
+ */
+function fixedArea(t) {
+  const Reports = require('../../../server/integrations/priority-reports');
+  const row = (des, code) => `<tr><td></td><td></td><td>${des}</td><td>${code}</td></tr>`;
+  const html = '<table><tr><th>תאור עץ מרכזי רווח</th><th>קוד עץ מרכזי רווח</th><th>תאור מרכז רווח</th><th>מרכז רווח</th></tr>'
+    + '<tr><td>חתך: 3</td></tr>' + row('שלד', '20') + row('כללי', '101') + row('בדק', '200') + row('מבנה A', 'S0')
+    + '<tr><td>חתך: 4</td></tr>' + row('בטון', '20-10') + row('אינסטלציה', '200-07') + '</table>';
+  t.mock.method(Reports, 'available', () => true);
+  t.mock.method(Reports, 'run', async (c, name) => { if (name === 'PROFITCENTERS') return { html, empty: false }; throw new Error('לא בבדיקה'); });
+  t.mock.method(console, 'error', () => {});
+  const gl = (ch, tp) => ({ PARTNAME: 'X-1', PDES: 'פריט', BUD_SUBCHAPTERNAME: ch, BUD_SUBTOPICNAME: tp });
+  return { projectChapters: async () => null,
+    receiptLines: async () => [{ DOC: 1, DOCNO: 'GR1', PROJDOCNO: 'PR1', lines: [gl('200', '200-07'), gl('200', '200-07')] }] };
+}
+
+for (const words of ['אזור בפרויקט כללי', 'איזור בפרויקט כללי', 'אזור כללי']) {
+  test(`📍 ⚡ "${words}" בטיוטא לבדיקה — משנה את האזור, לא חיפוש מק"ט`, async (t) => {
+    H.companies(t, 'test11');
+    fastOn(t);
+    const u = H.worker();
+    Prefs.remember(u.id, { company: 'test11', project: PROJECTS[0], warehouse: 'W1' });
+    FastMode.set(u.id, 'gr', true);
+    const pr = priority(t, { reads: fixedArea(t) });
+    ai(t);
+    const { say } = H.chat(t, u);
+    let r = await say('קבלת סחורה', { file: H.photo() });
+    assert.match(r.text, /אזור בפרויקט: \*בדק\* \(200\)/);
+    r = await say(words);
+    assert.doesNotMatch(r.text, /לא מצאתי מק"ט/);
+    assert.match(r.text, /אזור בפרויקט: \*כללי\* \(101\)/);
+    r = await say(FastMode.BTN_OPEN);
+    assert.equal(pr.wrote('addFreeLine')[0].args[2].chapter, '101');
+  });
+}
+
+test('📍 ⚡ "פרויקט נהריה" ו"אזור כללי" אחרי "פתח טיוטה" — על הטיוטא בפריוריטי, לא חיפוש מק"ט', async (t) => {
+  H.companies(t, 'test11');
+  fastOn(t);
+  const u = H.worker();
+  Prefs.remember(u.id, { company: 'test11', project: PROJECTS[0], warehouse: 'W1' });
+  FastMode.set(u.id, 'gr', true);
+  const pr = priority(t, { reads: fixedArea(t) });
+  ai(t);
+  const { say } = H.chat(t, u);
+  await say('קבלת סחורה', { file: H.photo() });
+  await say(FastMode.BTN_OPEN);
+  let r = await say('איזור בפרויקט כללי');
+  assert.doesNotMatch(r.text, /לא מצאתי מק"ט/);
+  assert.match(r.text, /GR26000123\* — טיוטא בפריוריטי/);
+  assert.match(r.text, /אזור בפרויקט: \*כללי\* \(101\)/);
+  assert.equal(pr.wrote('addFreeLine').at(-1).args[2].chapter, '101');
+  r = await say('פרויקט כללי');
+  assert.doesNotMatch(r.text, /לא מצאתי מק"ט/);
+});

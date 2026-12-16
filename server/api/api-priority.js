@@ -363,12 +363,34 @@ function register(router) {
       sendJson(res, err.status, { error: err.message });
     }
   });
+  // ❌ "לא זה" — הצעה שאינה נכונה (כספים ומנהל מערכת)
+  router.post('/api/priority/payments/not-this', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, Payments.rejectGuess(actor, b?.ref));
+    } catch (err) {
+      if (!err.status) throw err;
+      sendJson(res, err.status, { error: err.message });
+    }
+  });
   // 📅 להעביר שורה ל-15 אחר (כספים ומנהל מערכת): ‎{ ref, to }‎ — ‎to‎ ריק: חזרה למועד המחושב
   router.post('/api/priority/payments/move', async (req, res, ctx) => {
     const actor = userOnly(ctx);
     const b = await readJson(req);
     try {
       sendJson(res, 200, await Payments.movePayDay(actor, b?.ref, b?.to));
+    } catch (err) {
+      if (!err.status) throw err;
+      sendJson(res, err.status, { error: err.message });
+    }
+  });
+  // 🔒 סגירת הרשימה ל-15 (כספים ומנהל מערכת): ‎{ reopen }‎ — ‎true‎: פתיחה מחדש
+  router.post('/api/priority/payments/close-run', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, b?.reopen ? await Payments.reopenRun(actor) : await Payments.closeRun(actor));
     } catch (err) {
       if (!err.status) throw err;
       sendJson(res, err.status, { error: err.message });
@@ -393,7 +415,7 @@ function register(router) {
   router.post('/api/priority/payments/link', async (req, res, ctx) => {
     const actor = userOnly(ctx);
     const b = await readJson(req);
-    try { sendJson(res, 200, await Payments.linkPayment(actor, b?.ref, b?.payment)); } catch (err) { if (!err.status) throw err; sendJson(res, err.status, { error: err.message }); }
+    try { sendJson(res, 200, await Payments.linkPayment(actor, b?.ref, b?.payment, { payer: b?.payer ?? '' })); } catch (err) { if (!err.status) throw err; sendJson(res, err.status, { error: err.message }); }
   });
   // 📄 סריקה שנגררה לחלון: ‎{ ref, name, mime, data (base64) }‎ ← מספר, הקצאה, סכום, תאריך, כפילות
   router.post('/api/priority/payments/to-invoice/scan', async (req, res, ctx) => {
