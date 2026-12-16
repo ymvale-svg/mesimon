@@ -832,6 +832,11 @@ async function flowOnCalendarMove(ctx) {
 
 // 📅 היומן בשפה חופשית: "מה יש לי ביום חמישי?", "מתי נפגשתי לאחרונה עם גולן?", "תקבע לי פגישה מחר ב-10 עם דני",
 // "תבטל את הפגישה עם רזבר" (‎CalendarChat‎). אחרי ההזזה / "מתי" / "מי משתתף" — הם תופסים את הניסוחים שלהם קודם
+/** תקלה ביומן — תיבה / יומן שלא מחוברים: איך מחברים (ניסיון חוזר לא יעזור, סקירה 16.12.26); אחרת — "נסו שוב". בלי כתובת המייל */
+const CAL_NOT_CONNECTED = /אינה\s+מחוברת|לא\s+מחובר|not.?connected|revoked|invalid_grant/i;
+const calendarError = (err) => (CAL_NOT_CONNECTED.test(String(err?.message ?? ''))
+  ? '📅 היומן שלך לא מחובר למשימון, ולכן אין לי גישה אליו. מחברים באפליקציה: "החשבון שלי ← Gmail ועוזר ה-AI", ואז אפשר לבקש שוב.'
+  : 'לא הצלחתי להגיע ליומן כרגע. נסו שוב בעוד כמה דקות 🙏');
 const calendarOut = (out, r, action) => out(r.text, { draft: r.draft ?? null, awaiting: Boolean(r.awaiting) },
   { action, status: r.error ? 'error' : 'ok', result: String(r.result ?? '').slice(0, 200), buttons: r.buttons?.length ? r.buttons : undefined });
 async function flowCalendarChatRequest({ actor, out, state, t }) {
@@ -840,7 +845,7 @@ async function flowCalendarChatRequest({ actor, out, state, t }) {
   // 📝📅 "תוסיף לי משימה וגם ליומן" — משימה (והיומן מצטרף אליה), לא קביעה ביומן לבד
   if (/משימה/.test(t) && CAL_WISH.test(t)) return NEXT;
   const r = await CalendarChat.answer(actor, t, { searchContacts: hooks.mail?.searchContacts })
-    .catch((err) => ({ text: 'לא הצלחתי להגיע ליומן כרגע. נסו שוב בעוד כמה דקות 🙏', result: err.message, error: true }));
+    .catch((err) => ({ text: calendarError(err), result: err.message, error: true }));
   return r ? calendarOut(out, r, 'calendar_chat') : NEXT;
 }
 
@@ -848,7 +853,7 @@ async function flowOnCalendarChat(ctx) {
   const { actor, dry, keep, out, state, t } = ctx;
   if (!(state.awaiting && CalendarChat.KINDS.includes(state.draft?.kind))) return NEXT;
   const r = await CalendarChat.reply(actor, state.draft, t, { dry, searchContacts: hooks.mail?.searchContacts })
-    .catch((err) => ({ text: 'לא הצלחתי להגיע ליומן כרגע. נסו שוב בעוד כמה דקות 🙏', draft: null, result: err.message, error: true }));
+    .catch((err) => ({ text: calendarError(err), draft: null, result: err.message, error: true }));
   if (r) return calendarOut(out, r, 'calendar_chat');
   // נושא חדש — הטיוטה של היומן יורדת
   keep.draft = null;
