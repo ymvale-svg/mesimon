@@ -144,7 +144,7 @@ function fromPartial(r, company) {
     ...base(company, 'partial', r.DOCNO, r), contract: r.ORDNAME ?? '', date, payCode: r.MED_PAYCODE ?? '',
     terms: r.MED_PAYCODE ? Priority.payLabel(r.MED_PAYCODE) : '', due, payDay: payDay(due), entered: isoDay(r.UDATE),
     amount: num(r.TOTPRICE), total: num(r.TOTPRICE), beforeVat: num(r.DISPRICE),
-    initiator: r.USERLOGIN ?? r.OWNERLOGIN ?? '', people: logins(r.USERLOGIN, r.OWNERLOGIN)
+    initiator: r.USERLOGIN ?? r.OWNERLOGIN ?? '', people: logins(r.USERLOGIN, r.OWNERLOGIN), details: String(r.DETAILS ?? '')
   };
 }
 
@@ -153,7 +153,7 @@ function fromDeal(r, company) {
   const due = isoDay(r.PAYDATE);
   return {
     ...base(company, 'deal', r.IVNUM, r), date: isoDay(r.IVDATE), entered: isoDay(r.TYPEDDATE), payCode: '', terms: '', due, payDay: payDay(due),
-    amount: num(r.TOTPRICE), total: num(r.TOTPRICE), beforeVat: num(r.DISPRICE), initiator: r.OWNERLOGIN ?? '', people: logins(r.OWNERLOGIN)
+    amount: num(r.TOTPRICE), total: num(r.TOTPRICE), beforeVat: num(r.DISPRICE), initiator: r.OWNERLOGIN ?? '', people: logins(r.OWNERLOGIN), details: String(r.DETAILS ?? '')
   };
 }
 
@@ -413,10 +413,9 @@ async function attachOwners(items) {
     byLogin.set(k, m?.user?.id ?? null);
   }
   // נקלט ממשימון (משתמש ה-API) — העובד ששמו ב"פרטים"
-  const byName = new Map(D.all("SELECT id, full_name FROM users WHERE status = 'active' AND role <> 'vendor' AND full_name <> ''")
-    .map((u) => [String(u.full_name).trim().replace(/\s+/g, ' '), u.id]));
+  const byName = usersByName();
   for (const i of items) {
-    const named = isApiUser(i.initiator) ? byName.get(nameFromDetails(i.details) ?? '') : null;
+    const named = apiInitiator(i, byName)?.userId;
     i.owners = [...new Set([...(bot.get(`${i.company}:${i.docno}`) ?? []), ...i.people.map((p) => byLogin.get(p.toLowerCase())), named].filter(Boolean))];
   }
 }
@@ -484,7 +483,8 @@ const isApiUser = (login) => /^api/i.test(String(login ?? '').trim());
 
 /**
  * 👤 מי קלט, כשהיוזם בפריוריטי הוא משתמש ה-API (16.12.26): בשדה "פרטים" של הקבלה משימון כותב את שם העובד ואת מספר התעודה
- * ("איציק הנדל 504231") — השם בלי המספר. אין שם — ‎null‎
+ * ("איציק הנדל 504231") — השם בלי המספר. אין שם — ‎null‎. בחשבון חלקי ועסקה — אותו דבר, אבל שם, "פרטים" הוא טקסט חופשי
+ * ("חשבון הסבה, לא לתשלום"), ולכן נחשב רק כשהוא שם של עובד במשימון (‎apiInitiator‎).
  */
 function nameFromDetails(details) {
   const words = String(details ?? '').trim().split(/\s+/).filter(Boolean);
@@ -493,19 +493,39 @@ function nameFromDetails(details) {
   return /\p{L}/u.test(name) ? name : null;
 }
 
-/** "פרטים" לקבלה של משתמש ה-API שנשמרה בלוח לפני שהשדה נקרא — קריאה אחת לכל חברה. תקלה — בלי השם (ביומן השרת) */
+const DETAILS_TYPES = ['receipt', 'partial', 'deal'];
+/** עובדי משימון לפי השם המלא (רווחים מנורמלים) ← ‎id‎ */
+const usersByName = () => new Map(D.all("SELECT id, full_name FROM users WHERE status = 'active' AND role <> 'vendor' AND full_name <> ''")
+  .map((u) => [String(u.full_name).trim().replace(/\s+/g, ' '), u.id]));
+
+/**
+ * היוזם של מסמך שמשתמש ה-API פתח, לפי "פרטים": ‎{ name, userId }‎ או ‎null‎. בקבלה — השם כמו שהוא; בחשבון חלקי ועסקה — רק שם
+ * של עובד במשימון. ‎byName‎ — ‎usersByName()‎
+ */
+function apiInitiator(it, byName) {
+  if (!isApiUser(it.initiator) || !DETAILS_TYPES.includes(it.type)) return null;
+  const name = nameFromDetails(it.details);
+  if (!name) return null;
+  const userId = byName.get(name) ?? null;
+  if (it.type !== 'receipt' && !userId) return null;
+  return { name, userId };
+}
+
+/** "פרטים" למסמך של משתמש ה-API שנשמר בלוח לפני שהשדה נקרא — קריאה אחת לכל חברה וסוג. תקלה — בלי השם (ביומן השרת) */
 async function fillDetails(items) {
   const missing = new Map();
   for (const i of items) {
-    if (i.type !== 'receipt' || i.details !== undefined || !isApiUser(i.initiator)) continue;
-    if (!missing.has(i.company)) missing.set(i.company, []);
-    missing.get(i.company).push(i);
+    if (!DETAILS_TYPES.includes(i.type) || i.details !== undefined || !isApiUser(i.initiator)) continue;
+    const k = `${i.company}|${i.type}`;
+    if (!missing.has(k)) missing.set(k, []);
+    missing.get(k).push(i);
   }
-  for (const [company, list] of missing) {
+  for (const [k, list] of missing) {
+    const [company, type] = k.split('|');
     try {
-      const got = await Priority.payDetails(company, list.map((i) => i.docno));
+      const got = await Priority.payDetails(company, type, list.map((i) => i.docno));
       for (const i of list) if (got.has(String(i.docno))) i.details = got.get(String(i.docno));
-    } catch (err) { console.error(`[משימון] תשלומים — "פרטים" ל-${company} נכשל:`, err.message); }
+    } catch (err) { console.error(`[משימון] תשלומים — "פרטים" ל-${company}/${type} נכשל:`, err.message); }
   }
   return items;
 }
@@ -656,8 +676,9 @@ async function initiatorNames(items) {
   const users = new Map((await Priority.priorityUsers().catch(() => [])).map((u) => [String(u.USERLOGIN).toLowerCase(), u.SNAME || u.USERLOGIN]));
   // משתמש ה-API ("API VPLANS") — הבוט: מסמך מלפני שהשרשרת רשמה מי קלט (11.11.26)
   // משתמש ה-API — השם שמשימון כתב ב"פרטים" (בלי מספר התעודה), ורק בלעדיו "הבוט" (16.12.26)
+  const byName = usersByName();
   return (it) => byDoc.get(`${it.company}:${it.docno}`)
-    ?? (isApiUser(it.initiator) ? nameFromDetails(it.details) ?? 'הבוט' : null)
+    ?? (isApiUser(it.initiator) ? apiInitiator(it, byName)?.name ?? 'הבוט' : null)
     ?? users.get(String(it.initiator).toLowerCase()) ?? it.initiator;
 }
 

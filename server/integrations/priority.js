@@ -1402,11 +1402,11 @@ const payReceipts = async (company, docno = null) => rows(await call(company, 'G
 
 const payPartials = async (company, docno = null) => rows(await call(company, 'GET',
   `MED_DOCUMENTS_P?$filter=${enc(`(${PARTIAL_STATUSES.map((x) => `STATDES eq '${x}'`).join(' or ')})${oneDoc('DOCNO', docno)}`)}`
-  + `&$select=DOCNO,CURDATE,UDATE,SUPNAME,CDES,ORDNAME,BOOKNUM,PROJDOCNO,PROJDES,DISPRICE,TOTPRICE,CODE,MED_PAYCODE,USERLOGIN,OWNERLOGIN&$top=${PAY_TOP}`)).map(strip);
+  + `&$select=DOCNO,CURDATE,UDATE,SUPNAME,CDES,ORDNAME,BOOKNUM,PROJDOCNO,PROJDES,DISPRICE,TOTPRICE,CODE,MED_PAYCODE,USERLOGIN,OWNERLOGIN,DETAILS&$top=${PAY_TOP}`)).map(strip);
 
 const payDeals = async (company) => rows(await call(company, 'GET',
   `DINVOICES?$filter=${enc(`STATDES eq '${PAY_STATUS.deal}'`)}`
-  + `&$select=IVNUM,IVDATE,TYPEDDATE,SUPNAME,SUPDES,BOOKNUM,PROJDOCNO,PROJDES,DISPRICE,TOTPRICE,CODE,PAYDATE,OWNERLOGIN&$top=${PAY_TOP}`)).map(strip);
+  + `&$select=IVNUM,IVDATE,TYPEDDATE,SUPNAME,SUPDES,BOOKNUM,PROJDOCNO,PROJDES,DISPRICE,TOTPRICE,CODE,PAYDATE,OWNERLOGIN,DETAILS&$top=${PAY_TOP}`)).map(strip);
 
 /**
  * 🧾 חשבוניות ספק פתוחות ללוח (07.12.26, הנהלת החשבונות: "חשבוניות ספק שטרם בוצע עליהן BT — יופיעו בלוח, כי צריך לסגור אותן").
@@ -1449,16 +1449,19 @@ async function payEntered(company, type, docnos) {
 }
 
 /**
- * "פרטים" (‎DETAILS‎) של קבלות סחורה — שם עובד משימון שקלט ומספר התעודה (‎goods-receipt.js‎, ‎receiverDetails‎). למסמך שכבר
- * בלוח בלי השדה (16.12.26). ‎Map(docno → details)‎
+ * "פרטים" (‎DETAILS‎) — קבלת סחורה: שם עובד משימון שקלט ומספר התעודה (‎goods-receipt.js‎, ‎receiverDetails‎); חשבון חלקי ועסקה —
+ * טקסט חופשי (16.12.26, נבדק בקריאה: השדה קיים בשני המסכים). למסמך שכבר בלוח בלי השדה. ‎Map(docno → details)‎
  */
-async function payDetails(company, docnos) {
+async function payDetails(company, type, docnos) {
   const out = new Map();
+  const src = ENTERED_SRC[type];
+  if (!src || type === 'invoice') return out;
+  const [entity, key] = src;
   const list = [...new Set((docnos ?? []).map(String).filter(Boolean))];
   for (let i = 0; i < list.length; i += 20) {
     const part = list.slice(i, i + 20);
-    const got = rows(await call(company, 'GET', `DOCUMENTS_P?$filter=${enc(part.map((x) => `DOCNO eq '${q(x)}'`).join(' or '))}&$select=DOCNO,DETAILS`));
-    for (const r of got) out.set(String(r.DOCNO), String(r.DETAILS ?? ''));
+    const got = rows(await call(company, 'GET', `${entity}?$filter=${enc(part.map((x) => `${key} eq '${q(x)}'`).join(' or '))}&$select=${key},DETAILS`));
+    for (const r of got) out.set(String(r[key]), String(r.DETAILS ?? ''));
   }
   return out;
 }
