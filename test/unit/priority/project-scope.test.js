@@ -75,3 +75,19 @@ test('מטה (תפעול), בלי מחלקה, הנהלה ומנהל מערכת �
   assert.equal(Scope.of(worker('w6@scope.test', elad, 'executive')).all, true);
   assert.equal(Scope.of(worker('w7@scope.test', elad, 'admin')).all, true);
 });
+
+test('🔔 עובד בלי מחלקה — התראה למנהלי המערכת פעם אחת; שויך — הסימון נמחק, והורדה חוזרת תתריע שוב', () => {
+  const admin = user({ full_name: 'מנהל מערכת', email: 'adm@scope.test', status: 'active', role: 'admin' });
+  const u = user({ full_name: 'עובד בלי מחלקה', email: 'nodept@scope.test', status: 'active' });
+  const alerts = () => D.all("SELECT title FROM notifications WHERE target_id = ? AND title LIKE '%עובד בלי מחלקה — בלי מחלקה%'", admin.id).length;
+  assert.equal(Scope.of(u).noDept, true);
+  assert.equal(alerts(), 1);
+  Scope.of(u);
+  assert.equal(alerts(), 1, 'פעם אחת בלבד');
+  D.run('UPDATE users SET department_id = ? WHERE id = ?', ops, u.id);
+  assert.equal(Scope.of(u).all, true, 'מטה');
+  assert.equal(D.userPrefs(u.id).noDeptAlerted, undefined);
+  D.run('UPDATE users SET department_id = NULL WHERE id = ?', u.id);
+  Scope.of(u);
+  assert.equal(alerts(), 2);
+});

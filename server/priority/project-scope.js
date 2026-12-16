@@ -8,15 +8,38 @@
  *     (אשל הירדן לביצוע + חברת הפרויקט) — שתיהן; אתר חיפה — רק אשל הירדן.
  *   • **מנהל** של מחלקה ("ביצוע") — כל הפרויקטים שמתחת למחלקות שהוא מנהל.
  *   • **עובד מטה** (תפעול, הנהלה, כספים — אין פרויקט מתחתיו ואין פרויקט מעליו), מנהלי מערכת והנהלה — הכל.
- *   • עובד בלי מחלקה — כמו מטה (הכל), ומנהלי המערכת מקבלים התראה פעם אחת (‎noDept‎) כדי לשייך אותו.
+ *   • עובד בלי מחלקה — כמו מטה (הכל), ומנהלי המערכת מקבלים התראה **פעם אחת לכל עובד** (‎noDept‎, 16.12.26) כדי לשייך
+ *     אותו: בפעם הראשונה שהוא מגיע לפריוריטי מהבוט או מהסוכן. שויך למחלקה — הסימון נמחק, והורדה חוזרת תתריע שוב.
  *
- * ‎{ all: true, why }‎ או ‎{ all: false, projects: [{ company, code, name }], companies: [...], why }‎. טהור מול המסד.
+ * ‎{ all: true, why }‎ או ‎{ all: false, projects: [{ company, code, name }], companies: [...], why }‎.
  */
 const D = require('../core').Db;
+const Auth = require('../core').Auth;
+const P = require('../core').Permissions;
 const { norm } = require('./project-depts');
 
 const ORG = 1;
 const ADMIN_ROLES = ['superadmin', 'admin'];
+
+const ALERTED = 'noDeptAlerted';
+
+/** 🔔 עובד בלי מחלקה — התראה למנהלי המערכת, פעם אחת לעובד (הסימון ב-‎user_prefs‎) */
+function alertNoDept(u) {
+  try {
+    if (D.userPrefs(u.id)?.[ALERTED]) return;
+    D.setUserPref(u.id, ALERTED, D.nowIso());
+    const name = D.get('SELECT full_name FROM users WHERE id = ?', u.id)?.full_name || `משתמש ${u.id}`;
+    for (const a of D.all("SELECT id FROM users WHERE status = 'active' AND role IN ('superadmin','admin')")) {
+      const actor = Auth.loadActor('user', a.id);
+      if (actor && P.can(actor, 'manage_automations')) {
+        D.notify({ targetType: 'user', targetId: a.id, kind: 'ai', title: `🏗️ ${name} — בלי מחלקה`,
+          body: `${name} עובד/ת עם פריוריטי בבוט, ואין לו/ה מחלקה בתיק העובד — לכן הוא/היא רואה את כל הפרויקטים.\nשייכו מחלקה בתיק העובד, ואת הפרויקטים שלה במסך "🏗️ פרויקטים ומנהלים".` });
+      }
+    }
+  } catch (err) {
+    console.error('[משימון] התראה על עובד בלי מחלקה:', err.message);
+  }
+}
 
 const linked = () => D.all('SELECT company, code, name, department_id FROM priority_projects WHERE org_id = ? AND department_id IS NOT NULL', ORG);
 
@@ -59,7 +82,8 @@ function of(user) {
     ...(u.department_id ? [u.department_id] : []),
     ...D.all("SELECT id FROM departments WHERE manager_user_id = ? AND status = 'active'", id).map((d) => d.id)
   ]);
-  if (!depts.size) return { all: true, why: 'noDept', noDept: true };
+  if (!depts.size) { alertNoDept(u); return { all: true, why: 'noDept', noDept: true }; }
+  if (D.userPrefs(id)?.[ALERTED]) D.setUserPref(id, ALERTED, null);
   const found = new Map();
   let staff = true;
   for (const d of depts) {
