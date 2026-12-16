@@ -186,9 +186,11 @@ test('"המחאה נפרעה" (07.12.26): לפי "משיכת שק" בדפי הב
   row('a160226:receipt:GR90');
   D.run("UPDATE payment_items SET stage = 'paid', paid_how = 'manual', payment_ref = 'CH26000001', paid_info = ? WHERE ref = 'a160226:receipt:GR90'", JSON.stringify({ kind: 'CH', check: '31545', cleared: false, linked: true }));
   const calls = [];
-  t.mock.method(Reports, 'bankChecks', async (c, from) => { calls.push(from); return [
-    { check: '31545', date: '2026-11-19', amount: 100, account: '91012742' },
-    { check: '0031547', date: '2026-11-25', amount: 300, account: '9106212043' }
+  // 🏦 (16.12.26) כל שורות החובה בקריאה אחת — ההמחאות מתוכן (‎check‎), והשאר נשמרות ל"שולם"
+  t.mock.method(Reports, 'bankLines', async (c, from) => { calls.push(from); return [
+    { check: '31545', date: '2026-11-19', amount: 100, account: '91012742', details: 'משיכת שק 31545', ref: '0031545' },
+    { check: '0031547', date: '2026-11-25', amount: 300, account: '9106212043', details: 'משיכת שק', ref: '0031547' },
+    { check: '', date: '2026-11-17', amount: 300, account: '91012742', details: 'העברה מהחשבון', ref: '0099400' }
   ]; });
   assert.equal(await SupplierPayments.syncBank('a160226', '2026-12-07T08:00:00Z'), 2);
   SupplierPayments.applyCleared('a160226');

@@ -25,6 +25,7 @@ module.exports = {
   get PriorityDesk() { return require('./priority-desk'); },
   get Payments() { return require('./payments'); },
   get PaymentsPaid() { return require('./payments-paid'); },
+  get PaidList() { return require('./paid-list'); },
   get PaymentsNotify() { return require('./payments-notify'); },
   get FinanceAudit() { return require('./finance-audit'); },
   get InvoiceClosing() { return require('./invoice-closing'); },

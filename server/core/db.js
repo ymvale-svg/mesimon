@@ -947,6 +947,34 @@ CREATE TABLE IF NOT EXISTS bank_checks (
   account    TEXT    NOT NULL DEFAULT '',
   PRIMARY KEY (company, check_no, account)
 );
+-- 🏦 שורות החובה בדפי הבנק (‎priority/supplier-payments.js‎, 16.12.26) — העברות, הוראות קבע, המחאות, עמלות: התאריך, התיאור, הסכום
+--    והאסמכתא בבנק. "שולם" מצמיד כל העברה / הוראת קבע לשורה שלה (אותו סכום, סמוך לתאריך). נכתב מחדש מהיום שנקרא
+CREATE TABLE IF NOT EXISTS bank_debits (
+  company    TEXT    NOT NULL,
+  account    TEXT    NOT NULL DEFAULT '',
+  bank_name  TEXT    NOT NULL DEFAULT '',
+  line_date  TEXT    NOT NULL,
+  details    TEXT    NOT NULL DEFAULT '',
+  amount     REAL    NOT NULL DEFAULT 0,
+  ref        TEXT    NOT NULL DEFAULT '',
+  check_no   TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_bank_debits ON bank_debits(company, amount);
+-- 🔁 הוראות קבע וחיובים ישירים (‎priority/supplier-payments.js‎, 16.12.26): כל שורת "הת" בכרטיסי הספקים — **גם מה שכבר הותאם
+--    לחשבונית** (‎unbilled_payments‎ — רק מה שלא). ‎ref‎ — תנועת היומן (‎FNCNUM‎); ‎bank_ref‎ — האסמכתא בבנק (‎IVNUM‎)
+CREATE TABLE IF NOT EXISTS standing_payments (
+  company    TEXT    NOT NULL,
+  ref        TEXT    NOT NULL,
+  supname    TEXT    NOT NULL,
+  supdes     TEXT    NOT NULL DEFAULT '',
+  amount     REAL    NOT NULL DEFAULT 0,
+  pay_date   TEXT    NOT NULL DEFAULT '',
+  entry_date TEXT    NOT NULL DEFAULT '',
+  bank_ref   TEXT    NOT NULL DEFAULT '',
+  details    TEXT    NOT NULL DEFAULT '',
+  updated_at TEXT    NOT NULL,
+  PRIMARY KEY (company, ref, supname)
+);
 
 CREATE TABLE IF NOT EXISTS priority_usage (
   day     TEXT    NOT NULL,

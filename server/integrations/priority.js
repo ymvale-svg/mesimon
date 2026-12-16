@@ -1512,6 +1512,27 @@ async function payLedger(company, since, suppliers = null) {
 }
 
 /**
+ * 🔁 הוראות קבע וחיובים ישירים (16.12.26): כל שורת "הת" (התאמת בנק) בכרטיסי הספקים שנקלטה מ-‎since‎ — **גם מה שכבר הותאם
+ * לחשבונית**. קריאה אחת לחברה (נבדק ב-a160226: נובמבר — 71 שורות, 37 ספקים). ‎IVNUM‎ — האסמכתא בבנק (אותה ‎REF‎ שבדף הבנק).
+ * ‎[{ supplier, supdes, ref, bankRef, amount, date, entered, details }]‎ — ‎date‎: תאריך החיוב, ‎entered‎: מתי נקלט.
+ */
+async function standingPayments(company, since) {
+  const accs = rows(await call(company, 'GET',
+    `ACCOUNTS_PAYABLE?$select=ACCNAME,ACCDES&$expand=ACCFNCITEMS_SUBFORM($select=IVNUM,FNCNUM,FNCPATNAME,DEBIT,CREDIT,FNCDATE,CURDATE,DETAILS;`
+    + `$filter=${enc(`FNCPATNAME eq 'הת' and CURDATE ge ${since}T00:00:00Z`)})&$top=${PAY_TOP}`));
+  const out = [];
+  for (const a of accs) {
+    for (const l of a.ACCFNCITEMS_SUBFORM ?? []) {
+      const amount = (Number(l.DEBIT) || 0) - (Number(l.CREDIT) || 0);
+      if (!l.FNCNUM || !amount) continue;
+      out.push({ supplier: a.ACCNAME, supdes: a.ACCDES ?? '', ref: String(l.FNCNUM), bankRef: String(l.IVNUM ?? '').trim(), amount,
+        date: String(l.FNCDATE ?? l.CURDATE ?? '').slice(0, 10), entered: String(l.CURDATE ?? '').slice(0, 10), details: String(l.DETAILS ?? '').trim() });
+    }
+  }
+  return out;
+}
+
+/**
  * איפה עומד מסמך שיצא מהרשימה — לשלב של החוב (עבר לחשבונית, בוטל, שולם). ‎null‎ — לא נמצא.
  * ‎{ status, invoiced }‎: ‎invoiced‎ — כולו בחשבונית (‎IVALL = Y‎).
  */
@@ -2009,6 +2030,7 @@ async function screenDocs(company, s, filter, top = 30) {
 }
 
 module.exports = {
+  standingPayments,
   connection, onUsage, _rowsIn: rowsIn, _entityOf: entityOf,
   newParts, rankParts,
   myDemands, ordersOfDemand, projectOrders, projectDemands, screenDocs,

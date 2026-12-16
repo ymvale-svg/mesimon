@@ -101,8 +101,10 @@ test('כפתור שהוא קישור (ייצוא לאקסל) נראה ככפתו
 test('תשלומים בטלפון: הטבלה הופכת לכרטיסים, והאריחים בשתי עמודות', () => {
   assert.match(js, /<table class="t pay-t"><thead>/);
   for (const l of ['ישולם ב-', 'סוג', 'ספק', 'סכום', 'פרויקט', 'יוזם']) assert.match(js, new RegExp(`data-label="${l}"`));
-  // 💰 שלב 2: ממתין לתשלום · בחשבונית · שולם — והעמודה הראשונה מתחלפת לפי התצוגה
-  assert.match(js, /pending: 'ממתין לתשלום', invoiced: 'בחשבונית', paid: 'שולם'/);
+  // 💰 שלב 2: ממתין לתשלום · בחשבונית — והעמודה הראשונה מתחלפת לפי התצוגה. הלשונית "שולם" בוטלה (16.12.26) — אריח
+  assert.match(js, /pending: 'ממתין לתשלום', \.\.\./);
+  assert.doesNotMatch(js, /pending: 'ממתין לתשלום', invoiced: 'בחשבונית'/, 'בלי הלשונית "בחשבונית" (16.12.26)');
+  assert.doesNotMatch(js, /pending: 'ממתין לתשלום', invoiced: 'בחשבונית', paid: 'שולם'/, 'בלי הלשונית "שולם"');
   assert.match(js, /נראה ששולם/);
   const mob = css.slice(css.indexOf('/* האריחים: טרם שולם'));
   assert.match(mob, /\.pay-kpis \{ grid-template-columns: 1fr 1fr; \}/);
@@ -287,7 +289,8 @@ test('🎨 סבב עיצוב 02.12.26: אייקונים בכפתורים, פרי
   assert.match(js, /class="btn small icon-only" id="appr-refresh" aria-label="רענון" title="רענון">\$\{ui\('refresh'\)\}/);
   assert.match(js, /title="פתיחה בפריוריטי"' : ''\}>/);
   assert.match(js, /<span class="sr-only">\$\{compact \? 'פתיחה בפריוריטי' : ''\}/);
-  for (const k of ['invoice', 'undo']) assert.match(js, new RegExp(`\\$\\{ui\\('${k}'\\)\\}<span>`), k);
+  // אייקון ואחריו כיתוב (חשבונית במייל — האייקון והמספר, 16.12.26)
+  for (const k of ['invoice', 'undo']) assert.match(js, new RegExp(`\\$\\{ui\\('${k}'\\)\\}<span[ >]`), k);
   // העברה / המחאה בשורה — אייקון בלבד (10.12.26), ראו הבדיקה בסוף הקובץ
   assert.doesNotMatch(js, /שולם ✓/, 'סימן ✓ כתו — SVG');
   // החלפת הכיתוב בזמן טעינה — רק ב-span, האייקון נשאר
@@ -442,4 +445,34 @@ test('🔒 סגירת הרשימה — באג (16.12.26, בדפדפן): המנע
   assert.match(uiIcons, /\n    lock: '/, 'ui(\'lock\') — מ-UI');
   for (const m of js.matchAll(/ui\('([a-zA-Z]+)'\)/g)) assert.ok(uiIcons.includes(`\n    ${m[1]}: '`), `אייקון חסר ב-UI: ${m[1]}`);
   assert.match(js, /main\.querySelector\('\.pay-closed'\)\?\.addEventListener\('click'/);
+});
+
+test('✅ "שולם" (16.12.26): אריח רביעי במקום הלשונית — חודש אחורה בלחיצה, חיפוש על כל החודשים, העמודות שביקש ישראל, אקסל', () => {
+  const pay = js.slice(js.indexOf('async function payments('), js.indexOf('// ---------------------------------------------------------------- 📊'));
+  const board = js.slice(js.indexOf('function paidBoard('), js.indexOf('async function payments('));
+  // האריח: בממתין לתשלום, ליד "הכל"; נבחר — לחיצה עוברת לחודש הקודם (ובסוף חוזרת)
+  assert.match(pay, /class="kpi kpi-paid" data-paid="1"/);
+  assert.match(pay, /pMonths\[\(pi \+ 1\) % pMonths\.length\]/);
+  assert.match(pay, /\/api\/priority\/payments\/paid\?\$\{paidQ\(\)\}/);
+  // קישור ישן ‎?view=paid‎ — לאריח
+  assert.match(js, /if \(urlView === 'paid'\) Object\.assign\(payFilter, \{ view: 'pending', bucket: 'paid' \}\)/);
+  // העמודות — בסדר שביקש: ספק (הימנית), פרויקט, יוזם, תאריך תשלום, לפני מע"מ, אחרי מע"מ, איך שולם; כותרת לכל חודש
+  const cols = ['ספק', 'פרויקט', 'יוזם', 'תאריך תשלום', 'סכום לפני מע״מ', 'סכום אחרי מע״מ', 'איך שולם'];
+  const head = board.slice(board.indexOf('<table class="t pay-t paid-t">'));
+  let at = -1;
+  for (const c of cols) { const i = head.indexOf(`<th scope="col">${c}</th>`); assert.ok(i > at, c); at = i; }
+  assert.match(board, /class="paid-mh"/);
+  // אין מסמך — "—"
+  assert.match(board, /'<span class="muted">—<\/span>'/);
+  // המחאה: ירוקה — נפרעה, אדומה — טרם נפרעה; העברה — כפתור לפרטים (חשבון הבנק והאסמכתא)
+  assert.match(board, /p\.cleared === true \? 'p-ok' : p\.cleared === false \? 'p-bad'/);
+  assert.match(board, /title="העברה — חשבון הבנק והאסמכתא"/);
+  assert.match(js, /\/api\/priority\/payments\/paid\/detail\?key=/);
+  assert.match(js, /אסמכתא בפריוריטי/);
+  // חיפוש על כל החודשים, וסינון לפי פרויקט ויוזם
+  assert.match(board, /חיפוש — בכל החודשים<input data-p="q" type="search"/);
+  for (const f of ['month', 'project', 'initiator']) assert.match(board, new RegExp(`<select data-p="${f}">`));
+  // אקסל — מה שמוצג
+  assert.match(pay, /\/api\/priority\/payments\/paid\?\$\{paidQ\(\)\}&format=xlsx/);
+  assert.match(css, /\.pay-kpis\.has-paid \{ grid-template-columns: 1fr 1\.35fr 1fr 1fr; \}/);
 });

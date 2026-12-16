@@ -14,6 +14,7 @@
  */
 const D = require('../core').Db;
 const Reports = require('../integrations').PriorityReports;
+const Priority = require('../integrations').Priority;
 const Settings = require('./priority-settings');
 
 const DAYS = 180;
@@ -63,9 +64,17 @@ const BANK_BACK_DAYS = 7;   // דפי הבנק נקראים מחדש שבוע א
  */
 async function syncBank(company, now = D.nowIso()) {
   const st = D.getSetting(STATE, {}) ?? {};
-  const last = st.bank?.[company];
+  // שורות החובה עוד לא נקראו לחברה (נוסף 16.12.26) — מתחילת החלון, גם כשההמחאות כבר נקראו
+  const last = D.get('SELECT 1 AS x FROM bank_debits WHERE company = ? LIMIT 1', company) ? st.bank?.[company] : null;
   const from = last ? iso(Date.parse(last) - BANK_BACK_DAYS * DAY) : windowFrom(now);
-  const list = await Reports.bankChecks(company, from);
+  // 🏦 (16.12.26) כל שורות החובה — לאסמכתא בבנק של כל העברה והוראת קבע ב"שולם"; ההמחאות שנפרעו — מאותה קריאה
+  const lines = await Reports.bankLines(company, from);
+  D.run('DELETE FROM bank_debits WHERE company = ? AND line_date >= ?', company, from);
+  for (const l of lines) {
+    D.run('INSERT INTO bank_debits (company, account, bank_name, line_date, details, amount, ref, check_no) VALUES (?,?,?,?,?,?,?,?)',
+      company, l.account, l.bankName ?? '', l.date, l.details ?? '', l.amount, l.ref ?? '', l.check ?? '');
+  }
+  const list = lines.filter((l) => l.check).map((l) => ({ check: l.check, date: l.date, amount: l.amount, account: l.account }));
   for (const c of list) {
     D.run(`INSERT INTO bank_checks (company, check_no, cleared_on, amount, account) VALUES (?,?,?,?,?)
       ON CONFLICT (company, check_no, account) DO UPDATE SET cleared_on = excluded.cleared_on, amount = excluded.amount`, company, checkKey(c.check), c.date, c.amount, c.account);
@@ -99,6 +108,26 @@ function applyCleared(company) {
   }
 }
 
+/**
+ * 🔁 הוראות קבע וחיובים ישירים (16.12.26): כל "הת" בכרטיסי הספקים, גם מה שכבר הותאם לחשבונית (‎Priority.standingPayments‎) ←
+ * ‎standing_payments‎. בפעם הראשונה — מתחילת החלון; אחר כך — מה שנקלט מאז הקריאה האחרונה, 10 ימים אחורה (התאמה שנקלטה באיחור).
+ */
+const STANDING_BACK_DAYS = 10;
+async function syncStanding(company, now = D.nowIso()) {
+  const st = D.getSetting(STATE, {}) ?? {};
+  const last = st.standing?.[company];
+  const from = last ? iso(Date.parse(last) - STANDING_BACK_DAYS * DAY) : windowFrom(now);
+  const list = await Priority.standingPayments(company, from);
+  D.run('DELETE FROM standing_payments WHERE company = ? AND entry_date >= ?', company, from);
+  for (const p of list) {
+    D.run(`INSERT OR REPLACE INTO standing_payments (company, ref, supname, supdes, amount, pay_date, entry_date, bank_ref, details, updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`, company, p.ref, p.supplier, p.supdes ?? '', p.amount, p.date, p.entered || p.date, p.bankRef ?? '', p.details ?? '', now);
+  }
+  const cur = D.getSetting(STATE, {}) ?? {};
+  D.setSetting(STATE, { ...cur, standing: { ...(cur.standing ?? {}), [company]: now } });
+  return list.length;
+}
+
 /** חברה אחת: הדוח מתחילת החלון (‎windowFrom‎) ← ‎supplier_payments‎ (מחליף את מה שהיה בטווח). ‎{ company, count }‎ */
 async function syncCompany(company, now = D.nowIso()) {
   const from = windowFrom(now);
@@ -113,6 +142,7 @@ async function syncCompany(company, now = D.nowIso()) {
   }
   let checks = null;
   try { checks = await syncBank(company, now); } catch (err) { console.error(`[משימון] דפי הבנק — ${company}:`, err.message); }
+  try { await syncStanding(company, now); } catch (err) { console.error(`[משימון] הוראות קבע — ${company}:`, err.message); }
   applyCleared(company);
   const st = D.getSetting(STATE, {}) ?? {};
   // ‎from‎ — מאיזה יום נקרא (כשהחלון מתרחב — נקרא מחדש מיד, לא מחכים ליום הבא)
@@ -148,4 +178,4 @@ function matching(company, supname, amount, { since = '' } = {}) {
     .filter((p) => Math.abs(p.gross - a) <= TOL || Math.abs(p.net - a) <= TOL);
 }
 
-module.exports = { parse, checkKey, syncBank, applyCleared, syncCompany, sync, matching, windowFrom, FROM, TOL, STATE };
+module.exports = { parse, checkKey, syncBank, syncStanding, applyCleared, syncCompany, sync, matching, windowFrom, FROM, TOL, STATE };
