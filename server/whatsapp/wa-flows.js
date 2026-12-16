@@ -448,7 +448,8 @@ async function flowOnMyDocs(ctx) {
 
 /** "שולמה הקבלה של ברזל הצפון?", "אושרה הדרישה על הפטישים?", "כמה שולם מהחוזה?", "התשלומים שלי" */
 async function flowMyDocsRequest({ actor, dry, out, t }) {
-  if (!docStatusAllowed(actor) || !MyDocs.isRequest(t)) return NEXT;
+  // 📅 "אתמול בלבד" מיד אחרי תשובה על מסמכים — מצמצם אותה (‎MyDocs.isRefine‎)
+  if (!docStatusAllowed(actor) || !(MyDocs.isRequest(t) || MyDocs.isRefine(actor.id, t))) return NEXT;
   if (dry) return out('(בדיקה) הייתי בודק בפריוריטי מה המצב של המסמך.', {}, { action: 'doc_status', status: 'ok', result: 'בדיקה' });
   const r = await MyDocs.request(actor, t).catch((err) => ({ text: 'לא הצלחתי לבדוק כרגע. נסו שוב בעוד רגע 🙏', result: `שגיאה: ${err.message}`, buttons: [], error: true }));
   if (!r) return NEXT;
