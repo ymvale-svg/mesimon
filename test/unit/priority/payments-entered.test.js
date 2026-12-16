@@ -60,5 +60,5 @@ test('במסך: "ישולם ב-" בלי השורה מתחת, תאריך קליט
 
 test('במסך (16.12.26): בטבלת התשלומים — הכותרת והתוכן ממורכזים (במחשב)', () => {
   const css = fs.readFileSync(path.join(__dirname, '../../../public/priority/priority.css'), 'utf8');
-  assert.match(css, /@media \(min-width: 761px\) \{\s*table\.t\.pay-t th, table\.t\.pay-t td \{ text-align: center; \}/);
+  assert.match(css, /@media \(min-width: 1081px\) \{\s*table\.t\.pay-t th, table\.t\.pay-t td \{ text-align: center; \}/);
 });

@@ -113,7 +113,10 @@ a.tile:hover { transform: translateY(-2px); box-shadow: var(--shadow); border-co
 .row-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .scroll { overflow-x: auto; }
 table.t { width: 100%; border-collapse: collapse; font-size: 14px; }
-table.t th, table.t td { text-align: start; padding: 7px 8px; border-top: 1px solid var(--border); white-space: nowrap; vertical-align: middle; }
+table.t th, table.t td { text-align: start; padding: 7px 8px; border-top: 1px solid var(--border); white-space: normal; overflow-wrap: break-word; vertical-align: middle; }
+/* ↔️ (16.12.26, "אף מסך לא נגלל ימינה ושמאלה") — בכל טבלה טקסט ארוך יורד שורה; רק מספרים, תאריכים ותוויות נשארים בשורה אחת */
+table.t td.num, table.t th.num, table.t .btn { white-space: nowrap; }
+table.t .pill { white-space: normal; }
 table.t th { font-size: 12.5px; color: var(--mute); font-weight: 600; border-top: 0; }
 table.t input[type="text"] { border: 1px solid var(--border); border-radius: 7px; padding: 4px 8px; background: var(--surface); width: 100%; min-width: 90px; font-size: 14px; }
 /* מתג: כבוי = מסגרת ועיגול אפורים (ניגודיות 3:1 מול הרקע), דלוק = מלא בצבע המותג */
@@ -125,8 +128,9 @@ table.t input[type="text"] { border: 1px solid var(--border); border-radius: 7px
 .status { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 14px; }
 
 /* access matrix */
-.mtx { border-collapse: separate; border-spacing: 0; font-size: 14px; width: 100%; min-width: 860px; }
-.mtx th, .mtx td { padding: 6px; border-top: 1px solid var(--border); text-align: center; white-space: nowrap; }
+.mtx { border-collapse: separate; border-spacing: 0; font-size: 14px; width: 100%; }
+.mtx th, .mtx td { padding: 6px; border-top: 1px solid var(--border); text-align: center; }
+.mtx thead th { white-space: normal; overflow-wrap: break-word; }
 .mtx thead th { border-top: 0; font-size: 12.5px; color: var(--mute); font-weight: 600; vertical-align: bottom; }
 .mtx td:first-child, .mtx th:first-child { text-align: start; position: sticky; right: 0; background: var(--surface); z-index: 1; }
 .mtx td:first-child b { display: block; }
@@ -394,7 +398,7 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: flex; flex-directio
 /* 🎯 תשלומים — שקעים ואריחים (03.12.26). בהשראת "Segmented Control" (affectUI) ו-"KPI Stat Card" מ-21st.dev:
    מגש אפור עם גלולה לבנה מורמת, מונה קטן; אריחים בכרטיס אחד — נקודת צבע, סכום גדול שנספר, הנבחר מורם */
 .pay-bar { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; justify-content: space-between; }
-.seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 12px; background: color-mix(in oklab, var(--text) 6%, var(--surface)); max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 12px; background: color-mix(in oklab, var(--text) 6%, var(--surface)); max-width: 100%; flex-wrap: wrap; }
 .seg::-webkit-scrollbar { display: none; }
 .seg-o { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 32px; padding: 0 12px; border: 0; border-radius: 9px; background: none; font: inherit; font-size: 13.5px; font-weight: 500; color: var(--soft); cursor: pointer; white-space: nowrap; transition: color .2s, background-color .2s, box-shadow .2s; }
 .seg-o .ico { width: 15px; height: 15px; }
@@ -480,7 +484,7 @@ button.kpi:hover:not([aria-pressed="true"]) { background: var(--surface-2); }
 .pay-t td.pay-inv { white-space: nowrap; width: 1%; }
 .pay-t td .ltr-inline { overflow-wrap: anywhere; }
 /* ↔️ (16.12.26) במחשב — הכותרת והתוכן ממורכזים בכל עמודה (בטלפון — כרטיסים, כמו קודם) */
-@media (min-width: 761px) {
+@media (min-width: 1081px) {
   table.t.pay-t th, table.t.pay-t td { text-align: center; }
   .pay-t td .pay-acts, .pay-t td .pay-pay-btns { justify-content: center; }
 }
@@ -500,6 +504,9 @@ button.kpi:hover:not([aria-pressed="true"]) { background: var(--surface-2); }
   .pay-f { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pay-f .pay-mine { grid-column: 1 / -1; }
   .pay-body .panel { padding: 14px 12px; }
+}
+/* ↔️ (16.12.26) 12 עמודות לא נכנסות מתחת ל-1080 — כרטיסים כבר מטאבלט / מסך קטן, לא רק בטלפון (בלי גלילה לרוחב) */
+@media (max-width: 1080px) {
   /* הטבלה הופכת לכרטיסים: ספק וסכום בשורה הראשונה, מתחת — המועד, הסוג והפרטים בשורה דחוסה */
   .pay-body .scroll { overflow: visible; }
   .pay-t, .pay-t tbody { display: block; }
@@ -559,7 +566,7 @@ table.defs td.ltr { text-align: right; direction: ltr; unicode-bidi: isolate; }
   /* מחירונים — "טופל בשבוע האחרון": בלי קווים שבורים בין התאים */
   table.t.pl-recent td { border: 0; padding: 0; }
   /* הרשאות: הטבלה צרה יותר, הכותרות נשברות לשתי שורות */
-  .mtx { min-width: 600px; font-size: 13px; }
+  .mtx { font-size: 13px; }
   .mtx thead th { white-space: normal; min-width: 64px; }
   .savebar { border-radius: 0; margin-inline: -16px; border-inline: 0; }
 }

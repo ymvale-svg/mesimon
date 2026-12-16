@@ -1062,7 +1062,10 @@ body.kanban-dragging, body.kanban-dragging * { cursor: grabbing !important; user
 /* ---------------------------------------------------------------- טבלה */
 
 .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
-table.data { width: 100%; border-collapse: collapse; white-space: nowrap; }
+table.data { width: 100%; border-collapse: collapse; }
+/* ↔️ (16.12.26) בלי גלילה לרוחב: כותרות בשורה אחת, התוכן יורד שורה */
+table.data th { white-space: nowrap; }
+table.data td { overflow-wrap: break-word; }
 table.data th, table.data td { padding: 9px 12px; text-align: right; border-bottom: 1px solid var(--border); }
 table.data th { background: var(--surface-2); font-size: var(--fs-sm); color: var(--text-soft); font-weight: 700; position: sticky; top: 0; z-index: 2; }
 table.data tbody tr { cursor: pointer; }
