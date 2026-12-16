@@ -415,3 +415,10 @@ test('🔒 סגירת הרשימה ל-15: כפתור לכספים בממתין �
   assert.match(js, /class="pay-late-lock" title="הגיע אחרי שהרשימה ל-\$\{dmy15\(i\.closedRun\)\} נסגרה/);
   assert.match(css, /\.pay-closed \{/);
 });
+
+test('🔒 סגירת הרשימה — באג (16.12.26, בדפדפן): המנעול חסר ב-UI ("undefined" על המסך), והלחיצה לא עשתה כלום (המאזין היה על ‎.pay-body‎)', () => {
+  const uiIcons = js.slice(js.indexOf('const UI = {'), js.indexOf('};', js.indexOf('const UI = {')));
+  assert.match(uiIcons, /\n    lock: '/, 'ui(\'lock\') — מ-UI');
+  for (const m of js.matchAll(/ui\('([a-zA-Z]+)'\)/g)) assert.ok(uiIcons.includes(`\n    ${m[1]}: '`), `אייקון חסר ב-UI: ${m[1]}`);
+  assert.match(js, /main\.querySelector\('\.pay-closed'\)\?\.addEventListener\('click'/);
+});
