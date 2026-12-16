@@ -1227,11 +1227,11 @@
     const allCell = (i) => (i.stage === 'pending'
       ? `${i.paidHow === 'guess' || i.paidHow === 'board' ? payCell(i) : `<span class="pill p-warn">ממתין לתשלום</span><div class="muted small">${i.payDay ? `ב-${dm(i.payDay)}` : 'חסר תנאי תשלום'}</div>`}`
       : payCell(i));
-    // 💡 הצעה — שלושה כפתורי אייקון בלבד (16.12.26), ההסבר בריחוף: ✓ שולם · ✕ לא זה (לא יוצע שוב) · 🔗 שיוך לתשלום אחר
+    // 💡 כפתורי הכספים מתחת למועד — אייקון בלבד, כמו שאר הלוח (16.12.26), ההסבר בריחוף: ✓ שולם · ✕ לא זה (לא יוצע שוב) · 🔗 שיוך לתשלום אחר
     const icoBtn = (cls, icon, label, ref) => `<button type="button" class="btn small icon-only ${cls}" data-ref="${esc(ref)}" title="${label}" aria-label="${label}">${ui(icon)}</button>`;
     const sugActs = (i) => `<div class="pay-acts">${icoBtn('pay-confirm ok', 'check', 'כן, שולם מזה', i.ref)}${icoBtn('ghost pay-notthis', 'x', 'לא זה — לא יוצע שוב לשורה', i.ref)}${icoBtn('ghost pay-link', 'link', 'שיוך לתשלום אחר', i.ref)}</div>`;
     const first = (i) => (r.view === 'all' ? allCell(i) : r.view === 'pending'
-      ? `${dayCell(i)}${i.paidHow === 'guess' || i.paidHow === 'board' ? `<div>${payCell(i)}</div>` : ''}${r.canConfirm && i.paidHow === 'guess' && i.paySuggest ? sugActs(i) : r.canConfirm ? `<div class="pay-acts">${i.paidHow === 'guess' || i.paidHow === 'board' ? `<button type="button" class="btn small pay-confirm" data-ref="${esc(i.ref)}" title="שולם בוודאות — להוציא מ'ממתין לתשלום'">${ui('check')}<span>שולם</span></button>` : ''}${i.paidHow === 'board' ? '' : `<button type="button" class="btn small ghost pay-link" data-ref="${esc(i.ref)}" title="${i.paidHow === 'guess' ? 'לא התשלום הזה? לשייך לתשלום אחר שיצא' : 'לשייך לתשלום שכבר יצא (העברה / המחאה)'}">${ui('link')}<span>${i.paidHow === 'guess' ? 'שיוך אחר' : 'שיוך לתשלום'}</span></button>`}</div>` : ''}`
+      ? `${dayCell(i)}${i.paidHow === 'guess' || i.paidHow === 'board' ? `<div>${payCell(i)}</div>` : ''}${r.canConfirm && i.paidHow === 'guess' && i.paySuggest ? sugActs(i) : r.canConfirm ? `<div class="pay-acts">${i.paidHow === 'guess' || i.paidHow === 'board' ? icoBtn('pay-confirm ok', 'check', 'שולם בוודאות — להוציא מ\'ממתין לתשלום\'', i.ref) : ''}${i.paidHow === 'board' ? '' : icoBtn('ghost pay-link', 'link', i.paidHow === 'guess' ? 'לא התשלום הזה? לשייך לתשלום אחר שיצא' : 'שיוך לתשלום שכבר יצא (העברה / המחאה)', i.ref)}</div>` : ''}`
       : payCell(i));
     // 🧾 "חשבונית ספק" (כספים ומנהל מערכת): טיוטא שכבר נוצרה — קישור; אחרת כפתור (בינתיים — קבלות סחורה)
     // טיוטא שכבר נוצרה — מי יצר ומתי ("API VPLANS" בפריוריטי בלבל — 02.12.26)
@@ -1306,7 +1306,7 @@
     const closingHead = `<tr>${COLS.map(([k, label]) => `<th scope="col" aria-sort="${closeSort.key === k ? (closeSort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="pay-sort" data-k="${k}">${esc(label)}<span aria-hidden="true">${closeSort.key === k ? (closeSort.dir === 'asc' ? '▲' : '▼') : '↕'}</span></button></th>`).join('')}<th scope="col"><span class="sr-only">חשבונית ספק</span></th></tr>`;
     // 💡 הצעה (06.12.26): נמצא תשלום באותו סכום (מההעברות וההמחאות מתחילת 2026) — "שולם" לאשר, "שיוך אחר" לתקן
     const proposalCell = (i) => (i.proposal
-      ? `<div><span class="pill ${i.ambiguous ? 'p-warn' : 'p-brand'}" title="תשלום באותו סכום לאותו ספק — עוד לא אושר">${ui('alert')} ${i.ambiguous ? 'הצעה — לבדיקה' : 'הצעה · לפי סכום'}</span>${i.exVat ? '<div class="muted small">ללא מע״מ</div>' : ''}</div>${r.canConfirm ? `<div class="pay-acts"><button type="button" class="btn small pay-confirm" data-ref="${esc(i.ref)}" title="זה התשלום — לסמן שולם">${ui('check')}<span>שולם</span></button><button type="button" class="btn small ghost pay-link" data-ref="${esc(i.ref)}" title="לא התשלום הזה? לשייך לתשלום אחר שיצא">${ui('link')}<span>שיוך אחר</span></button></div>` : ''}`
+      ? `<div><span class="pill ${i.ambiguous ? 'p-warn' : 'p-brand'}" title="תשלום באותו סכום לאותו ספק — עוד לא אושר">${ui('alert')} ${i.ambiguous ? 'הצעה — לבדיקה' : 'הצעה · לפי סכום'}</span>${i.exVat ? '<div class="muted small">ללא מע״מ</div>' : ''}</div>${r.canConfirm ? `<div class="pay-acts">${icoBtn('pay-confirm ok', 'check', 'זה התשלום — לסמן שולם', i.ref)}${icoBtn('ghost pay-link', 'link', 'לא התשלום הזה? לשייך לתשלום אחר שיצא', i.ref)}</div>` : ''}`
       : '');
     // 🧾 תשלום בלי חשבונית (סעיף 15, 10.12.26): הוראת קבע / העברה / המחאה שאין עליה מסמך בלוח. "יש כבר חשבונית" — חשבונית ספק פתוחה
     // באותו סכום (רק לשייך); "לבדיקה" — הוראת קבע ועוד העברה באותו סכום (אולי שולם פעמיים)

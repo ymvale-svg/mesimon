@@ -186,8 +186,10 @@ test('תשלומים — המועד: בלי "באיחור" / "לא שולם" מ�
   assert.match(pay, /חזרה למועד המקורי/);
   assert.match(pay, /api\('POST', '\/api\/priority\/payments\/move', \{ ref: b\.dataset\.ref, to: m\.dataset\.m \}\)/);
   // שיוך לתשלום — לכספים, גם "שיוך אחר" ל"נראה ששולם"
-  assert.match(pay, /class="btn small ghost pay-link"/);
-  assert.match(pay, /'שיוך אחר' : 'שיוך לתשלום'/);
+  // מתחת למועד — כפתורי אייקון בלבד, כמו שאר הלוח (16.12.26); ההסבר בריחוף
+  assert.match(pay, /icoBtn\('ghost pay-link', 'link', i\.paidHow === 'guess' \? 'לא התשלום הזה\? לשייך לתשלום אחר שיצא' : 'שיוך לתשלום שכבר יצא/);
+  assert.match(pay, /icoBtn\('pay-confirm ok', 'check', 'שולם בוודאות/);
+  assert.doesNotMatch(pay, /<span>שיוך לתשלום<\/span>|<span>שיוך אחר<\/span>/);
   assert.match(pay, /api\('POST', '\/api\/priority\/payments\/link', \{ ref: b\.dataset\.ref, payment: x\.dataset\.p, payer: x\.dataset\.payer \|\| '' \}\)/);
   // 🏢 גם התשלומים של אשל (09.12.26) — עם הסמל של אשל; "שולם מחשבון אשל" בלשונית "שולם"
   assert.match(pay, /o\.fromPayer/);
