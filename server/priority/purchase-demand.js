@@ -1429,6 +1429,9 @@ async function chooseWarehouse(s) {
 /** "תאריך …", "פרויקט …", "מחסן …", "סביבה" — בכל שלב */
 const DATE_CMD = /^\s*(?:תאריך|לתאריך|ל-?)\s*[:\-–]?\s*(.+)$/;
 const PROJECT_CMD = /^\s*(?:פרויקט|לשנות פרויקט|שנה פרויקט|פרויקט אחר)(?=[\s:\-–]|$)\s*[:\-–]?\s*([\s\S]*)$/;
+const CHANGE_VERB = '(?:תשנה|שנה|לשנות|תעביר|העבר|להעביר|תחליף|החלף|להחליף)';
+const CHANGE_PROJECT_CMD = new RegExp(`^\\s*${CHANGE_VERB}\\s+(?:את\\s+)?(?:ה)?פרויקט(?:\\s+(?:של|ב)\\s*(?:ה)?(?:דרישת|דרישה)(?:\\s+(?:ה)?רכש)?)?(?:\\s+(?:ל-?|אל)\\s*([\\s\\S]*)|\\s*)$`);
+const CHANGE_TO_CMD = new RegExp(`^\\s*${CHANGE_VERB}\\s+(?:את\\s+(?:הדרישה|זה)\\s+)?ל-?\\s*(\\S[\\s\\S]{0,60})$`);
 const BUILDING_CMD = /^\s*(?:חלק בפרויקט|חלק|חלק אחר|לשנות חלק|בניין|מבנה|לשנות בניין|בניין אחר|מבנה אחר|תת פרק|תת פרק אחר|לשנות תת פרק|אזור|אזור אחר|לשנות אזור)(?=[\s:\-–]|$)\s*[:\-–]?\s*([\s\S]*)$/;
 const WAREHOUSE_CMD = /^\s*(?:מחסן|לשנות מחסן|שנה מחסן|מחסן אחר)(?=[\s:\-–]|$)\s*[:\-–]?\s*([\s\S]*)$/;
 const COMPANY_CMD = /^\s*(?:סביבה|סביבה אחרת|חברה|חברה אחרת|לשנות סביבה|לשנות חברה)\s*$/;
@@ -1453,6 +1456,16 @@ async function headerCommand(s, t) {
     if (c) { s.demandCode = c; s.codeFrom = 'user'; Prefs.set(s.uid, s.company, 'demandCode', c.code); return back(s, `📋 עודכן: *${c.des}*.`); }
     if (codes.length > 1) return askCode(s, codes);
     return back(s, codes.length ? `📋 ${codes[0].des} — הרשימה היחידה בחברה.` : '📋 אין בחברה רשימות מאשרים לדרישות.');
+  }
+  // 🗣 "תשנה את הפרויקט של דרישת הרכש (ל…)" — כמו "פרויקט …" (סקירה 16.12.26: "לא הבנתי", והפריטים אבדו)
+  const vm = t.match(CHANGE_PROJECT_CMD);
+  if (vm) return headerCommand(s, `פרויקט ${vm[1]}`.trim());
+  // "תשנה למגרש 50" — רק כשהשם הוא באמת פרויקט; אחרת — לא שלי (עריכת פריטים)
+  const tm = t.match(CHANGE_TO_CMD);
+  if (tm && s.company) {
+    const all = await projectsFor(s);
+    const found = await GR._findProjects(all, tm[1]).catch(() => ({ list: [] }));
+    if (found.list.length) return headerCommand(s, `פרויקט ${tm[1]}`);
   }
   const pm = t.match(PROJECT_CMD);
   if (pm) {
