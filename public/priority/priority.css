@@ -479,6 +479,11 @@ button.kpi:hover:not([aria-pressed="true"]) { background: var(--surface-2); }
 .pay-t td.pay-amt, .pay-t td.num, .pay-t td.pay-day { white-space: nowrap; }
 .pay-t td.pay-inv { white-space: nowrap; width: 1%; }
 .pay-t td .ltr-inline { overflow-wrap: anywhere; }
+/* ↔️ (16.12.26) במחשב — הכותרת והתוכן ממורכזים בכל עמודה (בטלפון — כרטיסים, כמו קודם) */
+@media (min-width: 761px) {
+  table.t.pay-t th, table.t.pay-t td { text-align: center; }
+  .pay-t td .pay-acts, .pay-t td .pay-pay-btns { justify-content: center; }
+}
 
 .pay-head .row-actions { flex: none; }
 /* שולם — ירוק; לא שולם — פס אדום בצד בלבד, בלי רקע (הוחלט 02.12.26: ב"ממתין" כמעט הכל לא שולם, והטבלה הייתה כולה ורודה) */

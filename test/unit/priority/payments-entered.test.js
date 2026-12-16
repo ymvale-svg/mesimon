@@ -57,3 +57,8 @@ test('במסך: "ישולם ב-" בלי השורה מתחת, תאריך קליט
   assert.match(pr, /DOCNO,CURDATE,UDATE,SUPNAME/);
   assert.match(pr, /IVNUM,IVDATE,TYPEDDATE,SUPNAME/);
 });
+
+test('במסך (16.12.26): בטבלת התשלומים — הכותרת והתוכן ממורכזים (במחשב)', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../../../public/priority/priority.css'), 'utf8');
+  assert.match(css, /@media \(min-width: 761px\) \{\s*table\.t\.pay-t th, table\.t\.pay-t td \{ text-align: center; \}/);
+});
