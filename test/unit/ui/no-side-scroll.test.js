@@ -13,7 +13,6 @@ const path = require('node:path');
 const PUB = path.join(__dirname, '..', '..', '..', 'public');
 const css = fs.readFileSync(path.join(PUB, 'priority', 'priority.css'), 'utf8');
 const js = fs.readFileSync(path.join(PUB, 'priority', 'priority.js'), 'utf8');
-const main = fs.readFileSync(path.join(PUB, 'css', 'styles.css'), 'utf8');
 
 test('טבלאות בפריוריטי: התוכן יורד שורה', () => {
   assert.match(css, /table\.t th, table\.t td \{[^}]*white-space: normal;/);
@@ -31,8 +30,10 @@ test('לשוניות הסינון נשברות לשורה, מטריצת ההרש
   assert.doesNotMatch(css, /\.mtx \{[^}]*min-width: \d/);
 });
 
-test('משימון: תאי טבלה לא נעולים לשורה אחת', () => {
-  assert.doesNotMatch(main, /table\.data \{[^}]*white-space: nowrap/);
+test('פסי לשוניות בפריוריטי לא נגללים לרוחב (התפריט, ההגדרות בטלפון, האישורים)', () => {
+  assert.deepEqual(css.match(/^.*overflow-x: auto.*$/gm), ['.scroll { overflow-x: auto; }'], 'רק רשת ביטחון לטבלה — כל פס אחר עובר שורה');
+  assert.match(css, /\.set-rail \{[^}]*flex-wrap: wrap;/);
+  assert.match(css, /\.appr \.seg \{[^}]*flex-wrap: wrap;/);
 });
 
 test('האריח "כל המועדים" (לא "הכל") עם הסבר בריחוף', () => {

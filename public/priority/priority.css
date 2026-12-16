@@ -54,7 +54,8 @@ code, .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px;
 .brand-x { width: 1px; height: 22px; background: var(--border-strong); }
 .brand-prio { display: inline-flex; align-items: center; gap: 6px; color: var(--prio-name); font-weight: 700; font-size: 16px; }
 .brand-prio img { width: 19px; height: 23px; display: block; }
-.tabs { display: flex; gap: 4px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; min-width: 0; }
+/* ↔️ (16.12.26) בלי גלילה לרוחב — מה שלא נכנס עובר לשורה שנייה */
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; min-width: 0; }
 .tabs::-webkit-scrollbar { display: none; }
 .tabs a { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px; border-radius: 8px; color: var(--soft); text-decoration: none; font-weight: 600; white-space: nowrap; flex: none; }
 .tabs a svg { width: 17px; height: 17px; flex: none; }
@@ -389,8 +390,7 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: flex; flex-directio
 @media (max-width: 760px) {
   .appr-wide { display: none; }
   .appr-cards { display: block; }
-  .appr .chips { flex-wrap: nowrap; overflow-x: auto; padding-inline: 14px; }
-  .appr .chip { white-space: nowrap; }
+  .appr .chips { flex-wrap: wrap; padding-inline: 14px; }
 }
 
 /* 💰 תשלומים ל-15 */
@@ -670,7 +670,7 @@ table.defs td.ltr { text-align: right; direction: ltr; unicode-bidi: isolate; }
 .appr-t td .sub { display: block; }
 
 /* ✍️ שתי לשוניות שוות — ממתין לאישורי · שלחתי לאישור (01.12.26) */
-.appr .seg { display: flex; padding: 0 18px; border-bottom: 1px solid var(--border); overflow-x: auto; }
+.appr .seg { display: flex; flex-wrap: wrap; padding: 0 18px; border-bottom: 1px solid var(--border); }
 .appr .seg-t { border: 0; background: none; padding: 12px 16px 10px; font-weight: 700; font-size: 16px; color: var(--soft); border-bottom: 3px solid transparent; display: inline-flex; gap: 8px; align-items: center; white-space: nowrap; }
 .appr .seg-t[aria-selected="true"] { color: var(--brand-ink); border-bottom-color: var(--brand); }
 .appr .seg-t .cnt { background: var(--surface-2); color: var(--text); border-radius: 999px; padding: 0 8px; font-size: 13px; }
@@ -961,9 +961,9 @@ th[aria-sort="ascending"] .pay-sort span, th[aria-sort="descending"] .pay-sort s
 .set-body [data-set][hidden] { display: none; }
 @media (max-width: 900px) {
   .set-shell { grid-template-columns: 1fr; gap: 12px; }
-  .set-rail { position: sticky; top: 56px; z-index: 3; max-height: none; flex-direction: row; overflow-x: auto; gap: 4px; padding: 6px; box-shadow: none; }
+  .set-rail { position: sticky; top: 56px; z-index: 3; max-height: none; flex-direction: row; flex-wrap: wrap; gap: 4px; padding: 6px; box-shadow: none; }
   .set-rail-h, .set-grp-h { display: none; }
-  .set-grp { flex-direction: row; gap: 4px; }
+  .set-grp { flex-direction: row; flex-wrap: wrap; gap: 4px; }
   .set-item { white-space: nowrap; min-height: 34px; }
   .set-item[aria-current="page"]::before { display: none; }
 }
