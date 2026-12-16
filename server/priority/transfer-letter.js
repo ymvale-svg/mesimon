@@ -148,7 +148,7 @@ const BOX = '#d9d9d9';
  * המכתב — בדיוק בפורמט הטופס של אשל הירדן (07.12.26), זהה בכל החברות: לוגו, שם החברה וח.פ.; לכבוד / בנק / תאריך / לידי; הנדון: העברה בנקאית;
  * 1. הסכום, במילים, החשבון שלנו, חשבון הספק (לחן / בנק / סניף / ע"ש / IBAN); 2. פרוט לרישום בהנה"ח; 3. סוג הפעולה
  * ("עותק למשרדנו" שבטופס — הוסר); 4. פרטי העברה; הכינה, חתימות (מורשי החתימה; בלעדיהם — מנכ"ל ויו"ר); בתחתית — הכתובת והטלפון.
- * עם לוגו — בלי השם והח.פ. מתחתיו (16.12.26). פקס — לא רלוונטי.
+ * פקס — לא רלוונטי.
  * ‎d‎: ‎{ company: { name, vat, logo, address, phone }, bank, ourAccount, attn, date, approved, pct, wtax, net, supplier: { name, code },
  * supplierBank: { bank, bankName, branch, account, iban }, details, kind, preparedBy }‎
  */
@@ -186,15 +186,12 @@ async function draw(doc, f, d) {
     const hh = (w / img.width) * img.height;
     page.drawImage(img, { x: mid - w / 2, y: y - hh, width: w, height: hh });
     y -= hh + 14;
-    y -= 20;
-  } else {
-    // 🏷️ (16.12.26) עם לוגו — בלי שם החברה והח.פ. מתחתיו ("לא במקום": השם כבר ב"ע"ש" של החשבון שלנו); בלי לוגו — השם בראש
-    y -= 6;
-    T(company.name ?? '', { x: mid, y, size: 15, font: f.bold, align: 'center' });
-    y -= 16;
-    if (company.vat) T(`ח.פ. ${company.vat}`, { x: mid, y, size: 11, font: f.bold, align: 'center' });
-    y -= 34;
-  }
+  } else y -= 6;
+  // שם החברה והח.פ. מתחת ללוגו — נשארים (16.12.26: "לא להוריד את שם החברה והח.פ.")
+  T(company.name ?? '', { x: mid, y, size: 15, font: f.bold, align: 'center' });
+  y -= 16;
+  if (company.vat) T(`ח.פ. ${company.vat}`, { x: mid, y, size: 11, font: f.bold, align: 'center' });
+  y -= 34;
 
   // לכבוד
   U('לכבוד', { x: right, y });
