@@ -112,6 +112,9 @@ a.tile:hover { transform: translateY(-2px); box-shadow: var(--shadow); border-co
 .hint { font-size: 12.5px; color: var(--mute); }
 .row-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .scroll { overflow-x: auto; }
+/* 🐞 (16.12.26 — "גלילה של המסך למטה מביאה לכלום"): תווית נסתרת (‎.sr-only‎, ‎position: absolute‎) בתוך טבלה שגוללת במסגרת
+   שלה "ברחה" מהמסגרת והאריכה את הדף — דף ריק מתחת לטבלה. המסגרת היא עכשיו האב שלה, והתווית נשארת בפנים */
+.scroll, .sticky-wrap { position: relative; }
 table.t { width: 100%; border-collapse: collapse; font-size: 14px; }
 table.t th, table.t td { text-align: start; padding: 7px 8px; border-top: 1px solid var(--border); white-space: nowrap; vertical-align: middle; }
 table.t th { font-size: 12.5px; color: var(--mute); font-weight: 600; border-top: 0; }
@@ -485,11 +488,12 @@ button.kpi:hover:not([aria-pressed="true"]) { background: var(--surface-2); }
 .pay-amt { font-weight: 700; }
 /* לוח התשלומים — לכל רוחב המסך (‎.main.full‎), והטבלה נכנסת בלי גלילה לרוחב (02.12.26): טקסט ארוך יורד שורה, לא מרחיב */
 .main.full { max-width: none; }
-.pay-t th { white-space: normal; }
-.pay-t td { vertical-align: top; white-space: normal; min-width: 0; padding-inline: 6px; }
+/* 🐞 (16.12.26) ‎table.t.pay-t‎ — ‎table.t td { nowrap }‎ גבר על ‎.pay-t td‎, ושם ספק ארוך לא ירד שורה (והטבלה נגללה לרוחב) */
+table.t.pay-t th { white-space: normal; }
+table.t.pay-t td { vertical-align: top; white-space: normal; min-width: 0; padding-inline: 6px; }
 .pay-t td.pay-sup { min-width: 120px; }
-.pay-t td.pay-amt, .pay-t td.num, .pay-t td.pay-day { white-space: nowrap; }
-.pay-t td.pay-inv { white-space: nowrap; width: 1%; }
+table.t.pay-t td.pay-amt, table.t.pay-t td.num, table.t.pay-t td.pay-day { white-space: nowrap; }
+table.t.pay-t td.pay-inv { white-space: nowrap; width: 1%; }
 .pay-t td .ltr-inline { overflow-wrap: anywhere; }
 /* ↔️ (16.12.26) במחשב — הכותרת והתוכן ממורכזים בכל עמודה (בטלפון — כרטיסים, כמו קודם) */
 @media (min-width: 761px) {
@@ -787,8 +791,21 @@ input.aa-name { max-width: 280px; }
 .mbtns .btn .ico, .qa .btn .ico { width: 14px; height: 14px; }
 
 /* 🔗 סגירת חשבוניות — התזכורת לספק בשורה; 📅 להעביר ל-15 אחר */
-.pay-nag-c { min-width: 170px; }
-.pay-nag-c .btn { display: flex; margin-top: 4px; }
+/* 🔗 (16.12.26 — "הכל בתוך מסך אחד, בלי להזיז את הטבלה ימינה ושמאלה"): אייקונים במקום כיתובים — הסוג, השיוך, החשבונית
+   מהמייל והתזכורת; ההסבר בריחוף */
+.pay-nag-row { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: center; }
+.pay-kind { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.pay-kind .ico { width: 15px; height: 15px; }
+.pay-ex { display: flex; align-items: center; justify-content: center; gap: 2px; margin-top: 3px; white-space: nowrap; }
+.pay-ex-iv { display: inline-flex; align-items: center; gap: 3px; color: var(--ok); font-weight: 700; font-size: 12.5px; }
+.pay-ex-iv .ico { width: 14px; height: 14px; }
+.pay-mail-big { all: unset; box-sizing: border-box; display: inline-flex; flex-direction: column; align-items: center; gap: 1px; padding: 4px 8px; border: 1px solid color-mix(in srgb, var(--ok) 45%, var(--surface)); border-radius: 10px; background: color-mix(in srgb, var(--ok) 9%, var(--surface)); color: var(--ok); font-size: 12px; font-weight: 700; cursor: pointer; }
+.pay-mail-big .ico { width: 28px; height: 28px; }
+.pay-t td .pay-mail-big .ltr-inline, .pay-t td .pay-ex .ltr-inline { white-space: nowrap; overflow-wrap: normal; }
+.pay-mail-big:hover { background: color-mix(in srgb, var(--ok) 18%, var(--surface)); }
+.pay-mail-big:focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; }
+.pay-close-t td.pay-sup { min-width: 110px; }
+.pay-close-t td[data-label="חברה"], .pay-close-t td[data-label="פרויקט"] { min-width: 70px; }
 /* 🔗 סגירת חשבוניות (03.12.26): מיון בכותרות, סיכום, גרירת קובץ לשורה */
 .pay-sort { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; border-radius: 4px; }
 .pay-sort span { font-size: 11px; opacity: .55; }
@@ -807,15 +824,16 @@ th[aria-sort="ascending"] .pay-sort span, th[aria-sort="descending"] .pay-sort s
 .pay-close-t tr.pay-hit td { background: color-mix(in srgb, var(--ok, #2e7d32) 8%, transparent); }
 .pay-close-t tr.pay-match td { background: color-mix(in srgb, var(--prio) 12%, transparent) !important; }
 .pay-hit-pill { display: inline-block; margin-block-end: 4px; }
-.pay-close-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 12px; align-items: start; }
-.pay-inbox { position: sticky; top: 8px; border: 1px solid var(--border); border-radius: 10px; padding: 10px; max-height: 80vh; overflow: auto; }
+.pay-close-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 12px; align-items: start; }
+/* האינבויס — בצד, נצמד מתחת לפס העליון ובגובה המסך (גולל בתוך עצמו) */
+.pay-inbox { position: sticky; top: calc(var(--top-h, 0px) + 8px); border: 1px solid var(--border); border-radius: 10px; padding: 10px; max-height: calc(100dvh - var(--top-h, 0px) - 16px); overflow: auto; }
 .pay-inbox h3 { margin: 0 0 4px; font-size: 1rem; }
 .pay-inbox-l { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
 .pay-inbox-i { display: grid; gap: 2px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; cursor: grab; background: var(--surface); }
 .pay-inbox-i.has { border-color: var(--prio); }
 .pay-inbox-i:focus-visible { outline: 2px solid var(--prio); }
 /* מסך שאינו רחב — האינבויס מעל הטבלה, כרטיסים בשורה (הטבלה צריכה את כל הרוחב) */
-@media (max-width: 1999px) {
+@media (max-width: 1279px) {
   .pay-close-wrap { grid-template-columns: 1fr; }
   .pay-inbox { order: -1; position: static; max-height: 260px; }
   .pay-inbox-l { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
@@ -1065,3 +1083,18 @@ table.t tr.cf-head > th { position: sticky; top: var(--top-h, 0px); z-index: 3; 
 .cf-sortable:hover { color: var(--brand-ink); }
 .cf-sortable[aria-sort="ascending"]::after { content: ' ↑'; color: var(--brand-ink); }
 .cf-sortable[aria-sort="descending"]::after { content: ' ↓'; color: var(--brand-ink); }
+
+/* ⓘ הסבר באייקון (16.12.26, ‎info-tip.js‎) — במקום פסקת הסבר; ההסבר בחלונית במעבר עכבר / מקלדת / נגיעה */
+.info-i { all: unset; box-sizing: border-box; display: inline-grid; place-items: center; width: 22px; height: 22px; margin-inline-start: 4px; border-radius: 50%; color: var(--mute); font-size: 17px; font-weight: 400; line-height: 1; vertical-align: middle; cursor: help; }
+.info-i:hover, .info-i[aria-expanded="true"] { color: var(--brand-ink, var(--brand)); background: var(--brand-light); }
+.info-i:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.info-pop { position: fixed; z-index: 80; width: max-content; max-width: min(420px, calc(100vw - 16px)); padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.06), 0 12px 32px -10px rgba(15,23,42,.3); font-size: 13.5px; font-weight: 400; line-height: 1.55; white-space: normal; }
+@media (pointer: coarse) { .info-i { width: 32px; height: 32px; } }
+
+/* 📏 סגירת חשבוניות (16.12.26): הסיכום — שורה דקה אחת במקום שלוש קופסאות; התזכורות — שורה קטנה עם ⓘ */
+.pay-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; margin-bottom: 8px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2, var(--surface)); font-size: 13.5px; color: var(--mute); }
+.pay-strip b { color: var(--text); font-size: 15px; margin-inline-start: 4px; }
+.pay-nagline { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--soft); }
+.pay-nagline .ico { width: 15px; height: 15px; }
+.pay-proj { display: flex; align-items: center; justify-content: center; gap: 3px; }
+.pay-proj .ico { width: 12px; height: 12px; }

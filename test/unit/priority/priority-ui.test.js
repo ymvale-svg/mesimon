@@ -288,7 +288,8 @@ test('🎨 סבב עיצוב 02.12.26: אייקונים בכפתורים, פרי
   assert.match(js, /class="btn small icon-only" id="appr-refresh" aria-label="רענון" title="רענון">\$\{ui\('refresh'\)\}/);
   assert.match(js, /title="פתיחה בפריוריטי"' : ''\}>/);
   assert.match(js, /<span class="sr-only">\$\{compact \? 'פתיחה בפריוריטי' : ''\}/);
-  for (const k of ['invoice', 'undo']) assert.match(js, new RegExp(`\\$\\{ui\\('${k}'\\)\\}<span>`), k);
+  // אייקון ואחריו כיתוב (חשבונית במייל — האייקון והמספר, 16.12.26)
+  for (const k of ['invoice', 'undo']) assert.match(js, new RegExp(`\\$\\{ui\\('${k}'\\)\\}<span[ >]`), k);
   // העברה / המחאה בשורה — אייקון בלבד (10.12.26), ראו הבדיקה בסוף הקובץ
   assert.doesNotMatch(js, /שולם ✓/, 'סימן ✓ כתו — SVG');
   // החלפת הכיתוב בזמן טעינה — רק ב-span, האייקון נשאר
