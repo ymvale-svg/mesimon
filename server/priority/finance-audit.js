@@ -7,7 +7,7 @@
 const D = require('../core').Db;
 
 const ORG = 1;
-const ACTIONS = Object.freeze(['payment-draft', 'mark-paid', 'unmark-paid', 'supplier-invoice', 'export-xlsx']);
+const ACTIONS = Object.freeze(['payment-draft', 'mark-paid', 'unmark-paid', 'supplier-invoice', 'export-xlsx', 'close-run', 'reopen-run']);
 
 /** מיסוך חשבון: רק 4 התווים האחרונים ("…2742"); קצר מזה — כולו מוסתר */
 const mask = (v) => { const s = String(v ?? '').trim(); return !s ? '' : s.length > 4 ? `…${s.slice(-4)}` : '…'; };

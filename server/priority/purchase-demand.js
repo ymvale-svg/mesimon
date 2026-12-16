@@ -31,6 +31,7 @@ const Prefs = require('./priority-prefs');
 const Lists = require('./priority-lists');
 const ProjectLists = require('./project-lists');
 const Access = require('./priority-access');
+const ProjectScope = require('./project-scope');
 const Chain = require('./priority-chain');
 const LineCmd = require('./line-commands');
 const Approvals = require('./priority-approvals');
@@ -53,7 +54,9 @@ const FILES_DIR = () => path.join(D.UPLOADS_DIR, 'purchase-demand');
 // שגיאות הקלדה ליד "רכש" (סקירה 9.12.26: "דרשת רכש" נענה "כתוב 'דרישת רכש'"): "דרשת", "דריש", "דרישה", "ר כש", "רכשת".
 // "דרשת" / "דריש" — רק עם "רכש" אחריהן ("דרשת ממנו?" היא מילה רגילה)
 const RAKASH = 'ר\\s?כ[שס](?:ת(?=[\\s,.!:\\-–]|$))?(?!ים)';
-const TRIGGER = new RegExp(`(?:דרישת|דרישות|דרישה|דרשת|דריש)\\s*${RAKASH}`, 'u');
+// אות אחת שגויה ב"דרישת" (16.12.26: "דריכת רכש" לא זוהה, וה-AI ענה "לא פתוח לך בבוט") — רק עם "רכש" אחריה
+const TYPO = String.raw`(?:\p{L}רישת|ד\p{L}ישת|דר\p{L}שת|דרי\p{L}ת|דריש\p{L})`;
+const TRIGGER = new RegExp(`(?:דרישת|דרישות|דרישה|דרשת|דריש|${TYPO})\\s*${RAKASH}`, 'u');
 const GR_TRIGGER = /קבלת\s*סחורה/;
 // רק כשזו כל ההודעה — "שלח גם 3 שקי מלט" הוא פריט, לא סיום
 // "שלח את ההזמנה לכאן" / "תשלח את הדרישה" (סקירה 14.12.26: הפך לשם הפריט בשאלה "התכוונת ל…") — גם סיום
@@ -132,7 +135,7 @@ const docId = (userId) => { const s = load(userId); return fresh(s) ? String(s.p
  * "דרישה" בתחילת הבקשה — תמיד דרישת רכש (הוחלט 20.11.26, ישראל: "כל עוד מופיעה המילה דרישה לפני — הכוונה לרכש"):
  * "דרישה", "דרישת מלט 10 שקים", "בוקר טוב, אני רוצה לעשות דרישה", "תפתח לי דרישה". באמצע משפט ("יש דרישה של העירייה…") — לא
  */
-const ASK = new RegExp(String.raw`^\P{L}*(?:(?:בוקר טוב|ערב טוב|צהריים טובים|היי|שלום|אהלן)\P{L}*)?(?:(?:אני\s+)?(?:רוצה|צריך|צריכה|מבקש|מבקשת)\s+(?:ל(?:עשות|פתוח|הוציא|בצע|הגיש)\s+)?|(?:ת?פתח|תפתחי|ת?עשה|תעשי|תוציא|תוציאי|לפתוח|לעשות|להוציא|לבצע)\s+(?:לי\s+)?)?(?:בבקשה\s+)?(?:עוד\s+)?(?:דריש(?:ה|ת|ות)(?:\s*${RAKASH})?|(?:דרשת|דריש)\s*${RAKASH})(?=[\s,.!:\-–]|$)`, 'u');
+const ASK = new RegExp(String.raw`^\P{L}*(?:(?:בוקר טוב|ערב טוב|צהריים טובים|היי|שלום|אהלן)\P{L}*)?(?:(?:אני\s+)?(?:רוצה|צריך|צריכה|מבקש|מבקשת)\s+(?:ל(?:עשות|פתוח|הוציא|בצע|הגיש)\s+)?|(?:ת?פתח|תפתחי|ת?עשה|תעשי|תוציא|תוציאי|לפתוח|לעשות|להוציא|לבצע)\s+(?:לי\s+)?)?(?:בבקשה\s+)?(?:עוד\s+)?(?:דריש(?:ה|ת|ות)(?:\s*${RAKASH})?|(?:דרשת|דריש|${TYPO})\s*${RAKASH})(?=[\s,.!:\-–]|$)`, 'u');
 const isTrigger = (text) => { const t = String(text ?? ''); return TRIGGER.test(t) || ASK.test(t); };
 /** הבקשה בלי מילות הפתיחה: "דרישת מלט 10 שקים" ← "מלט 10 שקים" */
 const afterTrigger = (t) => (ASK.test(t) ? t.replace(ASK, '') : t.replace(TRIGGER, ''));
@@ -1087,7 +1090,11 @@ async function startRebuild(user, rb) {
 
 // רק קודים של חברות מוכרות — ערך אחר ב-PRIORITY_COMPANIES (שגיאת הקלדה, ‎__none__‎) אינו סביבה
 // ועם ‎uid‎ — רק החברות שהעובד משויך אליהן (מטריצת ההרשאות, ‎priority-access.js‎)
-const writable = (uid = null) => Access.filterForUser(uid, Priority.allowed().filter((c) => Priority.COMPANIES.some((x) => x.code === c)));
+// 🏗️ ועובד פרויקט — רק החברות של הפרויקטים שלו (אלעד: אשל הירדן ואלעד סנטר; חיפה: אשל הירדן — 16.12.26)
+const writable = (uid = null) => {
+  const list = Access.filterForUser(uid, Priority.allowed().filter((c) => Priority.COMPANIES.some((x) => x.code === c)));
+  return uid ? ProjectScope.companies(ProjectScope.of(uid), list) : list;
+};
 
 /**
  * באיזו סביבה (חברה)? כשפתוחות הרבה חברות — כפתורים לשלוש: החברות שבהן העובד פתח דרישות לאחרונה (לפי שם המשתמש שלו
@@ -1138,11 +1145,16 @@ async function afterCompany(s, pre = []) {
     // 📁 הסדר (הוחלט 26.11.26): חברה ← פרויקט (מגרש) ← תת פרק ← מק"ט ← משאב. הפרויקט (שונה 13.12.26): הבקשה
     // ("דרישת רכש לנהריה") ← פרויקט יחיד ← הבחירה האחרונה, בלי לעצור — מוצגת בשלב הפריטים עם "פרויקט …" לשינוי;
     // אין אף אחד מהם — שאלה
-    const all = await projectsOf(s.company);
+    const all = await projectsFor(s);
     const hinted = s.partHint ? projectFromText(all, s.partHint) : null;
     const lastCode = s.noPref ? null : Prefs.of(s.uid, s.company)?.project?.code;
     const last = lastCode ? all.find((p) => p.code === lastCode) : null;
+    // הבקשה מתאימה לכמה פרויקטים — הבחירה האחרונה רק אם היא אחד מהם; אחרת שאלה ביניהם (המסמך גובר)
+    const several = !hinted && s.partHint && all.length > 1 ? projectsFromText(all, s.partHint) : [];
     if (hinted) { s.project = hinted; s.projectFrom = 'hint'; }
+    else if (several.length > 1 && !several.some((p) => p.code === lastCode)) return askProject(s, all, pre, several, '📁 *לאיזה מהם?* (לפי הבקשה)');
+    else if (several.length > 1) { s.project = last; s.projectFrom = 'hint'; }
+    else if (several.length === 1) { s.project = several[0]; s.projectFrom = 'hint'; }
     else if (all.length === 1) { s.project = all[0]; s.projectFrom = 'only'; }
     else if (last) { s.project = last; s.projectFrom = 'pref'; }
     else return askProject(s, all, pre);
@@ -1178,8 +1190,18 @@ function topicsFor(s, b, it) {
   const trade = tradeOf(it);
   return (trade && Lists.cachedCoding(s.company)?.find((c) => c.chapter === trade)?.topics) || [];
 }
+/*
+ * 📍 הפרויקט התחלף — תת הפרק נבחר מחדש, והקידוד של השורות מחושב מחדש (16.12.26, PD26000085: הפרויקט שונה ממטה לאלעד
+ * סנטר, והשורות נשארו על תת הפרק של מטה ← "אין תקציב"). עד שתת הפרק החדש נבחר — השורות על הקידוד של הפריט.
+ */
 async function chooseBuilding(s, pre = []) {
   if (s.editOf || s.building !== undefined || !s.project?.code) return null;
+  for (const it of s.items ?? []) { it.bcoding = null; it.zone = null; }
+  const out = await chooseBuildingFor(s, pre);
+  if (s.building) for (const it of s.items ?? []) codeForBuilding(s, it);
+  return out;
+}
+async function chooseBuildingFor(s, pre = []) {
   s.buildingPending = false;
   // 📑 לפרויקט יש רשימת תתי פרקים מאקסל (10.12.26) — היא מקור האמת היחיד: שואלים רק מתוכה, בלי פריוריטי
   const own = ProjectLists.chaptersOf(s.company, s.project.code);
@@ -1319,6 +1341,10 @@ function pickCode(s, t, codes) {
 
 const GR = require('./goods-receipt');
 const projectsOf = (company, opts) => GR._projectsOf(company, opts);
+/** 🏗️ הפרויקטים שהעובד יכול לפתוח להם דרישה — עובד פרויקט: רק שלו (‎project-scope.js‎, 16.12.26); מטה — כולם */
+async function projectsFor(s, opts) {
+  return ProjectScope.filter(ProjectScope.of(s.uid), s.company, await projectsOf(s.company, opts));
+}
 
 /**
  * 📁 הפרויקט מתוך הבקשה ("דרישת רכש לנהריה — 10 שקי מלט"): קוד (PR…), השם המלא, או מילה בשם (לא מספר, 3 אותיות
@@ -1338,6 +1364,22 @@ function projectFromText(all, text) {
   const has = (w) => new RegExp(`[\\sלבו־-]${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s,.;:!?]`).test(tx);
   const hits = all.filter((p) => words(p).some((w) => count.get(w) === 1 && has(w)));
   return hits.length === 1 ? hits[0] : null;
+}
+
+/**
+ * 📁 הבקשה מתאימה לכמה פרויקטים ("לאלעד סנטר" — מגרש 49 ומגרש 50): אלה שכל המילים בשם שלהם (בלי מספרים ו"מגרש")
+ * מופיעות בבקשה, ולפחות שתיים — או השם כולו מילה אחת. ‎[]‎ — אין רמז (16.12.26: הבחירה האחרונה, "מטה", גברה על הבקשה)
+ */
+const PROJECT_FILLER = new Set(['מגרש', 'פרויקט', 'שלב', 'בניין', 'מבנה', 'צפון', 'דרום', 'מזרח', 'מערב']);
+function projectsFromText(all, text) {
+  const tx = ` ${normalize(text).toLowerCase()} `;
+  if (!tx.trim()) return [];
+  const words = (p) => normalize(p.des ?? '').toLowerCase().split(/[\s\-–]+/).filter((w) => w.length >= 3 && !/\d/.test(w) && !PROJECT_FILLER.has(w));
+  const has = (w) => new RegExp(`[\\sלבו־-]${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s,.;:!?]`).test(tx);
+  const score = (p) => { const ws = words(p); const n = ws.filter(has).length; return n && (n >= 2 || ws.length === 1) ? n : 0; };
+  const scored = all.map((p) => ({ p, n: score(p) })).filter((x) => x.n);
+  const best = Math.max(0, ...scored.map((x) => x.n));
+  return scored.filter((x) => x.n === best).map((x) => x.p);
 }
 
 /**
@@ -1416,7 +1458,7 @@ async function headerCommand(s, t) {
   if (pm) {
     s.project = null; s.warehouse = null; s.noPref = true; s.building = undefined;
     const what = pm[1].replace(/\s+/g, ' ').trim();
-    const all = await projectsOf(s.company);
+    const all = await projectsFor(s);
     if (!what || /^אחר$/.test(what)) return askProject(s, all);
     return projectAnswer(s, what, all);
   }
@@ -1470,7 +1512,7 @@ async function projectByName(s, t) {
   if (!PROJECT_NAME_STEPS.includes(s.step) || !s.project) return null;
   const n = normalize(t).toLowerCase();
   if (!n || n.length < 3) return null;
-  const all = await projectsOf(s.company).catch(() => []);
+  const all = await projectsFor(s).catch(() => []);
   const p = all.find((x) => x.des && normalize(x.des).toLowerCase() === n) ?? all.find((x) => x.code && x.code.toLowerCase() === n);
   if (!p) return null;
   if (p.code === s.project.code) return back(s, `📁 הפרויקט כבר *${p.des}* (${p.code}).`);
@@ -1491,7 +1533,7 @@ async function projectAnswer(s, t, all) {
     let found = await GR._findProjects(all, t);
     // 📋 לא נמצא ברשימה השמורה — אולי פרויקט חדש: הרשימה מפריוריטי עכשיו, ומחפשים שוב
     if (!found.list.length) {
-      const newer = await projectsOf(s.company, { fresh: true }).catch(() => all);
+      const newer = await projectsFor(s, { fresh: true }).catch(() => all);
       if (newer.length !== all.length || newer.some((x) => !all.some((y) => y.code === x.code && y.des === x.des))) {
         all = newer;
         found = await GR._findProjects(all, t);
@@ -1802,8 +1844,8 @@ async function addLine(c, prdno, it, s, problems) {
   } catch (err) {
     const budget = Priority.isCodingError(err);
     it.failed = true;
-    it.rejected = { code: line.part, budget, reason: err.message, coding: codingText(it.part) };
-    problems.push(`שורה ${it.n} (${it.description}${line.part !== '000' ? `, ${line.part}` : ''}): ${budget ? `אין תקציב בפרויקט לתת פרק ${codingText(it.part)}` : 'לא נקלטה'} — ${err.message}`);
+    it.rejected = { code: line.part, budget, reason: err.message, coding: codingText(it.bcoding ?? it.part) };
+    problems.push(`שורה ${it.n} (${it.description}${line.part !== '000' ? `, ${line.part}` : ''}): ${budget ? `אין תקציב בפרויקט לתת פרק ${codingText(it.bcoding ?? it.part)}` : 'לא נקלטה'} — ${err.message}`);
     return false;
   }
 }
@@ -2051,9 +2093,14 @@ async function toApproval(user, s, prdno, problems = []) {
   if (failed.length) {
     // לא יוצאת עם שורה חסרה, ולא על 000 — טיוטא; אין תקציב ← מנהל הפרויקט, אחרת ← מנהלת הרכש (19–20.11.26)
     const who = await reportRejected(user, s, prdno, failed, problems, 'דרישת רכש — שורות לא נקלטו');
-    return { s: null, replies: [[`⚠️ *דרישת רכש ${prdno}* נשארה *טיוטא* ולא נשלחה לאישור — ${failed.length === 1 ? 'פריט אחד לא נקלט' : `${failed.length} פריטים לא נקלטו`} בפריוריטי:`,
-      failedText(failed), '', ...who, companyLine(c)].join('\n')],
-      buttons: [], status: 'error', result: `${prdno} טיוטא; ${problems.join(' | ')}` };
+    // 📝 הטיוטא נשארת פתוחה בשיחה (16.12.26, PD26000085): העובד מתקן כאן (פרויקט, תת פרק, להסיר שורה) והטיוטא בפריוריטי
+    // מתעדכנת; "סיום" — לאישור; ביטול — מבטל אותה בפריוריטי (אחרי שאלה). קודם השיחה נסגרה, העובד ניסה לתקן — ונפתחה
+    // דרישה חדשה, והטיוטא נשארה זבל בפריוריטי.
+    markDraft(s, prdno, problems.filter((x) => /^שורה/.test(x)));
+    s.fast = true;
+    const out = showDraftPd(s, [`⚠️ *דרישת רכש ${prdno}* נשארה *טיוטא* ולא נשלחה לאישור — ${failed.length === 1 ? 'פריט אחד לא נקלט' : `${failed.length} פריטים לא נקלטו`} בפריוריטי.`,
+      ...who, '']);
+    return { ...out, status: 'error', result: `${prdno} טיוטא; ${problems.join(' | ')}` };
   }
   if (problems.length) alertAdmins(user, s, 'הערות בקליטה', problems);
 
@@ -2128,10 +2175,10 @@ function showDraftPd(s, pre = []) {
   return reply(s, [...pre,
     `📝 *דרישת רכש ${s.prdno}* — נפתחה בפריוריטי כ*טיוטא*`, ...headerLines(s), '',
     ...s.items.map((it) => `${itemLine(it)}${it.failed ? '\n   ⛔ לא נקלטה בפריוריטי' : ''}`), '',
-    failed.length ? `⚠️ ${failed.length === 1 ? 'שורה אחת לא נקלטה' : `${failed.length} שורות לא נקלטו`}:\n${failedText(failed)}\nתקנו או הסירו אותן — עם שורה שלא נקלטה הדרישה לא עוברת לאישור.` : null,
+    failed.length ? `⚠️ ${failed.length === 1 ? 'שורה אחת לא נקלטה' : `${failed.length} שורות לא נקלטו`}:\n${failedText(failed)}\nתקנו (למשל "תת פרק …", "פרויקט …") או הסירו אותן ("שורה ${failed[0].n} הסרה") — עם שורה שלא נקלטה הדרישה לא עוברת לאישור.` : null,
     held.length ? `📨 ${held.length === 1 ? 'פריט אחד בלי מק"ט נשלח' : `${held.length} פריטים בלי מק"ט נשלחו`} ${s.sentTo ? `ל*${s.sentTo}* (רכש)` : 'למנהל המערכת'} לבנייה — לא בדרישה הזו.` : null,
     'מה לשנות — כתבו במילים שלכם, והטיוטא תתעדכן. צילום — מצורף לדרישה.',
-    '*סיום* 🏁 — הדרישה עוברת *לאישור*.', FastMode.FOOTER].filter((x) => x !== null).join('\n'), [BTN.done, BTN.cancel]);
+    '*סיום* 🏁 — הדרישה עוברת *לאישור*.', FastMode.on(s.uid, 'pd') ? FastMode.FOOTER : null].filter((x) => x !== null).join('\n'), [BTN.done, BTN.cancel]);
 }
 
 const linesKey = (s) => JSON.stringify((s.items ?? []).map((it) => lineOf(it).line));
@@ -2578,7 +2625,7 @@ async function talkCatalogs(s, buttons = s.lastButtons) {
   const comps = writable(s.uid);
   if (comps.length > 1 || !s.company) put('company', comps, (c) => c, (c) => companyName(c).replace(/^🧪\s*/, ''));
   if (!s.company) return { cats, raw };
-  put('project', (await safe(() => projectsOf(s.company))) ?? [], (p) => p.code, (p) => p.des);
+  put('project', (await safe(() => projectsFor(s))) ?? [], (p) => p.code, (p) => p.des);
   put('building', s.buildings ?? [], (b) => b.chapter, buildingName);
   const codes = (await safe(() => codesOf(s))) ?? [];
   if (codes.length > 1) put('code', codes, (c) => c.code, (c) => c.des);
@@ -2881,7 +2928,7 @@ async function stepCore(user, s, t, file, { reaction, stale = false }) {
         s.greetedAt = Date.now();
         return reply(s, again ? 'אני כאן 🙂 מחכה לפרויקט.' : '⏳ מחכה לפרויקט — בחרו בכפתור, או כתבו את שם הפרויקט.', s.lastButtons ?? []);
       }
-      const all = await projectsOf(s.company);
+      const all = await projectsFor(s);
       return projectAnswer(s, t, all);
     }
     case 'code': {
@@ -2890,7 +2937,7 @@ async function stepCore(user, s, t, file, { reaction, stale = false }) {
       // "לא" על שאלת הדרישה — הכוונה לפרויקט שהוצג מעליה ("📁 פרויקט: …"), לא לרשימת המאשרים: חוזרים לפרויקט
       if (!c && NO.test(t)) {
         s.project = null; s.projectFrom = null; s.warehouse = null; s.demandCode = undefined;
-        return askProject(s, await projectsOf(s.company), [], null, '📁 לאיזה פרויקט, אם כך?');
+        return askProject(s, await projectsFor(s), [], null, '📁 לאיזה פרויקט, אם כך?');
       }
       if (!c) return t.split(/\s+/).length >= 6 ? null : { ...askCode(s, codes), miss: true };
       s.demandCode = c; s.codeFrom = 'user';

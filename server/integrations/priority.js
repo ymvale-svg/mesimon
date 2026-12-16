@@ -1891,6 +1891,16 @@ async function projectOrders(company, projdocno, since) {
 }
 
 /**
+ * דרישות הרכש של פרויקט מ-‎since‎ (‎YYYY-MM-DD‎), עם השורות — לשאלה "היה הזמנה של פחים?" (גם מה שעוד בדרישה, 16.12.26).
+ * החדשה קודם.
+ */
+async function projectDemands(company, projdocno, since) {
+  const f = `PROJDOCNO eq '${q(projdocno)}' and CURDATE ge ${since}T00:00:00Z`;
+  return rows(await call(company, 'GET', `PURDEMANDS?$filter=${enc(f)}&$select=${PD_SEL}`
+    + `&$expand=PDUSER_SUBFORM($select=${PDUSER_SEL}),PRDITEMS_SUBFORM($select=PDES,TQUANT,TUNITNAME,DUEDATE)&$orderby=CURDATE%20desc&$top=150`)).map(strip);
+}
+
+/**
  * ההזמנות שנפתחו מדרישה. מדרישה אחת יכולות להיפתח כמה הזמנות (‎PD26000056‎ → שתיים); הזמנה מכמה דרישות — אין.
  * מספר הדרישה רשום לפעמים רק בשורות ההזמנה (‎PO26000138‎ ← ‎PD26000066‎, נבדק 26.11.26), ופריוריטי לא מסנן לפי שורות
  * (‎any()‎ — לא נתמך). לכן, כשידוע הפרויקט — כל הזמנות הפרויקט מתאריך הדרישה, ובודקים כותרת ושורות; אחרת — רק כותרת.
@@ -1932,7 +1942,7 @@ async function screenDocs(company, s, filter, top = 30) {
 module.exports = {
   connection, onUsage, _rowsIn: rowsIn, _entityOf: entityOf,
   newParts, rankParts,
-  myDemands, ordersOfDemand, projectOrders, screenDocs,
+  myDemands, ordersOfDemand, projectOrders, projectDemands, screenDocs,
   suppliersByWords, ordersByProject, supplierContact, setSupplierEmail, warehouseAddress, projectChapters, chapterFormOf, setChapterForm,
   COMPANIES, DEFAULT_HOST, DEFAULT_INI, configure, syncCompanies, ping, isEnabled, allowed, companyOf, isTest, resolveCompany, companiesByName, PriorityError,
   GENERAL, NO_VAT_CODE, TAX_CODES, PAY_TERMS, DEFAULT_PAY, payTerm, payLabel, payFromText, dueDate, projectWarehouses, warehouses, warehouseExists, defaultWarehouse, supplierHistory, recentLines, partByCode, findPartsByText, searchParts, generalCoding, warehouseOf, findSuppliers, supplierByCode, findReceiptByBooknum, getOrder, openOrders, findPartExact, lastSubchapter, projects, matchProjects, readReceipt,
