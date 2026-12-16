@@ -1242,8 +1242,28 @@ async function flowGreeting({ actor, firstToday, t, todayReply, u, user }) {
 // התשובה מזמינה לאשר את הטיוטה שמחכה: "(השב *כן*)", "השיבו כן", "כתבו כן"
 const INVITES_YES = /(?:השב|השיבו|תשיב|תשיבי|כתוב|כתבו|תכתוב|תכתבי|ענה|ענו)\s+\*?כן\*?/;
 
-async function flowIntentOther({ actor, out, state, u }) {
+/*
+ * 🛒 רשימת פריטים / בקשה לדרישת רכש שלא זוהתה (16.12.26: רשימה ממוספרת בלי "דרישת רכש", ואחריה "דריכת רכש" — ה-AI
+ * ענה "שלח בהודעה אחת שמתחילה ב'דרישת רכש'" ואחר כך "לא פתוח לך בבוט", והעובד היה מורשה). למי שמורשה — הצעה קבועה עם
+ * כפתור "דרישת רכש 🛒". הכיתוב פותח דרישה, וההודעה הזו נכנסת אליה (‎chatItems‎ — התשובה מזכירה "דרישת רכש").
+ */
+const BTN_PD = 'דרישת רכש 🛒';
+const PD_OFFER = '🛒 נראה כמו רשימת פריטים להזמנה. לפתוח דרישת רכש עם הפריטים האלה?';
+const BULLET = /^\s*(?:\d+\s*[.)\-–]|[-•*▪])\s*/;
+/** רשימה (שתי שורות או יותר) ששתיים מהשורות בה לפחות כוללות כמות / מידה — לא רשימת מטלות ("1. להתקשר לדני") */
+const looksLikeItems = (t) => {
+  const lines = String(t ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+  return lines.length >= 2 && lines.filter((l) => /\d/.test(l.replace(BULLET, ''))).length >= 2;
+};
+// ה-AI ענה על דרישת רכש בניחוש — "לא פתוח לך", "אין הרשאה", "שלח בהודעה שמתחילה ב'דרישת רכש'". שאלה על דרישה קיימת — לא כאן
+const PD_GUESS = /(?:לא\s+(?:פתוח|פתוחה|נפתחה|זמינה)|הרשאה|גישה|שמתחיל(?:ה)?\s+ב|כתב(?:ו|י)?\s+['"״*]?דרישת)/;
+const pdOffer = (t, reply) => looksLikeItems(t) || (/דריש(?:ת|ות)\s*ה?רכש/.test(String(reply ?? '')) && PD_GUESS.test(String(reply ?? '')));
+
+async function flowIntentOther({ actor, out, state, t, u }) {
   if (u.intent === 'other') {
+    if (WaActions.allowed(actor, 'purchase_demand') && pdOffer(t, u.reply)) {
+      return out(PD_OFFER, {}, { action: 'other', status: 'unclear', result: 'הצעה: דרישת רכש מהרשימה', buttons: [BTN_PD] });
+    }
     // יש תשובה — רק היא, בלי התפריט (באג 15.11.26, ישראל: "למה אני מקבל את כל התפריט עוד הפעם ועוד הפעם?")
     // טיוטה שחיכתה ל"כן", והתשובה מזמינה "השב כן" — ממשיכה לחכות, ו"כן" פותח אותה (סקירה 1.12.26: "כן" הציג שוב את הטיוטה)
     const still = Boolean(state?.awaiting && state.draft && INVITES_YES.test(u.reply ?? ''));
