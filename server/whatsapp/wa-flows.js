@@ -1273,7 +1273,25 @@ const looksLikeItems = (t) => {
 };
 // ה-AI ענה על דרישת רכש בניחוש — "לא פתוח לך", "אין הרשאה", "שלח בהודעה שמתחילה ב'דרישת רכש'". שאלה על דרישה קיימת — לא כאן
 const PD_GUESS = /(?:לא\s+(?:פתוח|פתוחה|נפתחה|זמינה)|הרשאה|גישה|שמתחיל(?:ה)?\s+ב|כתב(?:ו|י)?\s+['"״*]?דרישת)/;
-const pdOffer = (t, reply) => looksLikeItems(t) || (/דריש(?:ת|ות)\s*ה?רכש/.test(String(reply ?? '')) && PD_GUESS.test(String(reply ?? '')));
+// "תפתח משימות: 1. לבדוק 3 הצעות…" — משימות, לא דרישת רכש
+const TASK_WORDS = /משימ|תזכיר|תזכורת|לעשות|תבדוק|לבדוק|תתקשר|להתקשר/;
+const itemList = (t) => looksLikeItems(t) && !TASK_WORDS.test(String(t ?? ''));
+const pdOffer = (t, reply) => itemList(t) || (/דריש(?:ת|ות)\s*ה?רכש/.test(String(reply ?? '')) && PD_GUESS.test(String(reply ?? '')));
+
+/*
+ * 🛒 רשימת פריטים עם כמויות ממי שמורשה — הצעה לדרישת רכש לפני ה-AI (16.12.26: ה-AI הפך את הרשימה של נחמן לטיוטת
+ * משימה "להזמין חומרים לאתר אלעד" עם צ'קליסט). לא כשיש טיוטה שמחכה לתשובה — אז הרשימה היא תיקון שלה.
+ */
+async function flowPdList({ actor, out, state, t }) {
+  if (!WaActions.allowed(actor, 'purchase_demand') || state?.awaiting || !itemList(t)) return NEXT;
+  return out(PD_OFFER, {}, { action: 'other', status: 'unclear', result: 'הצעה: דרישת רכש מהרשימה', buttons: [BTN_PD] });
+}
+
+/** 🛒 ה-AI הבין מההקשר שזו רשימת מוצרים להזמנה (‎purchase_list‎, 16.12.26) — הצעה לדרישת רכש, לעולם לא משימה */
+async function flowIntentPurchase({ actor, out, u }) {
+  if (u.intent !== 'purchase_list' || !WaActions.allowed(actor, 'purchase_demand')) return NEXT;
+  return out(PD_OFFER, {}, { action: 'other', status: 'unclear', result: 'הצעה: דרישת רכש (רשימת מוצרים לפי ה-AI)', buttons: [BTN_PD] });
+}
 
 async function flowIntentOther({ actor, out, state, t, u }) {
   if (u.intent === 'other') {
@@ -1563,5 +1581,5 @@ const DRAFT_ONLY = /(?:(?:בלי|לא\s+משנה|אין\s+לי\s+(?:את\s+)?|ע
 
 module.exports = {
   CAL_WISH, taskWithCalendar, flowOnTaskCalendar,
-  SEND_NOW, DRAFT_ONLY, BOQ_REQUEST, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowPriorityTopic, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowTelegramSetup, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels
+  SEND_NOW, DRAFT_ONLY, BOQ_REQUEST, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowPriorityTopic, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowTelegramSetup, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowIntentPurchase, flowPdList, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels
 };

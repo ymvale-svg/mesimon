@@ -89,3 +89,52 @@ test('שאלה על דרישה קיימת — תשובת ה-AI נשארת, בל�
   await say(u.phone, 'אוקיי, ומה עכשיו');
   assert.deepEqual(wa.texts(), ['דרישת הרכש האחרונה שלך מחכה לאישור של המנהל.']);
 });
+
+test('ה-AI היה מסווג את רשימת הפריטים כמשימות — ההצעה לדרישת רכש קודמת, בלי AI ובלי טיוטת משימות', async (t) => {
+  const wa = Fakes.whatsapp(t);
+  const ai = Fakes.claude(t, () => ({ intent: 'create_task', ready: true, reply: '', draft: { title: '' }, tasks: LIST.split('\n').map((l) => ({ title: l.replace(/^\d+\.\s*/, '') })) }));
+  const u = user({ full_name: 'עובד מורשה 6', phone: '972507810006', role: 'manager' });
+  greeted(u);
+  await say(u.phone, LIST);
+  const all = wa.texts().join('\n');
+  assert.match(all, /לפתוח דרישת רכש עם הפריטים האלה/);
+  assert.doesNotMatch(all, /משימות/);
+  assert.equal(ai.calls.filter((c) => c.kind === 'json').length, 0, 'בלי AI');
+  assert.notEqual(Bot._internal.chatOf(u.id).draft?.kind, 'task_batch');
+});
+
+test('"תפתח משימות:" עם רשימה עם מספרים — נשאר משימות (לא הצעה לדרישת רכש)', async (t) => {
+  const wa = Fakes.whatsapp(t);
+  Fakes.claude(t, () => ({ intent: 'other', reply: 'אין לי פעולה לזה.', ready: false }));
+  const u = user({ full_name: 'עובד מורשה 7', phone: '972507810007', role: 'manager' });
+  greeted(u);
+  await say(u.phone, 'תפתח משימות:\n1. לבדוק 3 הצעות מחיר\n2. להזמין 2 מנופים');
+  assert.doesNotMatch(wa.texts().join('\n'), /לפתוח דרישת רכש/);
+});
+
+test('רשימת מוצרים בלי כמויות — ה-AI מסווג "purchase_list" לפי ההקשר, והבוט מציע דרישת רכש (לא משימה)', async (t) => {
+  const wa = Fakes.whatsapp(t);
+  const ai = Fakes.claude(t, () => ({ intent: 'purchase_list', ready: false, reply: '' }));
+  const u = user({ full_name: 'עובד מורשה 8', phone: '972507810008', role: 'manager' });
+  greeted(u);
+  await say(u.phone, 'סיליקון שקוף נגד גשם\nכבל חשמל לאור למכולה\nדבק פלסטי');
+  assert.equal(ai.calls.filter((c) => c.kind === 'json').length, 1, 'ה-AI מבין את ההקשר');
+  assert.match(wa.texts().join('\n'), /לפתוח דרישת רכש עם הפריטים האלה/);
+  assert.ok(wa.buttons().flat().some((b) => JSON.stringify(b).includes('דרישת רכש 🛒')));
+});
+
+test('"purchase_list" ממי שלא מורשה — תשובת ה-AI, בלי הצעה לדרישת רכש', async (t) => {
+  const wa = Fakes.whatsapp(t);
+  Fakes.claude(t, () => ({ intent: 'purchase_list', ready: false, reply: 'דרישת רכש לא פתוחה אצלך בבוט — מנהל המערכת יכול לפתוח גישה.' }));
+  const u = user({ full_name: 'עובד 9', phone: '972507810009', role: 'employee' });
+  greeted(u);
+  await say(u.phone, 'סיליקון שקוף\nכבל חשמל');
+  const all = wa.texts().join('\n');
+  assert.doesNotMatch(all, /לפתוח דרישת רכש עם/);
+  assert.match(all, /מנהל המערכת/);
+});
+
+test('ההנחיה ל-AI מגדירה את "purchase_list"', () => {
+  const skill = fs.readFileSync(Paths.skill('whatsapp-chat.md'), 'utf8');
+  assert.match(skill, /`purchase_list`/);
+});
