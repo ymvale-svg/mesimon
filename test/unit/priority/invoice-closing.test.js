@@ -38,7 +38,7 @@ function nagCfg(t, o = {}) {
 }
 const reset = () => {
   for (const tb of ['payment_items', 'mail_goods_docs', 'priority_suppliers']) D.run(`DELETE FROM ${tb}`);
-  for (const k of [C.NAG, 'payments_to_invoice', 'payments_to_payment', Payments.MOVED]) D.setSetting(k, {});
+  for (const k of [C.NAG, 'payments_to_invoice', 'payments_to_payment', Payments.MOVED, Payments.CLOSED]) D.setSetting(k, {});
   Payments._reset();
 };
 /** שליחה במייל — נרשמת, לא יוצאת */
@@ -292,6 +292,77 @@ test('movePayDay — רק כספים; ל-15 אחר, נשמר גם ברענון; 
   const back = await Payments.movePayDay(actor(admin), `${CO}:receipt:GR1`, '');
   assert.deepEqual(back, { ref: `${CO}:receipt:GR1`, payDay: '2027-01-15', movedFrom: '' });
   assert.deepEqual(D.getSetting(Payments.MOVED, {}), {});
+});
+
+test('🔒 סגירת הרשימה ל-15: מה שכבר בה נשאר; כל מסמך שמגיע אחר כך (גם באיחור) — ל-15 הבא; GI על קבלה שהייתה בה, והעברה ידנית — לא נדחים', async (t) => {
+  reset();
+  Fakes.priority(t, {});
+  const TODAY = '2027-01-08';           // ה-15 הקרוב: 15.01.27
+  const NOW = '2027-01-08T10:00:00.000Z';
+  item(`${CO}:receipt:GR1`, { payDay: '2027-01-15' });
+  item(`${CO}:partial:PC1`, { payDay: '2026-12-15' });          // באיחור — גם הוא ברשימה
+  item(`${CO}:receipt:GR9`, { payDay: '2027-02-15' });          // כבר בחודש הבא — לא ברשימה
+  await assert.rejects(Payments.closeRun(actor(plain), { today: TODAY }), (e) => e.status === 403);
+  const c = await Payments.closeRun(actor(admin), { today: TODAY });
+  assert.deepEqual(c, { run: '2027-01-15', count: 2 });
+  await assert.rejects(Payments.closeRun(actor(admin), { today: TODAY }), (e) => e.status === 409);
+
+  const it = (type, docno, payDay, o = {}) => ({ ref: `${CO}:${type}:${docno}`, company: CO, type, docno, amount: 500, currency: 'ש"ח', payDay, invoices: [], supplier: { code: '601308', name: 'שוורץ' }, project: { code: 'P1', name: 'אלעד סנטר' }, ...o });
+  const items = [
+    it('receipt', 'GR1', '2027-01-15'),                         // היה ברשימה — נשאר
+    it('partial', 'PC1', '2026-12-15'),                         // היה ברשימה (באיחור) — נשאר
+    it('receipt', 'GR2', '2027-01-15'),                         // חדש — נדחה
+    it('partial', 'PC2', '2026-11-15'),                         // חדש ובאיחור — נדחה גם הוא
+    it('deal', 'T5', '2027-03-15'),                             // חדש, אחרי ה-15 שנסגר — לא נוגעים
+    it('invoice', 'GI7', '2027-01-15', { docs: ['GR1'] }),      // חשבונית ספק על קבלה שהייתה ברשימה — נשארת
+    it('receipt', 'GR3', '2027-01-15')                          // חדש, והכספים החזירו אותו ביד
+  ];
+  item(`${CO}:receipt:GR3`, { payDay: '2027-02-15' });
+  await Payments.movePayDay(actor(admin), `${CO}:receipt:GR3`, '2027-01-15');
+  Payments.persist(items, new Set([`${CO}:receipt`, `${CO}:partial`, `${CO}:deal`, `${CO}:invoice`]), NOW);
+  const day = (docno) => items.find((i) => i.docno === docno).payDay;
+  assert.equal(day('GR1'), '2027-01-15');
+  assert.equal(day('PC1'), '2026-12-15');
+  assert.equal(day('GR2'), '2027-02-15');
+  assert.equal(items.find((i) => i.docno === 'GR2').closedRun, '2027-01-15');
+  assert.equal(day('PC2'), '2027-02-15');
+  assert.equal(day('T5'), '2027-03-15');
+  assert.equal(day('GI7'), '2027-01-15');
+  assert.equal(day('GR3'), '2027-01-15', 'העברה ידנית גוברת');
+  assert.equal(D.get('SELECT pay_day FROM payment_items WHERE ref = ?', `${CO}:receipt:GR2`).pay_day, '2027-02-15', 'במסד — לבוט ולהתראות');
+
+  // במסך: הרשימה סגורה, מי ומתי, כמה נדחו; עובד — רק שהיא סגורה
+  Payments._reset();
+  const rp = await Payments.report(actor(admin), { view: 'pending', bucket: '', today: TODAY });
+  assert.deepEqual({ ...rp.runClose, at: '' }, { run: '2027-01-15', at: '', by: 'מנהלת חשבונות', deferred: 2 });
+  assert.equal(rp.items.find((i) => i.docno === 'GR2').bucket, '2027-02-15');
+  const rw = await Payments.report(actor(plain), { view: 'pending', bucket: '', today: TODAY });
+  assert.deepEqual(rw.runClose, { run: '2027-01-15' });
+
+  // פתיחה מחדש — מה שנדחה חוזר למועד המחושב
+  await assert.rejects(Payments.reopenRun(actor(plain), { today: TODAY }), (e) => e.status === 403);
+  const o = await Payments.reopenRun(actor(admin), { today: TODAY });
+  assert.deepEqual(o, { run: '2027-01-15', back: 2 });
+  assert.equal(D.get('SELECT pay_day FROM payment_items WHERE ref = ?', `${CO}:receipt:GR2`).pay_day, '2027-01-15');
+  assert.equal(JSON.parse(D.get('SELECT data FROM payment_items WHERE ref = ?', `${CO}:partial:PC2`).data).closedRun, undefined);
+  await assert.rejects(Payments.reopenRun(actor(admin), { today: TODAY }), (e) => e.status === 409);
+  // ביומן הפעולות הכספיות
+  const log = D.all("SELECT action, doc FROM finance_audit WHERE action IN ('close-run', 'reopen-run') ORDER BY id");
+  assert.deepEqual(log.slice(-2).map((x) => ({ ...x })), [{ action: 'close-run', doc: '2027-01-15' }, { action: 'reopen-run', doc: '2027-01-15' }]);
+});
+
+test('🔒 הסגירה חלה רק על אותו 15 — אחריו נגמרת לבד', async (t) => {
+  reset();
+  Fakes.priority(t, {});
+  item(`${CO}:receipt:GR1`, { payDay: '2027-01-15' });
+  await Payments.closeRun(actor(admin), { today: '2027-01-08' });
+  const it = { ref: `${CO}:receipt:GR2`, company: CO, type: 'receipt', docno: 'GR2', amount: 1, currency: 'ש"ח', payDay: '2027-01-15', invoices: [], supplier: { code: 'S' }, project: {} };
+  Payments.persist([it], new Set(), '2027-01-15T08:00:00.000Z');
+  assert.equal(it.payDay, '2027-02-15', 'ב-15 עצמו — עוד סגורה');
+  const late = { ...it, ref: `${CO}:receipt:GR3`, docno: 'GR3', payDay: '2027-01-15' };
+  Payments.persist([late], new Set(), '2027-01-16T08:00:00.000Z');
+  assert.equal(late.payDay, '2027-01-15', 'אחרי ה-15 — לא סגורה');
+  assert.equal(Payments.closeInfo('2027-01-16'), null);
 });
 
 test('report — "סגירת חשבוניות" רק לכספים, בלי כפילות עם "ממתין לתשלום"; אחרים — התצוגה הרגילה', async (t) => {
