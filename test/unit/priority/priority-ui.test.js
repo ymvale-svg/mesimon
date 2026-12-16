@@ -405,3 +405,13 @@ test('לוח התשלומים (10.12.26): העברה / המחאה / הוראת �
   assert.match(css, /\.prio-p \{[^}]*border: 7\.5px solid/, 'טבעת עבה — פי 3 מ-2.5px (15.12.26)');
   assert.match(css, /\.prio-p\.pp-bad \{ border-color: var\(--bad\); \}/);
 });
+
+test('🔒 סגירת הרשימה ל-15: כפתור לכספים בממתין לתשלום, אישור לפני, פתיחה מחדש, וסימון "נדחה" בשורה', () => {
+  assert.match(js, /class="btn small pay-run-close"/);
+  assert.match(js, /class="btn small ghost pay-run-open"/);
+  assert.match(js, /!rc && !r\.canConfirm/, 'בלי הרשאה ובלי סגירה — כלום');
+  assert.match(js, /api\('POST', '\/api\/priority\/payments\/close-run', \{ reopen \}\)/);
+  assert.match(js, /if \(!confirm\(reopen \?/);
+  assert.match(js, /class="pay-late-lock" title="הגיע אחרי שהרשימה ל-\$\{dmy15\(i\.closedRun\)\} נסגרה/);
+  assert.match(css, /\.pay-closed \{/);
+});

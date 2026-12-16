@@ -16,6 +16,8 @@ boot();
 const TODAY = '2026-11-24';          // ה-15 הקרוב: 15.12.26
 const actor = (u) => ({ type: 'user', id: u.id, role: u.role, name: u.full_name });
 const reset = () => { Payments._reset(); D.run('DELETE FROM payment_items'); };
+/** השעון ביום של הבדיקה — "נקלט" (‎first_seen‎) נקבע מהשעון האמיתי, ומסמך ישן שנקלט "היום" היה עובר ל-15 הבא */
+const clock = (t, day = TODAY) => t.mock.timers.enable({ apis: ['Date'], now: new Date(`${day}T08:00:00Z`) });
 
 // ---------------------------------------------------------------- מסמכים מזויפים
 const gr = (docno, o = {}) => ({
@@ -139,6 +141,7 @@ test('סימון "תשלומים" במטריצה לא נותן כלום (01.12.2
 
 test('סינון, מועדים וסכומים: לכל מועד מספר ושקלים; מטבע זר — בנפרד; לפי ספק', async (t) => {
   reset();
+  clock(t);
   fake(t, { a160226: {
     receipt: [gr('GR30'), gr('GR31', { CURDATE: '2026-09-01T00:00:00Z' }), gr('GR32', { CODE: '$', TOTPRICE: 100 }), gr('GR33', { MED_MXPAYCODE: '06', CURDATE: '2026-11-20T00:00:00Z' })],
     partial: [pc('PC30'), pc('PC31', { MED_PAYCODE: null })]
@@ -171,6 +174,7 @@ test('סינון, מועדים וסכומים: לכל מועד מספר ושקל
 
 test('"טרם שולם" (‎bucket = unpaid‎, עודכן 06.12.26): רק מה שהמועד שלו עבר ולא נמצא לו תשלום; עתידי, חסר תנאי ושולם (גם לפי סכום) — לא', async (t) => {
   reset();
+  clock(t);
   fake(t, { a160226: { receipt: [gr('GR40'), gr('GR41', { CURDATE: '2026-09-01T00:00:00Z' }), gr('GR42', { CURDATE: '2026-09-01T00:00:00Z' }), gr('GR43', { MED_MXPAYCODE: null })] } });
   const admin = user({ role: 'admin' });
   await Payments.report(actor(admin), { today: TODAY });
@@ -185,6 +189,7 @@ test('"טרם שולם" (‎bucket = unpaid‎, עודכן 06.12.26): רק מה 
 // ---------------------------------------------------------------- מעקב — מוכן לשלב 2
 test('חוב שיצא מהרשימה: נשמר, והשלב מתעדכן לפי פריוריטי (חשבונית / בוטל / שולם); חזר — פתוח שוב', async (t) => {
   reset();
+  clock(t);
   const admin = user({ role: 'admin' });
   const data = { a160226: { receipt: [gr('GR40'), gr('GR41')], partial: [pc('PC40'), pc('PC41')], deal: [deal('T40')] } };
   fake(t, data);
@@ -586,4 +591,35 @@ test('רשימת הפרויקטים בסינון — כל פרויקט שיש ב
   assert.deepEqual(await only('מבואות דרומיים מגרש 207'), ['GR72'], 'אותו קוד בחברה אחרת — לא נכנס');
   assert.deepEqual(await only('מטה- כללי'), ['GR71']);
   assert.equal((await Payments.report(actor(admin), { today: TODAY, project: 'PR26000001' })).items.length, 2, 'קוד לבד (קישור ישן) — עדיין עובד');
+});
+
+// ---------------------------------------------------------------- 📥 נקלט אחרי ה-15 שלו (16.12.26)
+test('מסמך שנקלט אחרי ה-15 שלו עובר ל-15 הבא אחרי יום הקליטה; מה שכבר היה בלוח — לא זז', () => {
+  reset();
+  const read = new Set(['a160226:receipt']);
+  // GR26000472: תאריך 25.11 + שוטף ← 30.11 ← 15.12; נקלט ב-16.12
+  const it = Payments.fromReceipt(gr('GR26000472', { CURDATE: '2026-11-25T00:00:00Z', MED_MXPAYCODE: '01' }), 'a160226');
+  assert.equal(it.payDay, '2026-12-15');
+  Payments.persist([it], read, '2026-12-16T08:00:00.000Z');
+  let row = D.get("SELECT pay_day, data FROM payment_items WHERE ref = 'a160226:receipt:GR26000472'");
+  assert.equal(row.pay_day, '2027-01-15');
+  assert.deepEqual((({ payDay, calcDay, lateEntry }) => ({ payDay, calcDay, lateEntry }))(JSON.parse(row.data)),
+    { payDay: '2027-01-15', calcDay: '2026-12-15', lateEntry: '2026-12-16' });
+  // רענון למחרת (מהשמור — עם ‎calcDay‎): נשאר 15.01, לא עובר שוב
+  Payments.persist([JSON.parse(row.data)], read, '2026-12-17T08:00:00.000Z');
+  row = D.get("SELECT pay_day FROM payment_items WHERE ref = 'a160226:receipt:GR26000472'");
+  assert.equal(row.pay_day, '2027-01-15');
+  // נקלט ביום ה-15 עצמו — עוד בתשלום של אותו יום
+  const same = Payments.fromReceipt(gr('GR2', { CURDATE: '2026-11-25T00:00:00Z', MED_MXPAYCODE: '01' }), 'a160226');
+  Payments.persist([same], read, '2026-12-15T08:00:00.000Z');
+  assert.equal(D.get("SELECT pay_day FROM payment_items WHERE ref = 'a160226:receipt:GR2'").pay_day, '2026-12-15');
+});
+
+test('נקלט באיחור — רק מסמכים שנראו לראשונה מיום הכלל, ולא חשבונית ספק', () => {
+  assert.equal(Payments.lateEntryDay('receipt', '2026-11-15', '2026-12-01T08:00:00.000Z'), '2026-11-15', 'היה בלוח לפני הכלל — באמת באיחור');
+  assert.equal(Payments.lateEntryDay('invoice', '2026-12-15', '2026-12-20T08:00:00.000Z'), '2026-12-15');
+  assert.equal(Payments.lateEntryDay('partial', '2026-12-15', '2027-01-20T08:00:00.000Z'), '2027-02-15');
+  assert.equal(Payments.lateEntryDay('deal', '', '2026-12-20T08:00:00.000Z'), '', 'בלי תנאי תשלום — נשאר בלי');
+  // 23:30 ב-15 שעון ישראל (21:30 UTC) — עוד ה-15
+  assert.equal(Payments.lateEntryDay('receipt', '2026-12-15', '2026-12-15T21:30:00.000Z'), '2026-12-15');
 });
