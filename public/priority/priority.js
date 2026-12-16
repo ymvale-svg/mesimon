@@ -1130,6 +1130,12 @@
   if (['all', 'pending', 'invoiced', 'paid', 'closing', 'transfers'].includes(urlView)) payFilter.view = urlView;
   // ה-15 שלפני / אחרי (‎n‎ חודשים)
   const run15 = (d, n) => { const x = new Date(`${d.slice(0, 7)}-15T12:00:00Z`); x.setUTCMonth(x.getUTCMonth() + n); return x.toISOString().slice(0, 10); };
+  // 📅 החודשים להזזת תשלום (16.12.26): תמיד 8, מה-15 הקרוב — אחרי ה-15 של החודש כבר ה-15 הבא; לא מועד שעבר
+  const move15s = (today = new Date()) => {
+    const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-15`;
+    const first = today.getDate() > 15 ? run15(iso, 1) : iso;
+    return Array.from({ length: 8 }, (_, i) => run15(first, i));
+  };
   async function payments(refresh = false) {
     main.classList.add('full');   // לכל רוחב המסך — הטבלה בלי גלילה לרוחב
     if (payFilter.view === 'transfers') return transfers(refresh);
@@ -1703,19 +1709,25 @@
       const sb = o.supplierBank ?? {};
       dlg.innerHTML = `<form method="dialog" class="pay-inv-f">
           <h2>הוראת העברה — ${esc(o.supplier.name || o.supplier.code)}</h2>
-          <p class="muted small">${esc(o.companyName)} · <span class="ltr-inline">${esc(o.docno)}</span>. מכתב לבנק עם הלוגו והח.פ. של החברה — להדפסה, לחתימה ולשליחה.</p>
+          <p class="muted small">${esc(o.companyName)} · <span class="ltr-inline">${esc(o.docno)}</span>. מכתב לבנק עם הלוגו של החברה — להדפסה, לחתימה ולשליחה.</p>
           <div class="pay-inv-row"><label>מאושר לתשלום (₪)<input name="approved" type="number" step="0.01" min="0.01" required inputmode="decimal" value="${o.approved}"></label>
             <label>ניכוי במקור (%)<input name="pct" type="number" step="0.01" min="0" max="100" inputmode="decimal" value="${o.pct}"></label></div>
           <p class="pay-letter-calc" aria-live="polite"></p>
-          <label>מאיזה בנק יוצאת ההעברה${o.banks.asked ? ' <span class="muted small">— יש בחברה כמה חשבונות: לבחור (בפעם הבאה — זה יהיה ברירת המחדל)</span>' : ''}<select name="cashname" required>${o.banks.asked ? '<option value="">לבחור…</option>' : ''}${o.banks.list.map((b) => `<option value="${esc(b.cashname)}" data-des="${esc(b.des || '')}">${esc(b.des || b.cashname)}</option>`).join('') || '<option value="">אין חשבונות מתשלומים קודמים בחברה</option>'}</select></label>
-          <fieldset><legend>לחן — מכרטיס הספק בפריוריטי</legend>
-            ${sb.account ? `<p><b>בנק <span class="ltr-inline">${esc(sb.bank)}</span>${sb.bankName ? ` (${esc(sb.bankName)})` : ''} · סניף <span class="ltr-inline">${esc(sb.branch)}</span> · חשבון <span class="ltr-inline">${esc(sb.account)}</span></b></p>` : ''}
-            <p class="muted small">המקור היחיד: כרטיס הספק בפריוריטי (ספקים - כספים ← חשבונות בנק)${o.bankFrom ? ` — ${o.bankFrom.fresh ? 'נקרא עכשיו' : `נקרא ב-${esc(dm(String(o.bankFrom.at).slice(0, 10)))}`}` : ''}. לא מהוראות תשלום ולא מהמייל. לא נכון — מתקנים בכרטיס.</p>
-            ${o.blocked ? `<p class="note warn" role="alert">${esc(o.blocked)}</p>` : ''}</fieldset>
+          <div class="pay-inv-row"><label>מאיזה בנק יוצאת ההעברה${o.banks.asked ? ' <span class="muted small">— יש בחברה כמה חשבונות: לבחור (בפעם הבאה — זה יהיה ברירת המחדל)</span>' : ''}<select name="cashname" required>${o.banks.asked ? '<option value="">לבחור…</option>' : ''}${o.banks.list.map((b) => `<option value="${esc(b.cashname)}" data-des="${esc(b.des || '')}">${esc(b.des || b.cashname)}</option>`).join('') || '<option value="">אין חשבונות מתשלומים קודמים בחברה</option>'}</select></label>
+            <label>לידי <span class="muted small">(נשמר לחשבון הזה)</span><input name="attn" maxlength="60" placeholder="איש הקשר בבנק"></label></div>
+          <fieldset class="pay-sup-bank"><legend>לחן — חשבון הספק</legend>
+            ${sb.account ? `<p><b>בנק <span class="ltr-inline">${esc(sb.bank)}</span>${sb.bankName ? ` (${esc(sb.bankName)})` : ''} · סניף <span class="ltr-inline">${esc(sb.branch)}</span> · חשבון <span class="ltr-inline">${esc(sb.account)}</span></b></p>
+            <p class="muted small">מכרטיס הספק בפריוריטי (ספקים - כספים ← חשבונות בנק)${o.bankFrom ? ` — ${o.bankFrom.fresh ? 'נקרא עכשיו' : `נקרא ב-${esc(dm(String(o.bankFrom.at).slice(0, 10)))}`}` : ''}. לא נכון — מתקנים בכרטיס.</p>`
+    : `<p class="note warn" role="alert">אין חשבון בנק בכרטיס הספק בפריוריטי — לכתוב כאן${o.canSaveBank ? ' ולשמור בכרטיס' : ''}.</p>
+            <div class="pay-inv-row three"><label>בנק<input name="sbBank" inputmode="numeric" pattern="\\d{1,3}" maxlength="3" required class="ltr"></label><label>סניף<input name="sbBranch" inputmode="numeric" pattern="\\d{1,4}" maxlength="4" required class="ltr"></label><label>מספר חשבון<input name="sbAccount" inputmode="numeric" pattern="\\d{2,13}" maxlength="13" required class="ltr"></label></div>`}
+            <div class="pay-inv-row" role="radiogroup" aria-label="מה מופיע במכתב"><label class="chk"><input type="radio" name="ibanMode" value="acc" checked> מספר חשבון בנק</label><label class="chk"><input type="radio" name="ibanMode" value="iban"> הוספת IBAN</label></div>
+            <label class="pay-iban" hidden>IBAN<input name="iban" class="ltr" maxlength="34" placeholder="IL00 0000 0000 0000 0000 000" value="${esc(sb.iban ?? '')}"></label>
+            ${o.canSaveBank ? `<p class="pay-save-bank"${sb.account ? ' hidden' : ''}><button type="button" class="btn small" data-save-bank>${ui('save')}<span>שמירה בכרטיס הספק בפריוריטי</span></button> <span class="muted small" aria-live="polite"></span></p>`
+    : (sb.account ? '' : '<p class="muted small">החברה לא פתוחה לכתיבה בפריוריטי — המכתב ייצא עם מה שנכתב כאן; לעדכן גם בכרטיס הספק.</p>')}</fieldset>
           <div class="pay-inv-row"><label>תאריך<input name="date" type="date" value="${esc(o.date)}"></label><label>הכין/ה<input name="preparedBy" value="${esc(o.preparedBy)}" maxlength="40"></label></div>
-          <div class="pay-inv-row"><label>לידי <span class="muted small">(לא חובה)</span><input name="attn" value="${esc(o.attn ?? '')}" maxlength="60"></label><label>IBAN <span class="muted small">(לא חובה)</span><input name="iban" class="ltr" dir="ltr" value="${esc(o.iban ?? '')}" maxlength="40" placeholder="IL…"></label></div>
-          <p class="muted small">לידי ו-IBAN — רק כשמולאו מופיעים במכתב.</p>
-          <label>פרטים<input name="details" value="${esc(o.details)}" maxlength="120"></label>
+          <fieldset><legend>4. פרטי העברה <span class="muted small">— במכתב, ובנושא ההודעה למורשי החתימה</span></legend>
+            ${o.parts?.length ? `<label>מהמסמך<select name="detailsPick">${o.parts.map((x) => `<option value="${esc(x.des)}">${esc(x.des)}${x.part && x.part !== '000' ? ` (${esc(x.part)})` : ''}</option>`).join('')}<option value="">טקסט חופשי…</option></select></label>` : ''}
+            <label>פרטים <span class="muted small">(אפשר לתקן)</span><input name="details" value="${esc(o.details)}" maxlength="120"></label></fieldset>
           <fieldset class="pay-sign"><legend>שליחה לחתימה</legend><div class="pay-sign-st" aria-live="polite"></div>
             ${o.signers ? `<div class="pay-inv-row"><label>לשלוח ב<select name="channel"><option value="both">וואטסאפ ומייל</option><option value="wa">וואטסאפ</option><option value="mail">מייל</option></select></label>
               <button class="btn" type="submit" value="sign" ${o.blocked ? 'disabled' : ''}>${ui('transfer')}<span>שליחה ל${o.signers === 1 ? 'מורשה החתימה' : `${o.signers} מורשי החתימה`}</span></button></div>
@@ -1725,6 +1737,42 @@
         </form>`;
       const f = dlg.querySelector('form');
       if (o.banks.cashname) f.cashname.value = o.banks.cashname;
+      // ✉️ "לידי" — מה שנכתב בפעם הקודמת לחשבון שנבחר (נשמר בהפקה / בשליחה לחתימה)
+      let attnTyped = false;
+      const fillAttn = () => { if (!attnTyped) f.attn.value = o.attn?.[f.cashname.value] ?? ''; };
+      fillAttn();
+      f.cashname.addEventListener('change', fillAttn);
+      f.attn.addEventListener('input', () => { attnTyped = true; });
+      // 🧾 פרטי העברה: מק"ט מהמסמך ← לשדה; "טקסט חופשי" — השדה ריק לכתיבה
+      f.detailsPick?.addEventListener('change', () => { f.details.value = f.detailsPick.value; if (!f.detailsPick.value) f.details.focus(); });
+      // 🏦 IBAN — רק כשמסמנים; כפתור השמירה בכרטיס — כשיש מה לשמור (חשבון חדש, או IBAN שאינו בכרטיס)
+      const ibanBox = f.querySelector('.pay-iban');
+      const saveBox = f.querySelector('.pay-save-bank');
+      const useIban = () => f.ibanMode.value === 'iban';
+      const cleanIban = () => f.iban.value.replace(/\s+/g, '').toUpperCase();
+      const syncBank = () => {
+        ibanBox.hidden = !useIban();
+        f.iban.required = useIban();
+        if (saveBox) saveBox.hidden = Boolean(sb.account) && !(useIban() && cleanIban() && cleanIban() !== (sb.iban ?? ''));
+      };
+      syncBank();
+      for (const r of f.querySelectorAll('[name=ibanMode]')) r.addEventListener('change', () => { syncBank(); if (useIban()) f.iban.focus(); });
+      f.iban.addEventListener('input', syncBank);
+      const typedBank = () => (sb.account ? { bank: sb.bank, branch: sb.branch, account: sb.account } : { bank: f.sbBank.value.trim(), branch: f.sbBranch.value.trim(), account: f.sbAccount.value.trim() });
+      saveBox?.querySelector('[data-save-bank]').addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        const note = saveBox.querySelector('span.muted');
+        for (const el of sb.account ? [] : [f.sbBank, f.sbBranch, f.sbAccount]) if (!el.reportValidity()) return;
+        if (useIban() && !f.iban.reportValidity()) return;
+        btn.disabled = true; note.textContent = 'שומר בכרטיס הספק…';
+        try {
+          const r = await api('POST', '/api/priority/payments/letter/bank', { ref: o.ref, ...typedBank(), iban: useIban() ? cleanIban() : '' });
+          Object.assign(sb, r.supplierBank ?? {});
+          note.textContent = r.added ? 'נשמר בכרטיס הספק ✓' : r.updated ? 'ה-IBAN עודכן בכרטיס ✓' : 'כבר בכרטיס ✓';
+          toast(note.textContent);
+        } catch (err) { note.textContent = ''; toast(err.message, true); }
+        btn.disabled = false;
+      });
       const calc = () => {
         const a = Number(f.approved.value) || 0;
         const p = Number(f.pct.value) || 0;
@@ -1750,8 +1798,8 @@
         try { const sg = (await api('DELETE', `/api/priority/payments/letter/sign/${b.dataset.signCancel}`)).sign; o.sign = sg; drawSign(sg); paintLetter(ref, sg?.status); toast('הבקשה בוטלה'); } catch (err) { toast(err.message, true); }
       });
       const body = () => ({ ref: o.ref, approved: Number(f.approved.value), pct: Number(f.pct.value) || 0, cashname: f.cashname.value,
-        cashdes: f.cashname.selectedOptions[0]?.dataset.des ?? '', date: f.date.value, details: f.details.value.trim(), preparedBy: f.preparedBy.value.trim(),
-        attn: f.attn.value.trim(), iban: f.iban.value.trim() });
+        cashdes: f.cashname.selectedOptions[0]?.dataset.des ?? '', attn: f.attn.value.trim(), date: f.date.value, details: f.details.value.trim(), preparedBy: f.preparedBy.value.trim(),
+        supplierBank: sb.account ? null : typedBank(), useIban: useIban(), iban: useIban() ? cleanIban() : '' });
       f.addEventListener('submit', async (e) => {
         if (e.submitter?.value === 'sign') {
           e.preventDefault();
@@ -1838,16 +1886,11 @@
       pop.querySelector('button')?.focus();
       return { pop, close };
     };
-    // 📅 להזיז לחודש אחר: מה-15 הקרוב ועד חצי שנה אחרי המועד; המועד הנוכחי מסומן; "חזרה למועד המקורי" — כשהוזז
+    // 📅 להזיז לחודש אחר: 8 חודשים מה-15 הקרוב (לא מועד שעבר — 16.12.26); המועד הנוכחי מסומן; "חזרה למועד המקורי" — כשהוזז
     const openMove = (b) => {
       const cur = b.dataset.day;
       const orig = b.dataset.orig;
-      // מה-15 הקודם (לפעמים התשלום שייך לו — ישיבה 03.12.26) ועד חצי שנה אחרי המועד
-      const from = (r.run || r.runs?.[0] || cur) ? run15(r.run || r.runs?.[0] || cur, -1) : '';
-      if (!from) return;
-      const last = run15(cur && cur > r.run ? cur : r.run || from, 6);
-      const months = [];
-      for (let m = from; m <= last; m = run15(m, 1)) months.push(m);
+      const months = move15s();
       const mon = (m) => new Date(`${m}T00:00:00Z`).toLocaleDateString('he-IL', { month: 'short', timeZone: 'UTC' });
       const { pop, close } = popAt(b, `<div class="pay-pop-h">להזיז את התשלום לחודש</div>
         <div class="pay-months">${months.map((m) => `<button type="button" class="pay-month${m === cur ? ' on' : ''}${m === orig ? ' orig' : ''}" data-m="${m}" aria-pressed="${m === cur}"><b class="num">${dmy15(m)}</b><span>${mon(m)}</span></button>`).join('')}</div>
@@ -2267,7 +2310,7 @@
       </section>
 
       <section class="panel" data-set="signers">
-        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('transfer')}</span>מורשי חתימה — הוראות העברה</h2><p>לכל חברה בנפרד: מי חותם על הוראת העברה (משתמשי משימון, או מורשה חתימה נוסף מחוץ למשימון — שם וטלפון או מייל; עם התפקיד שמופיע מתחת לחתימה במכתב). "שליחה לחתימה" בחלון הוראת העברה שולחת לכל אחד קישור בוואטסאפ או במייל, עם המסמך ומקום לחתימה. לכולם במקביל: כולם חותמים, או הראשון שחותם. בסוף, מי ששלח (ומי שמקבל/ת את ההוראה החתומה) מקבל מייל עם ה-PDF המאוחד, עם כל החתימות. חותמת החברה (בטבלת החברות, ליד הלוגו) נכנסת בסוף הסבב — על חתימת המנכ"ל, או על החותם היחיד. נשמר בכפתור "שמירה".</p></div>
+        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('transfer')}</span>מורשי חתימה — הוראות העברה</h2><p>לכל חברה בנפרד: מי חותם על הוראת העברה (משתמשי משימון, או מורשה חתימה נוסף מחוץ למשימון — שם וטלפון או מייל; עם התפקיד שמופיע מתחת לחתימה במכתב). "שליחה לחתימה" בחלון הוראת העברה שולחת לכל אחד קישור בוואטסאפ או במייל, עם המסמך ומקום לחתימה. לכולם במקביל: כולם חותמים, או הראשון שחותם. בסוף, מי ששלח (ומי שמקבל/ת את ההוראה החתומה) מקבל מייל עם ה-PDF המאוחד, עם כל החתימות. חותמת החברה (בטבלת החברות, ליד הלוגו) נכנסת בסוף הסבב — על חתימות המנכ"ל והיו"ר, או על החותם היחיד. נשמר בכפתור "שמירה".</p></div>
         <div id="sg-list"></div>
       </section>
 
@@ -2384,7 +2427,7 @@
     };
     function drawCompanies() {
       const codes = companies.map((c) => c.code);
-      $('#co').innerHTML = '<tr><th>קוד</th><th>שם</th><th>ח.פ.</th><th title="לתחתית המכתבים (הוראת העברה): כתובת וטלפון">למכתבים</th><th title="לראש המכתבים (הוראת העברה) — PNG או JPG. הפורמט זהה בכל החברות, רק הלוגו משתנה">לוגו</th><th title="סריקה של חותמת החברה — הופכת ל-PNG שקוף. בסוף סבב החתימות על הוראת העברה: על חתימת המנכ״ל">חותמת</th><th>עותק בדיקה</th><th>סביבת בדיקה</th><th>כתיבה</th><th>התראות הזמנות</th><th>התראה לחותם</th><th></th></tr>' +
+      $('#co').innerHTML = '<tr><th>קוד</th><th>שם</th><th>ח.פ.</th><th title="לתחתית המכתבים (הוראת העברה): כתובת וטלפון">למכתבים</th><th title="לראש המכתבים (הוראת העברה) — PNG או JPG. הפורמט זהה בכל החברות, רק הלוגו משתנה">לוגו</th><th title="סריקה של חותמת החברה — הופכת ל-PNG שקוף. בסוף סבב החתימות על הוראת העברה: על חתימות המנכ״ל והיו״ר">חותמת</th><th>עותק בדיקה</th><th>סביבת בדיקה</th><th>כתיבה</th><th>התראות הזמנות</th><th>התראה לחותם</th><th></th></tr>' +
         companies.map((c, i) => `<tr>
           <td><input type="text" class="ltr" data-k="code" data-i="${i}" value="${esc(c.code)}" aria-label="קוד"></td>
           <td><input type="text" data-k="name" data-i="${i}" value="${esc(c.name)}" aria-label="שם" class="co-name"></td>
@@ -2483,7 +2526,7 @@
             <input type="tel" class="ltr" data-sg="${i}:${j}:phone" value="${esc(x.phone ?? '')}" placeholder="טלפון (וואטסאפ)" maxlength="20" aria-label="טלפון">
             <input type="email" class="ltr" data-sg="${i}:${j}:email" value="${esc(x.email ?? '')}" placeholder="מייל" maxlength="120" aria-label="מייל">`
             : `<select data-sg="${i}:${j}:userId" aria-label="מורשה חתימה ${j + 1} — ${esc(c.name)}">${suOpts(x.userId, 'לבחור…')}</select>`}
-            <input type="text" data-sg="${i}:${j}:title" value="${esc(x.title ?? '')}" placeholder="תפקיד (מנכ״ל, סמנכ״ל כספים…)" maxlength="30" aria-label="תפקיד">
+            <input type="text" data-sg="${i}:${j}:title" value="${esc(x.title ?? '')}" placeholder="תפקיד (מנכ״ל, יו״ר…)" maxlength="30" aria-label="תפקיד">
             <button type="button" class="btn small icon-only" data-sg-del="${i}:${j}" aria-label="הסרה" title="הסרה">${ui('x')}</button></li>`).join('')}</ol>` : '<p class="muted small">אין מורשי חתימה — אי אפשר לשלוח לחתימה בחברה הזו.</p>'}
           <div class="row-actions"><button type="button" class="btn small" data-sg-add="${i}">${ui('plus')}<span>מורשה חתימה</span></button><button type="button" class="btn small" data-sg-add-ext="${i}" title="מי שאינו משתמש במשימון — מקבל את הקישור לחתימה בוואטסאפ או במייל">${ui('plus')}<span>מורשה חתימה נוסף (מחוץ למשימון)</span></button></div>
           <div class="grid-form"><label>מי צריך לחתום<select data-sgf="${i}:signMode"><option value="all" ${c.signMode !== 'any' ? 'selected' : ''}>כולם — במקביל</option><option value="any" ${c.signMode === 'any' ? 'selected' : ''}>אחד מהם — הראשון שחותם</option></select></label>

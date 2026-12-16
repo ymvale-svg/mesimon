@@ -162,7 +162,7 @@ test('supplierCard — "ספקים - כספים" לפי מספר הספק: הנ�
   t.after(() => { Priority.configure(null); Reports._setSdk(undefined); });
   Priority.configure({ credentials: () => ({ host: 'prio.test', ini: 'x.ini', user: 'API', password: 'PAT' }) });
   const log = { forms: [], subs: [], filters: [] };
-  const sub = { getRows: async () => ({ ACCOUNTBANK: { 1: { BANKCODE: '12', BANKNAME: 'הפועלים', BRANCH: '736', PAYACCOUNT: '595558', DEFAULTFLAG: 'Y' }, 2: { BANKCODE: '20', BRANCH: '1', PAYACCOUNT: '' } } }), endCurrentForm: async () => {} };
+  const sub = { getRows: async () => ({ ACCOUNTBANK: { 1: { BANKCODE: '12', BANKNAME: 'הפועלים', BRANCH: '736', PAYACCOUNT: '595558', IBAN: 'IL62 0108 0000 0009 9999 999', DEFAULTFLAG: 'Y' }, 2: { BANKCODE: '20', BRANCH: '1', PAYACCOUNT: '' } } }), endCurrentForm: async () => {} };
   const form = {
     setSearchFilter: async (f) => { log.filters.push(f); }, getRows: async () => ({ FNCSUP: { 1: { SUPNAME: '603117', WTAXPERCENT: '5.00', WTAXEDATE: '2026-12-31T00:00:00Z' } } }),
     setActiveRow: async () => {}, startSubForm: async (name) => { log.subs.push(name); return sub; }, endCurrentForm: async () => {},
@@ -173,7 +173,58 @@ test('supplierCard — "ספקים - כספים" לפי מספר הספק: הנ�
   assert.deepEqual(log.forms, ['FNCSUP']);
   assert.deepEqual(log.subs, ['ACCOUNTBANK']);
   assert.equal(log.filters[0].QueryValues[0].fromval, '603117');
-  assert.deepEqual(c, { supname: '603117', wtax: 5, wtaxUntil: '2026-12-31', banks: [{ bank: '12', bankName: 'הפועלים', branch: '736', account: '595558', main: true }] });
+  assert.deepEqual(c, { supname: '603117', wtax: 5, wtaxUntil: '2026-12-31', banks: [{ bank: '12', bankName: 'הפועלים', branch: '736', account: '595558', iban: 'IL620108000000099999999', main: true }] });
+});
+
+// ---------------------------------------------------------------- ✏️ חשבון בנק לכרטיס הספק (16.12.26)
+/** ‎FNCSUP‎ ← ‎ACCOUNTBANK‎ מזויפים: ‎rows‎ — השורות בתת-המסך; ‎warn‎ — אזהרה שפריוריטי מקפיצה בשמירה (כמו "אינו עומד בבדיקת חוקיות") */
+function bankSdk(t, { rows = {}, warn = '' } = {}) {
+  t.after(() => { Priority.configure(null); Reports._setSdk(undefined); });
+  Priority.configure({ credentials: () => ({ host: 'prio.test', ini: 'x.ini', user: 'API', password: 'PAT' }), writable: () => ['test11'] });
+  const log = { fields: [], newRows: 0, saves: 0, active: [], confirms: [], undo: 0 };
+  let onMsg = null;
+  let saveCb = null;
+  const sub = {
+    getRows: async () => ({ ACCOUNTBANK: rows }), setActiveRow: async (i) => { log.active.push(i); },
+    newRow: async () => { log.newRows += 1; }, fieldUpdate: async (k, v) => { log.fields.push([k, v]); },
+    // כמו ב-Web SDK: אזהרה — השמירה מחכה לתשובה (‎warningConfirm‎); בלי תשובה — לא חוזרת
+    saveRow: () => new Promise((res, rej) => { log.saves += 1; if (!warn) return res({}); saveCb = { res, rej }; onMsg({ type: 'warning', message: warn }); }),
+    warningConfirm: (ok) => { log.confirms.push(ok); if (ok) saveCb.res({}); else saveCb.rej({ message: 'בוטל' }); },
+    infoMsgConfirm: () => {}, undo: async () => { log.undo += 1; }, endCurrentForm: async () => {}
+  };
+  const form = {
+    setSearchFilter: async () => {}, getRows: async () => ({ FNCSUP: { 1: { SUPNAME: '200057' } } }), setActiveRow: async () => {},
+    startSubForm: async (name, m) => { assert.equal(name, 'ACCOUNTBANK'); onMsg = m; return sub; }, endCurrentForm: async () => {}
+  };
+  Reports._setSdk({ login: async () => {}, formStart: async () => form });
+  return log;
+}
+
+test('saveSupplierBank — חשבון חדש: שורה חדשה ב"חשבונות בנק" (ברירת מחדל כשאין אחרת); רק בחברה פתוחה לכתיבה', async (t) => {
+  const log = bankSdk(t);
+  assert.deepEqual(await Reports.saveSupplierBank('test11', '200057', { bank: '12', branch: '600', account: '999-114' }), { added: true, updated: false });
+  assert.equal(log.newRows, 1);
+  assert.deepEqual(log.fields, [['BANKCODE', '12'], ['BRANCH', '600'], ['PAYACCOUNT', '999114'], ['DEFAULTFLAG', 'Y']]);
+  await assert.rejects(() => Reports.saveSupplierBank('a160226', '200057', { bank: '12', branch: '600', account: '999114' }), /אינה פתוחה לכתיבה/);
+  await assert.rejects(() => Reports.saveSupplierBank('test11', '200057', { bank: '12' }), /חסר מספר חשבון/);
+});
+
+test('saveSupplierBank — החשבון כבר בכרטיס: רק ה-IBAN מתעדכן בשורה שלו; אותו IBAN — כלום', async (t) => {
+  const log = bankSdk(t, { rows: { 1: { BANKCODE: '11', PAYACCOUNT: '5' }, 2: { BANKCODE: '12', BRANCH: '600', PAYACCOUNT: '999114', IBAN: '' } } });
+  assert.deepEqual(await Reports.saveSupplierBank('test11', '200057', { bank: '12', branch: '600', account: '999114', iban: 'il53 0126 0000 0000 0999 114' }), { added: false, updated: true });
+  assert.deepEqual(log.active, [2]);
+  assert.deepEqual(log.fields, [['IBAN', 'IL530126000000000999114']]);
+  assert.equal(log.newRows, 0);
+  const again = bankSdk(t, { rows: { 1: { BANKCODE: '12', PAYACCOUNT: '999114', IBAN: 'IL530126000000000999114' } } });
+  assert.deepEqual(await Reports.saveSupplierBank('test11', '200057', { bank: '12', branch: '600', account: '999114', iban: 'IL530126000000000999114' }), { added: false, updated: false });
+  assert.equal(again.saves, 0);
+});
+
+test('saveSupplierBank — אזהרה מפריוריטי (חשבון לא חוקי) לא מאושרת: נעצר, השורה מבוטלת, והעובד רואה את ההודעה', async (t) => {
+  const log = bankSdk(t, { warn: 'בנק "12", סניף "600", מספר חשבון "999111" אינו עומד בבדיקה חוקיות.' });
+  await assert.rejects(() => Reports.saveSupplierBank('test11', '200057', { bank: '12', branch: '600', account: '999111' }), /אינו עומד בבדיקה חוקיות/);
+  assert.deepEqual(log.confirms, [0], 'לא מאשרים אזהרה');
+  assert.equal(log.undo, 1);
 });
 
 test('סגירת העברה / המחאה ברשימת הפעולות המותרות (‎CLOSEQIV‎ / ‎CLOSEHIV‎)', () => {

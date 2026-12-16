@@ -1528,6 +1528,31 @@ async function payDocStatus(company, type, docno) {
 }
 
 /**
+ * 🧾 המק"טים של מסמך בלוח — ל"פרטי העברה" בהוראת העברה (16.12.26): ‎[{ part, des }]‎ לפי סדר השורות, בלי כפולים ובלי שורה בלי תיאור.
+ * קבלת סחורה — ‎TRANSORDER_P_SUBFORM‎; חשבון חלקי — ‎MED_TRANSORDER_P_SUBFORM‎ (נבדק ב-a160226: "פרק", "עכבון"…);
+ * חשבון עסקה — ‎DINVOICEITEMS_SUBFORM‎; חשבונית ספק — ‎PINVOICEITEMS_SUBFORM‎. קריאה בלבד.
+ */
+async function payDocParts(company, type, docno) {
+  const path = {
+    receipt: `DOCUMENTS_P(DOCNO='${q(docno)}',TYPE='P')/TRANSORDER_P_SUBFORM`,
+    partial: `MED_DOCUMENTS_P(DOCNO='${q(docno)}',TYPE='P')/MED_TRANSORDER_P_SUBFORM`,
+    deal: `DINVOICES(IVNUM='${q(docno)}',DEBIT='D',IVTYPE='D')/DINVOICEITEMS_SUBFORM`,
+    invoice: `${pivKey(docno)}/PINVOICEITEMS_SUBFORM`
+  }[type];
+  if (!path || !docno) return [];
+  const seen = new Set();
+  const out = [];
+  for (const l of rows(await call(company, 'GET', `${path}?$select=PARTNAME,PDES&$top=200`))) {
+    const des = String(l.PDES ?? '').trim();
+    const k = `${l.PARTNAME ?? ''}|${des}`;
+    if (!des || seen.has(k)) continue;
+    seen.add(k);
+    out.push({ part: String(l.PARTNAME ?? ''), des });
+  }
+  return out;
+}
+
+/**
  * 🗂 הספקים לאינדקס: מספר, שם, ח.פ. (‎COMPNUM‎ — "מס' חברה"; ‎VATNUM‎ כמעט תמיד ריק) והמספר הפנימי (‎SUP‎, עולה — ממוין ומסונן;
  * נבדק 01.12.26). ‎afterSup‎ — רק ספקים שנפתחו אחרי. הדוח "רשימת ספקים" (‎SUPPLIERS‎, Web SDK) — בלי ח.פ., ולכן מה-API.
  */
@@ -1993,7 +2018,7 @@ module.exports = {
   receiptLines, finalOrders, ordersSince, ordersByName, orderForNotice, demandInitiator, demandForNotice, projectManager, priorityUser,
   readDialog, createReceipt, addOrderLine, addFreeLine, setLineQty, setLineDes, setHeader, attach, deleteAttachment, setDialog, finalizeReceipt, cancelReceipt, receiptStatus, deleteLines,
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
-  PAY_STATUS, PARTIAL_STATUSES, payReceipts, payPartials, payDeals, payOpenInvoices, payEntered, payDetails, payDocStatus, payInvoices, payLedger,
+  PAY_STATUS, PARTIAL_STATUSES, payReceipts, payPartials, payDeals, payOpenInvoices, payEntered, payDetails, payDocStatus, payDocParts, payInvoices, payLedger,
   createSupplierInvoice, pullToInvoice, addInvoiceLine, supplierInvoice, attachToInvoice, setInvoiceAccount, lastExpenseAccount, suppliersIndex, supplierVat,
   paymentBanks, createPayment, paymentDoc, paymentDraft, setPaymentDate, paymentRefInfo, docFiles, attachFile, FILE_KEYS, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,
   supplierPriceLists, addPriceListItem, deletePriceListItem, supplierParts, addSupplierPart, deleteSupplierPart, openPriceList, ordersOfOwner, priceListNames,

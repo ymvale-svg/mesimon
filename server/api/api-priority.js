@@ -17,6 +17,7 @@
  *   • ‎GET /api/priority/payments?format=pdf‎ — 📦 ייצוא עם נספחים (כספים): לפי הסינון — הטבלה, דף חוצץ לכל שורה והסריקות מפריוריטי.
  *   • ‎GET /api/priority/payments/transfers‎ — 🏦 מוכנות להעברה (כספים): הטיוטות, אקסל; ‎POST …/transfers/close‎ — הפיכה לפקודה.
  *     ‎GET …/payments/letter?ref=‎ — ✉️ הוראת העברה: החלון; ‎POST …/payments/letter‎ — ה-PDF (מכתב לבנק, ממולא ומחושב).
+ *     ✏️ ‎POST …/payments/letter/bank‎ — חשבון בנק / IBAN מהחלון לכרטיס הספק בפריוריטי (16.12.26).
  *     ✍️ ‎POST …/payments/letter/sign‎ — שליחה למורשי החתימה; ‎GET …/letter/signed?ref=‎ — ה-PDF החתום (הכפתור הירוק); ‎POST …/payments/letters‎ — מצב ההוראות (לעדכון בלי רענון); ‎DELETE …/letter/sign/:id‎ — ביטול. ‎/api/priority/sign/:token‎ (+‎/pdf‎, ‎/reject‎) —
  *     הדף לחתימה, בלי התחברות.
  *     ‎GET …/payments/missing-banks‎ — ספקים בלוח בלי חשבון בנק בכרטיס (להשלמה בפריוריטי).
@@ -497,6 +498,15 @@ function register(router) {
       const co = Settings.companies().find((c) => c.code === o.company);
       sendJson(res, 200, { ...o, sign: TransferSign.statusOf(ref), signers: (co?.signers ?? []).length, signMode: co?.signMode ?? 'all' });
     } catch (err) {
+      if (!(err instanceof TransferLetter.LetterError)) throw err;
+      sendJson(res, err.status ?? 400, { error: err.message });
+    }
+  });
+  // ✏️ "שמירה בכרטיס הספק" (16.12.26): חשבון בנק / IBAN שנכתב בחלון ← כרטיס הספק בפריוריטי
+  router.post('/api/priority/payments/letter/bank', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try { sendJson(res, 200, await TransferLetter.saveSupplierBank(actor, b ?? {})); } catch (err) {
       if (!(err instanceof TransferLetter.LetterError)) throw err;
       sendJson(res, err.status ?? 400, { error: err.message });
     }

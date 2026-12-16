@@ -8,6 +8,9 @@
  * ↕️ מיון (16.12.26 — "המיון יהיה בלחיצה על כותרת העמודה"): לחיצה על הכותרת — מהקטן לגדול ↑, עוד לחיצה — מהגדול לקטן ↓,
  * ושלישית — בלי מיון. גם במקלדת (‎Enter‎ / רווח). המשפך — רק סינון.
  * מספרים (₪, פסיקים) לפי הגודל, תאריכים (‎dd.mm.yy‎) לפי הזמן, טקסט לפי הא"ב; ריק — תמיד בסוף. נשמר כמו הסינון.
+ * 📌 כותרות קבועות (16.12.26 — "בגלילה העמודות יהיו מוקפאות ורק התוכן ייגלל"): שורת הכותרות (‎tr.cf-head‎) נשארת מתחת
+ * לפס העליון (‎--top-h‎ — הגובה שלו, נמדד). טבלה בתוך ‎.scroll‎ שנכנסת ברוחב — ‎cf-fit‎ (בלי גלילה משלה, הכותרת נצמדת לדף);
+ * טבלה רחבה מהמסך — גוללת בתוך המסגרת שלה (גובה עד סוף המסך), והכותרת נצמדת לראש המסגרת.
  * החלק בלי הדפדפן (‎match‎, ‎valueOf‎, ‎distinct‎, ‎sortKey‎, ‎compare‎) — גם ב-Node, לבדיקות.
  */
 (function (root) {
@@ -114,6 +117,8 @@
     const head = headRow(table);
     if (!head || bodyRows(table, head).length < 2) return;
     if (!table.dataset.cfKey) table.dataset.cfKey = keyOf(table, head);
+    head.classList.add('cf-head');
+    fit(table);
     // הכפתורים — גם כשהטבלה נבנתה מחדש בתוך אותו אלמנט
     [...head.cells].forEach((th, col) => {
       const name = headText(th);
@@ -124,6 +129,21 @@
       if (!th.title) th.title = 'לחיצה — מיון';
     });
     apply(table);
+  }
+
+  /** טבלה בתוך ‎.scroll‎: נכנסת ברוחב — בלי גלילה משלה (כך הכותרת נצמדת לראש הדף); רחבה — גלילה במסגרת */
+  function fit(table) {
+    const box = table.closest('.scroll');
+    if (!box) return;
+    box.classList.add('cf-box');
+    const wide = table.scrollWidth > box.clientWidth + 1;
+    box.classList.toggle('cf-fit', !wide);
+  }
+  /** הגובה של הפס העליון — הכותרות נעצרות מתחתיו */
+  function topHeight() {
+    const top = doc.querySelector('header.top');
+    const h = top && root.getComputedStyle(top).position === 'sticky' ? Math.round(top.getBoundingClientRect().height) : 0;
+    doc.documentElement.style.setProperty('--top-h', `${h}px`);
   }
 
   // ---------------------------------------------------------------- החלונית
@@ -218,9 +238,10 @@
   const scan = () => {
     queued = false;
     if (root.location.pathname !== page) { page = root.location.pathname; state.clear(); sorts.clear(); close(); }
+    topHeight();
     for (const t of doc.querySelectorAll('table.t')) enhance(t);
   };
   const later = () => { if (!queued) { queued = true; (root.requestAnimationFrame ?? setTimeout)(scan); } };
-  const start = () => { new MutationObserver(later).observe(doc.getElementById('main') ?? doc.body, { childList: true, subtree: true }); later(); };
+  const start = () => { new MutationObserver(later).observe(doc.getElementById('main') ?? doc.body, { childList: true, subtree: true }); root.addEventListener('resize', later); later(); };
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', start); else start();
 })(typeof window !== 'undefined' ? window : globalThis);
