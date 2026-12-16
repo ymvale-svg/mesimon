@@ -1142,7 +1142,12 @@ async function afterCompany(s, pre = []) {
     const hinted = s.partHint ? projectFromText(all, s.partHint) : null;
     const lastCode = s.noPref ? null : Prefs.of(s.uid, s.company)?.project?.code;
     const last = lastCode ? all.find((p) => p.code === lastCode) : null;
+    // הבקשה מתאימה לכמה פרויקטים — הבחירה האחרונה רק אם היא אחד מהם; אחרת שאלה ביניהם (המסמך גובר)
+    const several = !hinted && s.partHint && all.length > 1 ? projectsFromText(all, s.partHint) : [];
     if (hinted) { s.project = hinted; s.projectFrom = 'hint'; }
+    else if (several.length > 1 && !several.some((p) => p.code === lastCode)) return askProject(s, all, pre, several, '📁 *לאיזה מהם?* (לפי הבקשה)');
+    else if (several.length > 1) { s.project = last; s.projectFrom = 'hint'; }
+    else if (several.length === 1) { s.project = several[0]; s.projectFrom = 'hint'; }
     else if (all.length === 1) { s.project = all[0]; s.projectFrom = 'only'; }
     else if (last) { s.project = last; s.projectFrom = 'pref'; }
     else return askProject(s, all, pre);
@@ -1178,8 +1183,18 @@ function topicsFor(s, b, it) {
   const trade = tradeOf(it);
   return (trade && Lists.cachedCoding(s.company)?.find((c) => c.chapter === trade)?.topics) || [];
 }
+/*
+ * 📍 הפרויקט התחלף — תת הפרק נבחר מחדש, והקידוד של השורות מחושב מחדש (16.12.26, PD26000085: הפרויקט שונה ממטה לאלעד
+ * סנטר, והשורות נשארו על תת הפרק של מטה ← "אין תקציב"). עד שתת הפרק החדש נבחר — השורות על הקידוד של הפריט.
+ */
 async function chooseBuilding(s, pre = []) {
   if (s.editOf || s.building !== undefined || !s.project?.code) return null;
+  for (const it of s.items ?? []) { it.bcoding = null; it.zone = null; }
+  const out = await chooseBuildingFor(s, pre);
+  if (s.building) for (const it of s.items ?? []) codeForBuilding(s, it);
+  return out;
+}
+async function chooseBuildingFor(s, pre = []) {
   s.buildingPending = false;
   // 📑 לפרויקט יש רשימת תתי פרקים מאקסל (10.12.26) — היא מקור האמת היחיד: שואלים רק מתוכה, בלי פריוריטי
   const own = ProjectLists.chaptersOf(s.company, s.project.code);
@@ -1338,6 +1353,22 @@ function projectFromText(all, text) {
   const has = (w) => new RegExp(`[\\sלבו־-]${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s,.;:!?]`).test(tx);
   const hits = all.filter((p) => words(p).some((w) => count.get(w) === 1 && has(w)));
   return hits.length === 1 ? hits[0] : null;
+}
+
+/**
+ * 📁 הבקשה מתאימה לכמה פרויקטים ("לאלעד סנטר" — מגרש 49 ומגרש 50): אלה שכל המילים בשם שלהם (בלי מספרים ו"מגרש")
+ * מופיעות בבקשה, ולפחות שתיים — או השם כולו מילה אחת. ‎[]‎ — אין רמז (16.12.26: הבחירה האחרונה, "מטה", גברה על הבקשה)
+ */
+const PROJECT_FILLER = new Set(['מגרש', 'פרויקט', 'שלב', 'בניין', 'מבנה', 'צפון', 'דרום', 'מזרח', 'מערב']);
+function projectsFromText(all, text) {
+  const tx = ` ${normalize(text).toLowerCase()} `;
+  if (!tx.trim()) return [];
+  const words = (p) => normalize(p.des ?? '').toLowerCase().split(/[\s\-–]+/).filter((w) => w.length >= 3 && !/\d/.test(w) && !PROJECT_FILLER.has(w));
+  const has = (w) => new RegExp(`[\\sלבו־-]${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s,.;:!?]`).test(tx);
+  const score = (p) => { const ws = words(p); const n = ws.filter(has).length; return n && (n >= 2 || ws.length === 1) ? n : 0; };
+  const scored = all.map((p) => ({ p, n: score(p) })).filter((x) => x.n);
+  const best = Math.max(0, ...scored.map((x) => x.n));
+  return scored.filter((x) => x.n === best).map((x) => x.p);
 }
 
 /**
@@ -1802,8 +1833,8 @@ async function addLine(c, prdno, it, s, problems) {
   } catch (err) {
     const budget = Priority.isCodingError(err);
     it.failed = true;
-    it.rejected = { code: line.part, budget, reason: err.message, coding: codingText(it.part) };
-    problems.push(`שורה ${it.n} (${it.description}${line.part !== '000' ? `, ${line.part}` : ''}): ${budget ? `אין תקציב בפרויקט לתת פרק ${codingText(it.part)}` : 'לא נקלטה'} — ${err.message}`);
+    it.rejected = { code: line.part, budget, reason: err.message, coding: codingText(it.bcoding ?? it.part) };
+    problems.push(`שורה ${it.n} (${it.description}${line.part !== '000' ? `, ${line.part}` : ''}): ${budget ? `אין תקציב בפרויקט לתת פרק ${codingText(it.bcoding ?? it.part)}` : 'לא נקלטה'} — ${err.message}`);
     return false;
   }
 }
@@ -2051,9 +2082,14 @@ async function toApproval(user, s, prdno, problems = []) {
   if (failed.length) {
     // לא יוצאת עם שורה חסרה, ולא על 000 — טיוטא; אין תקציב ← מנהל הפרויקט, אחרת ← מנהלת הרכש (19–20.11.26)
     const who = await reportRejected(user, s, prdno, failed, problems, 'דרישת רכש — שורות לא נקלטו');
-    return { s: null, replies: [[`⚠️ *דרישת רכש ${prdno}* נשארה *טיוטא* ולא נשלחה לאישור — ${failed.length === 1 ? 'פריט אחד לא נקלט' : `${failed.length} פריטים לא נקלטו`} בפריוריטי:`,
-      failedText(failed), '', ...who, companyLine(c)].join('\n')],
-      buttons: [], status: 'error', result: `${prdno} טיוטא; ${problems.join(' | ')}` };
+    // 📝 הטיוטא נשארת פתוחה בשיחה (16.12.26, PD26000085): העובד מתקן כאן (פרויקט, תת פרק, להסיר שורה) והטיוטא בפריוריטי
+    // מתעדכנת; "סיום" — לאישור; ביטול — מבטל אותה בפריוריטי (אחרי שאלה). קודם השיחה נסגרה, העובד ניסה לתקן — ונפתחה
+    // דרישה חדשה, והטיוטא נשארה זבל בפריוריטי.
+    markDraft(s, prdno, problems.filter((x) => /^שורה/.test(x)));
+    s.fast = true;
+    const out = showDraftPd(s, [`⚠️ *דרישת רכש ${prdno}* נשארה *טיוטא* ולא נשלחה לאישור — ${failed.length === 1 ? 'פריט אחד לא נקלט' : `${failed.length} פריטים לא נקלטו`} בפריוריטי.`,
+      ...who, '']);
+    return { ...out, status: 'error', result: `${prdno} טיוטא; ${problems.join(' | ')}` };
   }
   if (problems.length) alertAdmins(user, s, 'הערות בקליטה', problems);
 
@@ -2128,10 +2164,10 @@ function showDraftPd(s, pre = []) {
   return reply(s, [...pre,
     `📝 *דרישת רכש ${s.prdno}* — נפתחה בפריוריטי כ*טיוטא*`, ...headerLines(s), '',
     ...s.items.map((it) => `${itemLine(it)}${it.failed ? '\n   ⛔ לא נקלטה בפריוריטי' : ''}`), '',
-    failed.length ? `⚠️ ${failed.length === 1 ? 'שורה אחת לא נקלטה' : `${failed.length} שורות לא נקלטו`}:\n${failedText(failed)}\nתקנו או הסירו אותן — עם שורה שלא נקלטה הדרישה לא עוברת לאישור.` : null,
+    failed.length ? `⚠️ ${failed.length === 1 ? 'שורה אחת לא נקלטה' : `${failed.length} שורות לא נקלטו`}:\n${failedText(failed)}\nתקנו (למשל "תת פרק …", "פרויקט …") או הסירו אותן ("שורה ${failed[0].n} הסרה") — עם שורה שלא נקלטה הדרישה לא עוברת לאישור.` : null,
     held.length ? `📨 ${held.length === 1 ? 'פריט אחד בלי מק"ט נשלח' : `${held.length} פריטים בלי מק"ט נשלחו`} ${s.sentTo ? `ל*${s.sentTo}* (רכש)` : 'למנהל המערכת'} לבנייה — לא בדרישה הזו.` : null,
     'מה לשנות — כתבו במילים שלכם, והטיוטא תתעדכן. צילום — מצורף לדרישה.',
-    '*סיום* 🏁 — הדרישה עוברת *לאישור*.', FastMode.FOOTER].filter((x) => x !== null).join('\n'), [BTN.done, BTN.cancel]);
+    '*סיום* 🏁 — הדרישה עוברת *לאישור*.', FastMode.on(s.uid, 'pd') ? FastMode.FOOTER : null].filter((x) => x !== null).join('\n'), [BTN.done, BTN.cancel]);
 }
 
 const linesKey = (s) => JSON.stringify((s.items ?? []).map((it) => lineOf(it).line));
