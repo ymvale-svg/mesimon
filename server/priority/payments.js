@@ -132,7 +132,7 @@ function fromReceipt(r, company) {
     ...base(company, 'receipt', r.DOCNO, r), linkedInvoice: String(r.IVBOODNUM ?? '').trim(), date, payCode: r.MED_MXPAYCODE ?? '', terms: r.MED_MXPAYCODE ? Priority.payLabel(r.MED_MXPAYCODE) : '',
     due, payDay: payDay(due), amount, total: num(r.TOTPRICE), beforeVat, entered: isoDay(r.UDATE),
     invoices: [...new Set(billed.map((l) => l.IVNUM))], partialInvoiced: billed.length > 0,
-    initiator: r.USERLOGIN ?? '', people: logins(r.USERLOGIN, r.OWNERLOGIN)
+    initiator: r.USERLOGIN ?? '', people: logins(r.USERLOGIN, r.OWNERLOGIN), details: String(r.DETAILS ?? '')
   };
 }
 
@@ -144,7 +144,7 @@ function fromPartial(r, company) {
     ...base(company, 'partial', r.DOCNO, r), contract: r.ORDNAME ?? '', date, payCode: r.MED_PAYCODE ?? '',
     terms: r.MED_PAYCODE ? Priority.payLabel(r.MED_PAYCODE) : '', due, payDay: payDay(due), entered: isoDay(r.UDATE),
     amount: num(r.TOTPRICE), total: num(r.TOTPRICE), beforeVat: num(r.DISPRICE),
-    initiator: r.USERLOGIN ?? r.OWNERLOGIN ?? '', people: logins(r.USERLOGIN, r.OWNERLOGIN)
+    initiator: r.USERLOGIN ?? r.OWNERLOGIN ?? '', people: logins(r.USERLOGIN, r.OWNERLOGIN), details: String(r.DETAILS ?? '')
   };
 }
 
@@ -153,7 +153,7 @@ function fromDeal(r, company) {
   const due = isoDay(r.PAYDATE);
   return {
     ...base(company, 'deal', r.IVNUM, r), date: isoDay(r.IVDATE), entered: isoDay(r.TYPEDDATE), payCode: '', terms: '', due, payDay: payDay(due),
-    amount: num(r.TOTPRICE), total: num(r.TOTPRICE), beforeVat: num(r.DISPRICE), initiator: r.OWNERLOGIN ?? '', people: logins(r.OWNERLOGIN)
+    amount: num(r.TOTPRICE), total: num(r.TOTPRICE), beforeVat: num(r.DISPRICE), initiator: r.OWNERLOGIN ?? '', people: logins(r.OWNERLOGIN), details: String(r.DETAILS ?? '')
   };
 }
 
@@ -412,8 +412,11 @@ async function attachOwners(items) {
     const m = await Approvals.mesimonUserFor(l).catch(() => null);
     byLogin.set(k, m?.user?.id ?? null);
   }
+  // נקלט ממשימון (משתמש ה-API) — העובד ששמו ב"פרטים"
+  const byName = usersByName();
   for (const i of items) {
-    i.owners = [...new Set([...(bot.get(`${i.company}:${i.docno}`) ?? []), ...i.people.map((p) => byLogin.get(p.toLowerCase())).filter(Boolean)])];
+    const named = apiInitiator(i, byName)?.userId;
+    i.owners = [...new Set([...(bot.get(`${i.company}:${i.docno}`) ?? []), ...i.people.map((p) => byLogin.get(p.toLowerCase())), named].filter(Boolean))];
   }
 }
 
@@ -475,6 +478,58 @@ async function fillEntered(items) {
   return items;
 }
 
+/** משתמש ה-API בפריוריטי ("API VPLANS") — המסמך נקלט מהבוט / ממשימון */
+const isApiUser = (login) => /^api/i.test(String(login ?? '').trim());
+
+/**
+ * 👤 מי קלט, כשהיוזם בפריוריטי הוא משתמש ה-API (16.12.26): בשדה "פרטים" של הקבלה משימון כותב את שם העובד ואת מספר התעודה
+ * ("איציק הנדל 504231") — השם בלי המספר. אין שם — ‎null‎. בחשבון חלקי ועסקה — אותו דבר, אבל שם, "פרטים" הוא טקסט חופשי
+ * ("חשבון הסבה, לא לתשלום"), ולכן נחשב רק כשהוא שם של עובד במשימון (‎apiInitiator‎).
+ */
+function nameFromDetails(details) {
+  const words = String(details ?? '').trim().split(/\s+/).filter(Boolean);
+  while (words.length && /\d/.test(words[words.length - 1])) words.pop();
+  const name = words.join(' ');
+  return /\p{L}/u.test(name) ? name : null;
+}
+
+const DETAILS_TYPES = ['receipt', 'partial', 'deal'];
+/** עובדי משימון לפי השם המלא (רווחים מנורמלים) ← ‎id‎ */
+const usersByName = () => new Map(D.all("SELECT id, full_name FROM users WHERE status = 'active' AND role <> 'vendor' AND full_name <> ''")
+  .map((u) => [String(u.full_name).trim().replace(/\s+/g, ' '), u.id]));
+
+/**
+ * היוזם של מסמך שמשתמש ה-API פתח, לפי "פרטים": ‎{ name, userId }‎ או ‎null‎. בקבלה — השם כמו שהוא; בחשבון חלקי ועסקה — רק שם
+ * של עובד במשימון. ‎byName‎ — ‎usersByName()‎
+ */
+function apiInitiator(it, byName) {
+  if (!isApiUser(it.initiator) || !DETAILS_TYPES.includes(it.type)) return null;
+  const name = nameFromDetails(it.details);
+  if (!name) return null;
+  const userId = byName.get(name) ?? null;
+  if (it.type !== 'receipt' && !userId) return null;
+  return { name, userId };
+}
+
+/** "פרטים" למסמך של משתמש ה-API שנשמר בלוח לפני שהשדה נקרא — קריאה אחת לכל חברה וסוג. תקלה — בלי השם (ביומן השרת) */
+async function fillDetails(items) {
+  const missing = new Map();
+  for (const i of items) {
+    if (!DETAILS_TYPES.includes(i.type) || i.details !== undefined || !isApiUser(i.initiator)) continue;
+    const k = `${i.company}|${i.type}`;
+    if (!missing.has(k)) missing.set(k, []);
+    missing.get(k).push(i);
+  }
+  for (const [k, list] of missing) {
+    const [company, type] = k.split('|');
+    try {
+      const got = await Priority.payDetails(company, type, list.map((i) => i.docno));
+      for (const i of list) if (got.has(String(i.docno))) i.details = got.get(String(i.docno));
+    } catch (err) { console.error(`[משימון] תשלומים — "פרטים" ל-${company}/${type} נכשל:`, err.message); }
+  }
+  return items;
+}
+
 async function refreshNow() {
   if (!Priority.isEnabled()) return { at: Date.now(), items: [], errors: [{ company: '', type: '', message: 'החיבור לפריוריטי אינו מוגדר' }] };
   const got = await collect(realCompanies());
@@ -484,6 +539,7 @@ async function refreshNow() {
   const kept = new Set(items.map((i) => i.ref));
   for (const i of got.items) if (!kept.has(i.ref)) D.run("DELETE FROM payment_items WHERE ref = ? AND type = 'invoice' AND stage IN ('open', 'gone')", i.ref);
   await fillEntered(items);
+  await fillDetails(items);
   try {
     await attachOwners(items);
     // שם היוזם — כבר ברענון, כדי שפתיחת המסך לא תפנה לפריוריטי
@@ -619,8 +675,11 @@ async function initiatorNames(items) {
     WHERE pd.org_id = ? AND pd.docno <> ''`, ORG).map((r) => [`${r.company}:${r.docno}`, r.full_name]));
   const users = new Map((await Priority.priorityUsers().catch(() => [])).map((u) => [String(u.USERLOGIN).toLowerCase(), u.SNAME || u.USERLOGIN]));
   // משתמש ה-API ("API VPLANS") — הבוט: מסמך מלפני שהשרשרת רשמה מי קלט (11.11.26)
-  return (it) => byDoc.get(`${it.company}:${it.docno}`) ?? users.get(String(it.initiator).toLowerCase())
-    ?? (/^API\b/i.test(it.initiator) ? 'הבוט' : it.initiator);
+  // משתמש ה-API — השם שמשימון כתב ב"פרטים" (בלי מספר התעודה), ורק בלעדיו "הבוט" (16.12.26)
+  const byName = usersByName();
+  return (it) => byDoc.get(`${it.company}:${it.docno}`)
+    ?? (isApiUser(it.initiator) ? apiInitiator(it, byName)?.name ?? 'הבוט' : null)
+    ?? users.get(String(it.initiator).toLowerCase()) ?? it.initiator;
 }
 
 const clean = (v) => String(v ?? '').trim();
@@ -1156,7 +1215,7 @@ function toXlsx(r, { banks = false } = {}) {
 
 module.exports = {
   TYPES, STAGES, SOURCES, RESOLVERS,
-  payDay, addRuns, nextRun, bucketOf, todayIL, lateEntryDay, LATE_ENTRY_FROM, fillEntered,
+  payDay, addRuns, nextRun, bucketOf, todayIL, lateEntryDay, LATE_ENTRY_FROM, fillEntered, fillDetails, nameFromDetails, initiatorNames,
   dueToday, fromReceipt, fromPartial, fromDeal, fromInvoice, readOpenInvoices, dropCovered, inheritFromDocs, fromStage, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx, moneyOf, moneyRows, payText, typeLabel,
   attachOwners, hasMine, start, reload, stage2, VIEWS, confirmPaid, rejectGuess, movePayDay, MOVED, linkOptions, linkPayment,
   closeRun, reopenRun, closeInfo, CLOSED,
