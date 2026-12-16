@@ -86,9 +86,10 @@ test('הלוגו המשותף: משימון | פריוריטי בכותרת, ו�
   for (const f of ['priority-mark.svg', 'logo.svg']) assert.match(fs.readFileSync(path.join(DIR, f), 'utf8'), /<svg[^>]*viewBox/);
 });
 
-test('טאבים עם אייקון, בשורה אחת שגוללת לרוחב (לא שלוש שורות בטלפון)', () => {
+test('טאבים עם אייקון; מה שלא נכנס עובר שורה — בלי גלילה לרוחב (16.12.26)', () => {
   assert.match(js, /\$\{ic\}<span>\$\{label\}<\/span><\/a>/);
-  assert.match(css, /\.tabs \{[^}]*flex-wrap: nowrap; overflow-x: auto/);
+  assert.match(css, /\.tabs \{[^}]*flex-wrap: wrap;/);
+  assert.doesNotMatch(css, /\.tabs \{[^}]*overflow-x/);
 });
 
 test('כפתור שהוא קישור (ייצוא לאקסל) נראה ככפתור — בלי קו תחתון וכחול', () => {

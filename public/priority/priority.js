@@ -1267,7 +1267,7 @@
       <button type="button" class="kpi" data-b="unpaid" aria-pressed="${r.bucket === 'unpaid'}" title="המועד עבר ולא נמצא תשלום">${kpiBody('unpaid', 'bad', 'טרם שולם')}</button>
       <button type="button" class="kpi kpi-run" data-run="${esc(curRun)}" aria-pressed="${r.bucket === curRun}" title="${r.bucket === curRun ? 'לחיצה — ה-15 הבא' : 'להציג'}" aria-label="לתשלום ב-${dmy15(curRun)}${r.bucket === curRun ? ' — לחיצה עוברת ל-15 הבא' : ''}">${kpiBody(curRun, 'brand', `לתשלום ב-<b class="num">${dmy15(curRun)}</b>`, ri === 0 ? ' <span class="kpi-tag">הקרוב</span>' : '')}
         ${runs.length > 1 ? `<span class="kpi-dots" aria-hidden="true">${runs.map((x, k) => `<i${k === ri ? ' class="on"' : ''}></i>`).join('')}</span>` : ''}</button>
-      <button type="button" class="kpi" data-b="" aria-pressed="${r.bucket === ''}">${kpiBody('', 'mute', 'הכל')}</button>
+      <button type="button" class="kpi" data-b="" aria-pressed="${r.bucket === ''}" title="כל מה שממתין לתשלום, בכל מועדי ה-15 הבאים — בלי מה שהמועד שלו עבר (&quot;טרם שולם&quot;). זה לא הלשונית &quot;הכל&quot; למעלה, שכוללת גם מה שכבר לא ממתין">${kpiBody('', 'mute', 'כל המועדים')}</button>
       ${paidKpi}
     </div>`;
     // 🔒 סגירת הרשימה ל-15 (16.12.26): המועד האחרון להעברה — בין ה-6 ל-10. סגורה — כל מה שמגיע אחר כך עובר ל-15 הבא.
