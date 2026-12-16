@@ -131,6 +131,14 @@ test('לא שולם: ישולם ב-15 · בחשבונית · באיחור · ל�
   assert.doesNotMatch(r.text, /נראה/);
 });
 
+test('🔒 הגיע אחרי שהרשימה ל-15 נסגרה — הבוט אומר שעבר ל-15 הבא ולמה', async (t) => {
+  reset(); fake(t);
+  const u = user({ role: 'employee' });
+  pay('receipt', 'GR77', [u.id], { pay_day: '2027-01-15' }, { supplier: { name: 'אלומיניום הדר' }, closedRun: '2026-12-15', deferredFrom: '2026-12-15' });
+  const r = await ask(u, 'שולמה הקבלה של אלומיניום הדר?');
+  assert.match(r.text, /ישולם ב-\*15\.01\.27\*.*הרשימה ל-15\.12\.26 כבר נסגרה/);
+});
+
 test('"נפתחה חשבונית על הקבלה?" — לא / בחלקה / כן, מרשימת התשלומים; ובכל תשובה על קבלה פתוחה — שאין עליה חשבונית (16.12.26)', async (t) => {
   reset(); fake(t);
   const u = user({ role: 'employee' });

@@ -306,7 +306,9 @@ function blank(kind, company, docno) {
 function payOf(row, d, run) {
   const base = { payDay: row.pay_day || d.payDay || '', paidAt: row.paid_at || '', paymentRef: row.payment_ref || '',
     invoices: json(row.invoices, []), amount: Number(row.amount ?? d.amount ?? 0), currency: d.currency || ILS, terms: d.terms || '',
-    stage: row.stage || '', paidHow: row.paid_how || '', seen: isoDay(row.last_seen) };
+    stage: row.stage || '', paidHow: row.paid_how || '', seen: isoDay(row.last_seen),
+    // 🔒 הגיע אחרי שהרשימה ל-15 נסגרה — עבר ל-15 הבא
+    closedRun: d.closedRun || '' };
   if (row.stage === 'paid') return { ...base, state: 'paid', how: row.paid_how || '' };
   // לפי סכום, חד-משמעי — "שולם" (08.12.26: לא "נראה ששולם"); לא חד-משמעי / הצעה — בבדיקה בהנהלת החשבונות
   if (row.stage === 'open' && row.paid_how === 'guess') return json(row.paid_info, {}).ambiguous ? { ...base, state: 'guess' } : { ...base, state: 'paid', how: 'guess' };
@@ -738,7 +740,7 @@ function payLine(p) {
     case 'paid': return `💰 שולם ב-*${dmy(p.paidAt) || '—'}*${p.paymentRef ? ` (${p.paymentRef})` : ''}${amt}${p.how === 'amount' ? ' — זוהה לפי סכום' : p.how === 'board' || p.how === 'guess' ? ' — עוד בלי חשבונית מס' : ''}`;
     case 'guess': return `💡 נמצא תשלום באותו סכום ב-${dmy(p.paidAt)}${p.paymentRef ? ` (${p.paymentRef})` : ''}${amt} — בבדיקה בהנהלת החשבונות`;
     case 'invoiced': return `🧾 בחשבונית ${p.invoices.join(', ') || 'ספק'}${p.payDay ? ` · ישולם ב-*${dmy(p.payDay)}*` : ''}${amt}`;
-    case 'scheduled': return `📅 ישולם ב-*${dmy(p.payDay)}*${amt}${p.terms ? ` (${p.terms})` : ''}`;
+    case 'scheduled': return `📅 ישולם ב-*${dmy(p.payDay)}*${amt}${p.terms ? ` (${p.terms})` : ''}${p.closedRun ? ` — הרשימה ל-${dmy(p.closedRun)} כבר נסגרה` : ''}`;
     case 'late': return `⚠️ היה אמור להיות משולם ב-${dmy(p.payDay)}${amt}. כדאי לבדוק עם הנהלת החשבונות`;
     case 'none': return `ℹ️ אין לו תנאי תשלום בפריוריטי, אז מועד התשלום לא ידוע${amt}. כדאי לבדוק עם הנהלת החשבונות`;
     case 'gone': return `ℹ️ יצא מרשימת התשלומים — עוד לא ברור אם עבר לחשבונית או בוטל${amt}`;
