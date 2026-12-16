@@ -182,11 +182,28 @@ async function qr() {
 }
 
 
+/**
+ * 📝 Markdown ← עיצוב וואטסאפ (סקירה 16.12.26: תשובות העוזר הגיעו עם "**PO…**", "- " ו-"## …" — "לא כאילו זה באנגלית").
+ * ‎**x**‎ / ‎__x__‎ ← ‎*x*‎ · כותרת ‎#‎ ← ‎*כותרת*‎ · שורה שמתחילה ב-‎- ‎ / ‎* ‎ ← "• " · ‎[טקסט](קישור)‎ ← "טקסט קישור" ·
+ * יותר משתי שורות ריקות ← אחת. עיצוב וואטסאפ קיים (כוכבית אחת), קישורים וטקסט רגיל — כמו שהם; פעמיים = פעם אחת.
+ */
+function waFormat(text) {
+  if (typeof text !== 'string' || !text) return text;
+  return text
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, '$1 $2')
+    .replace(/^[ \t]*#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$/gm, (m, h) => `*${h.replace(/^\*+|\*+$/g, '')}*`)
+    .replace(/\*\*(?=\S)([^*\n]+?)\*\*/g, '*$1*')
+    .replace(/(^|[\s(])__(?=\S)([^_\n]+?)__(?=$|[\s.,:;!?)])/gm, '$1*$2*')
+    .replace(/^([ \t]*)[-*][ \t]+(?=\S)/gm, '$1• ')
+    .replace(/\n{4,}/g, '\n\n');
+}
+
 /** מחזיר את מזהה ההודעה (👁 ‎wa-reads.js‎), או ‎null‎. ‎q‎ — שאלה בלי כפתורים (‎{ owner, draft, awaiting }‎): נרשמת כמו הודעה עם כפתורים, כדי ש-👍 עליה יגיע אליה */
 async function sendText(chatId, message, q = null) {
   const ch = channel();
   if (!ch) return null;
   if (!isLinked()) throw new Error(NOT_LINKED_ERROR);
+  message = waFormat(message);
   const sent = await WhatsApp.call(ch, 'sendMessage', { http: 'POST', body: { chatId, message } });
   if (q && sent?.idMessage) {
     const u = userByPhone(String(chatId).replace(/@c\.us$/, ''));
@@ -214,6 +231,7 @@ async function sendButtons(chatId, message, buttons, q = null) {
   if (!ch) return null;
   if (!isLinked()) throw new Error(NOT_LINKED_ERROR);
   if (!buttons?.length) return sendText(chatId, message);
+  message = waFormat(message);
   // הכפתורים כבויים (נכשלו לאחרונה) — הטקסט, והאפשרויות כשורות, כדי שלא יאבדו
   if (Date.now() < buttonsOffUntil) return sendText(chatId, `${message}\n\n${buttons.slice(0, 3).map((b) => `▫️ ${b}`).join('\n')}`);
   let body = message;
@@ -728,5 +746,5 @@ const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
 const stripInvisible = (text) => String(text ?? '').replace(INVISIBLE, '');
 
 module.exports = {
-  stripInvisible, appRoot, BACKLOG_DAYS, isLinked, NOT_LINKED, refreshState, staleIncoming, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, CHAT_SKILL, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, unmarkDone, usableClosure, userByPhone, WALK, workHours
+  stripInvisible, waFormat, appRoot, BACKLOG_DAYS, isLinked, NOT_LINKED, refreshState, staleIncoming, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, CHAT_SKILL, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, unmarkDone, usableClosure, userByPhone, WALK, workHours
 };
