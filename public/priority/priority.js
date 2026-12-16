@@ -76,7 +76,6 @@
   }
 
   const ICONS = {
-    lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
     demand: '<path d="M9 4h6a1 1 0 0 1 1 1v1H8V5a1 1 0 0 1 1-1z"/><path d="M8 6H6a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1h-2"/><path d="M9 12h6M9 16h4"/>',
     order: '<path d="M3 4h2l2.4 11.2a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 8H6.2"/><circle cx="9" cy="20" r="1.3"/><circle cx="17" cy="20" r="1.3"/>',
     receipt: '<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>',
@@ -91,6 +90,8 @@
   };
   const UI = {
     link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+    chevD: '<path d="m6 9 6 6 6-6"/>',
+    lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
     bot: '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9 17h6"/>',
     mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
     upload: '<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
@@ -1921,6 +1922,17 @@
     letterWatchT = setTimeout(watchLetters, LETTER_WATCH_MS);
     main.querySelector('.pay-body')?.addEventListener('pointerover', preLetter);
     main.querySelector('.pay-body')?.addEventListener('focusin', preLetter);
+    // 🔒 סגירת הרשימה ל-15 / פתיחה מחדש (הפס מעל האריחים — מחוץ ל-‎.pay-body‎)
+    main.querySelector('.pay-closed')?.addEventListener('click', (e) => {
+      const rcb = e.target.closest('.pay-run-close, .pay-run-open');
+      if (!rcb) return;
+      const reopen = rcb.classList.contains('pay-run-open');
+      if (!confirm(reopen ? 'לפתוח מחדש את הרשימה? מה שנדחה יחזור ל-15 המקורי.' : `לסגור את הרשימה ל-${dmy15(r.run)}? מה שכבר ברשימה נשאר, וכל מסמך שיגיע מעכשיו (גם קבלת סחורה או חשבון חלקי) יעבור ל-15 הבא.`)) return;
+      rcb.disabled = true;
+      api('POST', '/api/priority/payments/close-run', { reopen })
+        .then((res) => { toast(reopen ? `הרשימה נפתחה — ${res.back} מסמכים חזרו` : `הרשימה ל-${dmy15(res.run)} נסגרה · ${res.count} מסמכים`); return payments(); })
+        .catch((err) => { rcb.disabled = false; toast(err.message, true); });
+    });
     main.querySelector('.pay-body')?.addEventListener('click', (e) => {
       const mv = e.target.closest('.pay-date');
       if (mv) { openMove(mv); return; }
@@ -1982,16 +1994,6 @@
           .then(() => { toast('ההצעה הוסרה — התשלום הזה לא יוצע שוב לשורה'); return payments(); })
           .catch((err) => { nt.disabled = false; toast(err.message, true); });
         return;
-      }
-      // 🔒 סגירת הרשימה ל-15 / פתיחה מחדש
-      const rcb = e.target.closest('.pay-run-close, .pay-run-open');
-      if (rcb) {
-        const reopen = rcb.classList.contains('pay-run-open');
-        if (!confirm(reopen ? 'לפתוח מחדש את הרשימה? מה שנדחה יחזור ל-15 המקורי.' : `לסגור את הרשימה ל-${dmy15(r.run)}? מה שכבר ברשימה נשאר, וכל מסמך שיגיע מעכשיו (גם קבלת סחורה או חשבון חלקי) יעבור ל-15 הבא.`)) return;
-        rcb.disabled = true;
-        api('POST', '/api/priority/payments/close-run', { reopen })
-          .then((res) => { toast(reopen ? `הרשימה נפתחה — ${res.back} מסמכים חזרו` : `הרשימה ל-${dmy15(res.run)} נסגרה · ${res.count} מסמכים`); return payments(); })
-          .catch((err) => { rcb.disabled = false; toast(err.message, true); });
       }
       // ✅ "שולם" ביד / להחזיר
       const cf = e.target.closest('.pay-confirm, .pay-unconfirm');
