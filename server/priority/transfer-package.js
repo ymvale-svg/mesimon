@@ -272,4 +272,4 @@ async function build(actor, f = {}) {
   return { buf, fileName: `${title} — עם נספחים.pdf`, count: rows.length, files: included, skipped };
 }
 
-module.exports = { build, sourcesOf, PackageError, DOC_LABEL, MAX_ROWS, _sniff: sniff };
+module.exports = { build, sourcesOf, filesOf, open, sniff, PackageError, DOC_LABEL, MAX_ROWS, _sniff: sniff };

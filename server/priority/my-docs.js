@@ -408,7 +408,7 @@ async function gather(actor, q, { today } = {}) {
     it.about = d.supplier?.name || d.supplier?.code || ''; it.project = d.project?.name || ''; it.projectCode = d.project?.code || ''; it.date = d.date || '';
     it.owners = owners; it.contract = d.contract || '';
     it.pay = payOf(row, d, run);
-    // ברשימת התשלומים = כבר אושר / סופי (קבלה סופית, חלקי "אושרה", עסקה "מאושרת")
+    // ברשימת התשלומים = כבר אושר / סופי (קבלה סופית, חלקי "אושרה" והלאה, עסקה "מאושרת")
     it.approval.state = row.stage === 'cancelled' ? 'cancelled' : row.type === 'receipt' ? 'final' : 'approved';
     put(it);
   }

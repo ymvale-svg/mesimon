@@ -126,7 +126,8 @@ test('resolvePaid: תשלום עד חודש לפני ההוראה — הצעה (
   assert.deepEqual(r.newlyPaid, [], 'הצעה — בלי "שולם" ליוזם');
 });
 
-test('resolvePaid: שורה בלי הוראת העברה — כמו קודם (לא נבדקת באשל)', async (t) => {
+// 09.12.26 ("שולם מחשבון אשל"): גם שורה בלי הוראת העברה נבדקת באשל — מתאריך המסמך ועד 10 ימים אחרי ה-15 (היה: לא נבדקת)
+test('resolvePaid: שורה בלי הוראת העברה — נבדקת באשל ("שולם מחשבון אשל", ‎otherPayer‎)', async (t) => {
   clean();
   row('raba:receipt:GR6', 3300, { sup: '700100' });
   supIdx('raba', '700100', '512345678');
@@ -134,7 +135,7 @@ test('resolvePaid: שורה בלי הוראת העברה — כמו קודם (ל
   sp('a160226', 'BT26000901', 3300, '2026-12-04', '600555');
   Fakes.priority(t, { payInvoices: async () => [], payLedger: async () => [] });
   await Paid.resolvePaid(['raba', 'a160226'], { today: TODAY, pool });
-  assert.equal(get('raba:receipt:GR6').how, '');
+  assert.equal(get('raba:receipt:GR6').how, 'payer');
 });
 
 test('payText (אקסל): הצעה — "הצעה … לבדיקה"; שולם מאשל — "מאשל הירדן"', () => {

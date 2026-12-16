@@ -32,6 +32,7 @@ const D = require('../core').Db;
 const Priority = require('../integrations').Priority;
 const Settings = require('./priority-settings');
 const FromReports = require('./payments-reports');
+const SupplierIndex = require('./supplier-index');
 
 const ORG = 1;
 const TOL = 0.05;
@@ -63,6 +64,23 @@ const ORDER_BEFORE_DAYS = 30;
 const NEAR_AFTER_DAYS = 10;
 // 🏦 החברה שמשלמת לפעמים בשביל האחרות (ומתקזזת אחר כך) — אשל הירדן יזום ובנין
 const PAYER = 'a160226';
+/*
+ * 🏢 "שולם מחשבון אשל" (09.12.26): אשל משלמת לפעמים לספק בשביל חברה אחרת, ואחר כך מתחשבנים ("להחזיר לאשל"). הוראת תשלום (קבלת
+ * סחורה, חשבון חלקי, חשבון עסקה) בחברה אחרת, שאין לה בחברה שלה תשלום (BT / CH) או חשבונית ספק, ובאשל העברה / המחאה לאותו ספק
+ * (לפי הח.פ.) באותו סכום — **נסגרת: "שולם"** (‎paid_how = payer‎, ‎paid_info.payer‎), בדיוק כמו תשלום ודאי. התשלום של אשל — **רק
+ * אחרי** תאריך המסמך ("איך יכול להיות שהוראת העברה שולמה קודם?"), ועד ‎PAYER_LATE_DAYS‎ אחרי מועד התשלום (ה-15). לא חד-משמעי —
+ * לא נסגר; אפשר לשייך ביד ("שיוך לתשלום" מציע גם את התשלומים של אשל).
+ */
+const PAYER_LATE_DAYS = 10;
+/** ❌ "לא זה" (10.12.26): ‎{ [ref]: [payment_ref…] }‎ — תשלום שהכספים דחו לשורה; לא יוצע לה שוב */
+const NOT_THIS = 'payments_not_this';
+/** ❌ לרשום "לא זה": התשלומים ‎refs‎ לא יוצעו לשורה ‎ref‎ */
+function notThis(ref, refs) {
+  const map = D.getSetting(NOT_THIS, {}) ?? {};
+  map[ref] = [...new Set([...(map[ref] ?? []), ...refs])];
+  D.setSetting(NOT_THIS, map);
+}
+const rejected = (ref, payRef) => ((D.getSetting(NOT_THIS, {}) ?? {})[ref] ?? []).some((x) => String(payRef).split(', ').includes(x));
 const addDays = (iso, n) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const maxDate = (xs) => xs.reduce((m, x) => (x > m ? x : m), '');
 const uniq = (xs) => [...new Set(xs.filter(Boolean))];
@@ -206,7 +224,7 @@ function payerPaid(cross) {
   if (!cross.length) return out;
   const taken = new Set();
   // תפוס: שורה של אשל, או שורה של חברה אחרת שכבר שולמה מאשל
-  for (const x of D.all("SELECT payment_ref FROM payment_items WHERE org_id = ? AND payment_ref <> '' AND (company = ? OR paid_info LIKE ?)", ORG, PAYER, `%"via":"${PAYER}"%`)) for (const ref of x.payment_ref.split(', ')) taken.add(ref);
+  for (const ref of payerTaken()) taken.add(ref);
   const sups = D.all('SELECT supname, des, vat FROM priority_suppliers WHERE company = ?', PAYER);
   const byVat = new Map(sups.filter((x) => x.vat).map((x) => [x.vat, x.supname]));
   const byName = new Map(sups.filter((x) => x.des).map((x) => [x.des.trim(), x.supname]));
@@ -234,7 +252,9 @@ function payerPaid(cross) {
  * מספר שונה (שתי העברות למסמך אחד, או מסמך שני בלי תשלום) — השיוך מוצע ו"לא חד-משמעי".
  * ‎{ paid: Map(ref → { date, ref, kind, check_no, ambiguous, options }), ambiguous: [{ supplier, amount, items, payments, pairs }] }‎.
  */
-function guessPaid({ items, payments }) {
+function guessPaid({ items, payments, early = GUESS_EARLY_DAYS, late = null }) {
+  // ‎late‎ — עד כמה ימים אחרי מועד התשלום של המסמך (‎payDay‎, ואם אין — התאריך) התשלום עוד נחשב; ‎null‎ — בלי גבול
+  const until = (it) => (late === null ? '9999-12-31' : addDays(String(it.payDay || it.date || '9999-12-31').slice(0, 10), late));
   const paid = new Map();
   const ambiguous = [];
   const used = new Set();
@@ -250,14 +270,15 @@ function guessPaid({ items, payments }) {
       if (g) g.items.push(it); else groups.push({ amount: Number(it.amount), beforeVat: Number(it.beforeVat) || 0, items: [it] });
     }
     for (const g of groups) {
-      const from = addDays(String(g.items[0].date || '0000-01-01').slice(0, 10), -GUESS_EARLY_DAYS);
+      const from = addDays(String(g.items[0].date || '0000-01-01').slice(0, 10), -early);
       const hits = (p, a) => a > 0 && (nearG(p.gross, a) || nearG(p.net, a));
       const exVat = (p) => !hits(p, g.amount) && hits(p, g.beforeVat);   // שולם בלי מע"מ
-      const cands = pays.filter((p) => !used.has(p.ref) && p.date >= from && (hits(p, g.amount) || hits(p, g.beforeVat)));
+      const last = g.items.map(until).sort().pop();
+      const cands = pays.filter((p) => !used.has(p.ref) && p.date >= from && p.date <= last && (hits(p, g.amount) || hits(p, g.beforeVat)));
       if (!cands.length) continue;
       const pairs = [];
       for (const it of g.items) {
-        const p = cands.find((c) => !used.has(c.ref) && c.date >= addDays(String(it.date || '0000-01-01').slice(0, 10), -GUESS_EARLY_DAYS));
+        const p = cands.find((c) => !used.has(c.ref) && c.date >= addDays(String(it.date || '0000-01-01').slice(0, 10), -early) && c.date <= until(it));
         if (!p) continue;
         used.add(p.ref);
         pairs.push([it.ref, p.ref]);
@@ -273,7 +294,7 @@ function guessPaid({ items, payments }) {
     //    כולם "שולם" באותו תשלום. יותר מצירוף אחד — לא חד-משמעי (השיוך הראשון מוצע, הנהלת החשבונות מקבלת התראה)
     for (const p of pays) {
       if (used.has(p.ref)) continue;
-      const free = its.filter((it) => !paid.has(it.ref) && Number(it.amount) > 0 && p.date >= addDays(String(it.date || '0000-01-01').slice(0, 10), -GUESS_EARLY_DAYS));
+      const free = its.filter((it) => !paid.has(it.ref) && Number(it.amount) > 0 && p.date >= addDays(String(it.date || '0000-01-01').slice(0, 10), -early) && p.date <= until(it));
       const found = [p.gross, p.net].filter((a, k, xs) => a > 0 && xs.indexOf(a) === k).flatMap((a) => itemsFor(free, a));
       if (!found.length) continue;
       const pick = found[0];
@@ -433,6 +454,7 @@ async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) 
   const errors = [];
   const ambiguous = [];
   const cross = [];
+  const rest = [];   // 🏢 בלי תשלום בחברה עצמה — לבדיקה באשל ("שולם מחשבון אשל", ‎otherPayer‎)
   await pool([...byCo.entries()].map(([company, list]) => async () => {
     // 💰 רק הספקים של המסמכים האלה, ומהמסמך הישן שבהם (פחות ‎EARLY_DAYS‎ — תשלום שהקדים את החשבונית). ההתאמה
     // ממילא רק בתוך אותו ספק (‎matchLedger‎). היה: כל הכרטיסים, 400 יום אחורה (דוח הטרנזקציות, 30.11.26)
@@ -507,7 +529,8 @@ async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) 
       const gis = uniq([...(gisOf.get(r.docno) ?? []), ...parse(r.invoices, [])]).sort();
       const pays = gis.map((g) => paid.get(g));
       const allPaid = gis.length && pays.every(Boolean);
-      if (r.stage !== 'open' && allPaid) {
+      // חשבון חלקי (10.12.26) — עוד ברשימה של פריוריטי גם כשהוא בחשבונית ("סופית" / "שולם"): החשבונית שולמה — "שולם"; עוד לא — "בחשבונית"
+      if ((r.stage !== 'open' || r.type === 'partial') && allPaid) {
         const how = pays.some((p) => p.how === 'amount') ? 'amount' : 'recon';
         D.run(`UPDATE payment_items SET stage = 'paid', invoices = ?, paid_at = ?, payment_ref = ?, paid_how = ?, stage_at = ? WHERE ref = ?`,
           JSON.stringify(gis), maxDate(pays.map((p) => p.date)), uniq(pays.flatMap((p) => p.ref.split(', '))).join(', '), how, now, r.ref);
@@ -517,7 +540,7 @@ async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) 
       if (gis.length && JSON.stringify(gis) !== JSON.stringify(parse(r.invoices, []).sort())) {
         D.run('UPDATE payment_items SET invoices = ? WHERE ref = ?', JSON.stringify(gis), r.ref);
       }
-      if (r.stage === 'gone' && gis.length) D.run("UPDATE payment_items SET stage = 'invoiced', stage_at = ? WHERE ref = ?", now, r.ref);
+      if ((r.stage === 'gone' || (r.stage === 'open' && r.type === 'partial')) && gis.length) D.run("UPDATE payment_items SET stage = 'invoiced', stage_at = ? WHERE ref = ?", now, r.ref);
       // 3. עוד ברשימה, בלי חשבונית — תשלום באותו סכום: "נראה ששולם" (לא יוצא מהרשימה)
       //    גם קבלת סחורה (ישיבה 02.12.26: "ישווה בין סכומי ההעברות לסכומי הקבלות, גם אם לא נפתחה חשבונית") — לפי היתרה שלא בחשבונית.
       //    תשלום שנפתח מהלוח (‎board‎) — ודאי, לא נוגעים
@@ -526,7 +549,7 @@ async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) 
         // חשבון חלקי משולם לא פעם בלי מע"מ (עד חשבונית המס) — גם הסכום שלפני המע"מ (דוחובני, 03.12.26). שורה ישנה בלי השדה — לפי 18%
         const beforeVat = r.type === 'partial' && amount > 0 ? Number(data.beforeVat) || Math.round((amount / (1 + VAT)) * 100) / 100 : 0;
         const order = orderOf(r);
-        open3.push({ row: r, item: { ref: r.ref, supplier: data.supplier?.code ?? '', amount, beforeVat, date: String(data.date || today).slice(0, 10), ...(order ? { due: order.due, orderNet: order.net } : {}) } });
+        open3.push({ row: r, item: { ref: r.ref, supplier: data.supplier?.code ?? '', amount, beforeVat, date: String(data.date || today).slice(0, 10), payDay: String(r.pay_day || data.payDay || '').slice(0, 10), ...(order ? { due: order.due, orderNet: order.net } : {}) } });
       }
     }
     // 3. "שולם" לפי סכום (‎guessPaid‎): התשלומים שלא נקשרו לחשבונית — מהדוח "תשלומים לספקים" (העברות והמחאות) ומההעברות /
@@ -566,10 +589,71 @@ async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) 
       }
     }
     for (const a of g.ambiguous) ambiguous.push({ company, ...a });
+    // 🏢 מה שלא נמצא לו תשלום בחברה עצמה — אולי אשל שילמה: "שולם מחשבון אשל" (אחרי כל החברות, ואחרי "לפי הוראת ההעברה" מאשל)
+    if (company !== PAYER) for (const x of open3) if (!g.paid.has(x.row.ref)) rest.push({ company, item: x.item });
   }));
   const viaPayer = payerPaid(cross);
   for (const { row: r } of cross) { const p = viaPayer.get(r.ref); if (p) writeGuess(r, p, newlyPaid); }
+  const restBy = new Map();
+  for (const { company, item } of rest) {
+    if (viaPayer.has(item.ref)) continue;
+    if (!restBy.has(company)) restBy.set(company, []);
+    restBy.get(company).push(item);
+  }
+  for (const [company, items] of restBy) newlyPaid.push(...otherPayer(company, items));
   return { newlyPaid, errors, ambiguous };
+}
+
+/** תשלומים של אשל שכבר נתפסו: לשורה של אשל בלוח, או לשורה של חברה אחרת ("שולם מחשבון אשל", אוטומטי או ביד) */
+function payerTaken() {
+  const taken = new Set();
+  for (const x of D.all("SELECT payment_ref FROM payment_items WHERE org_id = ? AND payment_ref <> '' AND (company = ? OR paid_how = 'payer' OR paid_info LIKE ? OR paid_info LIKE ?)", ORG, PAYER, `%"payer":"${PAYER}"%`, `%"via":"${PAYER}"%`)) {
+    for (const ref of x.payment_ref.split(', ')) taken.add(ref);
+  }
+  return taken;
+}
+
+/** התשלומים של אשל לספק של ‎company‎ (לפי הח.פ.), שלא משויכים לחשבונית ספק ולא נתפסו — ‎[{ ref, supname, kind, check_no, gross, net, pay_date, cleared, cleared_on }]‎ */
+function payerPayments(company, supname, { taken = payerTaken() } = {}) {
+  const vat = SupplierIndex.vatOf(company, supname);
+  if (!vat || company === PAYER) return [];
+  return SupplierIndex.byVat(vat, PAYER).flatMap((s) => D.all('SELECT ref, supname, kind, check_no, gross, net, pay_date, cleared, cleared_on FROM supplier_payments WHERE company = ? AND supname = ? AND invoiced = 0', PAYER, s.supname))
+    .filter((p) => !taken.has(p.ref));
+}
+
+/**
+ * 🏢 "שולם מחשבון אשל" לחברה אחת: ‎items‎ — המסמכים שאין להם תשלום בחברה עצמה. אותם כללים כמו ‎guessPaid‎ (סכום עד ₪2, ריטיינר,
+ * כמה מסמכים בתשלום אחד), רק שהתשלום — מתאריך המסמך ועד ‎PAYER_LATE_DAYS‎ אחרי מועד התשלום. חד-משמעי — "שולם" (‎payer‎).
+ * מחזיר את השורות שנסגרו (להודעת "שולם").
+ */
+function otherPayer(company, items) {
+  const taken = payerTaken();
+  const its = [];
+  const bySup = new Map();
+  for (const it of items) {
+    const vat = SupplierIndex.vatOf(company, it.supplier);
+    if (!vat) continue;
+    its.push({ ...it, supplier: vat });
+    if (!bySup.has(vat)) bySup.set(vat, it.supplier);
+  }
+  const pays = [...bySup].flatMap(([vat, sup]) => payerPayments(company, sup, { taken }).map((p) => ({ ref: p.ref, supplier: vat, date: p.pay_date, gross: p.gross, net: p.net, kind: p.kind, check_no: p.check_no, cleared: p.cleared, cleared_on: p.cleared_on })));
+  if (!its.length || !pays.length) return [];
+  const { paid } = guessPaid({ items: its, payments: pays, early: 0, late: PAYER_LATE_DAYS });
+  const now = D.nowIso();
+  const closed = [];
+  for (const [ref, p] of paid) {
+    if (rejected(ref, p.ref)) continue;   // ❌ "לא זה"
+    if (p.ambiguous) {
+      // לא חד-משמעי (10.12.26) — לא נסגר: הצעה להנהלת החשבונות ("שולם" / "לא זה"), כמו ההצעה לפי הוראת ההעברה
+      const info = JSON.stringify({ kind: p.kind, check: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, ambiguous: true, suggest: true, options: p.options ?? [], via: PAYER, ...(p.exVat ? { exVat: true } : {}), ...(p.group ? { group: p.group } : {}) });
+      D.run("UPDATE payment_items SET paid_how = 'guess', paid_at = ?, payment_ref = ?, paid_info = ? WHERE ref = ? AND stage = 'open' AND paid_how IN ('', 'guess')", p.date, p.ref, info, ref);
+      continue;
+    }
+    const info = JSON.stringify({ kind: p.kind, check: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, ...(p.kind === 'CH' && p.clearedOn ? { clearedOn: p.clearedOn } : {}), payer: PAYER, ...(p.exVat ? { exVat: true } : {}), ...(p.group ? { group: p.group } : {}) });
+    D.run("UPDATE payment_items SET stage = 'paid', paid_how = 'payer', paid_at = ?, payment_ref = ?, paid_info = ?, stage_at = ? WHERE ref = ? AND stage = 'open'", p.date, p.ref, info, now, ref);
+    closed.push(ref);
+  }
+  return closed;
 }
 
 /**
@@ -577,6 +661,10 @@ async function resolvePaid(companies, { today, pool, now: nowMs = Date.now() }) 
  * "שולם" ליוזם — כשהשיוך ודאי וחדש
  */
 function writeGuess(r, p, newlyPaid) {
+  if (rejected(r.ref, p.ref)) {   // ❌ "לא זה" — כמו שלא נמצא
+    if (r.paid_how === 'guess') D.run("UPDATE payment_items SET paid_at = '', payment_ref = '', paid_how = '', paid_info = '{}' WHERE ref = ?", r.ref);
+    return;
+  }
   const undone = parse(r.paid_info, {})?.undone;
   if (p.order || p.near) {
     const info = JSON.stringify({ kind: p.kind, check: p.check_no, cleared: p.kind === 'CH' && p.cleared != null ? Boolean(p.cleared) : null, ...(p.kind === 'CH' && p.clearedOn ? { clearedOn: p.clearedOn } : {}), ...(p.order ? { order: true } : { near: true }), ...(p.exVat ? { exVat: true } : {}), ...(p.via ? { via: p.via } : {}) });
@@ -590,4 +678,4 @@ function writeGuess(r, p, newlyPaid) {
   if (!p.ambiguous && (r.paid_how !== 'guess' || r.payment_ref !== p.ref || (was.via || '') !== (p.via || '') || was.ambiguous)) newlyPaid.push(r.ref);
 }
 
-module.exports = { orderPaid, nearPaid, NEAR_AFTER_DAYS, payerPaid, orderOf, PAYER, ORDER_AFTER_DAYS, ORDER_BEFORE_DAYS, refreshInvoiced, INVOICES_KEY, invoicesPlan, LEDGER_KEY, LEDGER_RECHECK_DAYS, ledgerPlan, matchLedger, matchReports, guessPaid, subsetFor, resolvePaid, scopeOf, LOOKBACK_DAYS, EARLY_DAYS, GUESS_TOL };
+module.exports = { NOT_THIS, notThis, PAYER_LATE_DAYS, otherPayer, payerPayments, payerTaken, orderPaid, nearPaid, NEAR_AFTER_DAYS, payerPaid, orderOf, PAYER, ORDER_AFTER_DAYS, ORDER_BEFORE_DAYS, refreshInvoiced, INVOICES_KEY, invoicesPlan, LEDGER_KEY, LEDGER_RECHECK_DAYS, ledgerPlan, matchLedger, matchReports, guessPaid, subsetFor, resolvePaid, scopeOf, LOOKBACK_DAYS, EARLY_DAYS, GUESS_TOL };
