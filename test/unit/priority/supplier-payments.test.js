@@ -57,7 +57,7 @@ test('📅 החלון — מתחילת 2026 (06.12.26): הדוח נקרא מ-01.
   t.mock.method(Reports, 'available', () => true);
   const Settings = require('../../../server/priority/priority-settings');
   t.mock.method(Settings, 'companies', () => [{ code: 'a160226' }]);
-  t.mock.method(Reports, 'bankChecks', async () => []);
+  t.mock.method(Reports, 'bankLines', async () => []);
   // נקרא היום, אבל מחצי שנה אחורה (לפני השינוי) — נקרא שוב
   D.setSetting(SP.STATE, { a160226: '2026-12-06T08:00:00Z' });
   await SP.sync({ now: '2026-12-06T10:00:00Z' });

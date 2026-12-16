@@ -232,6 +232,27 @@ test('סגירת העברה / המחאה ברשימת הפעולות המותר�
   assert.ok(Reports.ACTIONS['HINVOICES:CLOSEHIV']);
 });
 
+test('🏦 bankLines (16.12.26): כל שורות החובה (‎DEBIT > 0‎) מכל הדפים — תאריך, תיאור, סכום, אסמכתא, חשבון; המחאה מסומנת; בלי כתיבה', async (t) => {
+  connected(t);
+  const log = { filters: [], writes: 0 };
+  const PAGES = { 1: { CASHNAME: '91012742', BANKNAME: 'הבינלאומי', CURDATE: '2026-11-17' } };
+  const LINES = { 1: { DETAILS: 'העברה מהחשבון', REF: '0099400', DEBIT: '21,830.00', CURDATE: '2026-11-17' }, 2: { DETAILS: 'משיכת שק 31545', REF: '0031545', DEBIT: '100.00', CURDATE: '2026-11-17' } };
+  const form = (rows, name, sub) => ({
+    setSearchFilter: async (f) => { log.filters.push([name, f.QueryValues[0].field, f.QueryValues[0].op, f.QueryValues[0].fromval]); },
+    getRows: async (from) => ({ [name]: Object.fromEntries(Object.entries(rows).filter(([k]) => Number(k) >= from)) }),
+    setActiveRow: async () => {}, startSubForm: async () => sub(),
+    setFieldValue: async () => { log.writes++; }, saveRow: async () => { log.writes++; }, endCurrentForm: async () => {}
+  });
+  Reports._setSdk({ login: async () => {}, formStart: async (name) => form(PAGES, name, () => form(LINES, 'BANKLINES')) });
+  const list = await Reports.bankLines('a160226', '2026-11-01');
+  assert.deepEqual(log.filters, [['BANKPAGES', 'CURDATE', '>=', '2026-11-01'], ['BANKLINES', 'DEBIT', '>', '0']]);
+  assert.deepEqual(list, [
+    { date: '2026-11-17', details: 'העברה מהחשבון', amount: 21830, ref: '0099400', account: '91012742', bankName: 'הבינלאומי', check: '' },
+    { date: '2026-11-17', details: 'משיכת שק 31545', amount: 100, ref: '0031545', account: '91012742', bankName: 'הבינלאומי', check: '31545' }
+  ]);
+  assert.equal(log.writes, 0);
+});
+
 // ---------------------------------------------------------------- 🏢 פרטי החברה (16.12.26)
 test('companyData — "פרטי חברה" (COMPDATA): השם המלא, הח.פ. (WTAXNUM — לא העוסק המורשה), הכתובת והטלפון; קריאה בלבד', async (t) => {
   connected(t);

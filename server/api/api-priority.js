@@ -40,6 +40,7 @@ const Waiting = require('../priority').PriorityWaiting;
 const Projects = require('../priority').ProjectDepts;
 const ProjectLists = require('../priority').ProjectLists;
 const Desk = require('../priority').PriorityDesk;
+const PaidList = require('../priority').PaidList;
 const Usage = require('../priority').PriorityUsage;
 const PdParts = require('../priority').PdParts;
 const PoPricelist = require('../priority').PoPricelist;
@@ -280,7 +281,9 @@ function register(router) {
     }
     // 🚦 הוראת העברה בכל שורה: נשלחה לחתימה (אדום) / אושרה (ירוק)
     const withLetters = (r) => { if (r.toPayment) r.toPayment.letters = TransferSign.statusesOf((r.items ?? []).map((i) => i.ref)); return r; };
-    if (sp.get('format') !== 'xlsx') return sendJson(res, 200, withLetters(await Payments.report(actor, f)));
+    // ✅ האריח "שולם" (16.12.26) — בממתין לתשלום: סכום החודש והחודשים (‎paid-list.js‎)
+    const withPaid = (r) => { if (r.view === 'pending') r.paidTile = PaidList.tile(actor); return r; };
+    if (sp.get('format') !== 'xlsx') return sendJson(res, 200, withPaid(withLetters(await Payments.report(actor, f))));
     // 🧾 ייצוא לאקסל — ביומן הפעולות הכספיות (#376), גם כשנכשל. ‎ref‎ — הסינון; ‎amount‎ — סך השורות בש"ח
     // ‎view‎ — מה שהוצג בפועל (בלי ‎view‎ — ברירת המחדל של המשתמש)
     const refOf = (view) => Object.entries({ view, bucket: f.bucket, type: f.type, project: f.project, mine: f.mine ? '1' : '' }).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join(' ');
@@ -481,6 +484,34 @@ function register(router) {
       if (!(err instanceof TransferBatch.BatchError)) throw err;
       sendJson(res, err.status ?? 400, { error: err.message });
     }
+  });
+
+  // ✅ "שולם" (16.12.26): כל התשלומים לספקים — לפי חודש התשלום, חיפוש על כל החודשים, סינון; אקסל (‎format=xlsx‎); ‎/detail‎ — פרטי התשלום
+  const paidFilter = (sp) => ({ month: sp.get('month') || '', q: sp.get('q') || '', company: sp.get('company') || '', project: sp.get('project') || '',
+    initiator: sp.get('initiator') || '', kind: sp.get('kind') || '' });
+  router.get('/api/priority/payments/paid', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const sp = parseUrl(req).searchParams;
+    const f = paidFilter(sp);
+    if (sp.get('format') !== 'xlsx') return sendJson(res, 200, PaidList.report(actor, f));
+    const audit = { actor, action: 'export-xlsx', company: f.company, ref: Object.entries({ view: 'paid', ...f }).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join(' ') };
+    let r, buf;
+    try { r = PaidList.report(actor, f); buf = PaidList.toXlsx(r); } catch (err) { FinanceAudit.record({ ...audit, error: err }); throw err; }
+    FinanceAudit.record({ ...audit, doc: `${r.items.length} תשלומים`, amount: r.totals.ils });
+    const name = `שולם — ${PaidList.monthLabel(r.month)}.xlsx`;
+    res.writeHead(200, {
+      'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'content-length': buf.length,
+      'content-disposition': `attachment; filename="paid.xlsx"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      'cache-control': 'private, no-cache'
+    });
+    res.end(buf);
+  });
+  router.get('/api/priority/payments/paid/detail', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const d = await PaidList.detail(actor, parseUrl(req).searchParams.get('key') || '');
+    if (!d) throw notFound('התשלום לא נמצא');
+    sendJson(res, 200, d);
   });
 
   router.get('/api/priority/payments/missing-banks', async (req, res, ctx) => {
