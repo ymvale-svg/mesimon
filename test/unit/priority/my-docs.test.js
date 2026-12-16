@@ -131,6 +131,31 @@ test('לא שולם: ישולם ב-15 · בחשבונית · באיחור · ל�
   assert.doesNotMatch(r.text, /נראה/);
 });
 
+test('"נפתחה חשבונית על הקבלה?" — לא / בחלקה / כן, מרשימת התשלומים; ובכל תשובה על קבלה פתוחה — שאין עליה חשבונית (16.12.26)', async (t) => {
+  reset(); fake(t);
+  const u = user({ role: 'employee' });
+  pay('receipt', 'GR26000393', [u.id], { pay_day: '2026-11-15' }, { supplier: { name: 'קצב ציוד משרדי' } });
+  pay('receipt', 'GR26000394', [u.id], { invoices: ['PIV26000010'] }, { supplier: { name: 'אפקון' } });
+  pay('receipt', 'GR26000395', [u.id], { stage: 'invoiced', invoices: ['PIV26000011'] }, { supplier: { name: 'כלי עבודה' } });
+
+  for (const q of ['האם נפתחה חשבונית על תעודה 6000393GR2?', 'יש חשבונית ספק על הקבלה 6000393?', 'נקלטה חשבונית על GR26000393?']) {
+    assert.equal(MyDocs.isRequest(q), true, q);
+    assert.equal(MyDocs.parse(q).wants.invoice, true, q);
+  }
+  let r = await ask(u, 'האם נפתחה חשבונית על תעודה 6000393GR2?');
+  assert.match(r.text, /^❌ \*לא\* — עוד לא נפתחה עליה חשבונית ספק/);
+  assert.match(r.text, /קבלת סחורה GR26000393/);
+  r = await ask(u, 'נפתחה חשבונית על הקבלה של אפקון?');
+  assert.match(r.text, /^🟡 \*בחלקה\*/);
+  assert.match(r.text, /כבר בחשבונית PIV26000010/);
+  r = await ask(u, 'נפתחה חשבונית על הקבלה של כלי עבודה?');
+  assert.match(r.text, /^✅ \*כן\* — נפתחה עליה חשבונית ספק/);
+  // שאלה על תשלום — גם השורה על החשבונית, כדי שהסוכן לא יגיד "אני לא יכול לראות"
+  r = await ask(u, 'שולמה הקבלה של קצב ציוד משרדי?');
+  assert.match(r.text, /באיחור/);
+  assert.match(r.text, /🧾 עוד לא נפתחה עליה חשבונית ספק/);
+});
+
 test('חשבון עסקה — מתי ישולם', async (t) => {
   reset(); fake(t);
   const u = user({ role: 'employee' });

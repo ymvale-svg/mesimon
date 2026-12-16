@@ -61,6 +61,8 @@ const heWord = (alts) => new RegExp(`(?<![${HE}])(?:[הוש]|כש)?(?:${alts})(?
 const PAID = heWord('שולם|שולמה|שולמו|ישולם|ישולמו|תשולם|משולם|משולמת|תשלום|שילמו|שילמנו|ישלמו');
 const APPROVED = heWord('אושר|אושרה|אושרו|מאושר|מאושרת|נחתם|נחתמה|אישרו');
 const WHERE = /הפכ(?:ה|ו)\s+להזמנ|נפתח(?:ה|ו)?\s+(?:ממנה\s+|ממנו\s+)?הזמנ|יש\s+(?:כבר\s+)?הזמנ|איפה\s+(?:עומד|עומדת|זה|נמצא|נמצאת)|מה\s+(?:המצב|קורה|קרה)\s+(?:עם|של)|מה\s+עם\s+ה|סטטוס|התקדמ/;
+/** "נפתחה חשבונית ספק על הקבלה?", "יש עליה חשבונית?" (16.12.26) */
+const INVOICE_Q = /(?<![\u0590-\u05FF])(?:נפתח|נפתחה|נפתחו|נקלט|נקלטה|נקלטו|נרשמה|הוכנסה|יש|קיימת|הגיעה|פתחו|קלטו)\s+(?:\S+\s+){0,3}?(?:ה)?חשבוני(?:ת|ות)|(?:ה)?חשבוני(?:ת|ות)\s+(?:\S+\s+){0,2}?(?:נפתח|נפתחה|נקלט|נקלטה|קיימת)(?![\u0590-\u05FF])/;
 const HOW_MUCH = /כמה\s+(?:כבר\s+)?(?:שולם|שולמו|שילמו|שילמנו|נשאר|יצא)/;
 /** בקשה אחרת שמזכירה תשלום ("שלח מייל לספק שהתשלום…") — לא כאן */
 const COMMAND = /^\P{L}*(?:שלח|תשלח|תשלחי|שלחי|כתוב|תכתוב|תכתבי|נסח|תנסח|תזכיר|תזכירי|תפתח|תפתחי|פתח|צור|תיצור|תעביר|העבר)(?:\s|$)/u;
@@ -94,7 +96,7 @@ const DOCNO = /(?:^|[^A-Za-z])([A-Za-z]{1,3})?\s*(\d{4,})/;
 const STOP = new Set(('של על את עם אם מה מתי איפה האם כבר עוד לא כן זה זו הוא היא שלי שלו שלה לי לו אני אנחנו הזה הזאת '
   + 'ששלחתי שלחתי שעשיתי עשיתי שפתחתי פתחתי שהעברתי העברתי שקלטתי קלטתי שהגשתי הגשתי רכש סחורה הסחורה משלוח '
   + 'חשבון החשבון חשבונית החשבונית חשבוניות המצב קורה קרה עומד עומדת נמצא נמצאת סטטוס ומתי מתי וכמה כמה נשאר יצא בכלל יש אין '
-  + 'הפכה הפכו נפתחה נפתח ממנה ממנו האם '
+  + 'הפכה הפכו נפתחה נפתח נפתחו ממנה ממנו האם ספק עליה עליו נקלטה '
   + 'קבלת תעודת תשלומים חוזים דרישות חשבונות '
   + 'תגיד תגידי תבדוק תבדקי בדוק תראה תראי רוצה לדעת בבקשה היום אתמול בפריוריטי פריוריטי לתשלום ישולם כבר ואם או גם').split(' '));
 
@@ -112,7 +114,7 @@ const isStop = (w) => variants(w).some((v) => STOP.has(v) || STOP_N.has(norm(v))
   || Object.values(KIND_RE).some((re) => re.test(w));
 
 /**
- * ‎{ kinds, number, words, personWord, wants: { paid, approved }, howMuch, mineOnly }‎ — טהור, לבדיקות.
+ * ‎{ kinds, number, words, personWord, wants: { paid, approved, invoice }, howMuch, mineOnly }‎ — טהור, לבדיקות.
  * ‎kinds‎ ריק — כל הסוגים ("חשבונית", מספר מסמך).
  */
 function parse(text) {
@@ -130,7 +132,7 @@ function parse(text) {
   const wantsPaid = PAID.test(t) || HOW_MUCH.test(t);
   return {
     kinds, number, words, personWord: norm(personWord),
-    wants: { paid: wantsPaid, approved: APPROVED.test(t) || (!wantsPaid && WHERE.test(t)) },
+    wants: { paid: wantsPaid, approved: APPROVED.test(t) || (!wantsPaid && WHERE.test(t)), invoice: INVOICE_Q.test(t) },
     howMuch: HOW_MUCH.test(t), mineOnly: MINE_ONLY.test(t), text: t
   };
 }
@@ -144,7 +146,7 @@ function isRequest(text) {
   if (WAIT_ME.test(t) || SENT_Q.test(t)) return true;
   if (COMMAND.test(t)) return false;
   if (ORDERED.test(t)) return true;
-  const status = PAID.test(t) || APPROVED.test(t) || WHERE.test(t) || HOW_MUCH.test(t);
+  const status = PAID.test(t) || APPROVED.test(t) || WHERE.test(t) || HOW_MUCH.test(t) || INVOICE_Q.test(t);
   const doc = Object.values(KIND_RE).some((re) => re.test(t)) || ANY_DOC.test(t) || /[A-Za-z]{2,3}\s*\d{4,}/.test(t);
   return status && doc;
 }
@@ -260,7 +262,8 @@ function blank(kind, company, docno) {
 
 function payOf(row, d, run) {
   const base = { payDay: row.pay_day || d.payDay || '', paidAt: row.paid_at || '', paymentRef: row.payment_ref || '',
-    invoices: json(row.invoices, []), amount: Number(row.amount ?? d.amount ?? 0), currency: d.currency || ILS, terms: d.terms || '' };
+    invoices: json(row.invoices, []), amount: Number(row.amount ?? d.amount ?? 0), currency: d.currency || ILS, terms: d.terms || '',
+    stage: row.stage || '', paidHow: row.paid_how || '', seen: isoDay(row.last_seen) };
   if (row.stage === 'paid') return { ...base, state: 'paid', how: row.paid_how || '' };
   // לפי סכום, חד-משמעי — "שולם" (08.12.26: לא "נראה ששולם"); לא חד-משמעי / הצעה — בבדיקה בהנהלת החשבונות
   if (row.stage === 'open' && row.paid_how === 'guess') return json(row.paid_info, {}).ambiguous ? { ...base, state: 'guess' } : { ...base, state: 'paid', how: 'guess' };
@@ -544,6 +547,14 @@ function headline(it, q, docs) {
     return m.paidCount ? `💰 *שולמו ${money(m.paid)}* מהחוזה (${m.paidCount} ${m.paidCount === 1 ? 'חשבון חלקי' : 'חשבונות חלקיים'})`
       : '❌ *עוד לא שולם* מהחוזה';
   }
+  if (q.wants.invoice && it.kind === 'receipt') {
+    const inv = invoiceOf(it);
+    if (inv === 'none') return '❌ *לא* — עוד לא נפתחה עליה חשבונית ספק';
+    if (inv === 'partial') return '🟡 *בחלקה* — על חלק מהשורות כבר נפתחה חשבונית ספק, על השאר עוד לא';
+    if (inv === 'yes') return '✅ *כן* — נפתחה עליה חשבונית ספק';
+    if (a === 'waiting' || a === 'draft') return `❌ *לא* — הקבלה עוד ${a === 'draft' ? 'טיוטא' : 'מחכה לאישור'}, ועוד אין עליה חשבונית ספק`;
+    if (a === 'cancelled') return '🗑️ *בוטלה*';
+  }
   if (q.wants.paid) {
     const p = it.pay;
     if (!p) {
@@ -562,6 +573,26 @@ function headline(it, q, docs) {
   if (a === 'final') return '✅ *כן* — הקבלה סופית בפריוריטי';
   if (a === 'draft') return '📝 *עוד לא* — עדיין טיוטא בפריוריטי';
   if (a === 'cancelled') return `🗑️ *${gender(it, 'בוטל', 'בוטלה')}*`;
+  return '';
+}
+
+/**
+ * חשבונית ספק על קבלת סחורה (16.12.26): ברשימת התשלומים נמצאות רק שורות הקבלה **שעוד לא בחשבונית** (‎payments.js‎),
+ * ומספרי החשבוניות של מה שכבר בחשבונית — ב-‎invoices‎. ‎none‎ / ‎partial‎ / ‎yes‎, או ‎''‎ — לא ידוע.
+ */
+function invoiceOf(it) {
+  const p = it.pay;
+  if (it.kind !== 'receipt' || !p) return '';
+  if (p.stage === 'open') return p.invoices.length ? 'partial' : 'none';
+  if (p.stage === 'invoiced' || (p.stage === 'paid' && p.paidHow !== 'manual')) return 'yes';
+  return '';
+}
+
+function invoiceLine(it) {
+  const inv = invoiceOf(it);
+  const when = it.pay?.seen ? ` (לפי פריוריטי, נבדק ${dmy(it.pay.seen)})` : '';
+  if (inv === 'none') return `🧾 עוד לא נפתחה עליה חשבונית ספק${when}`;
+  if (inv === 'partial') return `🧾 חלק מהשורות כבר בחשבונית ${it.pay.invoices.join(', ')} — על השאר עוד לא נפתחה חשבונית ספק${when}`;
   return '';
 }
 
@@ -610,6 +641,7 @@ function render(it, q, docs, actorId) {
     const pl = payLine(it.pay);
     if (pl) lines.push(pl);
     else if (q.wants.paid && ['final', 'approved'].includes(a.state)) lines.push('ℹ️ עוד לא נכנס לרשימת התשלומים ל-15. אם עבר זמן — כדאי לבדוק עם הנהלת החשבונות');
+    lines.push(invoiceLine(it));
   }
   if (it.liveError) lines.push('ℹ️ לא הצלחתי לבדוק בפריוריטי את המצב העדכני — זה המצב האחרון שידוע לי');
   return lines.filter(Boolean).join('\n');
