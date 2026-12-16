@@ -233,7 +233,7 @@ test('המכתב בפורמט הטופס, בגופן David: הסכומים, חש
   assert.equal('fax' in L.companyOf('a160226'), false);
 });
 
-test('🏷️ המכתב (16.12.26): השם והח.פ. מתחת ללוגו נשארים; "לידי"; IBAN רק כשיש; סעיף 4 "פרטי העברה"; בלי מורשים — מנכ"ל ויו"ר', async (t) => {
+test('🏷️ המכתב (16.12.26): עם לוגו — בלי השם והח.פ. מתחתיו (נראו כמו חותמת); "לידי"; IBAN רק כשיש; סעיף 4 "פרטי העברה"; בלי מורשים — מנכ"ל ויו"ר', async (t) => {
   const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
   const base = { company: { name: 'אשל הירדן יזום ובנין', vat: '512061185', logo: PNG }, bank: 'הבינלאומי', ourAccount: '12742', date: '2026-12-16', ...L.calc(79500, 0),
     supplier: { name: 'ש.שלמה מכירת רכב' }, supplierBank: { bank: '10', branch: '800', account: '51480017' }, kind: 'bt' };
@@ -243,8 +243,8 @@ test('🏷️ המכתב (16.12.26): השם והח.פ. מתחת ללוגו נש�
   const drawn = async (d) => { texts.length = 0; const doc = await K.L().PDFDocument.create(); return { r: await L.draw(doc, await L.letterFonts(doc), d), all: texts.join('\n') }; };
   let { r, all } = await drawn(base);
   assert.equal(r.sections, 3, 'בלי פרטים — בלי סעיף 4');
-  assert.match(all, /ח\.פ\. 512061185/, 'הח.פ. מתחת ללוגו — נשאר');
-  assert.match(all, /^אשל הירדן יזום ובנין$/m, 'השם מתחת ללוגו — נשאר');
+  assert.doesNotMatch(all, /ח\.פ\. 512061185/, 'עם לוגו — בלי הח.פ. מתחתיו');
+  assert.doesNotMatch(all, /^אשל הירדן יזום ובנין$/m, 'עם לוגו — בלי השם מתחתיו');
   assert.match(all, /ע"ש אשל הירדן יזום ובנין בע"מ/, 'השם — בשורת החשבון שלנו');
   assert.doesNotMatch(all, /IBAN/);
   assert.match(all, /^מנכ"ל$/m);

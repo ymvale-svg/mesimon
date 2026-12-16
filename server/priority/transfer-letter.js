@@ -185,13 +185,16 @@ async function draw(doc, f, d) {
     const w = Math.min(320, (img.width / img.height) * h);
     const hh = (w / img.width) * img.height;
     page.drawImage(img, { x: mid - w / 2, y: y - hh, width: w, height: hh });
-    y -= hh + 14;
-  } else y -= 6;
-  // שם החברה והח.פ. מתחת ללוגו — נשארים (16.12.26: "לא להוריד את שם החברה והח.פ.")
-  T(company.name ?? '', { x: mid, y, size: 15, font: f.bold, align: 'center' });
-  y -= 16;
-  if (company.vat) T(`ח.פ. ${company.vat}`, { x: mid, y, size: 11, font: f.bold, align: 'center' });
-  y -= 34;
+    y -= hh + 34;
+  } else {
+    // 🏷️ (16.12.26) עם לוגו — בלי השם והח.פ. בבולד מתחתיו: נראו כמו חותמת של החברה ("החתימה מתחת ללוגו — לא במקום").
+    // השם — בשורת החשבון שלנו ("ע"ש … בע"מ"). בלי לוגו — השם והח.פ. בראש
+    y -= 6;
+    T(company.name ?? '', { x: mid, y, size: 15, font: f.bold, align: 'center' });
+    y -= 16;
+    if (company.vat) T(`ח.פ. ${company.vat}`, { x: mid, y, size: 11, font: f.bold, align: 'center' });
+    y -= 34;
+  }
 
   // לכבוד
   U('לכבוד', { x: right, y });
