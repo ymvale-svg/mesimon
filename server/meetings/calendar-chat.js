@@ -137,8 +137,10 @@ async function eventsBetween(actor, fromMs, toMs) {
 }
 
 /** כל המילים של השאילתה — בכותרת, במשתתפים (שם, מייל, שם במשימון), במיקום */
+// "ישיבה", "פגישה", "זום" לבד — לא מילת חיפוש: כמעט אף פגישה לא נקראת כך (סקירה 16.12.26: "ישיבה שהתחילה ב-18:00")
+const GENERIC = /^(?:ישיב(?:ה|ת|ות)|פגיש(?:ה|ת|ות)|זום|zoom|meeting|דיון|הקלט(?:ה|ת|ות))$/i;
 function matcher(query) {
-  const words = String(query ?? '').replace(/["'״׳]/g, ' ').split(/\s+/).map((w) => w.replace(/^(?:ה|ו)(?=\S{3})/, '')).filter((w) => w.length > 1);
+  const words = String(query ?? '').replace(/["'״׳]/g, ' ').split(/\s+/).map((w) => w.replace(/^(?:ה|ו)(?=\S{3})/, '')).filter((w) => w.length > 1 && !GENERIC.test(w));
   if (!words.length) return () => true;
   return (ev) => {
     const hay = [ev.title, ev.location, ev.organizer?.name, ev.organizer?.email,

@@ -33,6 +33,18 @@ const RECORDINGS_SHOWN = 3;
 const RECORDINGS_DAYS = 30;   // בלי תאריך — מחפשים בחודש האחרון
 
 
+const GENERIC_MEETING = /^(?:ישיב(?:ה|ת|ות)|פגיש(?:ה|ת|ות)|זום|zoom|meeting|דיון|הקלט(?:ה|ת|ות)|סיכום)$/i;
+const ENDED_WITHIN_MS = 3 * 60 * 60 * 1000;
+
+/** הפגישה של היום שהסתיימה ב-3 השעות האחרונות (האחרונה, או זו שמתאימה למילים) — ‎null‎ אם אין או שהיומן לא מחובר */
+async function justEnded(actor, words) {
+  const day = await Calendar.eventsForDay(actor.id).catch(() => null);
+  const now = Date.now();
+  const ended = (day?.events ?? []).filter((e) => !e.allDay && Date.parse(e.end) <= now && now - Date.parse(e.end) <= ENDED_WITHIN_MS
+    && (!words.length || words.some((w) => String(e.title ?? '').toLowerCase().includes(w))));
+  return ended.sort((a, b) => String(b.end).localeCompare(String(a.end)))[0] ?? null;
+}
+
 const ilDate = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date(iso));
 
 
@@ -61,7 +73,8 @@ async function recordingReply(actor, query, date) {
   }));
   let list = [...zoom, ...fromTl].sort((a, b) => String(b.start).localeCompare(String(a.start)));
 
-  const words = query.toLowerCase().split(/[\s,.־-]+/).filter((w) => w.length > 1);
+  // "ישיבה", "פגישה", "זום" לבד — לא נושא (סקירה 16.12.26)
+  const words = query.toLowerCase().split(/[\s,.־-]+/).map((w) => w.replace(/^ה(?=\S{3})/, '')).filter((w) => w.length > 1 && !GENERIC_MEETING.test(w));
   if (words.length) {
     const scored = list.map((r) => {
       const hay = [r.topic, r.meeting?.title, ...(r.meeting?.attendees ?? []), r.host.name, r.host.email].filter(Boolean).join(' ').toLowerCase();
@@ -73,6 +86,19 @@ async function recordingReply(actor, query, date) {
 
   const what = [query ? `של "${query}"` : null, date ? `מ-${date.split('-').reverse().join('.')}` : `מ-${RECORDINGS_DAYS} הימים האחרונים`].filter(Boolean).join(' ');
   if (!list.length) {
+    // ⏳ פגישה של היום שהסתיימה זה עתה — ההקלטה עוד לא הגיעה מ-Zoom (סקירה 16.12.26: "ישיבה שסיימנו לפני כמה דקות")
+    if (!date || date === ilDate(Date.now())) {
+      const ended = await justEnded(actor, words);
+      if (ended) {
+        const mins = Math.max(1, Math.round((Date.now() - Date.parse(ended.end)) / 60000));
+        const at = new Intl.DateTimeFormat('he-IL', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(ended.start));
+        return {
+          found: false, pending: true,
+          text: `⏳ *${ended.title}* (${at}) הסתיימה לפני ${mins} דק׳ — ההקלטה עוד לא הגיעה מ-Zoom. בדרך כלל היא מגיעה תוך כמה דקות עד שעה.\nכתבו לי שוב "סיכום ישיבה" בעוד קצת, ואשלח אותה.`,
+          log: `ההקלטה עוד לא הגיעה: ${ended.title}`
+        };
+      }
+    }
     const why = errors.length ? `\n⚠️ ${errors[0]}` : '';
     const scope = '\n_אני רואה הקלטות Zoom של פגישות שקבעת או שהוזמנת אליהן במשימון, והקלטות Timeless של פגישות שהשתתפת בהן._';
     return { found: false, text: `לא מצאתי הקלטה ${what}. אפשר לנסות לפי נושא הפגישה, שם משתתף או יום.${scope}${why}`, log: `לא נמצאה הקלטה ${what}` };
@@ -97,7 +123,9 @@ async function recordingReply(actor, query, date) {
   const more = list.length > shown.length ? `\nועוד ${list.length - shown.length} — כתבו נושא, משתתף או יום כדי לצמצם.` : '';
   return {
     found: true,
-    text: [list.length > 1 ? `מצאתי ${list.length} הקלטות ${what}:` : null, ...blocks].filter(Boolean).join('\n\n') + more,
+    // בלי נושא ובלי יום — "ההקלטות האחרונות", לא "מצאתי 77" (סקירה 16.12.26)
+    text: [!words.length && !date ? '🎞 *ההקלטות האחרונות:*' : list.length > 1 ? `מצאתי ${list.length} הקלטות ${what}:` : null, ...blocks].filter(Boolean).join('\n\n')
+      + (!words.length && !date ? '\n\nפגישה אחרת — כתבו נושא, משתתף או יום.' : more),
     log: `${list.length} הקלטות ${what}: ${shown.map((r) => r.topic).join(' · ')}`.slice(0, 300)
   };
 }
