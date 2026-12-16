@@ -713,15 +713,27 @@ function fromStage(view, today, openIvs = new Set(), openDocs = new Set()) {
  * ‎mine‎ — כל עובד אחר: מה שהוא יזם. בכולם אפשר "רק מה שיזמתי".
  * ‎f‎: ‎{ bucket, type, company, project, supplier, mine, refresh }‎.
  */
-async function report(actor, f = {}) {
+/**
+ * 🔒 מי רואה איזו שורה (גם ל"שולם" — ‎paid-list.js‎): הנהלה וכספים — כל החברות שמותרות להם; מנהל פרויקט — הפרויקטים של המחלקות
+ * שהוא מנהל וכל מה שמתחתיהן (מנהל "ביצוע" — כל האתרים; מנהל אתר — רק שלו); מנהל מחלקה — מה שהוא והעובדים שלו יזמו; עובד — מה שיזם.
+ * ‎{ all, team, mine, proj, companies, sees(item) }‎
+ */
+function viewer(actor) {
   const all = Access.can(actor, 'payments');
   const team = all ? new Set() : Access.teamOf(actor.id);   // מנהל מחלקה — מה שהעובדים שלו יזמו
-  const data = await load({ force: Boolean(f.refresh) });
   const mine = mineOf(actor);
   // 🏗️ מנהל פרויקט — כל השורות של הפרויקטים שלו, גם כשמישהו אחר יזם (03.12.26)
   const proj = Projects.of(actor.id);
+  const companies = Access.paymentCompanies(actor, realCompanies());   // מחלקת כספים — כל החברות
+  const sees = (it) => (all ? companies.includes(it.company)
+    : mine.is(it) || proj.has(it.company, it.project?.code, it.project?.name) || Boolean(it.owners?.some((o) => team.has(o))));
+  return { all, team, mine, proj, companies, sees };
+}
+
+async function report(actor, f = {}) {
+  const { all, team, mine, proj, companies: allowedCos } = viewer(actor);
+  const data = await load({ force: Boolean(f.refresh) });
   const run = nextRun(f.today);
-  const allowedCos = Access.paymentCompanies(actor, realCompanies());   // מחלקת כספים — כל החברות
   // ברירת המחדל: כספים (מי שעובד מהלוח — חשבונית ספק, "שולם", תשלום) — ממתין לתשלום; כל השאר — הכל
   const defView = ToInvoice.allowed(actor) ? 'pending' : 'all';
   let view = VIEWS.includes(f.view) ? f.view : defView;
@@ -1158,7 +1170,7 @@ module.exports = {
   TYPES, STAGES, SOURCES, RESOLVERS,
   payDay, addRuns, nextRun, bucketOf, todayIL, lateEntryDay, LATE_ENTRY_FROM, fillEntered,
   dueToday, fromReceipt, fromPartial, fromDeal, fromInvoice, readOpenInvoices, dropCovered, inheritFromDocs, fromStage, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx, moneyOf, moneyRows, payText, typeLabel,
-  attachOwners, hasMine, start, reload, stage2, VIEWS, confirmPaid, rejectGuess, movePayDay, MOVED, linkOptions, linkPayment,
+  attachOwners, hasMine, viewer, realCompanies, start, reload, stage2, VIEWS, confirmPaid, rejectGuess, movePayDay, MOVED, linkOptions, linkPayment,
   closeRun, reopenRun, closeInfo, CLOSED,
   _reset, _idle
 };

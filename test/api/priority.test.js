@@ -171,6 +171,22 @@ test('💰 תשלומים ל-15: עובד — רק שלו ובלי פרטים ט
   assert.equal((await srv.api('GET', '/api/priority/payments')).status, 401);
 });
 
+test('✅ "שולם" (16.12.26): האריח בממתין לתשלום, הלוח, האקסל, ופרטי תשלום שלא קיים — 404; בלי התחברות — 401', async () => {
+  const p = await as(admin)('GET', '/api/priority/payments?view=pending');
+  assert.ok(p.json.paidTile, 'האריח — רק בממתין לתשלום');
+  assert.deepEqual(Object.keys(p.json.paidTile).sort(), ['count', 'ils', 'month', 'months']);
+  assert.equal((await as(admin)('GET', '/api/priority/payments?view=all')).json.paidTile, undefined);
+  const w = await as(emp)('GET', '/api/priority/payments/paid?q=אפקון');
+  assert.equal(w.status, 200, w.text);
+  assert.deepEqual([w.json.month, w.json.items, w.json.bank], ['all', [], false], 'עובד בלי מסמכים — לא רואה תשלומים, ובלי פרטי בנק');
+  assert.equal((await as(admin)('GET', '/api/priority/payments/paid')).json.bank, true);
+  const x = await srv.api('GET', '/api/priority/payments/paid?month=all&format=xlsx', { cookie: admin });
+  assert.equal(x.status, 200);
+  assert.match(x.headers.get('content-type'), /spreadsheetml/);
+  assert.equal((await as(admin)('GET', '/api/priority/payments/paid/detail?key=x:BT:none')).status, 404);
+  assert.equal((await srv.api('GET', '/api/priority/payments/paid')).status, 401);
+});
+
 test('🧾 יומן הפעולות הכספיות: ייצוא הלוח לאקסל נרשם; רק מנהלי מערכת רואים (#376)', async () => {
   const x = await srv.api('GET', '/api/priority/payments?format=xlsx&company=a160226', { cookie: admin });
   assert.equal(x.status, 200);

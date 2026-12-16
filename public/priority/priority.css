@@ -426,6 +426,18 @@ button.kpi:hover:not([aria-pressed="true"]) { background: var(--surface-2); }
 .kpi-dots { display: flex; gap: 4px; margin-top: 4px; }
 .kpi-dots i { width: 6px; height: 6px; border-radius: 3px; background: color-mix(in oklab, var(--text) 14%, transparent); transition: width .2s, background-color .2s; }
 .kpi-dots i.on { width: 16px; background: var(--brand); }
+/* ✅ "שולם" (16.12.26) — אריח רביעי, ירוק; הנקודות — החודשים אחורה */
+.pay-kpis.has-paid { grid-template-columns: 1fr 1.35fr 1fr 1fr; }
+.kpi-dot.ok { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ok) 18%, transparent); }
+.kpi-dots i.on.ok { background: var(--ok); }
+.kpi-paid[aria-pressed="true"] .kpi-v { color: var(--ok); }
+.paid-f .paid-q { grid-column: span 2; }
+.paid-t tr.paid-mh th { padding: 8px 12px; background: var(--surface-2); font-weight: 700; text-align: start; border-top: 1px solid var(--border); }
+.paid-t .paid-how { cursor: pointer; border: 0; font: inherit; font-size: 12.5px; font-weight: 700; }
+.paid-t button.pill.paid-how:not(.p-ok):not(.p-bad) { background: var(--surface-2); color: var(--soft); }
+.paid-t .paid-how:focus-visible { outline: 2px solid color-mix(in oklab, var(--brand) 45%, transparent); outline-offset: 1px; }
+.paid-dl { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; }
+.pay-pop .row-actions { margin-top: 8px; }
 .kpi:focus-visible { outline: 2px solid color-mix(in oklab, var(--brand) 45%, transparent); outline-offset: 1px; }
 /* 📅 המועד — כפתור לכספים: לחיצה ← להזיז לחודש אחר (06.12.26) */
 .pay-date { display: inline-flex; align-items: center; gap: 3px; padding: 2px 6px; margin: -2px -6px; border: 1px solid transparent; border-radius: 8px; background: none; font: inherit; color: inherit; cursor: pointer; }
@@ -492,6 +504,10 @@ button.kpi:hover:not([aria-pressed="true"]) { background: var(--surface-2); }
   /* האריחים: טרם שולם והכל בשורה, ה-15 — שורה מלאה מתחת */
   .pay-kpis { grid-template-columns: 1fr 1fr; }
   .kpi-run { grid-column: 1 / -1; order: 3; }
+  .pay-kpis.has-paid { grid-template-columns: 1fr 1fr; }
+  .kpi-paid { order: 4; grid-column: 1 / -1; }
+  .paid-f .paid-q { grid-column: 1 / -1; }
+  .paid-t tr.paid-mh, .paid-t tr.paid-mh th { display: block; width: 100%; }
   .kpi-v { font-size: 19px; }
   .pay-bar .seg { width: 100%; }
   .pay-bar .seg-o { flex: 1 0 auto; justify-content: center; padding: 0 8px; gap: 5px; }
