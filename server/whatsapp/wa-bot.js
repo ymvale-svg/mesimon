@@ -1056,7 +1056,7 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
       if (dry) return out(`(בדיקה) הייתי מחפש הקלטה${query ? ` של "${query}"` : ''}${date ? ` מ-${date}` : ''}.`, {}, { action: 'recordings', status: 'ok', result: 'בדיקה' });
       try {
         const r = await recordingReply(actor, query, date);
-        return out(r.text, {}, { action: 'recordings', status: r.found ? 'ok' : 'unclear', result: r.log });
+        return out(r.text, {}, { action: 'recordings', status: r.found || r.pending ? 'ok' : 'unclear', result: r.log });
       } catch (err) {
         return out(`לא הצלחתי להגיע להקלטות ב-Zoom: ${err.message}`, {}, { action: 'recordings', status: 'error', result: err.message });
       }
