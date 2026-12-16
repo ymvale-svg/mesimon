@@ -211,6 +211,36 @@ async function notifyBuyer(user, s, title, lines) {
 }
 
 /** המק"טים שכבר בקטלוג לתיאור הזה — כדי לזהות בהמשך מק"ט *חדש* */
+/**
+ * 🛒 רשימת פריטים מעובד שאין לו הרשאה לדרישת רכש בבוט (סקירה 16.12.26) — למנהלת הרכש, כדי שתזמין או תפתח דרישה בשמו:
+ * הודעה בבוט, התראה במשימון ומייל. לא הוגדרה — למנהלי המערכת. מחזיר את שם מי שקיבלה, או ‎null‎.
+ */
+async function forwardList(user, text) {
+  const to = contact();
+  const title = 'רשימה להזמנה — בלי הרשאה לדרישת רכש';
+  const list = String(text ?? '').trim();
+  const body = [`מאת: ${user.full_name}`, 'אין לו/ה הרשאה לדרישת רכש בבוט, ולכן הרשימה עברה אלייך — להזמין או לפתוח דרישה בשמו/ה.', '', list].join('\n');
+  const toAdmins = (extra) => {
+    try {
+      for (const u of D.all("SELECT id FROM users WHERE status = 'active' AND role IN ('superadmin','admin')")) {
+        D.notify({ targetType: 'user', targetId: u.id, kind: 'ai', title: `🛒 ${title}`, body: `${body}\n\n${extra}` });
+      }
+    } catch (err) { console.error('[משימון] רשימה לרכש — התראה למנהלים:', err.message); }
+  };
+  if (!to) { toAdmins('(מנהלת הרכש לא הוגדרה בהגדרות פריוריטי)'); return null; }
+  if (to.userId) {
+    D.notify({ targetType: 'user', targetId: to.userId, kind: 'ai', title: `🛒 ${title}`, body });
+    if (hooks.send) await Promise.resolve(hooks.send(to.userId, `🛒 *${user.full_name}* שלח/ה רשימה להזמנה (אין לו/ה הרשאה לדרישת רכש בבוט):\n\n${list}`))
+      .catch((err) => console.error('[משימון] רשימה לרכש — הודעה בבוט:', err.message));
+  }
+  try {
+    await mailPerson(user, to, `${title} — ${user.full_name}`, body);
+  } catch (err) {
+    if (!to.userId) { toAdmins(`המייל למנהלת הרכש לא יצא: ${err.message}`); return null; }
+  }
+  return to.name;
+}
+
 async function knownCodes(company, description) {
   const found = await Priority.searchParts(company, description).catch(() => []);
   const exact = await Priority.findPartExact(company, description).catch(() => null);
@@ -691,4 +721,4 @@ async function buyerAnswer(token, { n, code = '', note = '' } = {}) {
   return forBuyer(token);
 }
 
-module.exports = { builtCommand, aliasOf, aliasToConfirm, confirmAlias, desKey, _remember: remember, _sendMail: sendMail, _ai: ai, BTN_REBUILD, BTN_MORE, BTN_SKIP, notifyBuyer, mailPerson, alertAdmins, forBuyer, buyerAnswer, cleanup, contact, requestBuild, setMode, tick, start, owns, _marks: { MARKS, pausedUntil, searchedAt }, answer, setHooks, _findBuilt: findBuilt, _mailOf: mailOf, _row: row };
+module.exports = { forwardList, builtCommand, aliasOf, aliasToConfirm, confirmAlias, desKey, _remember: remember, _sendMail: sendMail, _ai: ai, BTN_REBUILD, BTN_MORE, BTN_SKIP, notifyBuyer, mailPerson, alertAdmins, forBuyer, buyerAnswer, cleanup, contact, requestBuild, setMode, tick, start, owns, _marks: { MARKS, pausedUntil, searchedAt }, answer, setHooks, _findBuilt: findBuilt, _mailOf: mailOf, _row: row };

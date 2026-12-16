@@ -58,6 +58,7 @@ const WaScan = require('./whatsapp-scan');
 const Zoom = require('../integrations').Zoom;
 const GoodsReceipt = require('../priority').GoodsReceipt;
 const PurchaseDemand = require('../priority').PurchaseDemand;
+const PdParts = require('../priority').PdParts;
 const SignerNotify = require('../priority').SignerNotify;
 const WaUi = require('./wa-ui');
 const MeetingFollowup = require('../meetings').MeetingFollowup;
@@ -89,7 +90,7 @@ const { answerLike, busyFor, meetCoordRun, meetCoordTick, pushToUser, questionTt
 const { businessCommand, closeAlerted, closureDecision, confirmPending, contactOf, createFromDraft, draftEmail, findRecipients, splitNames, mailActionAlerts, mailAlertFor, mailAlerts, parseThreadAdd, resolveCc, solveText, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON } = require('./wa-mail');
 const { MENU, MENU_FREE_HINT, MENU_MORE, PLAIN_AGENTS, agentsText, cut, dayItems, isMenuButton, menuButtonOf, menuButtons, menuOptions, menuPick, menuText, moreMenuGroups, pairsOf, parseClosureCommand, parseSuggestionCommand, recordingReply, todayMessage, walkAction, walkButtons, walkText } = require('./wa-menu');
 const { flowReply, logoIntent, meetingAudioAllowed, meetingAudioTurn, meetingFollowups, processMeetingAudio, receiveMeetingAudio, timelessAudioTick, TRANSLATE } = require('./wa-meeting');
-const { CAL_WISH, taskWithCalendar, flowOnTaskCalendar, DRAFT_ONLY, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowPriorityTopic, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowTelegramSetup, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowIntentPurchase, flowPdList, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels } = require('./wa-flows');
+const { CAL_WISH, itemList, taskWithCalendar, flowOnTaskCalendar, DRAFT_ONLY, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowPriorityTopic, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowTelegramSetup, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowIntentPurchase, flowPdList, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels } = require('./wa-flows');
 
 const RECENT_FILE_MS = 15 * 60 * 1000;
 // הכפתור הוא בדיוק הבקשה ש-flowBoqFile מבין
@@ -1493,11 +1494,33 @@ async function handleDirectAs(msg) {
   if (msg.file && !(grAllowed && (GoodsReceipt.active(user.id, late) || GoodsReceipt.opens(text, msg.file)))) rememberFile(user.id, msg.file);
   let grPassed = false;
   let grNotice = '';
-  // 🔐 "דרישת רכש" ממי שאין לו הרשאה (הוחלט 20.11.26): תשובה ברורה, והבקשה עוברת למנהל המערכת בבוט, בשם העובד
-  if (!forceChat && !forceFlow && !pdAllowed && !msg.file && PurchaseDemand.opens(text)) {
+  // 🛒 "לשלוח לרכש ✅" / "להעביר בינתיים לרכש" מיד אחרי ההצעה (סקירה 16.12.26) — הרשימה למנהלת הרכש. הודעה אחרת — ההצעה פגה
+  const fwd = !pdAllowed ? pdForward.get(user.id) : null;
+  if (fwd) {
+    pdForward.delete(user.id);
+    if (!forceChat && !forceFlow && !msg.file && Date.now() - fwd.at < PD_FORWARD_MS && FORWARD_ASK.test(String(text ?? '').trim())) {
+      await notice;
+      const name = await PdParts.forwardList(user, fwd.text).catch((err) => { console.error('[משימון] רשימה לרכש:', err.message); return null; });
+      const reply = name ? `📨 הרשימה אצל *${name}* (מנהלת הרכש) — בבוט ובמייל. היא תזמין או תפתח דרישה בשמך.` : '📨 העברתי את הרשימה למנהל המערכת, שיעביר אותה לרכש.';
+      log({ ...base, text, action: 'purchase_demand', status: 'ok', result: `רשימה בלי הרשאה — הועברה ל${name ?? 'מנהלי המערכת'}`, reply });
+      await sendText(msg.chatId, reply);
+      return;
+    }
+  }
+  // 🔐 "דרישת רכש" ממי שאין לו הרשאה (הוחלט 20.11.26): תשובה ברורה, והבקשה עוברת למנהל המערכת בבוט, בשם העובד.
+  // 🛒 גם רשימת פריטים בלי "דרישת רכש" (סקירה 16.12.26: ה-AI ענה "שלח בהודעה שמתחילה ב'דרישת רכש'" ורק אחר כך "לא פתוח לך"),
+  // ויש פריטים — כפתור "לשלוח לרכש ✅". רק למי שפריוריטי פתוח לו במשהו (מי שלא — לא רואה פריוריטי בכלל, CLAUDE.md)
+  const prioUser = !pdAllowed && (grAllowed || PriorityAccess.any(actor));
+  const listDenied = prioUser && !msg.file && !chatOf(user.id).awaiting && itemList(text);
+  if (!forceChat && !forceFlow && !pdAllowed && !msg.file && (PurchaseDemand.opens(text) || listDenied)) {
     await notice;
-    log({ ...base, text, action: 'purchase_demand', status: 'denied', result: 'דרישת רכש — אין הרשאה', reply: PD_DENIED });
-    await sendText(msg.chatId, PD_DENIED);
+    const items = listDenied || (prioUser && pdItems(text));
+    const reply = items ? PD_DENIED_ITEMS : PD_DENIED;
+    log({ ...base, text, action: 'purchase_demand', status: 'denied', result: 'דרישת רכש — אין הרשאה', reply });
+    if (items) {
+      pdForward.set(user.id, { text, at: Date.now() });
+      await sendButtons(msg.chatId, reply, [BTN_TO_BUYER]);
+    } else await sendText(msg.chatId, reply);
     deniedToAdmins(user, text, 'pd');
     return;
   }
@@ -1960,6 +1983,19 @@ async function personalHousekeeping() {
 
 
 const PD_DENIED = '🛒 דרישת רכש — אין לך הרשאה ליצור דרישת רכש. העברתי את הבקשה למנהל המערכת.';
+const PD_DENIED_ITEMS = `${PD_DENIED}\n\nלשלוח בינתיים את הרשימה לרכש, שיזמינו בשבילך?`;
+const BTN_TO_BUYER = 'לשלוח לרכש ✅';
+const PD_FORWARD_MS = 30 * 60 * 1000;
+/** ‎userId → { text, at }‎ — רשימה שהוצע לשלוח לרכש; ההודעה הבאה בלבד עונה עליה */
+const pdForward = new Map();
+// "לשלוח לרכש ✅", "להעביר בינתיים לשיקמה מהרכש", "תעביר לרכש", "כן", 👍
+const FORWARD_ASK = /^(?:(?:כן|👍)[\s,.!✅]*$|(?:כן[\s,]*)?(?:לשלוח|להעביר|תעביר|תעבירי|תשלח|תשלחי|שלח|העבר)[^\n]{0,40}רכש)/u;
+/** יש פריטים אחרי "דרישת רכש" ("דרישת רכש, גנרטור…" / שורות אחריה) */
+const pdItems = (text) => {
+  const t = String(text ?? '').trim();
+  const rest = t.replace(/^[^\n]*?ר\s?כ[שס]\S*[\s,:\-–]*/u, '').trim();
+  return rest !== t && rest.length >= 3;
+};
 
 const GR_DENIED = '📦 קבלת סחורה מהבוט לא פתוחה אצלך. העברתי את הבקשה למנהל המערכת — הוא יכול לפתוח לך גישה.';
 

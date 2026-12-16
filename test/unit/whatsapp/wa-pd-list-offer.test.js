@@ -66,13 +66,14 @@ test('רשימת מטלות בלי כמויות — לא הצעה לדרישת �
   assert.deepEqual(wa.texts(), ['אין לי פעולה לזה.']);
 });
 
-test('לא מורשה — רשימת פריטים: בלי הצעה לדרישת רכש', async (t) => {
+test('לא מורשה — רשימת פריטים: בלי הצעה לדרישת רכש; "אין הרשאה" וכפתור לשלוח לרכש (סקירה 16.12.26)', async (t) => {
   const wa = Fakes.whatsapp(t);
   Fakes.claude(t, () => ({ intent: 'other', reply: 'קיבלתי.', ready: false }));
   const u = user({ full_name: 'עובד', phone: '972507810004', role: 'employee' });
   greeted(u);
   await say(u.phone, LIST);
-  assert.deepEqual(wa.texts(), ['קיבלתי.']);
+  assert.ok(!wa.buttons().includes('דרישת רכש 🛒'), 'בלי הצעה לדרישת רכש');
+  assert.deepEqual(wa.buttons(), ['לשלוח לרכש ✅']);
 });
 
 test('ההנחיה ל-AI: "אין הרשאה" רק כשהפעולה לא ברשימה של הכותב', () => {
