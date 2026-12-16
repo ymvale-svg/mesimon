@@ -398,6 +398,30 @@ function saveSupplierBank(company, supname, b = {}) {
 }
 const digits = (v) => String(v ?? '').replace(/\D/g, '');
 
+/*
+ * 🏢 פרטי החברה (‎COMPDATA‎ — "פרטי חברה"; סגור ל-REST) — השם המלא, הח.פ., הכתובת והטלפון, לתחתית "הוראת העברה" (16.12.26:
+ * "תקרא את השם המלא מפריוריטי"). נבדק ב-a160226: ‎COMPDES‎ "אשל הירדן יזום ובנין בע"מ", ‎WTAXNUM‎ 512061185 (הח.פ.; ‎VATNUM‎ —
+ * מספר העוסק המורשה, אחר), ‎ADDRESS‎ "רחוב התעשייה 51", ‎STATE‎ "נשר", ‎PHONE‎. קריאה בלבד.
+ */
+async function companyDataNow(company) {
+  await ensureLogin(company);
+  const form = await loadSdk().formStart('COMPDATA', () => {}, () => {}, company, 1);
+  try {
+    const r = (await form.getRows(1))?.COMPDATA?.[1];
+    if (!r) return null;
+    const s = (v) => String(v ?? '').trim();
+    return { name: s(r.COMPDES), vat: s(r.WTAXNUM) || s(r.VATNUM), address: s(r.ADDRESS), city: s(r.STATE), zip: s(r.ZIP), phone: s(r.PHONE), email: s(r.EMAIL) };
+  } finally {
+    await form.endCurrentForm?.().catch(() => {});
+  }
+}
+
+/** ‎{ name, vat, address, city, zip, phone, email }‎ של החברה, או ‎null‎ */
+function companyData(company) {
+  if (!available()) return Promise.reject(new ReportError('ה-Web SDK של פריוריטי אינו זמין'));
+  return serial(() => withTimeout(companyDataNow(company), TIMEOUT_MS, 'COMPDATA').catch((e) => { session = null; throw errorOf(e); }));
+}
+
 // ---------------------------------------------------------------------------
 // פענוח — טבלת הדוח (‎HTML‎) לשורות
 // ---------------------------------------------------------------------------
@@ -442,4 +466,4 @@ function isoDate(s) {
   return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
 }
 
-module.exports = { REPORTS, ACTIONS, available, run, activate, bankChecks, bankLines, checkOfLine, supplierCard, saveSupplierBank, table, number, isoDate, ReportError, _setSdk: (s) => { sdk = s; session = null; }, _fromDataUri: fromDataUri };
+module.exports = { REPORTS, ACTIONS, available, run, activate, bankChecks, bankLines, checkOfLine, supplierCard, saveSupplierBank, companyData, table, number, isoDate, ReportError, _setSdk: (s) => { sdk = s; session = null; }, _fromDataUri: fromDataUri };

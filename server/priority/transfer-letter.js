@@ -24,6 +24,7 @@ const Priority = require('../integrations').Priority;
 const Settings = require('./priority-settings');
 const ToPayment = require('./to-payment');
 const SupplierCards = require('./supplier-cards');
+const CompanyData = require('./company-data');
 const Reports = require('../integrations').PriorityReports;
 
 const ORG = 1;
@@ -124,10 +125,16 @@ function logoFor(companyName, code = null) {
   try { return fs.readFileSync(path.join(logoDir(), hit.stored)); } catch { return null; }
 }
 
-/** ‎{ code, name, vat, logo }‎ */
+/**
+ * ‎{ code, name, legal, vat, logo, address, phone }‎. ‎name‎ — השם הקצר מההגדרות (לתצוגה); ‎legal‎ — השם המלא, והח.פ., הכתובת
+ * והטלפון — מפריוריטי ("פרטי חברה", ‎CompanyData‎ — 16.12.26: "תקרא את השם המלא מפריוריטי"); לא נקראו — מההגדרות (והשם + "בע"מ").
+ */
 function companyOf(code) {
   const c = Settings.companies().find((x) => x.code === code) ?? { code, name: code, vat: '' };
-  return { code, name: c.name || code, vat: c.vat || '', logo: logoFor(c.name, code), address: c.address || '', phone: c.phone || '' };
+  const p = CompanyData.get(code) ?? {};
+  const name = c.name || code;
+  const legal = p.name || `${name}${/בע"?מ/.test(name) ? '' : ' בע"מ'}`;
+  return { code, name, legal, vat: p.vat || c.vat || '', logo: logoFor(c.name, code), address: CompanyData.addressOf(p) || c.address || '', phone: p.phone || c.phone || '' };
 }
 
 // ---------------------------------------------------------------------------
@@ -175,7 +182,7 @@ async function draw(doc, f, d) {
   /** תווית ואחריה (משמאל) תיבה; מחזיר את הקצה השמאלי של התיבה */
   const field = (xr, yy, label, w, str, o) => box(xr - T(label, { x: xr, y: yy }) - 6, yy, w, str, o);
   const company = d.company ?? {};
-  const legal = `${company.name ?? ''}${/בע"?מ/.test(company.name ?? '') ? '' : ' בע"מ'}`;
+  const legal = company.legal || `${company.name ?? ''}${/בע"?מ/.test(company.name ?? '') ? '' : ' בע"מ'}`;
 
   let y = A4[1] - M;
   // ראש: לוגו, שם החברה, ח.פ.
@@ -190,7 +197,7 @@ async function draw(doc, f, d) {
     // 🏷️ (16.12.26) עם לוגו — בלי השם והח.פ. בבולד מתחתיו: נראו כמו חותמת של החברה ("החתימה מתחת ללוגו — לא במקום").
     // השם — בשורת החשבון שלנו ("ע"ש … בע"מ"). בלי לוגו — השם והח.פ. בראש
     y -= 6;
-    T(company.name ?? '', { x: mid, y, size: 15, font: f.bold, align: 'center' });
+    T(fit(f.bold, company.name ? legal : '', 15, right - left), { x: mid, y, size: 15, font: f.bold, align: 'center' });
     y -= 16;
     if (company.vat) T(`ח.פ. ${company.vat}`, { x: mid, y, size: 11, font: f.bold, align: 'center' });
     y -= 34;
@@ -446,6 +453,7 @@ async function options(actor, ref) {
   const row = rowOf(ref);
   check(actor, row);
   const sup = row.it.supplier ?? {};
+  CompanyData.ensure(row.company);   // 🏢 ברקע — שהמכתב יצא עם השם המלא מפריוריטי בלי לחכות
   // ⚡ שתי הקריאות לפריוריטי במקביל (עד 10.12.26 — אחת אחרי השנייה)
   const [sb, list, parts] = await Promise.all([
     supplierBankOf(row.company, sup.code),
@@ -537,7 +545,10 @@ async function saveSupplierBank(actor, b = {}) {
 }
 
 /** המכתב מנתונים שנשמרו (‎prepare‎) — עם הלוגו והפרטים העדכניים של החברה, והחתימות (‎signers: [{ title, name, sig, at }]‎) */
-const render = (company, d, signers = null) => pdf({ ...d, company: companyOf(company), ...(signers ? { signers } : {}) });
+async function render(company, d, signers = null) {
+  await CompanyData.ensure(company);
+  return pdf({ ...d, company: companyOf(company), ...(signers ? { signers } : {}) });
+}
 
 async function build(actor, b = {}) {
   const { row, d, m, fileName } = await prepare(actor, b);
