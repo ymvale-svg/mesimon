@@ -128,7 +128,7 @@ function fromReceipt(r, company) {
     // ‎linkedInvoice‎ — "מס' חשבונית" בקבלה (‎IVBOODNUM‎): קישור לחשבונית **שכבר קיימת בפריוריטי** (נבדק 01.12.26 — ערך שאינו
     // חשבונית קיימת נדחה). לכפתור "חשבונית ספק" — פותחים אותה ולא יוצרים חדשה (‎to-invoice.js‎)
     ...base(company, 'receipt', r.DOCNO, r), linkedInvoice: String(r.IVBOODNUM ?? '').trim(), date, payCode: r.MED_MXPAYCODE ?? '', terms: r.MED_MXPAYCODE ? Priority.payLabel(r.MED_MXPAYCODE) : '',
-    due, payDay: payDay(due), amount, total: num(r.TOTPRICE), beforeVat,
+    due, payDay: payDay(due), amount, total: num(r.TOTPRICE), beforeVat, entered: isoDay(r.UDATE),
     invoices: [...new Set(billed.map((l) => l.IVNUM))], partialInvoiced: billed.length > 0,
     initiator: r.USERLOGIN ?? '', people: logins(r.USERLOGIN, r.OWNERLOGIN)
   };
@@ -140,7 +140,7 @@ function fromPartial(r, company) {
   const due = Priority.dueDate(r.MED_PAYCODE, date);
   return {
     ...base(company, 'partial', r.DOCNO, r), contract: r.ORDNAME ?? '', date, payCode: r.MED_PAYCODE ?? '',
-    terms: r.MED_PAYCODE ? Priority.payLabel(r.MED_PAYCODE) : '', due, payDay: payDay(due),
+    terms: r.MED_PAYCODE ? Priority.payLabel(r.MED_PAYCODE) : '', due, payDay: payDay(due), entered: isoDay(r.UDATE),
     amount: num(r.TOTPRICE), total: num(r.TOTPRICE), beforeVat: num(r.DISPRICE),
     initiator: r.USERLOGIN ?? r.OWNERLOGIN ?? '', people: logins(r.USERLOGIN, r.OWNERLOGIN)
   };
@@ -150,7 +150,7 @@ function fromPartial(r, company) {
 function fromDeal(r, company) {
   const due = isoDay(r.PAYDATE);
   return {
-    ...base(company, 'deal', r.IVNUM, r), date: isoDay(r.IVDATE), payCode: '', terms: '', due, payDay: payDay(due),
+    ...base(company, 'deal', r.IVNUM, r), date: isoDay(r.IVDATE), entered: isoDay(r.TYPEDDATE), payCode: '', terms: '', due, payDay: payDay(due),
     amount: num(r.TOTPRICE), total: num(r.TOTPRICE), beforeVat: num(r.DISPRICE), initiator: r.OWNERLOGIN ?? '', people: logins(r.OWNERLOGIN)
   };
 }
@@ -165,7 +165,7 @@ function fromInvoice(r, company) {
   const total = num(r.TOTPRICE);
   const left = r.left === undefined || r.left === null ? total : num(r.left);
   return {
-    ...base(company, 'invoice', r.IVNUM, r), date: isoDay(r.IVDATE), payCode: '', terms: '', due, payDay: payDay(due),
+    ...base(company, 'invoice', r.IVNUM, r), date: isoDay(r.IVDATE), entered: isoDay(r.TYPEDDATE), payCode: '', terms: '', due, payDay: payDay(due),
     amount: round2(left), total, beforeVat: total ? round2(num(r.DISPRICE) * (left / total)) : num(r.DISPRICE),
     invoices: [r.IVNUM], docs: (r.PIVDOC_SUBFORM ?? []).map((x) => x.DOCNO).filter(Boolean),
     initiator: r.OWNERLOGIN ?? '', people: logins(r.OWNERLOGIN)
@@ -447,6 +447,28 @@ async function stage2Now({ force = false } = {}) {
   }
 }
 
+/**
+ * 📥 תאריך הקליטה (16.12.26) — מסמך שנשמר בלוח לפני שהשדה נוסף (ונשאר מהדוח בלי קריאה מה-API) — קריאה אחת לכל חברה וסוג.
+ * תקלה — בלי התאריך (ביומן השרת), לא עוצרת את הרענון.
+ */
+async function fillEntered(items) {
+  const missing = new Map();
+  for (const i of items) {
+    if (i.entered) continue;
+    const k = `${i.company}|${i.type}`;
+    if (!missing.has(k)) missing.set(k, []);
+    missing.get(k).push(i);
+  }
+  for (const [k, list] of missing) {
+    const [company, type] = k.split('|');
+    try {
+      const got = await Priority.payEntered(company, type, list.map((i) => i.docno));
+      for (const i of list) { const d = isoDay(got.get(String(i.docno))); if (d) i.entered = d; }
+    } catch (err) { console.error(`[משימון] תשלומים — תאריך קליטה ל-${company}/${type} נכשל:`, err.message); }
+  }
+  return items;
+}
+
 async function refreshNow() {
   if (!Priority.isEnabled()) return { at: Date.now(), items: [], errors: [{ company: '', type: '', message: 'החיבור לפריוריטי אינו מוגדר' }] };
   const got = await collect(realCompanies());
@@ -455,6 +477,7 @@ async function refreshNow() {
   // חשבונית שעכשיו מכוסה ע"י מסמך בלוח — לא "יצאה מהרשימה" (זה היה נראה כמו "שולם"): נמחקת
   const kept = new Set(items.map((i) => i.ref));
   for (const i of got.items) if (!kept.has(i.ref)) D.run("DELETE FROM payment_items WHERE ref = ? AND type = 'invoice' AND stage IN ('open', 'gone')", i.ref);
+  await fillEntered(items);
   try {
     await attachOwners(items);
     // שם היוזם — כבר ברענון, כדי שפתיחת המסך לא תפנה לפריוריטי
@@ -1064,7 +1087,7 @@ function toXlsx(r, { banks = false } = {}) {
 
 module.exports = {
   TYPES, STAGES, SOURCES, RESOLVERS,
-  payDay, addRuns, nextRun, bucketOf, todayIL, lateEntryDay, LATE_ENTRY_FROM,
+  payDay, addRuns, nextRun, bucketOf, todayIL, lateEntryDay, LATE_ENTRY_FROM, fillEntered,
   dueToday, fromReceipt, fromPartial, fromDeal, fromInvoice, readOpenInvoices, dropCovered, inheritFromDocs, fromStage, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx, moneyOf, moneyRows, payText, typeLabel,
   attachOwners, hasMine, start, reload, stage2, VIEWS, confirmPaid, movePayDay, MOVED, linkOptions, linkPayment,
   closeRun, reopenRun, closeInfo, CLOSED,
