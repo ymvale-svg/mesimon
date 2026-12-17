@@ -10,6 +10,7 @@
  * ובנוסף התהליך נטען עם ‎child-guard.js‎ — חסימת רשת זהה לזו של setup.js, כדי ששום עבודת רקע
  * של השרת לא תפנה החוצה.
  */
+require('../setup'); // מנקה מפתחות אמיתיים (גם כשקובץ רץ לבד) — השרת של הבדיקה יורש את הסביבה
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');

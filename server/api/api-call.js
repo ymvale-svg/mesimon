@@ -6,6 +6,7 @@
  *   (‎/api/call/start‎ עם ‎{ about: 'reply-<id>' }‎ — מהקישור "ביקשת שאתקשר": השיחה נפתחת בהקראת התשובה למייל)
  *   POST /api/call/:id/say        — משפט מתומלל ‎{ text }‎ ← שורות NDJSON תוך כדי (‎{ text, kind }‎), ובסוף ‎{ done, hangup }‎
  *   GET  /api/call/:id/pending    — מה שהבוט אמר ברקע אחרי שהתור נגמר ("שלחתי") ← ‎{ lines }‎
+ *   GET  /api/call/line           — 🩺 מצב השיחות בשרת (ספריות, הקראה, תמלול, חיבור ל-Green API, זמן אמת, GitHub) — כן / לא
  *   POST /api/call/:id/end        — ניתוק (סיכום בוואטסאפ)
  *   POST /api/call/tts            — ‎{ text, callId }‎ ← MP3 בקול של השיחה (204 — אין הקראה בשרת; הדפדפן מקריא בעצמו)
  *   GET  /api/call/tts?text&callId — אותו דבר, בזרם (מתחיל לנגן מהבייטים הראשונים)
@@ -21,6 +22,8 @@
 const { Readable } = require('node:stream');
 const D = require('../core').Db;
 const WaCall = require('../whatsapp').WaCall;
+const WaCallLine = require('../whatsapp').WaCallLine;
+const GitHub = require('../integrations').GitHub;
 const Claude = require('../integrations').Claude;
 const Tts = require('../integrations').Tts;
 const Realtime = require('../integrations').Realtime;
@@ -50,6 +53,19 @@ function register(router) {
     x.lastAt = Date.now();
     return x;
   };
+
+  /*
+   * 🩺 מצב השיחות בשרת (למי שהשיחה פתוחה לו): הקו בוואטסאפ (הגדרה, ספריות ‎werift‎/‎opusscript‎, הקראה, תמלול, חיבור ל-Green
+   * API), שיחה בזמן אמת, והמפתח ל-PR של הלקחים. בלי סודות — רק כן / לא.
+   */
+  router.get('/api/call/line', async (req, res, ctx) => {
+    caller(ctx);
+    sendJson(res, 200, {
+      line: WaCallLine.status(),
+      realtime: { enabled: Boolean(D.getSetting('voice_call_realtime', true)), key: Realtime.isEnabled(), model: Realtime.model() },
+      review: { enabled: Boolean(D.getSetting('voice_call_review', true)), github: GitHub.isEnabled(String(D.getSetting('voice_review_repo', '') ?? '')) }
+    });
+  });
 
   router.post('/api/call/start', async (req, res, ctx) => {
     const actor = caller(ctx);

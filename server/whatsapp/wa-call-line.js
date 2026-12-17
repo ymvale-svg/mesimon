@@ -75,6 +75,9 @@ function check() {
 
 function start() {
   if (timer) return;
+  // 🩺 ביומן של השרת (Render ← Logs): האם אפשר לשיחות וואטסאפ בכלל
+  const s = status();
+  console.log(`[משימון] 📞 שיחות וואטסאפ: ספריות ${s.libs ? 'מותקנות' : 'חסרות (werift / opusscript)'} · הקראה ${s.tts ? 'כן' : 'לא'} · תמלול ${s.speech ? 'כן' : 'לא'} · ${s.enabled ? 'דלוק' : 'כבוי בהגדרות'}`);
   check();
   timer = setInterval(check, CHECK_MS);
   timer.unref?.();
