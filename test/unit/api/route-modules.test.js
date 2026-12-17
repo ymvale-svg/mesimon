@@ -24,7 +24,14 @@ const MODULES = {
   ApiAdminSettings: [['GET', '/api/admin/settings'], ['PUT', '/api/admin/settings'], ['POST', '/api/admin/rules'], ['POST', '/api/admin/wipe']],
   ApiVendors: [['POST', '/api/vendors'], ['PATCH', '/api/vendors/3']],
   ApiProjectImages: [['GET', '/api/projects/1/images'], ['DELETE', '/api/project-images/1']],
-  ApiNotifications: [['GET', '/api/notifications'], ['POST', '/api/notifications/read']]
+  ApiNotifications: [['GET', '/api/notifications'], ['POST', '/api/notifications/read']],
+  // שלב 2 (17.12.26)
+  ApiBranding: [['GET', '/api/branding']],
+  ApiGoogleLogin: [['GET', '/api/auth/google/start'], ['GET', '/api/auth/google/callback']],
+  ApiInvite: [['GET', '/api/invite/abc'], ['POST', '/api/invite/abc']],
+  ApiProjects: [['GET', '/api/projects'], ['POST', '/api/projects'], ['PATCH', '/api/projects/1'], ['DELETE', '/api/projects/1']],
+  ApiHome: [['GET', '/api/home']],
+  ApiTemplates: [['POST', '/api/saved-filters'], ['DELETE', '/api/saved-filters/1'], ['GET', '/api/templates'], ['DELETE', '/api/templates/1']]
 };
 
 for (const [name, expected] of Object.entries(MODULES)) {
