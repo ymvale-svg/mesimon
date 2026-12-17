@@ -193,3 +193,54 @@ test('upsampler — רציף בין חתיכות (בלי מדרגה), והשאר
   const out = [...read(up.push(s([0, 100]))), ...read(up.push(s([200]))), ...read(up.flush())];
   assert.deepEqual(out, [0, 50, 100, 150, 200, 200]);
 });
+
+test('מייל והצעות מתחילים במקביל ומחזירים שאלות נפרדות; כן כללי אינו מאשר שתי טיוטות', async (t) => {
+  const { c, env } = fakeModel(t);
+  const started = [];
+  const fulfill = new Map();
+  t.mock.method(WaCall, 'workTurn', (call, work, text) => {
+    started.push([work.id, text]);
+    work.state = { history: [] };
+    return new Promise((resolve) => fulfill.set(work.id, resolve));
+  });
+  await Rt.start(c, 'שלום');
+  const invoke = (name, call_id, args) => env.emit({ type: 'response.function_call_arguments.done', name, call_id, arguments: JSON.stringify(args) });
+  invoke('start_work', 'mail', { kind: 'mail', label: 'המייל לאלכס', text: 'שלח מייל לאלכס', recipient: 'אלכס' });
+  invoke('start_work', 'quotes', { kind: 'quotes', label: 'ההצעות לפטישון', text: 'בדוק ארבע הצעות לפטישון' });
+  await env.wait();
+  assert.deepEqual(started, [['1', 'שלח מייל לאלכס'], ['2', 'בדוק ארבע הצעות לפטישון']]);
+  const output = (id) => JSON.parse(ofType(env, 'conversation.item.create').find((x) => x.item.call_id === id).item.output);
+  assert.equal(output('mail').status, 'accepted');
+  assert.equal(output('quotes').status, 'accepted');
+  fulfill.get('2')({ text: 'לפנות לספקים?', draft: { kind: 'rfq' } });
+  fulfill.get('1')({ text: 'לשלוח לאלכס?', draft: { kind: 'email' } });
+  await env.wait();
+  env.emit({ type: 'conversation.item.input_audio_transcription.completed', transcript: 'כן' });
+  invoke('continue_work', 'ambiguous', { id: '1' });
+  await env.wait();
+  assert.match(output('ambiguous').error, /כמה שאלות/);
+  assert.equal(started.length, 2);
+  env.emit({ type: 'conversation.item.input_audio_transcription.completed', transcript: 'כן, המייל לאלכס' });
+  invoke('continue_work', 'approve-mail', { id: '1' });
+  await env.wait();
+  assert.deepEqual(started.at(-1), ['1', 'כן, המייל לאלכס']);
+  fulfill.get('1')({ text: 'המייל נשלח' });
+  await env.wait();
+  assert.equal(c.work.jobs.get('2').result.draft.kind, 'rfq');
+});
+
+test('עבודה שמסתיימת אחרי הניתוק שולחת את התוצאה לוואטסאפ', async (t) => {
+  const { c, env } = fakeModel(t);
+  let resolve;
+  t.mock.method(WaCall, 'workTurn', () => new Promise((r) => { resolve = r; }));
+  const sent = [];
+  t.mock.method(WaCall, 'workToChat', async (call, work, result) => { sent.push([work.label, result.text]); });
+  await Rt.start(c, 'שלום');
+  env.emit({ type: 'response.function_call_arguments.done', name: 'start_work', call_id: 'search', arguments: JSON.stringify({ kind: 'research', label: 'שמות לפטישון', text: 'חפש שמות מקצועיים לפטישון' }) });
+  await env.wait();
+  c.ended = true;
+  Rt.stop(c);
+  resolve({ text: 'פטישון SDS פלוס' });
+  await env.wait();
+  assert.deepEqual(sent, [['שמות לפטישון', 'פטישון SDS פלוס']]);
+});

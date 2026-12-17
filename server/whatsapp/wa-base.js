@@ -3,6 +3,7 @@
  * בוט הוואטסאפ — החיבור לוואטסאפ, שליחה וכפתורים, מי זה, היומן ושעות הפעילות, ועזרים משותפים לכל הזרימות.
  * פוצל מ-‎wa-bot.js‎ (11.11.26). מייבא רק מהשכבות שמתחתיו: —.
  */
+const fs = require('node:fs');
 const { AsyncLocalStorage } = require('node:async_hooks');
 const Paths = require('../core').Paths;
 const D = require('../core').Db;
@@ -22,6 +23,12 @@ const WaUi = require('./wa-ui');
 const GROUP_SKILL = Paths.skill('whatsapp-group-to-tasks.md');
 
 const CHAT_SKILL = Paths.skill('whatsapp-chat.md');
+function chatSkill(channelName) {
+  const [shared, ...sections] = fs.readFileSync(CHAT_SKILL, 'utf8').split(/^<!-- channel:(text|call|realtime) -->[ \t]*$/m);
+  const section = sections.findIndex((name, i) => i % 2 === 0 && name === channelName);
+  if (section < 0) throw new Error(`חסר סעיף ${channelName} בסקיל השיחה`);
+  return `${shared.trim()}\n\n${sections[section + 1].trim()}`;
+}
 
 const TZ = 'Asia/Jerusalem';
 
@@ -857,5 +864,5 @@ const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
 const stripInvisible = (text) => String(text ?? '').replace(INVISIBLE, '');
 
 module.exports = {
-  timeGreeting, noteIncomingCall, onCallNote, callerOf, ensureCallNotes, stripInvisible, waFormat, appRoot, sendFileTo, withCall, outsideCall, callFor, registerCall, callRunner, BACKLOG_DAYS, isLinked, NOT_LINKED, refreshState, staleIncoming, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, CHAT_SKILL, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickButtons, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, unmarkDone, usableClosure, userByPhone, WALK, workHours
+  timeGreeting, noteIncomingCall, onCallNote, callerOf, ensureCallNotes, stripInvisible, waFormat, appRoot, sendFileTo, withCall, outsideCall, callFor, registerCall, callRunner, BACKLOG_DAYS, isLinked, NOT_LINKED, refreshState, staleIncoming, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, chatSkill, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickButtons, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, unmarkDone, usableClosure, userByPhone, WALK, workHours
 };

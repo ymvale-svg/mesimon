@@ -101,6 +101,29 @@ async function find(userId, text, { max = 4 } = {}) {
   return [...best.values()].filter((f) => f.score > 0 || !terms.length).slice(0, max);
 }
 
+/** קבצים משולח מסוים ביום מקומי, למשל "הקובץ שלינור שלחה אתמול". */
+async function fromSender(userId, { sender, day, filename = '' }) {
+  const source = String(sender ?? '').replace(/[^\p{L}\p{N} @._-]/gu, '').trim();
+  if (!source || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return [];
+  const dateOf = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Jerusalem', dateStyle: 'short' });
+  const found = [];
+  for (const who of Gmail.boxesOf(userId, 'mail')) {
+    const ids = await Gmail.search(who, `has:attachment newer_than:3d from:"${source}"`, { max: 35 });
+    for (const id of ids) {
+      const msg = await Gmail.messageFull(who, id);
+      const date = Number(msg.internalDate);
+      const from = header(msg, 'from');
+      if (!date || dateOf.format(date) !== day || !fold(from).includes(fold(source))) continue;
+      for (const a of attachmentsOf(msg)) {
+        if (!filename || fold(a.filename).includes(fold(filename))) {
+          found.push({ who, messageId: id, ...a, from, date: new Date(date).toISOString(), subject: header(msg, 'subject') });
+        }
+      }
+    }
+  }
+  return found.slice(0, 6);
+}
+
 /** תוכן הקובץ — ‎attachmentId‎ משתנה בין קריאות, ולכן נלקח מחדש מההודעה */
 async function download(f) {
   const msg = await Gmail.messageFull(f.who, f.messageId);
@@ -116,4 +139,4 @@ const dmy = (iso) => (iso ? new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/J
 /** "📎 *845-מלון רכסים_10.pdf* · מ-אורל · 12.9.26" */
 const caption = (f) => `📎 *${f.filename}*${f.from ? ` · מ${/^[א-ת]/.test(f.from) ? '' : '-'}${f.from}` : ''}${f.date ? ` · ${dmy(f.date)}` : ''}`;
 
-module.exports = { isRequest, parse, find, download, caption, attachmentsOf };
+module.exports = { isRequest, parse, find, fromSender, download, caption, attachmentsOf };

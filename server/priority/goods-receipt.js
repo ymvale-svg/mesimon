@@ -260,7 +260,8 @@ const docCompany = (userId) => { const s = load(userId); return fresh(s) && s.st
  * או קובץ בלי טקסט (הבוט אינו מטפל בקבצים אחרת, ושואל קודם).
  */
 // בקשה אחרת או שאלה שמזכירה את פריוריטי ("שלח מייל ל… בעניין פריוריטי") — לא פותחת (‎opens-guard.js‎)
-const opens = (text, file) => ((isTrigger(text) || isPriority(text)) && !notOpening(text)) || Boolean(file && !String(text ?? '').trim());
+const RETURN_TO_RECEIPT = /^(?:(?:טוב|אוקיי|רגע|אז|עכשיו|בוא(?:ו|י)?)[\s,.]+)*(?:נחזור|תחזור|לחזור|נמשיך|תמשיך)\s+ל?קבלת סחורה(?:\s+שהתחלנו)?[.!?]*$/u;
+const opens = (text, file) => ((isTrigger(text) || isPriority(text)) && !notOpening(text)) || RETURN_TO_RECEIPT.test(String(text ?? '').trim()) || Boolean(file && !String(text ?? '').trim());
 const isTrigger = (text) => TRIGGER.test(String(text ?? ''));
 const isPriority = (text) => PRIORITY.test(String(text ?? ''));
 /** תשובה לשאלה של קבלת הסחורה קצרה. משפט ארוך שלא התאים לשלב — כנראה בקשה אחרת (משימה) */
@@ -2730,6 +2731,13 @@ async function handle({ user, text = '', file = null, reaction = false, allow = 
   // "ביטול קבלת סחורה" — גם כשהקליטה מושהית
   if (s && isTrigger(t) && CANCEL.test(t.replace(TRIGGER, '').trim()) && !file) return cancel(user, s);
   if (!s && isTrigger(t) && CANCEL.test(t)) return { replies: ['אין קבלת סחורה פתוחה.'], status: 'ok', result: 'אין מה לבטל' };
+
+  if (!file && RETURN_TO_RECEIPT.test(t)) {
+    if (!s || s.step === 'menu') return { replies: [[released, 'אין קבלת סחורה פתוחה. כדי להתחיל, אמרו "קבלת סחורה".'].filter(Boolean).join('\n')], status: 'ok', result: 'אין קליטה פתוחה להמשך' };
+    s.paused = false;
+    save(user.id, s);
+    return { replies: [`📦 ממשיכים בקבלת הסחורה:\n\n${s.lastPrompt || GR_START}`], buttons: buttonsFor(s), status: 'ok', result: 'המשך קליטה' };
+  }
 
   // חזרה לקליטה מושהית או שנשכחה — "קבלת סחורה" / "פריוריטי" בלי קובץ: ממשיכים מאותה שאלה
   const idle = s && (s.paused || Date.now() - (s.at ?? 0) >= idleMs());

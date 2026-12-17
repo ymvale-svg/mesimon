@@ -17,7 +17,7 @@
  * מי שמחבר את השמע (טלפוניה, דפדפן) קורא ל-‎open‎ ← ‎hear‎ לכל משפט ← ‎end‎, ומקריא את מה ש-‎speak‎ מקבל.
  */
 const WaBot = require('./wa-bot');
-const { withCall, registerCall, userByPhone, log, sendText, timeGreeting } = require('./wa-base');
+const { withCall, registerCall, userByPhone, log, sendButtons, sendText, timeGreeting } = require('./wa-base');
 const VoiceSpeech = require('./voice-speech');
 const VoiceHost = require('./voice-host');
 const VoiceReview = require('./voice-review');
@@ -47,7 +47,7 @@ const fileLabel = (name) => String(name ?? 'הקובץ').replace(/\.[a-z0-9]{2,5
  */
 const callCompanies = () => String(D.getSetting('voice_call_priority_companies', 'test11') ?? '').split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
 /** הבוט בשיחה — עם גבול הכתיבה לפריוריטי */
-const asBot = (call, out, msg) => Priority.withWriteLimit(callCompanies(), () => withCall(sinkOf(call, out), () => WaBot.handleDirect(msg)), { call: true });
+const asBot = (call, out, msg, quiet = false) => Priority.withWriteLimit(callCompanies(), () => withCall(sinkOf(call, out, quiet), () => WaBot.handleDirect(msg)), { call: true });
 /** שאלות שה-AI ענה עליהן לבד בתור אחד — יותר מזה זו לולאה, ועוצרים */
 const MAX_AUTO = 2;
 
@@ -129,15 +129,15 @@ function remember(call, who, text, logAs = who) {
 }
 
 /** מה שנאמר בשיחה — ל-‎speak‎ של המשפט האחרון (עבודה ברקע מדברת אל השיחה כמו שהיא עכשיו) */
-function emit(call, out, text, kind) {
+function emit(call, out, text, kind, quiet = false) {
   if (!text || call.ended) return;
   out.push({ text, kind });
   if (kind !== 'progress') { call.asked = /\?\s*$/.test(text); remember(call, 'bot', text); }
-  try { call.speak?.(text, kind); } catch (err) { console.error('[משימון] 📞 הקראה בשיחה נכשלה:', err.message); }
+  try { if (!quiet) call.speak?.(text, kind); } catch (err) { console.error('[משימון] 📞 הקראה בשיחה נכשלה:', err.message); }
 }
 
 /** הבוט בשיחה הזו: מה שנשלח לעובד ← דיבור */
-function sinkOf(call, out) {
+function sinkOf(call, out, quiet) {
   const progressed = new Set();
   return {
     chatId: call.chatId,
@@ -152,7 +152,7 @@ function sinkOf(call, out) {
       // הכפתורים — בנפרד (‎options‎): זו השאלה של עכשיו, לא משפט בתוך הטקסט (באג 17.12.26: מהטיוטא נבחר "ב*סיום* —
       // רק המזוהים או לחכות" כאילו זו השאלה, במקום "סיום / פרויקט אחר / ביטול")
       if (call.raw) {
-        emit(call, out, VoiceSpeech.plain(message), done ? 'done' : 'bot');
+        emit(call, out, VoiceSpeech.plain(message), done ? 'done' : 'bot', quiet);
         if (buttons?.length && out.length) out[out.length - 1].options = buttons.map((b) => VoiceSpeech.plain(b).replace(/[.\s]+$/, '')).filter(Boolean);
         return id;
       }
@@ -172,7 +172,7 @@ function sinkOf(call, out) {
       emit(call, out, line, 'progress');
     },
     file(f) {
-      emit(call, out, `שלחתי לך בוואטסאפ את הקובץ ${fileLabel(f?.fileName)}.`, 'file');
+      emit(call, out, `שלחתי לך בוואטסאפ את הקובץ ${fileLabel(f?.fileName)}.`, 'file', quiet);
     }
   };
 }
@@ -256,7 +256,7 @@ async function fromChat(call, msg) {
 // ---------------------------------------------------------------------------
 
 /** ההגדרות לשיחה: ההנחיות, הקול והקצב של העובד, והשיחה הקודמת (‎VoiceHost.realtimeSession‎) */
-const realtimeSession = (call) => VoiceHost.realtimeSession({ voice: call.voice, recent: call.recent, lessons: VoiceReview.lessonsOf(call.user.id), greeting: timeGreeting() });
+const realtimeSession = (call) => VoiceHost.realtimeSession({ voice: call.voice, recent: call.recent, lessons: VoiceReview.lessonsOf(call.user.id), greeting: timeGreeting(), parallel: call.parallel });
 
 /** 📞 שיחה שנפתחת בהודעה (תשובה למייל שביקשו שאתקשר עליה) — הקול אומר אותה, והיא בהקשר של השיחה */
 function intro(call, text) {
@@ -290,24 +290,41 @@ function pickSaid(text, heard, earlier = []) {
   return tokens(t).filter((w) => !inHeard.has(w) && said(w)).length >= 2 ? t : h;
 }
 
-async function botTurn(call, text, heard = '') {
+async function botTurn(call, text, heard = '', { quiet = false, research = [] } = {}) {
   const out = [];
   if (!call || call.ended) return out;
   // 🎧 מה שהעובד אמר, מהתמלול המדויק (‎gpt-4o-transcribe‎) — קודם לניסוח של המודל, ששומע פחות טוב (באג 17.12.26,
   // ישראל: "אמרתי את זה בצורה מאוד ברורה")
-  const t = pickSaid(text, heard, (call.log ?? []).filter((x) => x.who === 'user' && x.text !== String(heard ?? '').trim()).slice(-6).map((x) => x.text));
+  const earlier = (call.log ?? []).filter((x) => x.who === 'user' && x.text !== String(heard ?? '').trim()).slice(-6).map((x) => x.text);
+  // תוצאות מהאינטרנט הן הקשר לבחירה מפורשת של העובד, והן אינן בקשה בפני עצמן.
+  const pointsToResult = /(?:ת?וסיף|ת?כניס|להוסיף|להכניס|צרף)/u.test(heard)
+    && /(?:^|\s)(?:זה|הזה|אלה|האלה|אלו|הראשון|השני|השלישי)(?:[.,!?\s]|$)/u.test(heard);
+  const t = pickSaid(text, heard, pointsToResult ? [...earlier, ...research] : earlier);
   if (!t) return out;
   call.raw = true;
   call.asked = false;
   call.turns++;
   remember(call, 'user', t, 'to_bot');
   try {
-    await asBot(call, out, { phone: call.phone, chatId: call.chatId, id: `call-${call.id}-${++call.n}`, text: t, alt: t === String(text ?? '').trim() ? String(heard ?? '').trim() : String(text ?? '').trim(), kind: 'textMessage', call: true, realtime: true });
+    await asBot(call, out, { phone: call.phone, chatId: call.chatId, id: `call-${call.id}-${++call.n}`, text: t, alt: t === String(text ?? '').trim() ? String(heard ?? '').trim() : String(text ?? '').trim(), kind: 'textMessage', call: true, realtime: true }, quiet);
   } catch (err) {
     console.error('[משימון] 📞 משפט בשיחה (זמן אמת) נכשל:', err.message);
-    emit(call, out, FAILED, 'bot');
+    emit(call, out, FAILED, 'bot', quiet);
   }
   return out;
+}
+
+const workTurn = (call, work, text) => Priority.withWriteLimit(callCompanies(), () => WaBot.voiceWorkTurn(call.user, work, text), { call: true });
+
+async function workToChat(call, work, result) {
+  const text = `*${work.label}*\n${result.text}`;
+  if (result.draft?.kind === 'voice_attachment_choice') {
+    await sendText(call.chatId, `${text}\nבשיחה הבאה אפשר לבקש להעביר שוב ולציין את שם הקובץ.`);
+    return;
+  }
+  const question = result.draft ? { owner: 'chat', draft: { ...result.draft, voiceWorkId: `${call.id}:${work.id}` }, awaiting: true } : null;
+  if (result.buttons?.length) await sendButtons(call.chatId, text, result.buttons, question);
+  else await sendText(call.chatId, text, question);
 }
 
 /** ‎set_voice‎ — הקול והקצב שהעובד ביקש; נשמר לשיחות הבאות. מחזיר את ההעדפות החדשות */
@@ -344,4 +361,4 @@ async function end(call, { reason = '' } = {}) {
 
 const active = () => [...calls.values()];
 
-module.exports = { open, hear, end, active, allowed, callCompanies, botTurn, setVoice, realtimeSession, mayEnd, heard, pickSaid, intro, NOT_REGISTERED, MORE, MORES };
+module.exports = { open, hear, end, active, allowed, callCompanies, botTurn, workTurn, workToChat, setVoice, realtimeSession, mayEnd, heard, pickSaid, intro, NOT_REGISTERED, MORE, MORES };

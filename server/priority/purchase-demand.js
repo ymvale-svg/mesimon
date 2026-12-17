@@ -152,6 +152,7 @@ const fillerOnly = (text) => String(text ?? '').replace(/[.,!?:;\-–]/g, ' ').s
 // דרישה שמורה (מושהית) — "תשלח את זה כדרישת רכש", "אתה יכול להוציא את הדרישה", "איך להמשיך?" ממשיכים בה (סקירה 24.11:
 // הבקשה נחסמה כ"בקשה אחרת" והדרישה נזרקה)
 const RESUME = /(?:^|\s)(?:ת?שלח|תשלחי|תוציא|להוציא|לשלוח|ת?משיך|להמשיך|נמשיך|תסיים|לסיים)\s+(?:\S+\s+){0,3}?(?:כ?דריש(?:ה|ת|ות)|ה?דרישה)|^\P{L}*(?:איך\s+)?(?:להמשיך|תמשיך|נמשיך|ממשיכים)\P{L}*$/u;
+const RETURN_TO_DEMAND = /^(?:(?:טוב|אוקיי|רגע|אז|עכשיו|בוא(?:ו|י)?)[\s,.]+)*(?:נחזור|תחזור|לחזור|נמשיך|תמשיך)\s+ל?דרישת רכש(?:\s+שהתחלנו)?[.!?]*$/u;
 const resumes = (userId, text) => Boolean(userId && RESUME.test(String(text ?? '').trim()) && (() => { const s = load(userId); return fresh(s) && s.paused; })());
 /*
  * דרישה שמחכה לתשובה על פריט ("מה צריך בדיוק?" / "התכוונת ל…?"), והעובד ענה רק אחרי הפסקה (סקירה 7.12: "דיקט צהוב תלת שכבתי"
@@ -167,7 +168,7 @@ function answersQuestion(userId, text) {
   if (!fresh(s) || !ANSWER_STEPS.includes(s.step)) return false;
   return Boolean(s.paused || Date.now() - (s.at ?? 0) >= idleMs());
 }
-const opens = (text, userId = null) => (isTrigger(text) && !notOpening(text)) || resumes(userId, text) || answersQuestion(userId, text) || Boolean(userId && (Return.owns(userId, text) || Parts.owns(userId, text)));
+const opens = (text, userId = null) => (isTrigger(text) && !notOpening(text)) || RETURN_TO_DEMAND.test(String(text ?? '').trim()) || resumes(userId, text) || answersQuestion(userId, text) || Boolean(userId && (Return.owns(userId, text) || Parts.owns(userId, text)));
 
 /** הודעה בנושא אחר כשיש דרישה פתוחה — הדרישה יורדת (עוד לא נכתב כלום בפריוריטי). מחזיר שורת הודעה */
 function abandon(user) {
@@ -2495,6 +2496,14 @@ async function handle({ user, text = '', file = null, reaction = false, voice = 
   if (!writable().length) return { replies: ['אין סביבה שפתוחה לכתיבה מהבוט. פנו למנהל המערכת.'], status: 'error', result: `אין חברה פתוחה לכתיבה (${Priority.allowed().join(',') || '—'})` };
   if (!writable(user.id).length) return { replies: ['אינך משויך לאף חברה בפריוריטי. פנו למנהל המערכת.'], status: 'denied', result: 'אין חברות למשתמש (מטריצת ההרשאות)' };
   const heard = voice && t ? [`🎙 *שמעתי:* "${t}"`, ''] : [];
+
+  if (!file && RETURN_TO_DEMAND.test(t)) {
+    if (!s) return { replies: ['אין דרישת רכש פתוחה. כדי להתחיל, אמרו "דרישת רכש".'], status: 'ok', result: 'אין דרישה פתוחה להמשך' };
+    s.paused = false;
+    if (s.step === 'fast_offer') return finish(user, s, { s, replies: [FastMode.offerText('pd')], buttons: [...FastMode.BUTTONS] }, 'המשך');
+    if (!s.lastPrompt) return finish(user, s, showList(s), 'המשך');
+    return finish(user, s, { s, replies: [`🛒 ממשיכים בדרישת הרכש:\n\n${s.lastPrompt}`], buttons: s.lastButtons ?? [] }, 'המשך');
+  }
 
   // ⚡ "מהירה / רגילה?" — התשובה, ואז הבקשה המקורית (עם הצילום, אם היה) כאילו נשלחה עכשיו
   if (s?.step === 'fast_offer') {

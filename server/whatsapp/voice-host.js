@@ -1,6 +1,6 @@
 'use strict';
 /**
- * 📞 הקול של הבוט בשיחה — שכבת ה-AI שעושה את השיחה חכמה ואנושית ("אפיון — שיחה קולית עם הבוט.md", הסקיל ‎voice-call.md‎):
+ * 📞 הקול של הבוט בשיחה — שכבת ה-AI שעושה את השיחה חכמה ואנושית ("אפיון — שיחה קולית עם הבוט.md", הסקיל ‎whatsapp-chat.md‎):
  *   • ‎front‎ — לפני הבוט: מה שנאמר הוא בקשה / תשובה לבוט (‎route: 'bot'‎), או דיבור על השיחה עצמה — תסכול
  *     ("למה אתה לא מבין אותי?"), "תחזור", "מי אתה", פרידה, ו"תדבר מהר / לאט / בקול של אישה" (‎voice‎) — שעליו עונים מיד
  *     בלי הבוט (‎route: 'host'‎).
@@ -9,13 +9,11 @@
  * מודל קל ומהיר (‎light‎) — בשיחה כל שנייה מורגשת. תשובה קצרה ופשוטה בלי שאלה — בכללים, בלי AI.
  * בלי AI, או בתקלה — הכול לבוט, והתשובה ב-‎VoiceSpeech.toSpeech‎ (כללים בקוד).
  */
-const fs = require('node:fs');
-const Paths = require('../core').Paths;
+const { chatSkill } = require('./wa-base');
 const Claude = require('../integrations').Claude;
 const VoiceSpeech = require('./voice-speech');
 const WaUi = require('./wa-ui');
 
-const SKILL = Paths.skill('voice-call.md');
 const RECENT = 16;
 
 const VOICE_PREFS = {
@@ -52,7 +50,7 @@ const VOICE_SCHEMA = {
 const transcript = (recent) => (recent ?? []).slice(-RECENT).map((x) => (x.who === 'note' ? x.text : `${x.who === 'user' ? 'העובד' : 'הבוט'}: ${x.text}`)).join('\n') || '(תחילת השיחה)';
 /** איך לפנות לעובד — רק ממה שהוא אמר על עצמו או ביקש (לא לפי השם); לא ידוע — ניטרלי */
 const addressLine = (a) => `פנייה לעובד: ${a === 'female' ? 'לשון נקבה' : a === 'male' ? 'לשון זכר' : 'לא ידוע — ניסוח ניטרלי, בלי זכר / נקבה'}`;
-const skill = () => fs.readFileSync(SKILL, 'utf8');
+const skill = () => chatSkill('call');
 const clean = (s) => VoiceSpeech.plain(String(s ?? ''));
 
 /*
@@ -148,7 +146,6 @@ async function voice({ message, buttons = [], recent = [], address = '' }) {
 // 🎙️ שיחה בזמן אמת (OpenAI Realtime) — ההגדרות של השיחה: הנחיות, קול, כלים (17.12.26)
 // ---------------------------------------------------------------------------
 
-const REALTIME_SKILL = Paths.skill('voice-realtime.md');
 // התמלול — בלי ‎prompt‎: בשקט המודל "שמע" את הרמז עצמו והוא נשלח לבוט כאילו העובד אמר אותו (באג 17.12.26)
 const RT_VOICES = { female: 'marin', male: 'cedar' };
 /**
@@ -179,15 +176,45 @@ const REALTIME_TOOLS = [
   { type: 'function', name: 'end_call', description: 'מסיים את השיחה — אחרי פרידה, כשהעובד סיים.', parameters: { type: 'object', properties: {} } }
 ];
 
+const WORK_TOOLS = [
+  {
+    type: 'function', name: 'start_work',
+    description: 'פותח עבודה עצמאית בזמן השיחה. mail = מייל, quotes = פנייה מפורשת לספקים להצעות מחיר, research = חיפוש שמות, מפרטים ומחירים פומביים ברשת. דרישת רכש וקבלת סחורה עצמן נשארות ב-ask_bot.',
+    parameters: { type: 'object', properties: {
+      kind: { type: 'string', enum: ['mail', 'quotes', 'research'] },
+      label: { type: 'string', description: 'שם קצר ומובחן לעבודה, למשל מייל לאלכס או הצעות לפטישונים' },
+      text: { type: 'string', description: 'בקשה אחת במילות העובד. בחיפוש מוצר מותר להשלים את תיאורו מדבריו הקודמים.' },
+      recipient: { type: 'string', description: 'בכל בקשת מייל: הנמען שהעובד אמר' },
+      attachment_sender: { type: 'string', description: 'במייל עם קובץ: מי שלח את הקובץ המקורי' },
+      attachment_day: { type: 'string', enum: ['yesterday', 'today'], description: 'היום שבו התקבל הקובץ, רק אם נאמר' },
+      attachment_name: { type: 'string', description: 'שם הקובץ אם העובד ציין אותו' }
+    }, required: ['kind', 'label', 'text'] }
+  },
+  {
+    type: 'function', name: 'continue_work',
+    description: 'מעביר תיקון או תשובה של העובד לעבודה המזוהה לפי המזהה. באישור לא ברור, בקש לציין לאיזו עבודה התכוון.',
+    parameters: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }
+  }
+];
+
 /**
  * ההגדרות לשיחה בזמן אמת של העובד: ההנחיות (הסקיל + פנייה + שיחה קודמת), הקול והמהירות שלו, זיהוי סוף משפט וכלים.
  * טהור (קורא רק את קובץ הסקיל) — לבדיקות.
  */
-function realtimeSession({ voice: v = {}, recent = [], lessons = [], greeting = '' } = {}) {
+function realtimeSession({ voice: v = {}, recent = [], lessons = [], greeting = '', parallel = false } = {}) {
   const prefs = applyVoice(v);
   const earlier = recent.filter((x) => x.who !== 'note');
   const instructions = [
-    fs.readFileSync(REALTIME_SKILL, 'utf8'),
+    chatSkill('realtime'),
+    parallel ? [
+      'בקשות מייל, הצעות מספקים וחיפוש שמות מקצועיים ברשת — start_work מיד, גם כשדרישת רכש מחכה. במקרה של שתי בקשות עצמאיות באותו משפט, פתח שתי עבודות.',
+      'בבקשה להעביר קובץ מהמייל, מלא recipient, attachment_sender ו-attachment_day רק לפי דברי העובד. אם חסר פרט, שאל.',
+      'כשמבקשים לבדוק מחירים בלי לבקש לפנות לספקים, השתמש ב-research. פנייה לספקים היא quotes ורק לפי הזרימה של הבוט.',
+      'אחרי שהעבודה התקבלה, אשר בקצרה והמשך להקשיב. תוצאה תגיע עם שם ומזהה. מסור את התוצאה או השאלה הנוכחית שלה. תן לעובד לסיים לדבר קודם.',
+      'תשובות ותיקונים לעבודה — continue_work עם המזהה. אל תעביר כן כללי כשלא ברור מה לאשר; שאל לאיזו עבודה התכוון.',
+      'דרישת רכש וקבלת סחורה ממשיכות דרך ask_bot. העבר "נחזור לדרישת רכש" כפי שנאמר, כדי להמשיך את אותה טיוטה. חיפוש ברשת לא משנה את הדרישה.',
+      'כשהעובד מצביע על פריטים מתוצאות החיפוש ומבקש להוסיף אותם לדרישה, העבר במלואם את שמות הפריטים והכמויות שהוא בחר. אם ההפניה לא ברורה, אמור את השמות ושאל על איזה מהם. שם מהאינטרנט אינו מק״ט.'
+    ].join('\n') : '',
     `\n## עכשיו\n\n${addressLine(prefs.address)}\nהקול שלך: ${prefs.gender === 'female' ? 'קול אישה — על עצמך בלשון נקבה' : 'קול גבר — על עצמך בלשון זכר'}${prefs.style ? `\nסגנון שהעובד ביקש: ${prefs.style}` : ''}${greeting ? `\nהברכה לפי השעה עכשיו: "${greeting}" — רק היא, לא ברכה של שעה אחרת (גם כשהעובד מברך אחרת)` : ''}`,
     lessons.length ? `\n## מה למדתי מהשיחות הקודמות עם העובד הזה\n\n${lessons.map((l) => `- ${l}`).join('\n')}` : '',
     earlier.length ? `\n## שיחה קודמת\n\n${transcript(recent)}` : ''
@@ -203,7 +230,7 @@ function realtimeSession({ voice: v = {}, recent = [], lessons = [], greeting = 
       },
       output: { voice: RT_VOICES[prefs.gender] || RT_VOICES.male, speed: Math.min(1.5, Math.max(0.25, prefs.speed)) }
     },
-    tools: REALTIME_TOOLS,
+    tools: parallel ? [...REALTIME_TOOLS, ...WORK_TOOLS] : REALTIME_TOOLS,
     tool_choice: 'auto'
   };
 }

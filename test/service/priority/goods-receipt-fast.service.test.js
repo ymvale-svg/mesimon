@@ -98,6 +98,11 @@ test('⚡ פעם ראשונה: "מהירה / רגילה?" לפני הקריאה;
   assert.equal(pr.writes.length, 0, 'עד "פתח טיוטה" — כלום בפריוריטי');
   assert.equal(FastMode.choice(u.id, 'gr'), true, 'הבחירה נשמרה');
 
+  r = await say('טוב, בוא נחזור לקבלת סחורה שהתחלנו');
+  assert.match(r.text, /ממשיכים בקבלת הסחורה/);
+  assert.match(r.text, /בטון הצפון/);
+  assert.equal(pr.writes.length, 0);
+
   // שינוי בטיוטא לבדיקה — טיוטא חדשה, עדיין בלי כתיבה
   r = await say('שורה 1 כמות 4');
   assert.match(r.text, /בטון ב-30: 5 ← 4/);

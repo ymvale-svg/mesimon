@@ -3,7 +3,7 @@
  * בוט הוואטסאפ — שיחה פרטית — הבנת הבקשה, מצב השיחה, רשימות, טיוטת משימה, הקראה בקול, הודעות מועברות.
  * פוצל מ-‎wa-bot.js‎ (11.11.26). מייבא רק מהשכבות שמתחתיו: wa-base ← wa-groups.
  */
-const fs = require('node:fs');
+const { AsyncLocalStorage } = require('node:async_hooks');
 const D = require('../core').Db;
 const Claude = require('../integrations').Claude;
 const GContacts = require('../phonebook').GoogleContacts;
@@ -13,7 +13,7 @@ const Phonebook = require('../phonebook').Phonebook;
 const ProjectHints = require('../tasks').ProjectHints;
 const Insights = require('../agents').Insights;
 const Range = require('../mail').InsightWindow;
-const { CHAT_SKILL, DAY, HISTORY_TURNS, TZ, hooks, localDate, orgUsers, parseJson } = require('./wa-base');
+const { chatSkill, DAY, HISTORY_TURNS, TZ, hooks, localDate, orgUsers, parseJson } = require('./wa-base');
 const { nameOf } = require('./wa-groups');
 
 
@@ -115,6 +115,10 @@ const PLAIN_INSIGHTS = /^(תובנות|מה חדש)/;
  */
 const emptyChat = { draft: null, awaiting: false, history: [], lastList: [], greetedOn: '', insights: [], suggestions: [], queue: [], walk: null, mailWalk: null };
 
+
+const voiceWork = new AsyncLocalStorage();
+const withVoiceWork = (work, run) => voiceWork.run(work, run);
+const voiceWorkFor = (userId) => voiceWork.getStore()?.userId === userId ? voiceWork.getStore() : null;
 
 function chatOf(userId) {
   const row = D.get('SELECT * FROM wa_chats WHERE user_id = ?', userId);
@@ -485,7 +489,7 @@ async function understand(user, actor, state, text, projects, myOpen, { file = n
   const [stable, rest] = prompt.split('\n\u0000\n');
   const out = await Claude.json({
     feature: 'bot.chat',
-    system: fs.readFileSync(CHAT_SKILL, 'utf8'),
+    system: chatSkill('text'),
     content: [{ type: 'text', text: stable, cache_control: { type: 'ephemeral' } }, { type: 'text', text: rest }],
     schema: CHAT_SCHEMA, effort: 'low', live: true
   });
@@ -675,5 +679,5 @@ function withForwards(rows, text) {
 const unknownReplied = new Map();
 
 module.exports = {
-  WEB_ASK, BATCH_MAX, batchDraft, batchText, CANCEL, FORWARD_MAX, LIST_SHOWN, PLAIN_FEATURES, PLAIN_GREETING, PLAIN_HELP, PLAIN_INSIGHTS, PLAIN_LIST, PLAIN_TODAY, PRIORITY, RANGES, READ_ALOUD, READ_ALOUD_DOWN, YES, actionOf, addForward, chatOf, checkDraft, clearForwards, draftText, dueLabel, emptyChat, featuresText, findContactCards, formatList, forwardsOf, helpText, hideKeys, localDay, mergedChecklist, readAloudAllowed, readAloudFile, readAloudText, saveChat, shortDate, sourceOf, understand, unknownReplied, withForwards
+  withVoiceWork, voiceWorkFor, WEB_ASK, BATCH_MAX, batchDraft, batchText, CANCEL, FORWARD_MAX, LIST_SHOWN, PLAIN_FEATURES, PLAIN_GREETING, PLAIN_HELP, PLAIN_INSIGHTS, PLAIN_LIST, PLAIN_TODAY, PRIORITY, RANGES, READ_ALOUD, READ_ALOUD_DOWN, YES, actionOf, addForward, chatOf, checkDraft, clearForwards, draftText, dueLabel, emptyChat, featuresText, findContactCards, formatList, forwardsOf, helpText, hideKeys, localDay, mergedChecklist, readAloudAllowed, readAloudFile, readAloudText, saveChat, shortDate, sourceOf, understand, unknownReplied, withForwards
 };

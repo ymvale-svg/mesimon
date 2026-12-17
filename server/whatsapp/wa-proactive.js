@@ -14,7 +14,7 @@ const Rfq = require('../priority').Rfq;
 const PurchaseDemand = require('../priority').PurchaseDemand;
 const MeetCoord = require('../meetings').MeetingCoord;
 const { channel, sendFileTo, currentMsg, doneEmoji, firstName, hooks, inHours, isConfigured, localDate, log, mailAlertUsers, orgUsers, react, sendButtons, sendText, splitMessage, workHours } = require('./wa-base');
-const { CANCEL, LIST_SHOWN, RANGES, chatOf, formatList, saveChat } = require('./wa-private');
+const { CANCEL, LIST_SHOWN, RANGES, chatOf, formatList, saveChat, voiceWorkFor } = require('./wa-private');
 const { rememberBot } = require('./wa-tasks');
 const Instinct = require('./instinct');
 
@@ -235,38 +235,44 @@ function rfqHandoff(actor, text, ref) {
 
 // 🛒 פנייה לספקים — החיפוש והשליחה ברקע (חיפוש ברשת לוקח זמן)
 function rfqPrepare(actor, rfqId) {
-  const ref = currentMsg.get(actor.id);
+  const work = voiceWorkFor(actor.id);
+  const ref = work?.ref ?? currentMsg.get(actor.id);
+  const deliver = (m) => work ? work.deliver(m) : pushToUser(actor.id, m, 'rfq');
+  if (work) work.background = true;
   setImmediate(async () => {
     try {
       const r = await Rfq.prepare(actor.id, rfqId, { ask: rfqAsk(actor) });
-      if (r.handoff && rfqHandoff(actor, r.handoff, ref)) return;
+      if (!work && r.handoff && rfqHandoff(actor, r.handoff, ref)) return;
       void react(ref, '');
-      await pushToUser(actor.id, { text: r.text, buttons: r.buttons ?? [], draft: r.draft ?? null }, 'rfq');
+      await deliver({ text: r.text, buttons: r.buttons ?? [], draft: r.draft ?? null });
     } catch (err) {
       console.error('[משימון] חיפוש ספקים נכשל:', err.message);
       log({ channel: 'private', userId: actor.id, action: 'rfq', status: 'error', result: `חיפוש ספקים נכשל: ${err.message}`.slice(0, 300) });
       let text = '';
       try { text = Rfq.handoffText(rfqId); } catch { /* בלי */ }
-      if (rfqHandoff(actor, text, ref)) return;
+      if (!work && rfqHandoff(actor, text, ref)) return;
       void react(ref, '⚠️');
-      await pushToUser(actor.id, { text: 'לא הצלחתי למצוא ספקים כרגע 😕 נסו שוב בעוד כמה דקות.' }, 'rfq');
+      await deliver({ text: 'לא הצלחתי למצוא ספקים כרגע 😕 נסו שוב בעוד כמה דקות.' });
     }
   });
 }
 
 function rfqSend(actor, rfqId) {
-  const ref = currentMsg.get(actor.id);
+  const work = voiceWorkFor(actor.id);
+  const ref = work?.ref ?? currentMsg.get(actor.id);
+  const deliver = (m) => work ? work.deliver(m) : pushToUser(actor.id, m, 'rfq');
+  if (work) work.background = true;
   setImmediate(async () => {
     try {
       const text = await Rfq.send(actor.id, rfqId, { createTask: hooks.createTask, actor });
       void react(ref, doneEmoji(text));
-      await pushToUser(actor.id, { text }, 'rfq');
+      await deliver({ text });
     } catch (err) {
       void react(ref, '⚠️');
       console.error('[משימון] שליחה לספקים נכשלה:', err.message);
       // לעובד — בלי פרטים טכניים (הם ביומן); השליחה עצמה לא עוברת לאינסטינקט: היא מהמייל של העובד
       log({ channel: 'private', userId: actor.id, action: 'rfq', status: 'error', result: `השליחה לספקים נכשלה: ${err.message}`.slice(0, 300) });
-      await pushToUser(actor.id, { text: 'השליחה לספקים לא הצליחה הפעם 😕 נסו שוב בעוד כמה דקות.' }, 'rfq');
+      await deliver({ text: 'השליחה לספקים לא הצליחה הפעם 😕 נסו שוב בעוד כמה דקות.' });
     }
   });
 }
