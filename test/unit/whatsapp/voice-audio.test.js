@@ -9,7 +9,7 @@ const tone = (amp) => { const b = Buffer.alloc(FRAME * 2); for (let i = 0; i < F
 const quiet = () => tone(50);
 const feed = (ep, f, ms) => { for (let i = 0; i < ms / 20; i++) ep.feed(f()); };
 
-test('משפט: דיבור ואז 800ms שקט ← משפט אחד, עם מה שלפני ההתחלה', () => {
+test('משפט: דיבור ואז 650ms שקט ← משפט אחד, עם מה שלפני ההתחלה', () => {
   const got = []; let started = 0;
   const ep = new A.Endpointer({ onUtterance: (p) => got.push(p), onSpeech: () => started++ });
   feed(ep, quiet, 1000);
@@ -19,7 +19,7 @@ test('משפט: דיבור ואז 800ms שקט ← משפט אחד, עם מה ש
   feed(ep, quiet, 900);
   assert.equal(got.length, 1);
   const ms = got[0].length / 2 / 48;
-  assert.ok(ms >= 1000 + 800 && ms <= 1000 + 800 + 400, `אורך המשפט ${ms}ms`);
+  assert.ok(ms >= 1000 + 650 && ms <= 1000 + 650 + 400, `אורך המשפט ${ms}ms`);
 });
 
 test('שיעול קצר — לא משפט', () => {
@@ -54,4 +54,18 @@ test('המרות: ×2 ו-÷3 שומרים על האורך הנכון; WAV עם �
   assert.equal(w.toString('ascii', 0, 4), 'RIFF');
   assert.equal(w.readUInt32LE(24), 16000);
   assert.equal(w.length, 144);
+});
+
+test('🎚 קטיעה רק בדיבור קרוב ורציף: קול רחוק ברקע או "אהה" קצר — לא קוטעים את הבוט (17.12.26)', () => {
+  let started = 0;
+  const ep = new A.Endpointer({ onUtterance: () => {}, onSpeech: () => started++ });
+  feed(ep, quiet, 1000);
+  feed(ep, () => tone(1100), 1500);     // מישהו מדבר מאחור — מעל הסף, אבל לא קרוב
+  assert.equal(started, 0, 'קול רחוק');
+  feed(ep, quiet, 1000);
+  feed(ep, () => tone(5000), 300);      // "אהה"
+  assert.equal(started, 0, 'קצר מדי');
+  feed(ep, quiet, 1000);
+  feed(ep, () => tone(5000), 700);      // העובד מדבר לטלפון
+  assert.equal(started, 1);
 });

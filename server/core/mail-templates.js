@@ -27,14 +27,14 @@ const escape = (value) =>
  * ‎bodyHtml‎ ו-‎footerHtml‎ נכנסים כ-HTML ולא כטקסט, ולכן על הקורא לברוח
  * מכל ערך שמגיע ממשתמש באמצעות ‎escape‎ שכאן.
  */
-function shell({ title, bodyHtml, footerHtml }) {
+function shell({ title, bodyHtml, footerHtml, width = 560 }) {
   return `<!DOCTYPE html>
 <html lang="he" dir="rtl">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)}</title></head>
 <body style="margin:0;padding:0;background:#f1f5f9;font-family:'Segoe UI',Arial,sans-serif;">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;padding:28px 12px;">
     <tr><td align="center">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid ${BRAND.border};">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:${Number(width) || 560}px;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid ${BRAND.border};">
 
         <tr><td style="background:${BRAND.tealDark};background-image:linear-gradient(135deg,${BRAND.tealDark},${BRAND.teal});padding:34px 30px;text-align:center;">
           <div style="display:inline-block;width:54px;height:54px;line-height:54px;border-radius:15px;background:#ffffff;color:${BRAND.teal};font-size:28px;font-weight:800;">&#10003;</div>

@@ -1,0 +1,113 @@
+'use strict';
+/**
+ * 🎙️ שיחה בזמן אמת (OpenAI Realtime): ההגדרות לשיחה (‎VoiceHost.realtimeSession‎), הכלי ‎ask_bot‎ (‎WaCall.botTurn‎ — הטקסט
+ * של הבוט, נקי, בלי שכבת ה-AI של הדיבור) ו-‎set_voice‎. ‎"אפיון — שיחה קולית עם הבוט.md"‎.
+ */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { boot, user: rawUser, D } = require('../../helpers/db');
+const Fakes = require('../../fakes');
+const Bot = require('../../../server/whatsapp/wa-bot');
+const Call = require('../../../server/whatsapp/wa-call');
+const VoiceHost = require('../../../server/whatsapp/voice-host');
+
+boot();
+Bot.save({ apiUrl: 'http://localhost:9', instanceId: '1', apiToken: 'tok', phone: '0509999999' });
+D.setSetting('wa_actions', {});
+D.setSetting('voice_call_users', '*');
+const user = (o = {}) => rawUser({ full_name: 'דני כהן', role: 'employee', ...o });
+
+test('realtimeSession — הנחיות מהסקיל, קול וקצב של העובד, זיהוי סוף משפט לפי ההשהיה, והכלים', () => {
+  const s = VoiceHost.realtimeSession({ voice: { speed: 1.6, gender: 'female', pause: 2.2, address: 'female' } });
+  assert.match(s.instructions, /ask_bot/);
+  assert.match(s.instructions, /לשון נקבה/);
+  assert.equal(s.audio.output.voice, 'marin');
+  assert.equal(s.audio.output.speed, 1.5, 'OpenAI — עד 1.5');
+  assert.equal(s.audio.input.turn_detection.type, 'semantic_vad');
+  assert.equal(s.audio.input.turn_detection.eagerness, 'low');
+  assert.equal(s.audio.input.transcription.language, 'he');
+  assert.deepEqual(s.tools.map((x) => x.name), ['ask_bot', 'set_voice', 'end_call']);
+  assert.doesNotMatch(s.instructions, /## עכשיו[\s\S]*## שיחה קודמת/, 'בלי שיחה קודמת — בלי הסעיף');
+});
+
+test('eagerness — שנייה כברירת מחדל: auto; קצר — high; ארוך — medium / low', () => {
+  assert.equal(VoiceHost.eagerness(1), 'auto');
+  assert.equal(VoiceHost.eagerness(0.6), 'high');
+  assert.equal(VoiceHost.eagerness(1.6), 'medium');
+  assert.equal(VoiceHost.eagerness(3), 'low');
+  assert.equal(VoiceHost.realtimeSession().audio.output.voice, 'cedar', 'ברירת מחדל — קול גבר');
+});
+
+test('realtimeSession — שיחה קודמת (תוך שעתיים) נכנסת להנחיות כהקשר', () => {
+  const s = VoiceHost.realtimeSession({ recent: [{ who: 'note', text: '— שיחה קודמת —' }, { who: 'user', text: 'תשלח מייל לדני' }, { who: 'bot', text: 'נשלח' }] });
+  assert.match(s.instructions, /## עכשיו[\s\S]*## שיחה קודמת/);
+  assert.match(s.instructions, /תשלח מייל לדני/);
+});
+
+test('botTurn — מה שהבוט כתב, נקי (בלי "מה עוד?", בלי AI לדיבור), ולא נשלח בוואטסאפ', async (t) => {
+  const wa = Fakes.whatsapp(t);
+  user({ phone: '972504200001' });
+  const { call } = Call.open('0504200001');
+  const lines = await Call.botTurn(call, 'המשימות שלי');
+  assert.deepEqual(lines, [{ text: 'אין לך משימות פתוחות.', kind: 'bot' }]);
+  assert.deepEqual(wa.texts(), []);
+  assert.ok(call.recent.some((x) => x.who === 'user' && x.text === 'המשימות שלי'), 'נזכר להמשך (שיחה שנותקה)');
+  await Call.end(call);
+});
+
+test('botTurn — שאלה עם כפתורים: האפשרויות נאמרות בסוגריים', async (t) => {
+  Fakes.whatsapp(t);
+  user({ phone: '972504200002' });
+  const { call } = Call.open('0504200002');
+  const lines = await Call.botTurn(call, 'היי');
+  assert.ok(lines.some((l) => /\(אפשרויות: .+\)/.test(l.text)), JSON.stringify(lines));
+  await Call.end(call);
+});
+
+test('botTurn — משפט ריק / שיחה שהסתיימה: כלום', async (t) => {
+  Fakes.whatsapp(t);
+  user({ phone: '972504200003' });
+  const { call } = Call.open('0504200003');
+  assert.deepEqual(await Call.botTurn(call, '   '), []);
+  await Call.end(call);
+  assert.deepEqual(await Call.botTurn(call, 'המשימות שלי'), []);
+});
+
+test('setVoice — מהר יותר ונקבה, נשמר לשיחה הבאה', async (t) => {
+  Fakes.whatsapp(t);
+  const u = user({ phone: '972504200004' });
+  const { call } = Call.open('0504200004');
+  const v = Call.setVoice(call, { speed: 'faster', gender: 'female', pause: 'longer', address: '' });
+  assert.equal(v.speed, 1.3);
+  assert.equal(v.gender, 'female');
+  assert.equal(v.pause, 1.6);
+  assert.deepEqual(D.userPrefs(u.id).callVoice, v);
+  await Call.end(call);
+  const again = Call.open('0504200004');
+  assert.equal(again.call.voice.gender, 'female');
+  assert.equal(Call.realtimeSession(again.call).audio.output.voice, 'marin');
+  await Call.end(again.call);
+});
+
+test('mayEnd — ניתוק רק כשהעובד נפרד במילים (באג: "הוא ניתק ככה באמצע")', () => {
+  for (const s of ['זהו, תודה', 'ביי', 'סיימתי', 'תודה רבה, יום טוב', 'אפשר לנתק', 'זה הכל']) assert.equal(Call.mayEnd(s), true, s);
+  for (const s of ['', 'קולר מים 20 ליטר', 'אולי רצים לידה', 'כן', 'Culer es ein liter', 'זהות הספק']) assert.equal(Call.mayEnd(s), false, s);
+});
+
+test('botTurn — 🎧 התמלול המדויק קודם לניסוח של המודל (באג: "אמרתי את זה בצורה מאוד ברורה")', async (t) => {
+  Fakes.whatsapp(t);
+  user({ phone: '972504200005' });
+  const { call } = Call.open('0504200005');
+  const lines = await Call.botTurn(call, 'משהו שהמודל שמע לא נכון', 'המשימות שלי');
+  assert.deepEqual(lines, [{ text: 'אין לך משימות פתוחות.', kind: 'bot' }]);
+  assert.ok(call.recent.some((x) => x.who === 'user' && x.text === 'המשימות שלי'));
+  await Call.end(call);
+});
+
+test('end — הסיבה לניתוק נכתבת ביומן', async (t) => {
+  Fakes.whatsapp(t);
+  user({ phone: '972504200006' });
+  const { call } = Call.open('0504200006');
+  await Call.end(call, { reason: 'החיבור ל-OpenAI נפל ולא חזר' });
+  assert.ok(Bot.readLog({}).some((x) => x.action === 'voice_call' && /החיבור ל-OpenAI נפל/.test(x.result ?? '')));
+});

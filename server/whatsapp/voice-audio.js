@@ -2,7 +2,7 @@
 /**
  * 📞 השמע של שיחה קולית — טהור, בלי רשת ("אפיון — שיחה קולית עם הבוט.md"):
  *   • ‎Endpointer‎ — מתי העובד התחיל לדבר ומתי סיים (לפי עוצמה, עם רצפת רעש שמתעדכנת): משפט שלם ← ‎onUtterance(pcm)‎,
- *     ותחילת דיבור ← ‎onSpeech()‎ (כדי לקטוע את הבוט כשמדברים עליו).
+ *     ודיבור קרוב ורציף ← ‎onSpeech()‎ (כדי לקטוע את הבוט כשמדברים עליו — לא קול רחוק ברקע).
  *   • המרות: 48kHz ← 24kHz (ההקראה), 48kHz → 16kHz (לתמלול), ועטיפה ב-WAV.
  * כל השמע כאן — PCM מונו ‎Int16LE‎. מסגרת = 20ms.
  */
@@ -57,8 +57,8 @@ function wav(pcm, rate) {
  *   דיבור קצר מ-‎minSpeechMs‎ (שיעול, טריקה) — נזרק.
  */
 class Endpointer {
-  constructor({ onUtterance, onSpeech = null, frameMs = 20, startMs = 160, endMs = 800, maxMs = 30000, prerollMs = 300, minSpeechMs = 300, minLevel = 600, ratio = 3 } = {}) {
-    Object.assign(this, { onUtterance, onSpeech, frameMs, startMs, endMs, maxMs, prerollMs, minSpeechMs, minLevel, ratio });
+  constructor({ onUtterance, onSpeech = null, frameMs = 20, startMs = 160, endMs = 650, maxMs = 30000, prerollMs = 300, minSpeechMs = 300, minLevel = 600, ratio = 3, bargeMs = 600, bargeRatio = 1.5 } = {}) {
+    Object.assign(this, { onUtterance, onSpeech, frameMs, startMs, endMs, maxMs, prerollMs, minSpeechMs, minLevel, ratio, bargeMs, bargeRatio });
     this.noise = 200;
     this.reset();
   }
@@ -69,6 +69,8 @@ class Endpointer {
     this.loud = 0;      // ms רצופים מעל הסף
     this.quiet = 0;     // ms רצופים של שקט בתוך משפט
     this.speechMs = 0;
+    this.nearMs = 0;
+    this.barged = false;
     this.inSpeech = false;
   }
 
@@ -87,13 +89,19 @@ class Endpointer {
         this.inSpeech = true;
         this.frames = [...this.pre];
         this.speechMs = this.loud;
+        this.nearMs = level > this.threshold * this.bargeRatio ? this.loud : 0;
         this.quiet = 0;
-        this.onSpeech?.();
       }
       return;
     }
     this.frames.push(frame);
     if (loud) { this.speechMs += this.frameMs; this.quiet = 0; } else this.quiet += this.frameMs;
+    /*
+     * 🎚 קטיעת הבוט (17.12.26, ישראל: "מישהו מדבר מאחוריי והוא מפסיק"): רק דיבור קרוב ורציף — ‎bargeMs‎ של עוצמה
+     * גבוהה פי ‎bargeRatio‎ מהסף. קול רחוק או "אהה" קצר — לא קוטעים (המשפט עצמו עדיין נקלט).
+     */
+    if (level > this.threshold * this.bargeRatio) this.nearMs += this.frameMs;
+    if (!this.barged && this.nearMs >= this.bargeMs) { this.barged = true; this.onSpeech?.(); }
     const total = this.frames.length * this.frameMs;
     if (this.quiet >= this.endMs || total >= this.maxMs) {
       const pcm = Buffer.concat(this.frames);

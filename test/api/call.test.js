@@ -46,3 +46,41 @@ test('📞 כפתור השפורפרת — ‎actor.voiceCall‎ למי שהשי
   assert.equal(r.status, 200, r.text);
   assert.equal(r.json.actor.voiceCall, true);
 });
+
+test('⚡ הקראה בזרם (GET) — בלי מפתח בשרת: 204, והדפדפן מקריא בעצמו; בלי התחברות — 401', async () => {
+  assert.equal((await srv.api('GET', '/api/call/tts?text=%D7%A9%D7%9C%D7%95%D7%9D')).status, 401);
+  assert.equal((await srv.api('GET', '/api/call/tts?text=%D7%A9%D7%9C%D7%95%D7%9D', { cookie })).status, 204);
+});
+
+test('🎙️ שיחה בזמן אמת — בלי התחברות 401; שיחה שלא קיימת 404', async () => {
+  assert.equal((await srv.api('POST', '/api/call/realtime', { body: { callId: 'x' } })).status, 401);
+  assert.equal((await srv.api('POST', '/api/call/realtime', { cookie, body: { callId: 'nope' } })).status, 404);
+  assert.equal((await srv.api('POST', '/api/call/nope/bot', { cookie, body: { text: 'שלום' } })).status, 404);
+  assert.equal((await srv.api('POST', '/api/call/nope/voice', { cookie, body: { speed: 'faster' } })).status, 404);
+});
+
+test('🎙️ שיחה בזמן אמת — בלי מפתח בשרת: 204 (השיחה הרגילה); ‎ask_bot‎ מחזיר את הבוט; ‎set_voice‎ נשמר', async () => {
+  const me = (await srv.api('GET', '/api/bootstrap', { cookie })).json.actor;
+  const p = await srv.api('PATCH', `/api/admin/users/${me.id}`, { cookie, body: { phone: '0504300001' } });
+  assert.equal(p.status, 200, p.text);
+  const start = await srv.api('POST', '/api/call/start', { cookie, body: {} });
+  assert.equal(start.status, 200, start.text);
+  const { callId } = start.json;
+  assert.equal((await srv.api('POST', '/api/call/realtime', { cookie, body: { callId } })).status, 204);
+  const bot = await srv.api('POST', `/api/call/${callId}/bot`, { cookie, body: { text: 'המשימות שלי' } });
+  assert.equal(bot.status, 200, bot.text);
+  assert.ok(bot.json.lines.length > 0);
+  // באג (ישראל, 17.12.26: "הוא אמר פעמיים"): מהמשפט השני — התשובה נכנסה גם ל"ברקע", והמודל אמר אותה שוב
+  const bot2 = await srv.api('POST', `/api/call/${callId}/bot`, { cookie, body: { text: 'המשימות שלי' } });
+  assert.ok(bot2.json.lines.length > 0);
+  const pend = await srv.api('GET', `/api/call/${callId}/pending`, { cookie });
+  assert.deepEqual(pend.json.lines, [], 'מה שחזר לכלי — לא נאמר שוב מ"ברקע"');
+  const v = await srv.api('POST', `/api/call/${callId}/voice`, { cookie, body: { speed: 'faster', gender: 'hack' } });
+  assert.equal(v.status, 200);
+  assert.equal(v.json.voice.speed, 1.3);
+  assert.equal(v.json.voice.gender, '', 'ערך לא מוכר — לא נשמר');
+  const no = await srv.api('POST', `/api/call/${callId}/may-end`, { cookie, body: { said: 'קולר מים 20 ליטר' } });
+  assert.equal(no.json.ok, false, 'לא נפרד — לא מנתקים');
+  assert.equal((await srv.api('POST', `/api/call/${callId}/may-end`, { cookie, body: { said: 'זהו, תודה' } })).json.ok, true);
+  assert.equal((await srv.api('POST', `/api/call/${callId}/end`, { cookie, body: { reason: 'העובד נפרד' } })).status, 200);
+});

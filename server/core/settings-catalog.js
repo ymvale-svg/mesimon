@@ -104,6 +104,7 @@ const FORM = {
   // 🏢 הארגון
   wa_calls_enabled: { tab: 'org', label: "📞 הבוט עונה לשיחות בוואטסאפ (ניסיון)", hint: "מתקשרים למספר של הבוט בוואטסאפ, והוא עונה ומדבר — רק למי שברשימה \"מי יכול להתקשר\". צריך: Calls פתוח ב-Green API של הבוט, ו-OPENAI_API_KEY בשרת (הקראה ותמלול)" },
   voice_call_priority_companies: { tab: 'org', label: "📞 שיחה קולית: חברות בפריוריטי", hint: "בשיחה הבוט מציע וכותב רק לחברות האלה (קודים מופרדים בפסיק). ברירת המחדל: חברת ההדגמה test11. ריק = כמו בוואטסאפ. בוואטסאפ עצמו — אין שינוי" },
+  voice_call_realtime: { tab: 'org', label: '📞 שיחה קולית — בזמן אמת (OpenAI Realtime)', hint: 'שיחה קולחת: המודל שומע ומדבר בקול, והבוט עושה את העבודה. כבוי — השיחה הרגילה (תמלול, בוט, הקראה). צריך OPENAI_API_KEY בשרת' },
   voice_call_users: { tab: 'org', label: "📞 שיחה קולית עם הבוט (ניסיון): מי יכול להתקשר", hint: "המסך /call.html — מדברים עם הבוט, והוא שואל ועושה כמו בוואטסאפ. ריק = מנהל המערכת הראשי בלבד · * = כל העובדים · או רשימת כתובות מייל מופרדות בפסיק" },
   priority_fast_mode: { tab: 'org', label: "⚡ פריוריטי בבוט: קבלת סחורה ודרישת רכש מהירות", hint: "דלוק: כל עובד בוחר בפעם הראשונה מהירה / רגילה (טיוטא אחת לפני הכתיבה, ובלי שאלות באמצע). כבוי — רק התהליך הרגיל" },
   max_upload_mb: { tab: 'org', label: "גודל מרבי לקובץ (MB)", hint: "נאכף בכל העלאת קובץ — הן במשימות והן בפורטל הספקים" },
@@ -194,6 +195,8 @@ const INTERNAL = new Set([
   'payments_run_closed', // 🔒 הרשימה ל-15 נסגרה: איזה 15, מי ומתי, ומה היה בה — מה שמגיע אחר כך עובר ל-15 הבא (payments.js)
   'payments_pay_day_moved', // 📅 שורות בלוח התשלומים שהכספים העבירו ל-15 אחר (מ→אל) — payments.js
   'payments_notify_from', // 💰 מאיזה יום שולחים "שולם" / "לא שולם ב-15" — payments-notify.js
+  'payments_paid_day', // ☀️ באיזה יום רץ "שולם" (הסבב היומי) — payments.js; מייל הבוקר יוצא אחריו
+  'payments_digest_last', // ☀️ באיזה יום יצא מייל הבוקר "תשלומים ששולמו" — payments-digest.js
   'priority_waiting_state', // ✍️ מתי רץ הסבב האחרון של "ממתין לאישורך", ומה נכשל
   'priority_users_cache', // 👥 רשימת משתמשי פריוריטי, ליום — שורדת הפעלה מחדש של השרת (integrations/priority.js, 02.12.26)
   'payment_invoices_seen', // 💰 "שולם": מתי נקראו כל חשבוניות הספק (פעם בשבוע) ומאז רק מה שהוקלד — payments-paid.js, 03.12.26
@@ -246,7 +249,8 @@ const PERSONAL = {
   boardFilters: { ui: false }, boardView: { ui: false }, projectScope: { ui: false }, sidebar: { ui: false }, mobileFilter: { ui: false },
   projectOrder: { ui: false }, trackerProject: { ui: false }, trackerScope: { ui: false }, trackerColumns: { ui: false },
   trackerCollapsed: { ui: false }, homeLayout: { ui: false }, homeProject: { ui: false }, calendarUsers: { ui: false }, calendarDock: { ui: false },
-  whatsNewSeenAt: { ui: false }
+  whatsNewSeenAt: { ui: false },
+  callVoice: { label: '📞 שיחה קולית — מהירות הקול, קול, סגנון וכמה לחכות לסוף משפט (‎voice-host.js‎)', ui: false }
 };
 
 /** הלשוניות של "ההגדרות שלי" */

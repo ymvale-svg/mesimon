@@ -165,6 +165,27 @@ test('"דרישת מלט 10 שקים" / "בוקר טוב, אני רוצה לעש
   assert.match(r.text, /מה צריך\?/);
 });
 
+test('🗣 משפט אחד: "דרישת רכש בחברת אשל הירדן, פרויקט נהריה, 10 שקי מלט" — ה-AI מפרק, ושום דבר לא נשאל שוב (17.12.26)', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  Prefs.set(u.id, 'test11', 'demandCode', '01');
+  priority(t);
+  const seen = [];
+  H.claude(t, {
+    opening: (input) => { seen.push(input); return { company: 'אשל הירדן', project: 'נהריה', area: '', items: '10 שקי מלט' }; },
+    edit: (input) => { seen.push(input); return { action: 'add', adds: [{ description: 'שק מלט', qty: 10, unit: 'שק', note: '' }], updates: [], removes: [], question: '' }; },
+    match: (input) => ({ results: input.items.map((it) => ({ line: it.line, kind: 'exact', codes: [it.candidates[0]?.code ?? ''], chapter: '20', topic: '20-10', why: '' })) })
+  });
+  const { say } = H.chat(t, u);
+  const r = await say('אני רוצה דרישת רכש בחברת אשל הירדן, פרויקט נהריה, 10 שקי מלט');
+  assert.doesNotMatch(r.text, /לאיזה פרויקט/);
+  assert.match(r.text, /נהריה מגרש 12/);
+  assert.match(r.text, /שק מלט/);
+  assert.equal(seen[0].task, 'opening');
+  assert.deepEqual(seen[0].companies.map((c) => c.code), ['test11'], 'רק החברות הפתוחות לעובד');
+  assert.equal(seen[1].text, '10 שקי מלט', 'לשלב הפריטים — רק הפריטים, בלי החברה והפרויקט');
+});
+
 test('ברירת המחדל ניתנת לשינוי בשפה חופשית: "פרויקט נהריה" ← הפרויקט והמחסן שלו, בלי שאלה נוספת', async (t) => {
   H.companies(t, 'test11');
   const u = H.worker();
