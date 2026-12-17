@@ -18,6 +18,7 @@ module.exports = {
   get Push() { return require('./push'); },
   get Speech() { return require('./speech'); },
   get Tts() { return require('./tts'); },
+  get Realtime() { return require('./realtime'); },
   get WaCalls() { return require('./wa-calls'); },
   get Zoom() { return require('./zoom'); },
   get Timeless() { return require('./timeless'); },

@@ -133,16 +133,23 @@ function sinkOf(call, out) {
     async say(message, buttons) {
       if (buttons?.length) call.buttons = buttons;
       const id = `call-${call.id}-${++call.n}`;
+      if (/^\s*✅/.test(String(message ?? ''))) call.done.push(firstLine(message).replace(/^\s*✅\s*/, ''));
+      // 🎙️ בזמן אמת — מה שהבוט כתב, כטקסט נקי; המודל אומר אותו בקול (בלי שכבת ה-AI של ‎voice‎)
+      if (call.raw) {
+        const opts = buttons?.length ? ` (אפשרויות: ${buttons.map((b) => VoiceSpeech.plain(b)).join(' / ')})` : '';
+        emit(call, out, `${VoiceSpeech.plain(message)}${opts}`, 'bot');
+        return id;
+      }
       const s = await VoiceHost.voice({ message, buttons: buttons ?? [], recent: call.recent, address: call.voice.address });
       // שאלה שלא שייכת לשיחה (תפריט, הכרזה) — ה-AI עונה עליה לבד, והעובד לא שומע אותה
-      if (s.answer && (call.auto ?? 0) < MAX_AUTO) { call.autoAnswer = s.answer; call.buttons = []; return id; }
-      if (/^\s*✅/.test(String(message ?? ''))) call.done.push(firstLine(message).replace(/^\s*✅\s*/, ''));
+      if (s.answer && (call.auto ?? 0) < MAX_AUTO) { call.autoAnswer = s.answer; call.buttons = []; call.done = call.done.filter((d) => d !== firstLine(message).replace(/^\s*✅\s*/, '')); return id; }
       emit(call, out, s.text, 'reply');
       // יש אפשרויות — זו שאלה, גם כשהמשפט לא נגמר ב-? (ובלי "מה עוד?" אחריה)
       if (buttons?.length) call.asked = true;
       return id;
     },
     progress(emoji) {
+      if (call.raw) return;   // בזמן אמת — המודל עצמו אומר "רגע…" כשצריך
       const line = VoiceSpeech.progressLine(emoji);
       if (!line || progressed.has(line)) return;
       progressed.add(line);
@@ -228,6 +235,42 @@ async function fromChat(call, msg) {
   return out;
 }
 
+// ---------------------------------------------------------------------------
+// 🎙️ שיחה בזמן אמת (OpenAI Realtime): המודל שומע ומדבר, והבוט עושה את העבודה דרך הכלים
+// ---------------------------------------------------------------------------
+
+/** ההגדרות לשיחה: ההנחיות, הקול והקצב של העובד, והשיחה הקודמת (‎VoiceHost.realtimeSession‎) */
+const realtimeSession = (call) => VoiceHost.realtimeSession({ voice: call.voice, recent: call.recent });
+
+/**
+ * ‎ask_bot‎ — מה שהעובד אמר, ישר לבוט (כמו ‎hear‎ בלי שכבת ה-AI: המודל כבר הבין). התשובה — הטקסט שהבוט כתב, נקי,
+ * עם האפשרויות; המודל אומר אותה בקול. ‎{ lines: [{ text, kind }], hangup }‎.
+ */
+async function botTurn(call, text) {
+  const out = [];
+  if (!call || call.ended) return out;
+  const t = String(text ?? '').trim();
+  if (!t) return out;
+  call.raw = true;
+  call.asked = false;
+  call.turns++;
+  remember(call, 'user', t);
+  try {
+    await asBot(call, out, { phone: call.phone, chatId: call.chatId, id: `call-${call.id}-${++call.n}`, text: t, kind: 'textMessage', call: true });
+  } catch (err) {
+    console.error('[משימון] 📞 משפט בשיחה (זמן אמת) נכשל:', err.message);
+    emit(call, out, FAILED, 'bot');
+  }
+  return out;
+}
+
+/** ‎set_voice‎ — הקול והקצב שהעובד ביקש; נשמר לשיחות הבאות. מחזיר את ההעדפות החדשות */
+function setVoice(call, v = {}) {
+  call.voice = VoiceHost.applyVoice(call.voice, v);
+  D.setUserPref(call.user.id, 'callVoice', call.voice);
+  return call.voice;
+}
+
 /** סוף השיחה: מה שעוד רץ ברקע — לוואטסאפ; סיכום של מה שבוצע — בוואטסאפ; שורה ביומן */
 async function end(call) {
   if (!call || call.ended) return;
@@ -246,4 +289,4 @@ async function end(call) {
 
 const active = () => [...calls.values()];
 
-module.exports = { open, hear, end, active, allowed, callCompanies, NOT_REGISTERED, MORE, MORES };
+module.exports = { open, hear, end, active, allowed, callCompanies, botTurn, setVoice, realtimeSession, NOT_REGISTERED, MORE, MORES };
