@@ -34,7 +34,7 @@ const FAILED = 'משהו השתבש אצלי. אפשר לנסות שוב?';
 const calls = new Map(); // ‎id‎ → השיחה
 /** השיחה האחרונה של כל עובד — לחזרה אחרי ניתוק (‎RESUME_MS‎) */
 const lastCalls = new Map();
-const RESUME_MS = 30 * 60 * 1000;
+const RESUME_MS = 2 * 60 * 60 * 1000;
 let seq = 0;
 
 const firstLine = (text) => String(text ?? '').split('\n').find((l) => l.trim())?.trim() ?? '';
@@ -98,11 +98,11 @@ function open(phone, { speak = null } = {}) {
    */
   const prev = lastCalls.get(user.id);
   lastCalls.delete(user.id);
-  let text = 'שלום, במה אפשר לעזור היום?';   // פתיחה קצרה, כמו בין אנשים ("בלי 'כאן הבוט של משימון'")
+  // תמיד אותה פתיחה קצרה; השיחה הקודמת — רק בהקשר: "לגבי מה שדיברנו קודם" ← "על המייל או על דרישת הרכש?" (17.12.26)
+  const text = 'שלום, במה אפשר לעזור היום?';
   if (prev && Date.now() - prev.at < RESUME_MS) {
-    call.recent = [...prev.recent];
-    call.buttons = [...prev.buttons];
-    text = prev.question ? `שלום שוב, ממשיכים מאיפה שעצרנו. ${prev.question}` : 'שלום שוב, ממשיכים מאיפה שעצרנו. במה עוד אפשר לעזור?';
+    const min = Math.max(1, Math.round((Date.now() - prev.at) / 60000));
+    call.recent = [{ who: 'note', text: `— שיחה קודמת, לפני ${min} דקות —` }, ...prev.recent.filter((x) => x.who !== 'note'), { who: 'note', text: '— השיחה עכשיו —' }];
   }
   remember(call, 'bot', text);
   return { ok: true, call, text };
@@ -112,7 +112,7 @@ function open(phone, { speak = null } = {}) {
 function remember(call, who, text) {
   if (!text) return;
   call.recent.push({ who, text: String(text).slice(0, 400) });
-  if (call.recent.length > 12) call.recent.shift();
+  if (call.recent.length > 24) call.recent.shift();
   if (who === 'bot') call.lastBot = text;
 }
 
@@ -133,7 +133,7 @@ function sinkOf(call, out) {
     async say(message, buttons) {
       if (buttons?.length) call.buttons = buttons;
       const id = `call-${call.id}-${++call.n}`;
-      const s = await VoiceHost.voice({ message, buttons: buttons ?? [], recent: call.recent });
+      const s = await VoiceHost.voice({ message, buttons: buttons ?? [], recent: call.recent, address: call.voice.address });
       // שאלה שלא שייכת לשיחה (תפריט, הכרזה) — ה-AI עונה עליה לבד, והעובד לא שומע אותה
       if (s.answer && (call.auto ?? 0) < MAX_AUTO) { call.autoAnswer = s.answer; call.buttons = []; return id; }
       if (/^\s*✅/.test(String(message ?? ''))) call.done.push(firstLine(message).replace(/^\s*✅\s*/, ''));
@@ -174,7 +174,7 @@ async function hear(call, said, speak = null) {
   const lastBot = call.lastBot;
   remember(call, 'user', raw);
   if (text === raw && !VoiceHost.direct(raw)) {
-    const f = await VoiceHost.front({ said: raw, recent: call.recent.slice(0, -1), lastBot });
+    const f = await VoiceHost.front({ said: raw, recent: call.recent.slice(0, -1), lastBot, address: call.voice.address });
     if (f.voice) { call.voice = VoiceHost.applyVoice(call.voice, f.voice); D.setUserPref(call.user.id, 'callVoice', call.voice); }
     if (f.route === 'host') {
       emit(call, out, f.reply, 'reply');
@@ -234,8 +234,7 @@ async function end(call) {
   call.ended = true;
   calls.delete(call.id);
   call.unregister?.();
-  const q = String(call.lastBot ?? '');
-  lastCalls.set(call.user.id, { at: Date.now(), recent: call.recent.slice(-10), buttons: call.buttons ?? [], question: /\?\s*$/.test(q) && !MORES.includes(q) && !call.hangup ? q : '' });
+  lastCalls.set(call.user.id, { at: Date.now(), recent: call.recent.filter((x) => x.who !== 'note').slice(-12) });
   const sec = Math.round((Date.now() - call.startedAt) / 1000);
   log({ channel: 'private', chatId: call.chatId, userId: call.user.id, who: call.user.full_name, text: '[📞 שיחה]', action: 'voice_call', status: 'ok',
     result: `השיחה הסתיימה · ${sec} שנ׳ · ${call.turns} משפטים · ${call.done.length} פעולות` });

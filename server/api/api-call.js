@@ -11,6 +11,7 @@
  * רק מי שברשימת "מי יכול להתקשר" (‎voice_call_users‎ — ריק = מנהל המערכת הראשי בלבד), ורק כעצמו. הבוט עושה
  * הכול כמו בוואטסאפ — שום דבר לא "מדומה": מייל נשלח, דרישה נכתבת (עם אותם אישורים).
  */
+const { Readable } = require('node:stream');
 const D = require('../core').Db;
 const WaCall = require('../whatsapp').WaCall;
 const Claude = require('../integrations').Claude;
@@ -88,6 +89,22 @@ function register(router) {
     live.delete(x.call.id);
     await WaCall.end(x.call);
     sendJson(res, 200, { ok: true });
+  });
+
+  // ⚡ הקראה בזרם — ‎<audio src>‎ מתחיל לנגן מהבייטים הראשונים (המשפט הראשון של כל תשובה)
+  router.get('/api/call/tts', async (req, res, ctx) => {
+    const actor = caller(ctx);
+    const q = new URL(req.url, 'http://x').searchParams;
+    if (!Tts.isEnabled()) { res.writeHead(204); res.end(); return; }
+    try {
+      const live1 = live.get(String(q.get('callId') ?? ''));
+      const a = await Tts.speakStream(String(q.get('text') ?? '').slice(0, 1500), live1 && live1.call.user.id === actor.id ? live1.call.voice : {});
+      res.writeHead(200, { 'content-type': a.mime, 'cache-control': 'no-store' });
+      Readable.fromWeb(a.stream).on('error', () => res.end()).pipe(res);
+    } catch (err) {
+      console.error('[משימון] 📞 הקראה בזרם נכשלה — הדפדפן יקריא:', err.message);
+      res.writeHead(204); res.end();
+    }
   });
 
   router.post('/api/call/tts', async (req, res, ctx) => {
