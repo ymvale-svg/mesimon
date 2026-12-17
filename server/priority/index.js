@@ -24,6 +24,7 @@ module.exports = {
   get PriorityChain() { return require('./priority-chain'); },
   get PriorityDesk() { return require('./priority-desk'); },
   get Payments() { return require('./payments'); },
+  get PlannedPayDate() { return require('./planned-pay-date'); },
   get PaymentsPaid() { return require('./payments-paid'); },
   get PaidList() { return require('./paid-list'); },
   get PaymentsNotify() { return require('./payments-notify'); },

@@ -1817,6 +1817,24 @@ const FILE_KEYS = Object.freeze({
   ch: (no) => `HINVOICES(IVNUM='${q(no)}',DEBIT='D',IVTYPE='H')`
 });
 
+/**
+ * 📅 "תאריך לתשלום" (17.12.26; עובד/ת ביקש/ה ב-03.12.26 — "פקודת תשלום ל-15.12") — התאריך שהכספים קבעו בלוח התשלומים,
+ * נכתב למסמך בפריוריטי **רק אחרי אישור מפורש** (‎priority/planned-pay-date.js‎). כתיבה — רק לחברה שב-‎PRIORITY_COMPANIES‎ (‎call‎ חוסם).
+ * ⚠️ **טרם נבדק ב-test11.** השדה — ‎PAYDATE‎ ("תאריך תשלום"), שהלוח כבר קורא בחשבון עסקה (‎DINVOICES‎) ובחשבונית ספק (‎PINVOICES‎).
+ * בקבלת סחורה (‎DOCUMENTS_P‎) ובחשבון חלקי (‎MED_DOCUMENTS_P‎) לא ידוע שדה כזה — לא כותבים (התאריך נשמר רק במשימון).
+ * לבדוק ב-test11 לפני שימוש: ‎PATCH‎ על מסמך מאושר / סופי, וקריאה חזרה. שדה אחר — משנים רק כאן.
+ */
+const PLANNED_PAY_DATE_FIELD = 'PAYDATE';
+const PLANNED_PAY_DATE_TYPES = Object.freeze(['deal', 'invoice']);
+/** ‎date‎ — ‎YYYY-MM-DD‎. מחזיר את התאריך שנקרא חזרה מפריוריטי (‎YYYY-MM-DD‎, או ‎''‎) */
+async function setPlannedPayDate(company, type, docno, date) {
+  if (!PLANNED_PAY_DATE_TYPES.includes(type)) throw new PriorityError(`אין במסמך מסוג ${type} שדה "תאריך לתשלום" בפריוריטי`);
+  const key = FILE_KEYS[type](docno);
+  await call(company, 'PATCH', key, { [PLANNED_PAY_DATE_FIELD]: `${String(date).slice(0, 10)}T00:00:00Z` });
+  const r = await call(company, 'GET', `${key}?$select=${PLANNED_PAY_DATE_FIELD}`);
+  return String(r?.[PLANNED_PAY_DATE_FIELD] ?? '').slice(0, 10);
+}
+
 /** ‎[{ num, des, suffix, mime, data: Buffer | null }]‎ — לפי סדר הנספחים במסמך */
 async function docFiles(company, kind, docno) {
   const key = FILE_KEYS[kind];
@@ -2055,6 +2073,7 @@ module.exports = {
   receiptLines, finalOrders, ordersSince, ordersByName, orderForNotice, demandInitiator, demandForNotice, projectManager, priorityUser,
   readDialog, createReceipt, addOrderLine, addFreeLine, setLineQty, setLineDes, setHeader, attach, deleteAttachment, setDialog, finalizeReceipt, cancelReceipt, receiptStatus, deleteLines,
   PD_TYPES, demandCodes, recentDemandProjects, createDemand, addDemandLine, setDemand, submitDemand, isNoApproversError, readDemand, waitingDemands, demandItems, nextSigner, cancelDemand, setDemandDialog, appendDemandDialog, setDemandLine, deleteDemandLine, reopenDemand, REOPEN_STATUS, purchaseOrderOwners, attachDemand, priorityUsers, budgetPairs, isCodingError, isLimitError, LIMIT_TEXT,
+  PLANNED_PAY_DATE_FIELD, PLANNED_PAY_DATE_TYPES, setPlannedPayDate,
   PAY_STATUS, PARTIAL_STATUSES, payReceipts, payPartials, payDeals, payOpenInvoices, payEntered, payDetails, payDocStatus, payDocParts, payInvoices, payLedger,
   createSupplierInvoice, pullToInvoice, addInvoiceLine, supplierInvoice, attachToInvoice, setInvoiceAccount, lastExpenseAccount, suppliersIndex, supplierVat,
   paymentBanks, createPayment, paymentDoc, paymentDraft, setPaymentDate, paymentRefInfo, docFiles, attachFile, FILE_KEYS, PAY_FORMS, supplierInvoicesByBooknum, setInvoiceAllocation, invoicePayments, linkInvoicePayment,

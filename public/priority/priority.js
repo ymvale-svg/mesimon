@@ -1337,14 +1337,18 @@
     // 👔 מנהל מחלקה (‎canMove = 'dept'‎, 17.12.26) — לדחות או להקדים, אבל לא מועד שקבעה מחלקת הכספים (הוזז ולא על ידי מנהל)
     const finSet = (i) => r.canMove === 'dept' && Boolean(i.moved) && !i.moved.mgr;
     const movable = (i) => r.canMove === 'all' || (r.canMove === 'dept' && !finSet(i));
+    // 📅 "תאריך לתשלום" שהכספים קבעו (17.12.26) — במקום המועד המחושב, עם סמל לוח שנה; המחושב ומה נכתב לפריוריטי — בריחוף
     const dayCell = (i, tail = '') => {
-      const day = i.payDay ? dm(i.payDay) : '<span class="pill p-warn">חסר</span>';
+      const shown = i.plannedPay || i.payDay;
+      const day = shown ? dm(shown) : '<span class="pill p-warn">חסר</span>';
+      const ppTip = i.plannedPay ? `תאריך לתשלום שנקבע בלוח${i.plannedPayInPriority ? ' · נכתב בפריוריטי' : ' · עוד לא בפריוריטי'}${i.payDay ? ` · המועד המחושב: ${dm(i.payDay)}` : ''}` : '';
+      const pp = i.plannedPay ? `<span class="pay-planned" title="${esc(ppTip)}" aria-label="${esc(ppTip)}">${ui('calendar')}</span>` : '';
       // 🔒 הגיע אחרי שהרשימה ל-15 נסגרה — מנעול עם הסבר בריחוף (בלי שורת טקסט מתחת לתאריך — 06.12.26)
       const lock = i.closedRun ? `<span class="pay-late-lock" title="הגיע אחרי שהרשימה ל-${dmy15(i.closedRun)} נסגרה — עבר ל-15 הבא" aria-label="הגיע אחרי שהרשימה ל-${dmy15(i.closedRun)} נסגרה">${ui('lock')}</span>` : '';
       // הועבר ל-15 אחר — רק התאריך החדש, בלי שורה מתחת (06.12.26: מיותר); המועד המקורי — רק בחלונית ("חזרה למועד המקורי")
       // 📥 נקלט אחרי ה-15 שלו (16.12.26) — עבר ל-15 הבא; המועד לפי התנאים בריחוף
       const late = i.lateEntry && i.calcDay ? `<div class="muted small" title="לפי התנאים — ${esc(dm(i.calcDay))}; נקלט ב-${esc(dm(i.lateEntry))}, ולכן עבר ל-15 הבא">נקלט אחרי ${esc(dm(i.calcDay))}</div>` : '';
-      return `<div class="pay-dayrow">${movable(i) ? `<button type="button" class="pay-date num" data-ref="${esc(i.ref)}" data-day="${esc(i.payDay || '')}" data-orig="${esc(i.movedFrom || '')}" aria-haspopup="true" title="להזיז לחודש אחר">${day}${ui('chevD')}</button>${lock}` : `${day}${lock}${finSet(i) ? `<span class="pay-late-lock" title="את המועד קבעה מחלקת הכספים — לשינוי יש לפנות אליה" aria-label="את המועד קבעה מחלקת הכספים">${ui('lock')}</span>` : ''}`}${tail}</div>${late}`;
+      return `<div class="pay-dayrow">${movable(i) ? `<button type="button" class="pay-date num" data-ref="${esc(i.ref)}" data-day="${esc(i.payDay || '')}" data-orig="${esc(i.movedFrom || '')}" data-planned="${esc(i.plannedPay || '')}" data-pw="${i.plannedPayWritable ? '1' : ''}" data-inprio="${i.plannedPayInPriority ? '1' : ''}" aria-haspopup="true" title="להזיז לחודש אחר / תאריך לתשלום">${day}${ui('chevD')}</button>${pp}${lock}` : `${day}${pp}${lock}${finSet(i) ? `<span class="pay-late-lock" title="את המועד קבעה מחלקת הכספים — לשינוי יש לפנות אליה" aria-label="את המועד קבעה מחלקת הכספים">${ui('lock')}</span>` : ''}`}${tail}</div>${late}`;
     };
     // העמודה הראשונה: ממתין — המועד (ו"נראה ששולם"); בחשבונית — החשבונית; שולם — מתי ובמה
     const firstCol = { all: 'איפה זה', pending: 'ישולם ב-', invoiced: 'בחשבונית', paid: 'שולם', closing: 'שולם' }[r.view];
@@ -2111,6 +2115,40 @@
       pop.querySelector('button')?.focus();
       return { pop, close };
     };
+    // 📅 "תאריך לתשלום" (17.12.26): תאריך מדויק, נשמר במשימון ומוצג במקום המועד המחושב. לפריוריטי — כפתור נפרד, ורק אחרי אישור
+    //    (חשבון עסקה / חשבונית ספק בחברה שפתוחה לכתיבה — ‎data-pw‎)
+    const plannedBox = (b) => {
+      const p = b.dataset.planned;
+      return `<div class="pay-planned-box"><label class="pay-pop-h" for="pay-planned-in">תאריך לתשלום</label>
+        <div class="pay-planned-row"><input type="date" id="pay-planned-in" class="num" value="${esc(p || '')}">
+        <button type="button" class="btn small pay-planned-save">${ui('save')}<span>שמירה</span></button>
+        ${p ? `<button type="button" class="btn small ghost pay-planned-clear">${ui('undo')}<span>ניקוי</span></button>` : ''}</div>
+        ${p && b.dataset.pw ? (b.dataset.inprio ? '<p class="muted small">נכתב בפריוריטי.</p>' : `<button type="button" class="btn small prio pay-planned-prio">לכתוב בפריוריטי · ${dm(p)}</button>`) : ''}
+        ${p && !b.dataset.pw ? '<p class="muted small">נשמר במשימון בלבד (אין שדה מתאים בפריוריטי למסמך הזה).</p>' : ''}</div>`;
+    };
+    const plannedClick = (ev, b, close) => {
+      const ref = b.dataset.ref;
+      const fail = (btn) => (err) => { btn.disabled = false; toast(err.message, true); };
+      const save = ev.target.closest('.pay-planned-save, .pay-planned-clear');
+      if (save) {
+        const date = save.classList.contains('pay-planned-clear') ? '' : (save.closest('.pay-pop').querySelector('#pay-planned-in')?.value || '');
+        save.disabled = true;
+        api('POST', '/api/priority/payments/planned-date', { ref, date })
+          .then((res) => { close(); toast(res.date ? `תאריך לתשלום: ${dm(res.date)} (במשימון)` : 'חזר למועד המחושב'); return payments(); })
+          .catch(fail(save));
+        return true;
+      }
+      const prio = ev.target.closest('.pay-planned-prio');
+      if (prio) {
+        if (!confirm(`לכתוב בפריוריטי תאריך לתשלום ${dm(b.dataset.planned)}?`)) return true;
+        prio.disabled = true;
+        api('POST', '/api/priority/payments/planned-date/priority', { ref, confirm: true })
+          .then((res) => { close(); toast(`נכתב בפריוריטי: ${dm(res.written)}`); return payments(); })
+          .catch(fail(prio));
+        return true;
+      }
+      return false;
+    };
     // 📅 להזיז לחודש אחר: 8 חודשים מה-15 הקרוב (לא מועד שעבר — 16.12.26); המועד הנוכחי מסומן; "חזרה למועד המקורי" — כשהוזז
     const openMove = (b) => {
       const cur = b.dataset.day;
@@ -2119,8 +2157,10 @@
       const mon = (m) => new Date(`${m}T00:00:00Z`).toLocaleDateString('he-IL', { month: 'short', timeZone: 'UTC' });
       const { pop, close } = popAt(b, `<div class="pay-pop-h">להזיז את התשלום לחודש</div>
         <div class="pay-months">${months.map((m) => `<button type="button" class="pay-month${m === cur ? ' on' : ''}${m === orig ? ' orig' : ''}" data-m="${m}" aria-pressed="${m === cur}"><b class="num">${dmy15(m)}</b><span>${mon(m)}</span></button>`).join('')}</div>
-        ${orig ? `<button type="button" class="btn small ghost pay-month-reset" data-m="">${ui('undo')}<span>חזרה למועד המקורי · ${dm(orig)}</span></button>` : `<p class="muted small">היום נשאר ה-15; רק החודש משתנה.${r.canMove === 'dept' ? ' אפשר כל עוד הכספים לא סגרו את הרשימה ל-15.' : ''}</p>`}`, 'להזיז את התשלום לחודש');
+        ${orig ? `<button type="button" class="btn small ghost pay-month-reset" data-m="">${ui('undo')}<span>חזרה למועד המקורי · ${dm(orig)}</span></button>` : `<p class="muted small">היום נשאר ה-15; רק החודש משתנה.${r.canMove === 'dept' ? ' אפשר כל עוד הכספים לא סגרו את הרשימה ל-15.' : ''}</p>`}
+        ${r.canConfirm ? plannedBox(b) : ''}`, 'להזיז את התשלום לחודש');
       pop.addEventListener('click', (ev) => {
+        if (plannedClick(ev, b, close)) return;
         const m = ev.target.closest('[data-m]');
         if (!m || m.dataset.m === cur) { if (m) close(); return; }
         m.disabled = true;

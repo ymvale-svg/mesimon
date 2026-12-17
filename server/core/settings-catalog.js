@@ -199,6 +199,7 @@ const INTERNAL = new Set([
   'payments_run_closed', // 🔒 הרשימה ל-15 נסגרה: איזה 15, מי ומתי, ומה היה בה — מה שמגיע אחר כך עובר ל-15 הבא (payments.js)
   'payments_pay_day_moved', // 📅 שורות בלוח התשלומים שהכספים העבירו ל-15 אחר (מ→אל) — payments.js
   'payments_movers', // 🙋 עובדים שמנהל המחלקה הרשה להם להזיז תשלומים ל-15 אחר (מי הרשה ומתי) — payments.js
+  'payments_planned_pay_date', // 📅 "תאריך לתשלום" שהכספים קבעו לשורה בלוח, ואם נכתב לפריוריטי — planned-pay-date.js
   'payments_notify_from', // 💰 מאיזה יום שולחים "שולם" / "לא שולם ב-15" — payments-notify.js
   'payments_paid_day', // ☀️ באיזה יום רץ "שולם" (הסבב היומי) — payments.js; מייל הבוקר יוצא אחריו
   'payments_digest_last', // ☀️ באיזה יום יצא מייל הבוקר "תשלומים ששולמו" — payments-digest.js
