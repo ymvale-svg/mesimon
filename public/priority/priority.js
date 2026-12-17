@@ -1330,6 +1330,9 @@
     // 📅 המועד (06.12.26): בלי "באיחור" / "לא שולם" מתחתיו — הצבע של השורה ו"טרם שולם" אומרים את זה. לכספים — התאריך כפתור:
     //    לחיצה ← להזיז את התשלום לחודש אחר (נדחה / הוקדם; רק החודש, היום תמיד ה-15)
     // ‎tail‎ — כפתורי האייקון של הכספים, באותה שורה עם התאריך (16.12.26: "פרופורציונלי, לא בשתי שורות")
+    // 👔 מנהל מחלקה (‎canMove = 'dept'‎, 17.12.26) — לדחות או להקדים, אבל לא מועד שקבעה מחלקת הכספים (הוזז ולא על ידי מנהל)
+    const finSet = (i) => r.canMove === 'dept' && Boolean(i.moved) && !i.moved.mgr;
+    const movable = (i) => r.canMove === 'all' || (r.canMove === 'dept' && !finSet(i));
     const dayCell = (i, tail = '') => {
       const day = i.payDay ? dm(i.payDay) : '<span class="pill p-warn">חסר</span>';
       // 🔒 הגיע אחרי שהרשימה ל-15 נסגרה — מנעול עם הסבר בריחוף (בלי שורת טקסט מתחת לתאריך — 06.12.26)
@@ -1337,7 +1340,7 @@
       // הועבר ל-15 אחר — רק התאריך החדש, בלי שורה מתחת (06.12.26: מיותר); המועד המקורי — רק בחלונית ("חזרה למועד המקורי")
       // 📥 נקלט אחרי ה-15 שלו (16.12.26) — עבר ל-15 הבא; המועד לפי התנאים בריחוף
       const late = i.lateEntry && i.calcDay ? `<div class="muted small" title="לפי התנאים — ${esc(dm(i.calcDay))}; נקלט ב-${esc(dm(i.lateEntry))}, ולכן עבר ל-15 הבא">נקלט אחרי ${esc(dm(i.calcDay))}</div>` : '';
-      return `<div class="pay-dayrow">${r.canMove ? `<button type="button" class="pay-date num" data-ref="${esc(i.ref)}" data-day="${esc(i.payDay || '')}" data-orig="${esc(i.movedFrom || '')}" data-reset="${r.canMove === 'all' || i.moved?.mgr ? '1' : ''}" aria-haspopup="true" title="${r.canMove === 'later' ? 'לדחות לחודש מאוחר יותר' : 'להזיז לחודש אחר'}">${day}${ui('chevD')}</button>${lock}` : `${day}${lock}`}${tail}</div>${late}`;
+      return `<div class="pay-dayrow">${movable(i) ? `<button type="button" class="pay-date num" data-ref="${esc(i.ref)}" data-day="${esc(i.payDay || '')}" data-orig="${esc(i.movedFrom || '')}" aria-haspopup="true" title="להזיז לחודש אחר">${day}${ui('chevD')}</button>${lock}` : `${day}${lock}${finSet(i) ? `<span class="pay-late-lock" title="את המועד קבעה מחלקת הכספים — לשינוי יש לפנות אליה" aria-label="את המועד קבעה מחלקת הכספים">${ui('lock')}</span>` : ''}`}${tail}</div>${late}`;
     };
     // העמודה הראשונה: ממתין — המועד (ו"נראה ששולם"); בחשבונית — החשבונית; שולם — מתי ובמה
     const firstCol = { all: 'איפה זה', pending: 'ישולם ב-', invoiced: 'בחשבונית', paid: 'שולם', closing: 'שולם' }[r.view];
@@ -2108,14 +2111,11 @@
     const openMove = (b) => {
       const cur = b.dataset.day;
       const orig = b.dataset.orig;
-      // 👔 מנהל מחלקה (‎canMove = 'later'‎) — רק לדחות: החודשים אחרי המועד הנוכחי; "חזרה" — רק כשהדחייה של מנהל, לא של הכספים
-      const later = r.canMove === 'later';
-      const months = move15s().filter((m) => !later || !cur || m > cur);
-      const reset = orig && b.dataset.reset;
+      const months = move15s();
       const mon = (m) => new Date(`${m}T00:00:00Z`).toLocaleDateString('he-IL', { month: 'short', timeZone: 'UTC' });
-      const { pop, close } = popAt(b, `<div class="pay-pop-h">${later ? 'לדחות את התשלום לחודש' : 'להזיז את התשלום לחודש'}</div>
+      const { pop, close } = popAt(b, `<div class="pay-pop-h">להזיז את התשלום לחודש</div>
         <div class="pay-months">${months.map((m) => `<button type="button" class="pay-month${m === cur ? ' on' : ''}${m === orig ? ' orig' : ''}" data-m="${m}" aria-pressed="${m === cur}"><b class="num">${dmy15(m)}</b><span>${mon(m)}</span></button>`).join('')}</div>
-        ${reset ? `<button type="button" class="btn small ghost pay-month-reset" data-m="">${ui('undo')}<span>חזרה למועד המקורי · ${dm(orig)}</span></button>` : `<p class="muted small">היום נשאר ה-15; רק החודש משתנה.${later ? ' אפשר רק לדחות, וכל עוד הכספים לא סגרו את הרשימה ל-15.' : ''}</p>`}`, later ? 'לדחות את התשלום לחודש' : 'להזיז את התשלום לחודש');
+        ${orig ? `<button type="button" class="btn small ghost pay-month-reset" data-m="">${ui('undo')}<span>חזרה למועד המקורי · ${dm(orig)}</span></button>` : `<p class="muted small">היום נשאר ה-15; רק החודש משתנה.${r.canMove === 'dept' ? ' אפשר כל עוד הכספים לא סגרו את הרשימה ל-15.' : ''}</p>`}`, 'להזיז את התשלום לחודש');
       pop.addEventListener('click', (ev) => {
         const m = ev.target.closest('[data-m]');
         if (!m || m.dataset.m === cur) { if (m) close(); return; }
@@ -2499,7 +2499,7 @@
   }
 
   // 🧾 יומן הפעולות הכספיות (#376) — מנהלי מערכת
-  const FIN_ACTIONS = { 'payment-draft': 'טיוטת תשלום', 'mark-paid': 'סומן "שולם"', 'unmark-paid': 'הוחזר לממתין', 'supplier-invoice': 'חשבונית ספק', 'export-xlsx': 'ייצוא לאקסל', 'close-run': 'סגירת הרשימה ל-15', 'reopen-run': 'פתיחת הרשימה ל-15', 'move-pay-day': 'נדחה ל-15 אחר (מנהל מחלקה)' };
+  const FIN_ACTIONS = { 'payment-draft': 'טיוטת תשלום', 'mark-paid': 'סומן "שולם"', 'unmark-paid': 'הוחזר לממתין', 'supplier-invoice': 'חשבונית ספק', 'export-xlsx': 'ייצוא לאקסל', 'close-run': 'סגירת הרשימה ל-15', 'reopen-run': 'פתיחת הרשימה ל-15', 'move-pay-day': 'הועבר ל-15 אחר (מנהל מחלקה)' };
   async function financeLogPanel(box) {
     let r;
     try { r = await api('GET', '/api/priority/finance-log'); } catch (e) { box.innerHTML = `<p class="note warn">${ui('alert')} ${esc(e.message)}</p>`; return; }

@@ -294,7 +294,7 @@ test('movePayDay — רק כספים; ל-15 אחר, נשמר גם ברענון; 
   assert.deepEqual(D.getSetting(Payments.MOVED, {}), {});
 });
 
-test('👔 movePayDay — מנהל מחלקה: רק לדחות, רק של המחלקה שלו, רק כשהרשימה ל-15 הקרוב פתוחה; ביומן הפעולות הכספיות', async (t) => {
+test('👔 movePayDay — מנהל מחלקה: לדחות ולהקדים, רק של המחלקה שלו, רק כשהרשימה ל-15 הקרוב פתוחה, ולא מועד שקבעו הכספים', async (t) => {
   reset();
   Fakes.priority(t, {});
   const TODAY = '2027-01-08';           // ה-15 הקרוב: 15.01.27
@@ -303,39 +303,40 @@ test('👔 movePayDay — מנהל מחלקה: רק לדחות, רק של המח
   const other = user({ full_name: 'עובד אחר' });
   const dep = Number(D.run("INSERT INTO departments (name, manager_user_id, status, created_at) VALUES (?, ?, 'active', ?)", `ביצוע-${boss.id}`, boss.id, D.nowIso()).lastInsertRowid);
   D.run('UPDATE users SET department_id = ? WHERE id = ?', dep, worker.id);
-  item(`${CO}:receipt:GR1`, { payDay: '2027-01-15', data: { owners: [worker.id] } });
+  item(`${CO}:receipt:GR1`, { payDay: '2027-02-15', data: { owners: [worker.id] } });
   item(`${CO}:receipt:GR2`, { payDay: '2027-01-15', data: { owners: [other.id] } });
   const ref = `${CO}:receipt:GR1`;
   // עובד רגיל — לא
-  await assert.rejects(Payments.movePayDay(actor(worker), ref, '2027-02-15', { today: TODAY }), (e) => e.status === 403);
+  await assert.rejects(Payments.movePayDay(actor(worker), ref, '2027-03-15', { today: TODAY }), (e) => e.status === 403);
   // לא של המחלקה שלו — לא
   await assert.rejects(Payments.movePayDay(actor(boss), `${CO}:receipt:GR2`, '2027-02-15', { today: TODAY }), /המחלקה שלך/);
-  // להקדים / אותו מועד — לא
-  await assert.rejects(Payments.movePayDay(actor(boss), ref, '2026-12-15', { today: TODAY }), /רק לדחות/);
-  await assert.rejects(Payments.movePayDay(actor(boss), ref, '2027-01-15', { today: TODAY }), /רק לדחות/);
-  // לדחות — כן, ונרשם
-  const r = await Payments.movePayDay(actor(boss), ref, '2027-02-15', { today: TODAY });
-  assert.deepEqual(r, { ref, payDay: '2027-02-15', movedFrom: '2027-01-15' });
+  // מועד שעבר — לא
+  await assert.rejects(Payments.movePayDay(actor(boss), ref, '2026-12-15', { today: TODAY }), /ל-15 הקרוב או אחריו/);
+  // להקדים — כן, ונרשם ביומן
+  const r = await Payments.movePayDay(actor(boss), ref, '2027-01-15', { today: TODAY });
+  assert.deepEqual(r, { ref, payDay: '2027-01-15', movedFrom: '2027-02-15' });
   assert.equal(D.getSetting(Payments.MOVED, {})[ref].mgr, true);
-  const log = D.get("SELECT action, ref FROM finance_audit WHERE action = 'move-pay-day' ORDER BY id DESC LIMIT 1");
-  assert.equal(log?.ref, ref);
-  // בלוח: כפתור "לדחות" למנהל; לעובד — לא
-  assert.equal((await Payments.report(actor(boss), { view: 'pending', bucket: '', today: TODAY })).canMove, 'later');
+  assert.equal(D.get("SELECT ref FROM finance_audit WHERE action = 'move-pay-day' ORDER BY id DESC LIMIT 1")?.ref, ref);
+  // לדחות — כן
+  assert.equal((await Payments.movePayDay(actor(boss), ref, '2027-04-15', { today: TODAY })).payDay, '2027-04-15');
+  // בלוח: למנהל — 'dept'; לעובד — כלום; לכספים — 'all'
+  assert.equal((await Payments.report(actor(boss), { view: 'pending', bucket: '', today: TODAY })).canMove, 'dept');
   assert.equal((await Payments.report(actor(worker), { view: 'pending', bucket: '', today: TODAY })).canMove, '');
   assert.equal((await Payments.report(actor(admin), { view: 'pending', bucket: '', today: TODAY })).canMove, 'all');
-  // חזרה למועד המקורי — הדחייה שלו, מותר
-  const back = await Payments.movePayDay(actor(boss), ref, '', { today: TODAY });
-  assert.equal(back.payDay, '2027-01-15');
-  // את המועד קבעו הכספים — המנהל לא מחזיר (אבל עוד יכול לדחות הלאה)
-  await Payments.movePayDay(actor(admin), ref, '2027-02-15', { today: TODAY });
+  // חזרה למועד המקורי — מותר
+  assert.equal((await Payments.movePayDay(actor(boss), ref, '', { today: TODAY })).payDay, '2027-02-15');
+  // הכספים קבעו מועד — המנהל לא נוגע בו (לא מקדים, לא דוחה, לא מחזיר)
+  await Payments.movePayDay(actor(admin), ref, '2027-03-15', { today: TODAY });
+  await assert.rejects(Payments.movePayDay(actor(boss), ref, '2027-01-15', { today: TODAY }), /מחלקת הכספים/);
+  await assert.rejects(Payments.movePayDay(actor(boss), ref, '2027-05-15', { today: TODAY }), /מחלקת הכספים/);
   await assert.rejects(Payments.movePayDay(actor(boss), ref, '', { today: TODAY }), /מחלקת הכספים/);
   await Payments.movePayDay(actor(admin), ref, '', { today: TODAY });
   // הכספים סגרו את הרשימה ל-15 — המנהל כבר לא מזיז, והכפתור נעלם
   await Payments.closeRun(actor(admin), { today: TODAY });
-  await assert.rejects(Payments.movePayDay(actor(boss), ref, '2027-02-15', { today: TODAY }), /נסגרה/);
+  await assert.rejects(Payments.movePayDay(actor(boss), ref, '2027-03-15', { today: TODAY }), /נסגרה/);
   assert.equal((await Payments.report(actor(boss), { view: 'pending', bucket: '', today: TODAY })).canMove, '');
   // הכספים — עדיין כן
-  assert.equal((await Payments.movePayDay(actor(admin), ref, '2027-02-15', { today: TODAY })).payDay, '2027-02-15');
+  assert.equal((await Payments.movePayDay(actor(admin), ref, '2027-03-15', { today: TODAY })).payDay, '2027-03-15');
 });
 
 test('🔒 סגירת הרשימה ל-15: מה שכבר בה נשאר; כל מסמך שמגיע אחר כך (גם באיחור) — ל-15 הבא; GI על קבלה שהייתה בה, והעברה ידנית — לא נדחים', async (t) => {

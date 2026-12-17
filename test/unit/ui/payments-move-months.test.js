@@ -27,6 +27,6 @@ test('הזזת תשלום: עד ה-15 (כולל) — ה-15 של החודש הז�
 
 test('הזזת תשלום: החלונית לוקחת את החודשים מ-move15s, לא מה-15 הקודם', () => {
   const open = js.slice(js.indexOf('const openMove'), js.indexOf('const openLink'));
-  assert.match(open, /const months = move15s\(\)(\.filter\(|;)/);
+  assert.match(open, /const months = move15s\(\);/);
   assert.ok(!/run15\([^)]*-1\)/.test(open), 'עדיין מציע את ה-15 הקודם');
 });
