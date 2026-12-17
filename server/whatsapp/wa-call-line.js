@@ -60,6 +60,8 @@ function check() {
     const conn = WaCalls.connect(ch, {
       onIncoming: (info) => void incoming(conn, info).catch((err) => console.error('[משימון] 📞 שיחה נכנסת:', err.message)),
       onEnd: (cause) => void finish(cause),
+      // 📞 שיחה יוצאת — העובד ענה
+      onState: (s) => { if (s?.state === 'on-call') current?.onAnswered?.(); },
       onRefused: (reason) => {
         lastRefused = reason;
         console.error('[משימון] 📞 Green API סירב לחיבור השיחות:', reason);
@@ -111,6 +113,39 @@ async function incoming(conn, info) {
     return;
   }
   say(c, r.text);
+}
+
+/*
+ * 📞 שיחה יוצאת (17.12.26, ישראל: "תתקשרי אליי כשהוא עונה, ותקריאי לי את המייל"): הבוט מחייג לעובד בוואטסאפ
+ * (‎callsDial‎), ומשהעובד עונה — אומר את ‎intro‎ (למשל התשובה למייל), והשיחה ממשיכה כרגיל. לא ענה תוך ‎RING_MS‎ — מנתק.
+ * ‎true‎ — החיוג יצא; ‎false‎ — אין קו (כבוי / אין ספריות / שיחה אחרת / העובד לא ברשימה) — מי שקרא נשאר עם ההודעה.
+ */
+const RING_MS = 45000;
+async function dialOut(phone, intro) {
+  const conn = line?.conn;
+  if (!conn?.connected() || current) return false;
+  let c = null;
+  const r = WaCall.open(phone, { speak: (text) => c && say(c, text) });
+  if (!r.ok) return false;
+  if (intro) WaCall.intro(r.call, intro);
+  c = { call: r.call, conn, audio: null, speech: [], speaking: false, heard: [], working: false, ended: false, outgoing: true };
+  c.ep = endpointerOf(c);
+  current = c;
+  const answered = new Promise((resolve) => { c.onAnswered = resolve; });
+  try {
+    await conn.dial(r.call.chatId);
+    c.audio = await conn.startAudio({ onPcm: (f) => c.ep.feed(f) });
+  } catch (err) {
+    console.error('[משימון] 📞 חיוג יוצא נכשל:', err.message);
+    log({ channel: 'private', chatId: r.call.chatId, userId: r.call.user.id, who: r.call.user.full_name, text: '[📞 שיחה יוצאת]', action: 'voice_call', status: 'error', result: `החיוג נכשל: ${err.message}`.slice(0, 300) });
+    await conn.hangUp().catch(() => {});
+    await finish('dial-failed');
+    return false;
+  }
+  const ring = setTimeout(() => { if (current === c && !c.answered) void conn.hangUp().catch(() => {}).then(() => finish('no-answer')); }, RING_MS);
+  ring.unref?.();
+  void answered.then(() => { c.answered = true; clearTimeout(ring); if (!c.ended) say(c, intro || r.text); });
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -188,4 +223,4 @@ async function finish(cause) {
   await WaCall.end(c.call);
 }
 
-module.exports = { start, stop, check, status, phoneOf, _internal: { incoming, finish, work, current: () => current, endpointerOf } };
+module.exports = { start, stop, check, status, phoneOf, dialOut, _internal: { incoming, finish, work, current: () => current, endpointerOf } };

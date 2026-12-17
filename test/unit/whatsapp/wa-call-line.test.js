@@ -36,6 +36,7 @@ function fakeLine(t, { transcripts = [] } = {}) {
     env.h = h;
     return {
       accept: async () => ops.push({ op: 'accept' }),
+      dial: async (chatId) => { ops.push({ op: 'dial', chatId }); return { callId: 'out1' }; },
       reject: async () => ops.push({ op: 'reject' }),
       hangUp: async () => ops.push({ op: 'hangUp' }),
       startAudio: async ({ onPcm }) => { env.onPcm = onPcm; return { play: async (pcm) => { played.push(pcm.length); }, stop: () => ops.push({ op: 'stop' }), playing: () => false }; },
@@ -130,4 +131,32 @@ test('מספר הטלפון מהמזהה: ‎@c.us‎ / ‎@s.whatsapp.net‎ �
   assert.equal(Line.phoneOf('972501234567@c.us'), '972501234567');
   assert.equal(Line.phoneOf('972501234567@s.whatsapp.net'), '972501234567');
   assert.equal(Line.phoneOf('1062110180230@lid'), null);
+});
+
+test('📞 שיחה יוצאת ("תתקשר אליי כשהוא עונה"): מחייג, ומשהעובד עונה — אומר את ההודעה; שיחה נוספת בזמן שיחה — לא', async (t) => {
+  Fakes.whatsapp(t);
+  user({ phone: '972504200050' });
+  const L = fakeLine(t, { transcripts: ['תודה, זהו'] });
+  assert.equal(await Line.dialOut('972504200050', 'איציק ענה על המייל "הצעה". הוא כתב: מאשר. רוצה לענות לו?'), true);
+  assert.deepEqual(L.ops.filter((o) => o.op === 'dial'), [{ op: 'dial', chatId: '972504200050@c.us' }]);
+  assert.equal(L.spoken.length, 0, 'עוד לא ענה — שקט');
+  assert.equal(await Line.dialOut('972504200050', 'עוד'), false, 'הקו תפוס');
+  L.env.h.onState({ state: 'on-call' });
+  await waitFor(() => L.spoken.length >= 1);
+  assert.equal(L.spoken[0], 'איציק ענה על המייל "הצעה". הוא כתב: מאשר. רוצה לענות לו?');
+  L.env.h.onEnd('hangup');
+  await waitFor(() => !Line._internal.current());
+});
+
+test('📞 שיחה יוצאת — העובד לא ברשימה / הקו כבוי: לא מחייג (נשארת ההודעה עם הקישור)', async (t) => {
+  Fakes.whatsapp(t);
+  user({ phone: '972504200051' });
+  D.setSetting('voice_call_users', 'someone@else.co');
+  t.after(() => D.setSetting('voice_call_users', '*'));
+  const L = fakeLine(t);
+  assert.equal(await Line.dialOut('972504200051', 'שלום'), false);
+  assert.equal(L.ops.filter((o) => o.op === 'dial').length, 0);
+  Line.stop();
+  D.setSetting('voice_call_users', '*');
+  assert.equal(await Line.dialOut('972504200051', 'שלום'), false, 'אין קו');
 });

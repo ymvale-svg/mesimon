@@ -5,7 +5,7 @@
  * Green API מחבר את המספר של הבוט כמכשיר מקושר — ועכשיו גם עונה לשיחות שלו:
  *   • איתות (signaling) — WebSocket ‎/waInstance{id}/callsRtc/{token}‎: מצב השיחה (‎state‎: ‎idle‎ / ‎inc-call‎ / ‎on-call‎ …),
  *     ‎offer‎ / ‎answer‎ / ‎ice-candidate‎ של WebRTC, ו-‎stop‎.
- *   • פעולות — REST: ‎callsAccept‎, ‎callsReject‎, ‎callsHangUp‎, ‎callsGetIceServers‎.
+ *   • פעולות — REST: ‎callsAccept‎, ‎callsReject‎, ‎callsHangUp‎, ‎callsGetIceServers‎, ‎callsDial‎ (שיחה יוצאת, 17.12.26).
  *   • השמע — WebRTC (Opus 48kHz) בין השרת שלנו לשרת המדיה של Green API. בדפדפן הספרייה שלהם עושה את זה
  *     (‎@green-api/whatsapp-api-calls-client-js‎ — הפרוטוקול כאן הוא שלה, מילה במילה); כאן — ‎werift‎ (WebRTC ב-JS)
  *     ו-‎opusscript‎ (קידוד Opus), כך שהשרת עצמו הוא "הטלפון".
@@ -33,8 +33,11 @@ const available = () => Boolean(load());
 const baseOf = (ch) => String(ch.api_url || 'https://api.green-api.com').replace(/\/+$/, '');
 const urlOf = (ch, method) => `${baseOf(ch)}/waInstance${ch.instance_id}/${method}/${ch.api_token}`;
 
-async function rest(ch, method, { http = 'POST' } = {}) {
-  const res = await fetch(urlOf(ch, method), { method: http, signal: AbortSignal.timeout(15000) });
+async function rest(ch, method, { http = 'POST', body = null } = {}) {
+  const res = await fetch(urlOf(ch, method), {
+    method: http, signal: AbortSignal.timeout(15000),
+    ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {})
+  });
   if (!res.ok) throw new Error(`${method}: Green API החזיר ${res.status} ${(await res.text().catch(() => '')).slice(0, 200)}`);
   const text = await res.text();
   try { return text ? JSON.parse(text) : null; } catch { return null; }
@@ -181,6 +184,8 @@ function connect(ch, handlers = {}) {
   open();
   return {
     accept: () => rest(ch, 'callsAccept'),
+    /** 📞 שיחה יוצאת (‎callsDial‎): ‎chatId‎ — ‎9725…@c.us‎. ‎{ callId }‎; אחריו ‎startAudio‎ (ה-offer — רק אחרי שהחיוג התקבל) */
+    dial: (chatId) => rest(ch, 'callsDial', { body: { chatId } }),
     reject: () => rest(ch, 'callsReject'),
     hangUp: () => rest(ch, 'callsHangUp'),
     startAudio,

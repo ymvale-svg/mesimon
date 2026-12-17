@@ -82,3 +82,24 @@ test('בוט: מי שהשיחה הקולית לא פתוחה לו — הבקשה
   assert.equal(r, Flows.NEXT);
   assert.equal(D.get('SELECT callback FROM mail_reply_watch WHERE user_id = ?', u.id).callback, 0);
 });
+
+test('התשובה הגיעה וביקשו שאתקשר — מחייג בוואטסאפ עם ההקראה (‎voiceLine‎); בלי בקשה — לא', async (t) => {
+  const Ports = require('../../../server/core/ports');
+  const dialed = [];
+  t.after(Ports.provide('voiceLine', { dialOut: async (phone, intro) => { dialed.push({ phone, intro }); return true; } }));
+  const u = user({ phone: '972504600009' });
+  send(u, 'איציק');
+  send(u, 'רונית');
+  ReplyWatch.callMe(u.id, 'איציק');
+  t.mock.method(Gmail, 'handle', () => ({}));
+  t.mock.method(Gmail, 'threadMeta', async () => [{ id: 'm9', labels: ['INBOX'], at: new Date(Date.now() + 60000), headers: { from: 'x@x.co' } }]);
+  t.mock.method(Gmail, 'raw', async () => ({ raw: '' }));
+  t.mock.method(Mime, 'parse', () => ({ from: { name: 'איציק' }, newText: 'מאשר', attachments: [] }));
+  const pushed = [];
+  await ReplyWatch.tick({ may: (id) => id === u.id, push: async (id, m) => { pushed.push(m.text); } });
+  assert.equal(pushed.length, 2);
+  assert.equal(dialed.length, 1, 'רק על המייל שביקשו');
+  assert.equal(dialed[0].phone, '972504600009');
+  assert.match(dialed[0].intro, /^איציק ענה על המייל "הצעה לאיציק"\. הוא כתב: מאשר\./);
+  assert.match(pushed.find((x) => /איציק/.test(x)), /מתקשר עכשיו בוואטסאפ/);
+});
