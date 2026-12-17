@@ -54,6 +54,7 @@ test('🏢 הוראת תשלום ברבץ, העברה מאשל אחרי המסמ
   const mails = [];
   t.mock.method(Mailer, 'isEnabled', () => true);
   t.mock.method(Mailer, 'send', async (m) => { mails.push(m); return {}; });
+  { const S = require('../../../server/priority/priority-settings'); const cur = S.defaults(); t.mock.method(S, 'defaults', () => ({ ...cur, paidMail: 'instant' })); }   // מייל לכל מסמך (המצב הקודם) — בודקים את נוסח ההודעה
   D.setSetting(Notify.FROM_KEY, '2026-01-01');
   assert.equal(await Notify.paid(r.newlyPaid), 1);
   assert.match(mails[0].text, /BT26000500 \(מחשבון אשל הירדן — להחזיר לאשל\)/);

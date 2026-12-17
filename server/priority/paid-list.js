@@ -257,4 +257,4 @@ function toXlsx(r) {
   ]);
 }
 
-module.exports = { report, tile, detail, toXlsx, howText, monthLabel, beforeVatOf, KIND_LABEL };
+module.exports = { report, tile, detail, toXlsx, howText, monthLabel, beforeVatOf, allPayments, KIND_LABEL };

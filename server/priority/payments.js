@@ -423,9 +423,11 @@ async function attachOwners(items) {
 /**
  * שלב 2 — "שולם" (‎payments-paid.js‎): פעם ביום (כרטיסי הספקים — הקריאה הכבדה), ואחריו ההודעות (‎payments-notify.js‎):
  * "שולם" — למי שיזם, למנהל המחלקה ולמי שבהגדרה; "לא שולם ב-15" — רק למי שיזם. תקלה כאן לא עוצרת את הרשימה.
+ * ☀️ **פעם ביום — לפי היום בישראל** (17.12.26; היה 24 שעות מהריצה הקודמת, והשעה זזה מיום ליום). בסוף — ‎payments_paid_day‎ = היום,
+ * ומייל הבוקר (‎payments-digest.js‎) יוצא אחריו.
  */
-const PAID_EVERY_MS = 24 * 60 * 60 * 1000;
-let paidRanAt = 0;
+const PAID_DAY_KEY = 'payments_paid_day';
+let paidRanDay = '';
 let stage2Running = null;
 function stage2(opts) {
   if (!stage2Running) stage2Running = stage2Now(opts).finally(() => { stage2Running = null; });
@@ -433,8 +435,8 @@ function stage2(opts) {
 }
 async function stage2Now({ force = false } = {}) {
   try {
-    if (force || Date.now() - paidRanAt >= PAID_EVERY_MS) {
-      paidRanAt = Date.now();
+    if (force || paidRanDay !== todayIL()) {
+      paidRanDay = todayIL();
       // 💸 קודם התשלומים מהדוח (העברות והמחאות; פעם ביום — כבר עודכן היום ← כלום), כדי ש"שולם" יראה גם המחאות
       await SupplierPayments.sync().catch((err) => console.error('[משימון] תשלומים לספקים:', err.message));
       // 📌 סדר העדיפויות (06.12.26): קודם הוראת התשלום (תשלום שנפתח מהלוח ונסגר בפריוריטי — ודאי, ‎to-payment.js‎), אחר כך
@@ -449,6 +451,8 @@ async function stage2Now({ force = false } = {}) {
       // 🧾 תשלומים בלי חשבונית ספק (הוראות קבע, העברות, המחאות) — מהדוח "חשבוניות פתוחות", פעם ביום (‎unbilled.js‎)
       await Unbilled.sync().catch((err) => console.error('[משימון] תשלומים בלי חשבונית:', err.message));
       await Closing.nagRound({ today: todayIL() }).catch((err) => console.error('[משימון] סגירת חשבוניות — תזכורות:', err.message));
+      // ☀️ "שולם" רץ היום — מייל הבוקר יכול לצאת (‎payments-digest.js‎)
+      D.setSetting(PAID_DAY_KEY, todayIL());
     }
     await Notify.unpaid({ today: todayIL() });
   } catch (err) {
@@ -618,7 +622,7 @@ function refreshUnbilled() {
 
 const refreshing = () => Boolean(loading || unbilledRunning);
 
-const _reset = () => { cache = null; loading = null; paidRanAt = 0; };
+const _reset = () => { cache = null; loading = null; paidRanDay = ''; };
 /** לבדיקות: מחכה לשלב 2 שרץ ברקע (שלא ימשיך לתוך הבדיקה הבאה) */
 const _idle = async () => { await loading?.catch(() => {}); await stage2Running?.catch(() => {}); await unbilledRunning?.catch(() => {}); };
 
