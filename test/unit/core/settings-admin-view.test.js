@@ -29,7 +29,7 @@ test('כל מפתחות ברירת המחדל הם הגדרות מערכת (בל
 });
 
 test('ה-API של מסך ההגדרות מחזיר systemSettings ולא allSettings', () => {
-  const src = require('node:fs').readFileSync(require.resolve('../../../server/api/api.js'), 'utf8');
+  const src = require('node:fs').readFileSync(require.resolve('../../../server/api/api-admin-settings.js'), 'utf8');
   const block = src.slice(src.indexOf("'/api/admin/settings'"), src.indexOf("'/api/admin/rules'"));
   assert.ok(block.length > 0);
   assert.ok(!/allSettings\(\)/.test(block), 'מסך ההגדרות לא קורא ל-allSettings');

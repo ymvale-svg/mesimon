@@ -212,7 +212,7 @@ const LEGACY_PER_USER = Object.freeze(['goods_receipt:', 'goods_receipt_done:', 
  * קבצים שקוראים לטבלת ההגדרות עם מפתח מחושב (לא מחרוזת קבועה). רשימה שרק מצטמצמת — מפתח חדש: מחרוזת קבועה כאן בקטלוג.
  */
 const COMPUTED_KEY_FILES = Object.freeze([
-  'server/api/api.js',              // שמירת הטופס — רק מפתחות מ-DEFAULT_SETTINGS
+  'server/api/api-admin-settings.js', // שמירת הטופס — רק מפתחות מ-DEFAULT_SETTINGS
   'server/mail/mail-scan.js',
   'server/tasks/rules-engine.js',   // ‎settingKey‎ של כלל — מפתח מ-FORM
   'server/priority/goods-receipt.js',

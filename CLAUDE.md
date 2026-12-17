@@ -72,7 +72,7 @@
 | `core/` | מסד הנתונים, הרשאות, התחברות, ימי עבודה, HTTP, מסמכים, סיווג מידע רגיש, `ports.js`, `paths.js` |
 | `integrations/` | כל הפניות החוצה: Claude, פריוריטי, וואטסאפ, Gmail, Google, Zoom, Timeless, SMTP, Push |
 | `priority/` · `whatsapp/` · `mail/` · `tasks/` · `meetings/` · `agents/` · `today/` · `phonebook/` | התחומים העסקיים |
-| `api/` | נקודות הקצה של האתר |
+| `api/` | נקודות הקצה של האתר — קובץ לכל נושא (`api-<נושא>.js` עם `register(router, deps)`), נרשם ב-`api.js` במקום שבו היו הנתיבים (הנתב מתאים לפי הסדר) |
 
 כללים (נאכפים ב-`test/architecture.test.js`):
 - **מתחום אחר — רק דרך קובץ הכניסה:** `const { GoodsReceipt } = require('../priority')`. בתוך התחום — ישירות.
