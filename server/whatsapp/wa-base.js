@@ -431,7 +431,7 @@ function noteIncomingCall({ id, from, status, at = Date.now() } = {}) {
   if (!m) return;
   callNotes.push({ id: String(id ?? ''), phone: m[1], at, used: false });
   while (callNotes.length && Date.now() - callNotes[0].at > CALL_NOTE_MS) callNotes.shift();
-  // 📵 הקו תפוס — מי שמתקשר מקבל קישור לשיחה באפליקציה (‎wa-call-line‎ נרשם; כאן רק מודיעים)
+  // 📵 הקו תפוס — מי שמתקשר נכנס לתור והבוט חוזר אליו כשהקו מתפנה (‎wa-call-line‎ נרשם; כאן רק מודיעים)
   for (const fn of callNoteHooks) { try { fn({ id: String(id ?? ''), phone: m[1] }); } catch (err) { console.error('[משימון] 📞 התראת שיחה:', err.message); } }
 }
 const callNoteHooks = [];

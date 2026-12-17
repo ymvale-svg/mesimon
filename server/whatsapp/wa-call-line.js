@@ -20,7 +20,7 @@ const WaCalls = require('../integrations').WaCalls;
 const Tts = require('../integrations').Tts;
 const Speech = require('../integrations').Speech;
 const Claude = require('../integrations').Claude;
-const { channel, log, callerOf, ensureCallNotes, onCallNote, appRoot, sendText, userByPhone } = require('./wa-base');
+const { channel, log, callerOf, ensureCallNotes, onCallNote, sendText, userByPhone, firstName } = require('./wa-base');
 const WaCall = require('./wa-call');
 const Audio = require('./voice-audio');
 const Rt = require('./voice-line-rt');
@@ -96,6 +96,8 @@ function stop() {
   offNote?.(); offNote = null;
   // הקו נסגר — מי שחיכה בתור יודע
   for (const item of queue.splice(0)) void dropped(item, 'קו השיחות נסגר');
+  // שיחה שהייתה באמצע — נגמרת עם הקו (אחרת הקו נשאר "תפוס" גם אחרי שעולה מחדש, וכל שיחה נכנסת לתור לתמיד)
+  if (current) { current.audio?.stop(); void finish('line-closed').catch(() => {}); }
   if (line) { line.conn.close(); line = null; }
 }
 
@@ -109,7 +111,7 @@ function callers() {
 const phoneOf = (wid) => (/@(c\.us|s\.whatsapp\.net)$/.test(String(wid ?? '')) || /^\d+$/.test(String(wid ?? '')) ? String(wid).replace(/@.*$/, '') : null);
 
 async function incoming(conn, info) {
-  // 📵 הקו תפוס (מספר אחד = שיחה אחת) — דוחים, ומי שהתקשר מקבל קישור לשיחה באפליקציה (בלי הגבלה)
+  // 📵 הקו תפוס (מספר אחד = שיחה אחת) — דוחים, ומי שהתקשר נכנס לתור: הבוט חוזר אליו כשהקו מתפנה
   if (current) {
     await conn.reject().catch(() => {});
     const busyPhone = phoneOf(info?.wid) ?? (/@lid$/.test(String(info?.wid ?? '')) ? await conn.phoneOfLid?.(String(info.wid), callers()).catch(() => null) : null);
@@ -131,6 +133,8 @@ async function incoming(conn, info) {
   c = { call: r.call, conn, audio: null, speech: [], speaking: false, heard: [], working: false, ended: false };
   c.ep = endpointerOf(c);
   current = c;
+  // התקשר בעצמו — כבר לא צריך לחזור אליו
+  unqueue(r.call.phone, (x) => x.callback);
   try {
     await conn.accept();
     c.audio = await conn.startAudio({ onPcm: (f) => (c.rt ? Rt.feed(c, f) : c.ep.feed(f)) });
@@ -203,7 +207,11 @@ async function dialOut(phone, intro, { requesterId = null, about = '' } = {}) {
 // 📵 קו אחד (17.12.26, ישראל: "נשארים עם מספר אחד… מי שמתקשר — מפנה אותו לשיחה כמו דרך האפליקציה, ככה זה לא תופס
 // מספר. וכשהבוט צריך להתקשר — תור, אחד אחרי השני")
 
-/** מי שהתקשר כשהקו תפוס — הודעה עם קישור לשיחה באפליקציה. פעם אחת בדקה למספר; רק למי שרשאי להתקשר */
+/**
+ * מי שהתקשר כשהקו תפוס — נכנס לתור, והבוט חוזר אליו כשהקו מתפנה (ישראל, 17.12.26: "שהבוט יחזור אליו כשהקו יתפנה").
+ * הודעה קצרה בוואטסאפ שיידע. רק למי שרשאי להתקשר; פעם אחת בדקה למספר (וואטסאפ מנסה שוב, וגם התראת "שיחה נכנסת").
+ * כבר בתור (גם בבקשה של עובד אחר: "תתקשרי לאלכס") — לא נכנס פעמיים.
+ */
 const BUSY_EVERY_MS = 60 * 1000;
 const busySent = new Map();
 async function busy(phone) {
@@ -213,12 +221,13 @@ async function busy(phone) {
   const user = userByPhone(n);
   if (!user || !WaCall.allowed(user)) return false;
   busySent.set(n, Date.now());
-  const root = appRoot();
-  const text = root
-    ? `📞 אני באמצע שיחה אחרת כרגע. אפשר לדבר איתי מיד מהאפליקציה:\n${root}/call.html\nאו לכתוב לי כאן.`
-    : '📞 אני באמצע שיחה אחרת כרגע. אפשר לדבר איתי מיד ממסך השיחה באפליקציה, או לכתוב לי כאן.';
-  log({ channel: 'private', chatId: `${n}@c.us`, userId: user.id, who: user.full_name, text: '[📞 שיחה בוואטסאפ]', action: 'voice_call', status: 'denied', result: 'הקו תפוס בשיחה אחרת — נשלח קישור לשיחה באפליקציה' });
-  await sendText(`${n}@c.us`, text).catch((err) => console.error('[משימון] 📞 הודעת "הקו תפוס" נכשלה:', err.message));
+  const queued = queue.some((x) => x.phone === n);
+  if (!queued) {
+    const bot = D.userPrefs(user.id)?.callVoice?.gender === 'male' ? 'חוזר' : 'חוזרת';
+    queue.push({ phone: n, intro: `שלום ${firstName(user.full_name)}, כאן הבוט של משימון — ${bot} אליך, ניסית להתקשר קודם. במה אפשר לעזור?`, requesterId: null, about: '', callback: true, at: Date.now() });
+  }
+  log({ channel: 'private', chatId: `${n}@c.us`, userId: user.id, who: user.full_name, text: '[📞 שיחה בוואטסאפ]', action: 'voice_call', status: 'ok', result: `הקו תפוס בשיחה אחרת — אחזור אליו כשיתפנה (בתור: ${queue.length})` });
+  await sendText(`${n}@c.us`, '📞 אני באמצע שיחה אחרת כרגע — אחזור אליך ברגע שהקו יתפנה.').catch((err) => console.error('[משימון] 📞 הודעת "הקו תפוס" נכשלה:', err.message));
   return true;
 }
 
@@ -231,6 +240,10 @@ function enqueue(phone, intro, { requesterId = null, about = '' } = {}) {
   queue.push({ phone, intro, requesterId, about, at: Date.now() });
   log({ channel: 'private', chatId: `${phone}@c.us`, text: '[📞 שיחה יוצאת]', action: 'voice_call', status: 'ok', result: `הקו תפוס — בתור (${queue.length})` });
 }
+/** מוציא מהתור את השיחות למספר הזה (שעונות על ‎which‎) */
+function unqueue(phone, which = () => true) {
+  for (let i = queue.length - 1; i >= 0; i--) if (queue[i].phone === phone && which(queue[i])) queue.splice(i, 1);
+}
 /** הקו התפנה — השיחה הבאה בתור. שיחה שפג תוקפה / שלא יצאה — מי שביקש אותה יודע (ולא נעלמת בשקט) */
 async function next() {
   while (queue.length && !current) {
@@ -242,6 +255,11 @@ async function next() {
 }
 async function dropped(item, why) {
   log({ channel: 'private', chatId: `${item.phone}@c.us`, text: '[📞 שיחה יוצאת]', action: 'voice_call', status: 'error', result: `ירדה מהתור: ${why}` });
+  // חזרה למי שהתקשר — הוא עצמו יודע שלא חזרתי
+  if (item.callback) {
+    await sendText(`${item.phone}@c.us`, `📞 לא הצלחתי לחזור אליך — ${why}. אפשר להתקשר שוב, או לכתוב לי כאן.`).catch(() => null);
+    return;
+  }
   const who = item.requesterId ? D.get("SELECT phone FROM users WHERE id = ? AND status = 'active'", item.requesterId) : null;
   if (!who?.phone || who.phone === item.phone) return;
   await sendText(`${who.phone}@c.us`, `📞 לא הצלחתי להתקשר${item.about ? ` ל*${item.about}*` : ''} — ${why}. אפשר לבקש שוב, או שאשלח הודעה לחזור אליך.`).catch(() => null);
