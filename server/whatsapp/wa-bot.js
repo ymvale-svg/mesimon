@@ -82,7 +82,7 @@ const Briefing = require('../meetings').Briefing;
 const Calendar = require('../meetings').Calendar;
 const Meetings = require('../meetings').Meetings;
 const Instinct = require('./instinct');
-const { stripInvisible, appRoot, sendFileTo, callFor, callRunner, isLinked, refreshState, staleIncoming, buttonReplyText, candidatesOf, chains, channel, checkState: checkStateRaw, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, HISTORY_TURNS, hooks, inHours, isConfigured, localDate, log, mailAlertUsers, markDone, unmarkDone, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, userByPhone, WALK, workHours } = require('./wa-base');
+const { stripInvisible, appRoot, sendFileTo, callFor, callRunner, isLinked, refreshState, staleIncoming, buttonReplyText, candidatesOf, chains, channel, checkState: checkStateRaw, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, HISTORY_TURNS, hooks, inHours, isConfigured, localDate, log, mailAlertUsers, markDone, unmarkDone, onDirect, orgUsers, parseJson, PICK_SHOWN, pickButtons, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, userByPhone, WALK, workHours } = require('./wa-base');
 const { analyzeGroup, bindGroup, listGroups, notifyAdmins, processGroup, processGroups, prune, recipientOf, sanitizeGroup } = require('./wa-groups');
 const { batchDraft, batchText, CANCEL, FORWARD_MAX, LIST_SHOWN, PLAIN_FEATURES, PLAIN_GREETING, PLAIN_HELP, PLAIN_INSIGHTS, PLAIN_LIST, PLAIN_TODAY, RANGES, READ_ALOUD, READ_ALOUD_DOWN, YES, actionOf, addForward, chatOf, checkDraft, clearForwards, draftText, emptyChat, featuresText, findContactCards, formatList, forwardsOf, helpText, localDay, readAloudAllowed, readAloudFile, readAloudText, saveChat, shortDate, sourceOf, understand, unknownReplied, withForwards } = require('./wa-private');
 const { askUser, deliver, flushOutbox, messageUser, messageUserNow, notifyAssignment, sendFilesToUser } = require('./wa-tasks');
@@ -837,8 +837,9 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
       return ask(`לא מצאתי את "${[name, org].filter(Boolean).join(' · ')}" ${where}.${why ? `\n⚠️ ${why}` : ''}\nכתבו שם אחר, או את כתובת המייל.`, 'הנמען לא נמצא');
     }
     if (candidates.length > 1) {
-      return out(pickText(name || org, candidates), { draft: { kind: 'email_pick', name: name || org, request, candidates: candidates.slice(0, PICK_SHOWN), taskId } },
-        { action: 'send_email', status: 'unclear', result: `${candidates.length} נמענים אפשריים ל"${name || org}"` });
+      const buttons = pickButtons(candidates);
+      return out(pickText(name || org, candidates), { draft: { kind: 'email_pick', name: name || org, request, candidates: candidates.slice(0, PICK_SHOWN), buttons, taskId } },
+        { action: 'send_email', status: 'unclear', result: `${candidates.length} נמענים אפשריים ל"${name || org}"`, ...(buttons.length ? { buttons } : {}) });
     }
     return composeTo(candidates[0], request, taskId);
   };
