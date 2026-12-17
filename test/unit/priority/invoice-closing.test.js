@@ -339,7 +339,7 @@ test('👔 movePayDay — מנהל מחלקה: לדחות ולהקדים, רק �
   assert.equal((await Payments.movePayDay(actor(admin), ref, '2027-03-15', { today: TODAY })).payDay, '2027-03-15');
 });
 
-test('🙋 מנהל מחלקה מרשה לעובד במחלקה להזיז תשלומים: רק את שלו, באותם כללים; ביטול, ועובד שעבר מחלקה — בלי הרשאה', async (t) => {
+test('🙋 מנהל מחלקה מרשה לעובד במחלקה להזיז תשלומים: רואה ומזיז את כל המחלקה, באותם כללים; ביטול, ועובד שעבר מחלקה — בלי הרשאה', async (t) => {
   reset();
   Fakes.priority(t, {});
   const TODAY = '2027-01-08';
@@ -368,8 +368,16 @@ test('🙋 מנהל מחלקה מרשה לעובד במחלקה להזיז תש�
   assert.equal((await Payments.report(actor(sec), { view: 'pending', bucket: '', today: TODAY })).canMove, 'dept');
   assert.equal((await Payments.movePayDay(actor(sec), mine, '2027-01-15', { today: TODAY })).payDay, '2027-01-15');
   assert.equal((await Payments.movePayDay(actor(sec), mine, '2027-03-15', { today: TODAY })).payDay, '2027-03-15');
-  // לא של עובד אחר במחלקה
-  await assert.rejects(Payments.movePayDay(actor(sec), `${CO}:receipt:S2`, '2027-03-15', { today: TODAY }), /שלך/);
+  // גם של עובד אחר במחלקה, ושל המנהלת — רואה ומזיזה; לא של מחלקה אחרת
+  item(`${CO}:receipt:S3`, { payDay: '2027-02-15', data: { owners: [boss.id] } });
+  item(`${CO}:receipt:S4`, { payDay: '2027-02-15', data: { owners: [stranger.id] } });
+  Payments._reset();   // הלוח נטען מחדש מהמסד
+  const seen = (await Payments.report(actor(sec), { view: 'pending', bucket: '', today: TODAY })).items.map((i) => i.docno).sort();
+  assert.deepEqual(seen, ['S1', 'S2', 'S3']);
+  assert.equal(Payments.hasMine(sec.id), true);
+  assert.equal((await Payments.movePayDay(actor(sec), `${CO}:receipt:S2`, '2027-03-15', { today: TODAY })).payDay, '2027-03-15');
+  assert.equal((await Payments.movePayDay(actor(sec), `${CO}:receipt:S3`, '2027-03-15', { today: TODAY })).payDay, '2027-03-15');
+  await assert.rejects(Payments.movePayDay(actor(sec), `${CO}:receipt:S4`, '2027-03-15', { today: TODAY }), /המחלקה שלך/);
   // מועד שקבעו הכספים — לא
   await Payments.movePayDay(actor(admin), mine, '2027-04-15', { today: TODAY });
   await assert.rejects(Payments.movePayDay(actor(sec), mine, '2027-05-15', { today: TODAY }), /מחלקת הכספים/);
@@ -381,6 +389,9 @@ test('🙋 מנהל מחלקה מרשה לעובד במחלקה להזיז תש�
   // ביטול
   Payments.setMover(actor(boss), sec.id, false);
   await assert.rejects(Payments.movePayDay(actor(sec), mine, '2027-03-15', { today: TODAY }), (e) => e.status === 403);
+  // בלי ההרשאה — שוב רואה רק את שלה
+  const after = (await Payments.report(actor(sec), { view: 'pending', bucket: '', today: TODAY })).items.map((i) => i.docno);
+  assert.deepEqual(after, ['S1']);
   assert.deepEqual(D.getSetting(Payments.MOVERS, {}), {});
 });
 

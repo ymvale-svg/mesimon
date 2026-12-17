@@ -633,7 +633,9 @@ function hasMine(userId) {
   const id = Number(userId);
   if (!id) return false;
   // מנהל מחלקה — גם מה שהעובדים שלו העבירו
-  const ids = [id, ...Access.teamOf(id)];
+  // 🙋 עובד שהמנהל הרשה לו להזיז תשלומים — כל המחלקה של המנהל
+  const boss = delegatedBy({ type: 'user', id });
+  const ids = [id, ...Access.teamOf(id), ...(boss ? [boss.id, ...Access.teamOf(boss.id)] : [])];
   // 🏗️ מנהל פרויקט — גם מה שבפרויקטים שלו (03.12.26)
   const proj = Projects.of(id);
   if (cache) return cache.items.some((i) => i.owners?.some((o) => ids.includes(o)) || proj.has(i.company, i.project?.code, i.project?.name));
@@ -808,7 +810,9 @@ function fromStage(view, today, openIvs = new Set(), openDocs = new Set()) {
  */
 function viewer(actor) {
   const all = Access.can(actor, 'payments');
-  const team = all ? new Set() : Access.teamOf(actor.id);   // מנהל מחלקה — מה שהעובדים שלו יזמו
+  // מנהל מחלקה — מה שהעובדים שלו יזמו. 🙋 עובד שהמנהל הרשה לו להזיז תשלומים (17.12.26) — כל המחלקה של המנהל, כמו המנהל
+  const boss = all ? null : delegatedBy(actor);
+  const team = all ? new Set() : new Set([...Access.teamOf(actor.id), ...(boss ? [...Access.teamOf(boss.id), boss.id] : [])]);
   const mine = mineOf(actor);
   // 🏗️ מנהל פרויקט — כל השורות של הפרויקטים שלו, גם כשמישהו אחר יזם (03.12.26)
   const proj = Projects.of(actor.id);
@@ -989,7 +993,7 @@ const managesDept = (actor) => Boolean(actor?.type === 'user' && D.get('SELECT 1
 const runOpen = (today = todayIL()) => activeClose(today)?.run !== nextRun(today);
 /**
  * 🙋 עובד שמנהל המחלקה הרשה לו להזיז תשלומים (17.12.26, ישראל): ‎payments_movers‎ — ‎{ [userId]: { by, at } }‎. ההרשאה בתוקף רק כל עוד
- * מי שנתן אותה עדיין מנהל את המחלקה של העובד. העובד מזיז רק תשלומים שהוא רואה (שלו) ובמחלקה של המנהל, באותם כללים של המנהל.
+ * מי שנתן אותה עדיין מנהל את המחלקה של העובד. העובד רואה ומזיז את כל התשלומים של המחלקה של המנהל (‎viewer‎), באותם כללים של המנהל.
  */
 const MOVERS = 'payments_movers';
 const moversMap = () => D.getSetting(MOVERS, {}) ?? {};
@@ -1039,7 +1043,7 @@ async function movePayDay(actor, ref, to = '', { today = todayIL() } = {}) {
   const row = D.get('SELECT ref, stage, pay_day, data FROM payment_items WHERE org_id = ? AND ref = ?', ORG, String(ref ?? ''));
   if (!row) fail('השורה לא נמצאה — לרענן את הלוח', 404);
   const it = { ...json(row.data, {}), ref: row.ref };
-  if (manager && (!viewer(actor).sees(it) || !viewer(boss).sees(it))) fail(boss === actor ? 'אפשר להזיז רק תשלומים של המחלקה שלך' : 'אפשר להזיז רק תשלומים שלך במחלקה', 403);
+  if (manager && (!viewer(actor).sees(it) || !viewer(boss).sees(it))) fail('אפשר להזיז רק תשלומים של המחלקה שלך', 403);
   if (row.stage !== 'open') fail('השורה כבר לא ממתינה לתשלום — לרענן את הלוח', 409);
   const target = String(to ?? '').trim();
   if (target && !/^\d{4}-(0[1-9]|1[0-2])-15$/.test(target)) fail('מועד לא תקין — רק ה-15 בחודש', 400);

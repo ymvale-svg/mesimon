@@ -2195,7 +2195,7 @@
     main.querySelector('.pay-movers-go')?.addEventListener('click', (e) => {
       const b = e.currentTarget;
       const { pop } = popAt(b, `<div class="pay-pop-h">מי במחלקה מזיז תשלומים</div>
-        <p class="muted small">עובד מסומן יכול להזיז את התשלומים שלו ל-15 אחר, כל עוד הכספים לא סגרו את הרשימה, ולא מועד שקבעו הכספים.</p>
+        <p class="muted small">עובד מסומן רואה את כל התשלומים של המחלקה ויכול להזיז אותם ל-15 אחר, כל עוד הכספים לא סגרו את הרשימה, ולא מועד שקבעו הכספים.</p>
         <ul class="pay-movers-l">${r.movers.team.map((u) => `<li><label><input type="checkbox" data-u="${u.id}" ${u.on ? 'checked' : ''}> ${esc(u.name)}</label></li>`).join('')}</ul>`, 'מי במחלקה מזיז תשלומים');
       pop.addEventListener('change', (ev) => {
         const cb = ev.target.closest('input[data-u]');
