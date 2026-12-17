@@ -173,6 +173,7 @@ const HIDDEN = {
 
 /** מצב פנימי של הקוד — לא הגדרה. מפתחות מדויקים */
 const INTERNAL = new Set([
+  'bot_fixes', 'bot_fix_scanned_until', // 🛠 תיקונים אוטומטיים לבוט — מה הוצע, אושר, מוזג; ועד מתי נסרק היומן (‎bot-review.js‎)
   'telegram_session', // ✈️ מפתח ההתחברות של חשבון הטלגרם של הבוט — מוצפן (‎integrations/telegram.js‎)
   'agents_health_last', 'ai_morning_last', 'boot_count', 'dup_scan_last', 'installed_at', 'mail_remind_since',
   'migr_bot_pilot_open', 'migr_memory_always_on', 'migr_memory_conservative', 'org_merge_last', 'org_merge_rounds', 'org_refresh_last',

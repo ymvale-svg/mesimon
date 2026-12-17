@@ -8,6 +8,7 @@
  * מייבא רק מהשכבות שמתחתיו (עד ‎wa-meeting‎); הניתוב עצמו נשאר ב-‎wa-bot.js‎.
  */
 const WaUi = require('./wa-ui');
+const BotReview = require('./bot-review');
 const Workdays = require('../core').Workdays;
 const DayDigest = require('../agents').DayDigest;
 const MailPush = require('../mail').MailPush;
@@ -704,6 +705,32 @@ async function flowMeetingAudioRequest({ actor, out, t }) {
     const armed = MeetingAudio.arm(actor.id, t);
     if (armed) return out(armed, { draft: null }, { action: 'meeting_audio', status: 'ok', result: 'ממתין להקלטת פגישה' });
   }
+  return NEXT;
+}
+
+// 🛠 תיקון לבוט לאישור (‎bot_fix‎, ‎bot-review.js‎): "כן" — מאושר, והסוקר ממזג ומפרסם בסבב הבא; "לא" — נדחה; משהו אחר — נושא חדש
+async function flowOnBotFix(ctx) {
+  let { actor, dry, keep, out, state, t } = ctx;
+  if (state.draft?.kind === 'bot_fix' && state.awaiting) {
+    const n = WaUi.normalize(t);
+    const yes = WaUi.YES.test(n);
+    if (yes || WaUi.NO.test(n) || CANCEL.test(t)) {
+      const id = state.draft.id;
+      const f = BotReview.botFix(id);
+      if (!f || f.status !== 'pending') {
+        return out(`ℹ️ על תיקון #${id} כבר הוחלט (${f?.status === 'rejected' ? 'נדחה' : f ? 'אושר' : 'לא קיים'}) — לא שיניתי כלום.`, { draft: null }, { action: 'bot_fix', status: 'ok', result: `תיקון #${id}: כבר הוחלט` });
+      }
+      if (actor.type !== 'user' || !['superadmin', 'admin'].includes(actor.role)) {
+        return out('רק מנהל מערכת מאשר תיקונים.', { draft: null }, { action: 'bot_fix', status: 'denied', result: `תיקון #${id}: לא מנהל` });
+      }
+      if (!dry) BotReview.setBotFix(id, yes ? 'approved' : 'rejected', { by: { id: actor.id, name: actor.name ?? '' } });
+      return out(yes ? `👍 תיקון #${id} אושר — אמזג ואפרסם בסבב הבא (עד שעה), ואעדכן כאן.` : `👍 תיקון #${id} נדחה — לא יוצע שוב.`,
+        { draft: null }, { action: 'bot_fix', status: 'ok', result: `תיקון #${id} ${yes ? 'אושר' : 'נדחה'}: ${f.title}`.slice(0, 300) });
+    }
+    keep.draft = null;
+    state = { ...state, draft: null, awaiting: false };
+  }
+  ctx.state = state;
   return NEXT;
 }
 
@@ -1620,5 +1647,5 @@ const DRAFT_ONLY = /(?:(?:בלי|לא\s+משנה|אין\s+לי\s+(?:את\s+)?|ע
 module.exports = {
   flowCallMe,
   CAL_WISH, taskWithCalendar, flowOnTaskCalendar, itemList,
-  SEND_NOW, DRAFT_ONLY, BOQ_REQUEST, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowPriorityTopic, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowTelegramSetup, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowIntentPurchase, flowPdList, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels
+  SEND_NOW, DRAFT_ONLY, BOQ_REQUEST, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowPriorityTopic, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowTelegramSetup, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowIntentPurchase, flowPdList, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnBotFix, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels
 };
