@@ -88,3 +88,14 @@ test('🎙️ שיחה בזמן אמת — בלי מפתח בשרת: 204 (השי
   assert.equal((await srv.api('POST', `/api/call/${callId}/may-end`, { cookie, body: { said: 'זהו, תודה' } })).json.ok, true);
   assert.equal((await srv.api('POST', `/api/call/${callId}/end`, { cookie, body: { reason: 'העובד נפרד' } })).status, 200);
 });
+
+test('🩺 מצב השיחות בשרת — למי שהשיחה פתוחה לו: ספריות, הקראה, זמן אמת (בלי סודות); בלי התחברות — 401', async () => {
+  assert.equal((await srv.api('GET', '/api/call/line')).status, 401);
+  const r = await srv.api('GET', '/api/call/line', { cookie });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(typeof r.json.line.libs, 'boolean', JSON.stringify(r.json));
+  assert.equal(r.json.line.tts, false, 'בבדיקה — בלי מפתח');
+  assert.equal(r.json.realtime.key, false);
+  assert.equal(r.json.review.github, false);
+  assert.doesNotMatch(r.text, /sk-|ghp_|token/i);
+});
