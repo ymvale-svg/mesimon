@@ -899,3 +899,33 @@ test('שער פריוריטי: "האם התשלום ל… בוצע?" — שאל�
   assert.equal(MyDocs.parse('האם התשלום לשלמה רכב בוצע?').wants.paid, true);
   assert.equal(MyDocs.isTopic('שלח מייל לספק שהתשלום יצא'), false, 'בקשה אחרת שמזכירה תשלום — לא');
 });
+
+// 🔎 סקירה 17.12.26: "האם שולם ל…?" הלך לסיכום "היום"; פעלים ("שהוצאתי", "ביצאה") נקראו כשם פריט; תיקון של השאלה
+// ("הכוונה למבואות?", "התכוונתי ל…") הגיע לתפריט
+test('שאלות תשלום מהיומן — לפריוריטי, בלי פעלים כמילות חיפוש', () => {
+  for (const t of ['האם שולם ליזרוביץ?', 'כבר שולמה לפולק?', 'האם התשלום האחרון שהכנסתי ליאללה דיגיטל שולמה?', 'האם התשלום להרים רועי על קיסריה בוצע']) {
+    assert.equal(MyDocs.isTopic(t), true, t);
+    assert.equal(MyDocs.parse(t).wants.paid, true, t);
+  }
+  assert.deepEqual(MyDocs.parse('האם התשלום האחרון שהכנסתי ליאללה דיגיטל שולמה?').words, ['ליאללה', 'דיגיטל']);
+  assert.deepEqual(MyDocs.parse('האם התשלום להרים רועי על קיסריה בוצע').words, ['להרימ', 'רועי', 'קיסריה']);
+  const q = MyDocs.parse('האם ההזמנה שהוצאתי לחיפה ביצאה?');
+  assert.deepEqual(q.kinds, ['order']);
+  assert.deepEqual(q.words, ['לחיפה'], 'הפעלים אינם שם של פריט');
+  assert.equal(MyDocs.isTopic('שולם לי המשכורת? תזכיר לי מחר'), false, 'תזכורת — לא');
+});
+
+test('תיקון של השאלה תוך רבע שעה ("הכוונה ל…", "התכוונתי ל…") — אותה שאלה מחדש', async (t) => {
+  reset();
+  const u = user({ role: 'admin' });
+  fake(t);
+  const topic = (text) => MyDocs.request(actor(u), text, { today: TODAY, topic: true });
+  await topic('האם ההזמנה שהוצאתי לחיפה ביצאה?');
+  assert.equal(MyDocs.correction(u.id, 'הכוונה למבואות?'), 'האם יש הזמנה במבואות');
+  assert.equal(MyDocs.correction(u.id, 'לא, התכוונתי לאלעד 50'), 'האם יש הזמנה באלעד 50');
+  await topic('האם התשלום להרים רועי על קיסריה בוצע');
+  assert.equal(MyDocs.correction(u.id, 'התכוונתי ל הרם רועי בנושא קיסריה'), 'האם שולם להרם רועי בנושא קיסריה');
+  assert.equal(MyDocs.correction(u.id, 'תודה רבה'), null, 'לא תיקון');
+  MyDocs._reset();
+  assert.equal(MyDocs.correction(u.id, 'הכוונה למבואות?'), null, 'בלי שאלה קודמת — לא');
+});

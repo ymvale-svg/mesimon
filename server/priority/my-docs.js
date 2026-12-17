@@ -108,7 +108,10 @@ const STOP = new Set(('של על את עם אם מה מתי איפה האם כב
   + 'חשבון החשבון חשבונית החשבונית חשבוניות המצב קורה קרה עומד עומדת נמצא נמצאת סטטוס ומתי מתי וכמה כמה נשאר יצא בכלל יש אין '
   + 'הפכה הפכו נפתחה נפתח נפתחו ממנה ממנו האם ספק עליה עליו נקלטה '
   + 'קבלת תעודת תשלומים חוזים דרישות חשבונות מגיע מגיעה מגיעים יגיע תגיע יגיעו הגיע הגיעה הגיעו היה היתה הייתה פעם עשו עשינו פתחו פתחנו פתוחה פתוחות פתוח האחרונה האחרונות אחרונה '
-  + 'תגיד תגידי תבדוק תבדקי בדוק תראה תראי רוצה לדעת בבקשה היום אתמול בפריוריטי פריוריטי לתשלום ישולם כבר ואם או גם רק בלבד משהו').split(' '));
+  + 'תגיד תגידי תבדוק תבדקי בדוק תראה תראי רוצה לדעת בבקשה היום אתמול בפריוריטי פריוריטי לתשלום ישולם כבר ואם או גם רק בלבד משהו '
+  // פעלים ומילות הקשר שאינם שם של פריט או ספק (סקירה 17.12.26: "האם ההזמנה שהוצאתי לחיפה ביצאה?")
+  + 'האחרון שהכנסתי הכנסתי בוצע בוצעה בוצעו התבצע התבצעה שהוצאתי הוצאתי הוצאנו שהוצאנו יצאה שיצאה יצאו נשלחה נשלח שנשלחה '
+  + 'התכוונתי הכוונה כוונתי בנושא לגבי').split(' '));
 
 const FINALS = { 'ך': 'כ', 'ם': 'מ', 'ן': 'נ', 'ף': 'פ', 'ץ': 'צ' };
 const norm = (s) => String(s ?? '').replace(/["'`״׳\-]/g, '').replace(/[ךםןףץ]/g, (c) => FINALS[c]).toLowerCase();
@@ -209,10 +212,13 @@ function isRequest(text) {
   if (WAIT_ME.test(t) || SENT_Q.test(t)) return true;
   if (COMMAND.test(t)) return false;
   if (ORDERED.test(t) || ORDER_Q.test(t)) return true;
+  // "האם שולם ליזרוביץ?" — שאלת תשלום לספק, גם בלי שם של מסמך (סקירה 17.12.26: הלכה לסיכום "היום")
+  if (PAID_TO.test(t)) return true;
   const status = PAID.test(t) || APPROVED.test(t) || WHERE.test(t) || HOW_MUCH.test(t) || INVOICE_Q.test(t);
   return status && isDocWord(t);
 }
 
+const PAID_TO = new RegExp(`(?<![${HE}])(?:שולם|שולמה|שולמו|שילמו|שילמנו|שילמתם)\\s+ל(?:[${HE}]{2,}|\\s)`);
 const isDocWord = (t) => Object.values(KIND_RE).some((re) => re.test(t)) || ANY_DOC.test(t) || CHECK.test(t) || /[A-Za-z]{2,3}\s*\d{4,}/.test(t);
 
 /**
@@ -923,6 +929,24 @@ function isRefine(userId, text) {
   return !r.rest.replace(FILLER, ' ').replace(/[^\u0590-\u05FFa-zA-Z0-9]/g, '').trim();
 }
 
+/*
+ * ↩️ תיקון של השאלה הקודמת תוך רבע שעה (סקירה 17.12.26): "הכוונה למבואות?", "לא, התכוונתי לאלעד 50",
+ * "התכוונתי ל הרם רועי" — אותה שאלה (הזמנה / תשלום) על מה שתוקן. ‎null‎ — לא תיקון, או שאין שאלה קודמת.
+ */
+const CORRECT = /^\P{L}*(?:לא[,.\s]+)?(?:התכוונתי|התכוונו|הכוונה|כוונתי|קיוונתי)\s*(?:(?:ל|ב)[-\s]?)?(.+?)[?？.!\s]*$/u;
+function correction(userId, text) {
+  const t = String(text ?? '').trim();
+  const last = lastAsk.get(Number(userId));
+  if (!t || t.length > 80 || !last || Date.now() - last.at > REFINE_MS) return null;
+  const m = t.match(CORRECT);
+  if (!m || !m[1].trim()) return null;
+  const rest = m[1].trim().replace(/^(?:ל|ב)\s+/, '');
+  const q = parse(last.text);
+  if (q.kinds.includes('order')) return `האם יש הזמנה ב${rest}`;
+  if (q.wants.paid) return `האם שולם ל${rest}`;
+  return `${last.text.replace(/[?？]+\s*$/, '')} ${rest}`;
+}
+
 async function request(actor, text, opts = {}) {
   const t = String(text ?? '').trim();
   if (actor?.type === 'user' && !isRequest(t) && isRefine(actor.id, t)) {
@@ -1122,4 +1146,4 @@ function alertErrors(errors) {
 
 const _reset = () => { prUsers = null; lastAsk.clear(); lastOrderAsk.clear(); };
 
-module.exports = { WAIT_ME, SENT_Q, KIND, KINDS, MINE_BTN, isRequest, isTopic, continuation, isRefine, dateRange, parse, request, answer, itemsNote, approvalOf, match, gather, render, _reset };
+module.exports = { WAIT_ME, SENT_Q, KIND, KINDS, MINE_BTN, isRequest, isTopic, continuation, correction, isRefine, dateRange, parse, request, answer, itemsNote, approvalOf, match, gather, render, _reset };
