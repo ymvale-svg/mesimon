@@ -46,3 +46,8 @@ test('📞 כפתור השפורפרת — ‎actor.voiceCall‎ למי שהשי
   assert.equal(r.status, 200, r.text);
   assert.equal(r.json.actor.voiceCall, true);
 });
+
+test('⚡ הקראה בזרם (GET) — בלי מפתח בשרת: 204, והדפדפן מקריא בעצמו; בלי התחברות — 401', async () => {
+  assert.equal((await srv.api('GET', '/api/call/tts?text=%D7%A9%D7%9C%D7%95%D7%9D')).status, 401);
+  assert.equal((await srv.api('GET', '/api/call/tts?text=%D7%A9%D7%9C%D7%95%D7%9D', { cookie })).status, 204);
+});

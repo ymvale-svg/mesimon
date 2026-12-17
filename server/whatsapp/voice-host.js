@@ -16,7 +16,7 @@ const VoiceSpeech = require('./voice-speech');
 const WaUi = require('./wa-ui');
 
 const SKILL = Paths.skill('voice-call.md');
-const RECENT = 10;
+const RECENT = 16;
 
 const VOICE_PREFS = {
   type: 'object',
@@ -24,9 +24,10 @@ const VOICE_PREFS = {
     speed: { type: 'string', enum: ['', 'slower', 'faster', 'normal'] },
     gender: { type: 'string', enum: ['', 'female', 'male'] },
     style: { type: 'string' },
-    pause: { type: 'string', enum: ['', 'longer', 'shorter', 'normal'] }
+    pause: { type: 'string', enum: ['', 'longer', 'shorter', 'normal'] },
+    address: { type: 'string', enum: ['', 'female', 'male'] }
   },
-  required: ['speed', 'gender', 'style', 'pause'],
+  required: ['speed', 'gender', 'style', 'pause', 'address'],
   additionalProperties: false
 };
 const FRONT_SCHEMA = {
@@ -48,7 +49,9 @@ const VOICE_SCHEMA = {
   additionalProperties: false
 };
 
-const transcript = (recent) => (recent ?? []).slice(-RECENT).map((x) => `${x.who === 'user' ? 'העובד' : 'הבוט'}: ${x.text}`).join('\n') || '(תחילת השיחה)';
+const transcript = (recent) => (recent ?? []).slice(-RECENT).map((x) => (x.who === 'note' ? x.text : `${x.who === 'user' ? 'העובד' : 'הבוט'}: ${x.text}`)).join('\n') || '(תחילת השיחה)';
+/** איך לפנות לעובד — רק ממה שהוא אמר על עצמו או ביקש (לא לפי השם); לא ידוע — ניטרלי */
+const addressLine = (a) => `פנייה לעובד: ${a === 'female' ? 'לשון נקבה' : a === 'male' ? 'לשון זכר' : 'לא ידוע — ניסוח ניטרלי, בלי זכר / נקבה'}`;
 const skill = () => fs.readFileSync(SKILL, 'utf8');
 const clean = (s) => VoiceSpeech.plain(String(s ?? ''));
 
@@ -59,7 +62,8 @@ const clean = (s) => VoiceSpeech.plain(String(s ?? ''));
  */
 const PAUSE = 1;
 function applyVoice(prefs = {}, v = {}) {
-  const next = { speed: prefs.speed ?? 1.15, gender: prefs.gender ?? '', style: prefs.style ?? '', pause: prefs.pause ?? PAUSE };
+  const next = { speed: prefs.speed ?? 1.15, gender: prefs.gender ?? '', style: prefs.style ?? '', pause: prefs.pause ?? PAUSE, address: prefs.address ?? '' };
+  if (v.address) next.address = v.address;
   if (v.pause === 'longer') next.pause = Math.min(3, +(next.pause + 0.6).toFixed(1));
   if (v.pause === 'shorter') next.pause = Math.max(0.4, +(next.pause - 0.3).toFixed(1));
   if (v.pause === 'normal') next.pause = PAUSE;
@@ -70,19 +74,19 @@ function applyVoice(prefs = {}, v = {}) {
   if (v.style) next.style = String(v.style).slice(0, 200);
   return next;
 }
-const voiceChanged = (v) => Boolean(v && (v.speed || v.gender || v.style || v.pause));
+const voiceChanged = (v) => Boolean(v && (v.speed || v.gender || v.style || v.pause || v.address));
 
 /**
  * ‎{ route: 'bot'|'host', text, reply, end, voice }‎ — ‎text‎ לבוט, ‎reply‎ לומר עכשיו (ב-‎host‎ — התשובה; ב-‎bot‎ — התנצלות
  * קצרה לפני תשובת הבוט, או ריק), ‎end‎ — לסיים את השיחה, ‎voice‎ — שינוי בקול (או ‎null‎).
  */
-async function front({ said, recent = [], lastBot = '' }) {
+async function front({ said, recent = [], lastBot = '', address = '' }) {
   const pass = { route: 'bot', text: said, reply: '', end: false, voice: null };
   if (!Claude.isEnabled()) return pass;
   try {
     const out = await Claude.json({
       feature: 'bot.call', system: skill(), schema: FRONT_SCHEMA, effort: 'low', live: true, light: true,
-      content: [{ type: 'text', text: `משימה: front\n\nהשיחה עד כה:\n${transcript(recent)}\n\nהבוט שאל / אמר אחרון: ${lastBot || '(כלום)'}\n\nהעובד אמר עכשיו:\n<<<\n${String(said).slice(0, 1500)}\n>>>` }]
+      content: [{ type: 'text', text: `משימה: front\n\n${addressLine(address)}\n\nהשיחה עד כה:\n${transcript(recent)}\n\nהבוט שאל / אמר אחרון: ${lastBot || '(כלום)'}\n\nהעובד אמר עכשיו:\n<<<\n${String(said).slice(0, 1500)}\n>>>` }]
     });
     const reply = clean(out.reply);
     const voice = voiceChanged(out.voice) ? out.voice : null;
@@ -122,13 +126,13 @@ function safeAnswer(answer, buttons) {
  * תשובת הבוט ← דיבור. ‎full‎ — המלאה נשלחה בוואטסאפ. ‎answer‎ — לא לומר: לענות לבוט בכפתור הזה (שאלה שלא שייכת לשיחה).
  * @returns {Promise<{text: string, full: boolean, answer: string}>}
  */
-async function voice({ message, buttons = [], recent = [] }) {
+async function voice({ message, buttons = [], recent = [], address = '' }) {
   const rule = { ...VoiceSpeech.toSpeech(message, buttons), answer: '' };
   if (!Claude.isEnabled() || simple(message, buttons)) return rule;
   try {
     const out = await Claude.json({
       feature: 'bot.call', system: skill(), schema: VOICE_SCHEMA, effort: 'low', live: true, light: true,
-      content: [{ type: 'text', text: `משימה: voice\n\nהשיחה עד כה:\n${transcript(recent)}\n\nמה שהבוט כתב:\n<<<\n${String(message).slice(0, 4000)}\n>>>\n\nאפשרויות (כפתורים): ${buttons.length ? buttons.join(' | ') : '(אין)'}\n${rule.full ? 'התשובה המלאה נשלחה לעובד בוואטסאפ.' : ''}` }]
+      content: [{ type: 'text', text: `משימה: voice\n\n${addressLine(address)}\n\nהשיחה עד כה:\n${transcript(recent)}\n\nמה שהבוט כתב:\n<<<\n${String(message).slice(0, 4000)}\n>>>\n\nאפשרויות (כפתורים): ${buttons.length ? buttons.join(' | ') : '(אין)'}\n${rule.full ? 'התשובה המלאה נשלחה לעובד בוואטסאפ.' : ''}` }]
     });
     const answer = safeAnswer(out.answer, buttons);
     if (answer) return { text: '', full: false, answer };

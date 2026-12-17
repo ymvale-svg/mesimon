@@ -59,4 +59,22 @@ async function speakPcm(text, opts = {}) {
   return { pcm: Buffer.from(await res.arrayBuffer()), rate: 24000 };
 }
 
-module.exports = { isEnabled, speak, speakPcm };
+/*
+ * ⚡ ‎{ stream, mime }‎ — MP3 בזרם: הדפדפן מתחיל להשמיע מהבייטים הראשונים, בלי לחכות לקובץ כולו (17.12.26, ישראל:
+ * "שיחה כמו בין אנשים — מקסימום שנייה"). ‎stream‎ — ‎ReadableStream‎ של ‎fetch‎. נכשל לפני שהתחיל — זורק.
+ */
+async function speakStream(text, opts = {}) {
+  if (!isEnabled()) throw new Error('ההקראה אינה מוגדרת (OPENAI_API_KEY)');
+  const input = String(text ?? '').trim().slice(0, MAX_CHARS);
+  if (!input) throw new Error('אין מה להקריא');
+  const res = await fetch(URL, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${key()}`, 'content-type': 'application/json' },
+    body: body(input, opts, 'mp3'),
+    signal: AbortSignal.timeout(30000)
+  });
+  if (!res.ok || !res.body) throw new Error(`OpenAI (הקראה) החזיר ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  return { stream: res.body, mime: 'audio/mpeg' };
+}
+
+module.exports = { isEnabled, speak, speakPcm, speakStream };

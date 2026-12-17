@@ -116,6 +116,11 @@
       speechSynthesis.speak(u);
     });
   }
+  /** ⚡ בזרם: כתובת שה-‎<audio>‎ מנגן ממנה מהבייטים הראשונים — למשפט שנאמר מיד (אין מה שמתנגן לפניו) */
+  function streamFor(text) {
+    if (!state.tts) return null;
+    return `/api/call/tts?callId=${encodeURIComponent(state.callId || '')}&text=${encodeURIComponent(text.slice(0, 1500))}`;
+  }
   async function audioFor(text) {
     if (!state.tts) return null;
     try {
@@ -128,16 +133,21 @@
     return new Promise((resolve) => {
       const a = state.audio; a.src = url;
       // ‎hush‎ עוצר באמצע — ‎pause‎ לא מפעיל ‎onended‎, אז משחררים מכאן
-      state.stopPlay = () => { state.stopPlay = null; URL.revokeObjectURL(url); resolve(); };
-      a.onended = a.onerror = () => state.stopPlay?.();
-      a.play().catch(() => resolve());
+      const done = (ok) => { state.stopPlay = null; if (url.startsWith('blob:')) URL.revokeObjectURL(url); resolve(ok); };
+      state.stopPlay = () => done(true);
+      a.onended = () => done(true);
+      // נכשל (204 — אין מפתח בשרת, תקלה) — ‎false‎: הקול של המכשיר יקריא במקום
+      a.onerror = () => done(false);
+      a.play().catch(() => done(false));
     });
   }
   // תור הקראה: הקול של המשפט הבא נטען בזמן שהנוכחי מושמע
   function say(text, kind = 'reply') {
     if (kind !== 'progress') state.last = text;
     // ✍️ השורה נכתבת כשהבוט מתחיל לומר אותה, מילה אחרי מילה בקצב הדיבור — לא לפני (17.12.26)
-    state.queue.push({ text, kind, audio: audioFor(text) });
+    // המשפט הראשון (אין מה שמתנגן) — בזרם, מיד; הבאים — נטענים במלואם בזמן שהקודם מתנגן
+    const first = !state.speaking && !state.queue.length;
+    state.queue.push({ text, kind, audio: first ? Promise.resolve(streamFor(text)) : audioFor(text) });
     if (!state.speaking) void drain();
   }
   async function drain() {
@@ -149,7 +159,7 @@
       if (state.ended || !state.speaking) break;
       state.current = item.text;
       const typing = typeOut(item.text, item.kind === 'progress' ? 'progress' : 'bot', url);
-      if (url) await playUrl(url); else await speakDevice(item.text);
+      if (!url || !(await playUrl(url))) { if (state.speaking && !state.ended) await speakDevice(item.text); }
       typing.finish();
       state.spokeAt = Date.now();
     }
