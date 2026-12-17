@@ -137,9 +137,11 @@ function sinkOf(call, out) {
       if (done) call.done.push(firstLine(message).replace(/^\s*✅\s*/, ''));
       // 🎙️ בזמן אמת — מה שהבוט כתב, כטקסט נקי; המודל אומר אותו בקול (בלי שכבת ה-AI של ‎voice‎). ✅ ← ‎kind: 'done'‎ —
       // רק אז המודל אומר שמשהו בוצע (באג 17.12.26: "אמר שהוא שלח לרכש למרות שהוא טרם שלח")
+      // הכפתורים — בנפרד (‎options‎): זו השאלה של עכשיו, לא משפט בתוך הטקסט (באג 17.12.26: מהטיוטא נבחר "ב*סיום* —
+      // רק המזוהים או לחכות" כאילו זו השאלה, במקום "סיום / פרויקט אחר / ביטול")
       if (call.raw) {
-        const opts = buttons?.length ? ` (אפשרויות: ${buttons.map((b) => VoiceSpeech.plain(b)).join(' / ')})` : '';
-        emit(call, out, `${VoiceSpeech.plain(message)}${opts}`, done ? 'done' : 'bot');
+        emit(call, out, VoiceSpeech.plain(message), done ? 'done' : 'bot');
+        if (buttons?.length && out.length) out[out.length - 1].options = buttons.map((b) => VoiceSpeech.plain(b).replace(/[.\s]+$/, '')).filter(Boolean);
         return id;
       }
       const s = await VoiceHost.voice({ message, buttons: buttons ?? [], recent: call.recent, address: call.voice.address });

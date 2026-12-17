@@ -448,7 +448,7 @@
         if (res.ok) {
           const lines = (await res.json()).lines || [];
           const of = (done) => lines.filter((l) => (l.kind === 'done') === done).map((l) => l.text).filter(Boolean);
-          output = { say: of(false).join('\n') || '(הבוט לא ענה כלום)', done: of(true) };
+          output = { say: of(false).join('\n') || '(הבוט לא ענה כלום)', options: [...lines].reverse().find((l) => l.options?.length)?.options ?? [], done: of(true) };
           if (!output.done.length) output.note = 'שום דבר עוד לא בוצע — לא לומר "נשלח" / "נכתב"';
         } else output = { error: await errorOf(res) };
       } else if (ev.name === 'set_voice') {

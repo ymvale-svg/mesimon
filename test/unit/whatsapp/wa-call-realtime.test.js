@@ -55,12 +55,13 @@ test('botTurn — מה שהבוט כתב, נקי (בלי "מה עוד?", בלי 
   await Call.end(call);
 });
 
-test('botTurn — שאלה עם כפתורים: האפשרויות נאמרות בסוגריים', async (t) => {
+test('botTurn — שאלה עם כפתורים: האפשרויות בנפרד (‎options‎ — השאלה של עכשיו)', async (t) => {
   Fakes.whatsapp(t);
   user({ phone: '972504200002' });
   const { call } = Call.open('0504200002');
   const lines = await Call.botTurn(call, 'היי');
-  assert.ok(lines.some((l) => /\(אפשרויות: .+\)/.test(l.text)), JSON.stringify(lines));
+  assert.ok(lines.some((l) => l.options?.length >= 2), JSON.stringify(lines));
+  assert.ok(lines.every((l) => !/אפשרויות:/.test(l.text)), 'האפשרויות — בנפרד, לא בטקסט');
   await Call.end(call);
 });
 
@@ -139,4 +140,23 @@ test('ההנחיות — העיקרון "הקול, לא המחבר": אומרי�
   assert.match(s, /רק מה שב-`done`/);
   assert.match(s, /לא "הבוט לא מצא"/);
   assert.match(s, /לעולם\s+לא מנתקים מעצמך/);
+});
+
+test('botTurn — טיוטא שמזכירה בחירה עתידית: ‎options‎ הם הכפתורים של עכשיו בלבד (באג: "הולך לי ישר לרק המזוהים")', async (t) => {
+  Fakes.whatsapp(t);
+  const Base = require('../../../server/whatsapp/wa-base');
+  user({ phone: '972504200008' });
+  const { call } = Call.open('0504200008');
+  t.mock.method(Bot, 'handleDirect', async (msg) => {
+    await Base.sendButtons(msg.chatId, '🛒 *דרישת רכש — 1 פריט*\n1. פטיש — 5\n🆕 פריט אחד לא נמצא בקטלוג. ב*סיום* תבחרו: רק המזוהים, או לחכות.', ['סיום 🏁', 'פרויקט אחר', 'ביטול 🗑️']);
+  });
+  const lines = await Call.botTurn(call, 'דרישת רכש למבואות חיפה חמישה פטישים');
+  assert.equal(lines.length, 1, JSON.stringify(lines));
+  assert.deepEqual(lines[0].options, ['סיום', 'פרויקט אחר', 'ביטול']);
+  assert.match(lines[0].text, /פטיש/);
+  await Call.end(call);
+});
+
+test('realtimeSession — התמלול בלי רמז מילים (בשקט הרמז "נשמע" ונשלח לבוט)', () => {
+  assert.equal(VoiceHost.realtimeSession().audio.input.transcription.prompt, undefined);
 });
