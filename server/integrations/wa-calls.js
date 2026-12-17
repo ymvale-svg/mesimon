@@ -33,8 +33,8 @@ const available = () => Boolean(load());
 const baseOf = (ch) => String(ch.api_url || 'https://api.green-api.com').replace(/\/+$/, '');
 const urlOf = (ch, method) => `${baseOf(ch)}/waInstance${ch.instance_id}/${method}/${ch.api_token}`;
 
-async function rest(ch, method, { http = 'POST', body = null } = {}) {
-  const res = await fetch(urlOf(ch, method), {
+async function rest(ch, method, { http = 'POST', body = null, query = '' } = {}) {
+  const res = await fetch(`${urlOf(ch, method)}${query}`, {
     method: http, signal: AbortSignal.timeout(15000),
     ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {})
   });
@@ -44,6 +44,25 @@ async function rest(ch, method, { http = 'POST', body = null } = {}) {
 }
 
 const ACTIVE = new Set(['inc-call', 'out-call', 'on-call']);
+
+/*
+ * 📇 מתקשר עם מזהה פנימי של וואטסאפ (‎…@lid‎) במקום מספר — המספר מאנשי הקשר של הבוט (‎getContacts‎: ‎id‎ = ‎9725…@c.us‎,
+ * ‎newChatId‎ = ה-‎lid‎ שלו). תיעוד Green API, ‎callsRtc‎ ← ‎info.wid‎. ‎'9725…' | null‎. מטמון — 10 דקות.
+ */
+const LID_TTL = 10 * 60 * 1000;
+let lidCache = { at: 0, key: '', map: new Map() };
+async function phoneOfLid(ch, wid) {
+  const key = `${ch.api_url}|${ch.instance_id}`;
+  if (lidCache.key !== key || Date.now() - lidCache.at > LID_TTL || !lidCache.map.has(wid)) {
+    const list = await rest(ch, 'getContacts', { http: 'GET', query: '?group=false' }).catch(() => null);
+    if (Array.isArray(list)) {
+      const map = new Map();
+      for (const c of list) if (c?.newChatId && /@c\.us$/.test(String(c.id ?? ''))) map.set(String(c.newChatId), String(c.id).replace(/@.*$/, ''));
+      lidCache = { at: Date.now(), key, map };
+    }
+  }
+  return lidCache.map.get(wid) ?? null;
+}
 
 /**
  * חיבור השיחות של הבוט. מתחבר מחדש לבד (500ms ← 10s); קוד 4xxx מהשרת — סירוב קבוע (אין Calls / אסימון שגוי).
@@ -184,6 +203,8 @@ function connect(ch, handlers = {}) {
   open();
   return {
     accept: () => rest(ch, 'callsAccept'),
+    /** 📇 מספר הטלפון של מזהה ‎…@lid‎ (אנשי הקשר של הבוט) — או ‎null‎ */
+    phoneOfLid: (wid) => phoneOfLid(ch, wid),
     /** 📞 שיחה יוצאת (‎callsDial‎): ‎chatId‎ — ‎9725…@c.us‎. ‎{ callId }‎; אחריו ‎startAudio‎ (ה-offer — רק אחרי שהחיוג התקבל) */
     dial: (chatId) => rest(ch, 'callsDial', { body: { chatId } }),
     reject: () => rest(ch, 'callsReject'),
