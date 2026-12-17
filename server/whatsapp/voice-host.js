@@ -144,4 +144,63 @@ async function voice({ message, buttons = [], recent = [], address = '' }) {
   }
 }
 
-module.exports = { front, voice, applyVoice, safeAnswer, direct };
+// ---------------------------------------------------------------------------
+// 🎙️ שיחה בזמן אמת (OpenAI Realtime) — ההגדרות של השיחה: הנחיות, קול, כלים (17.12.26)
+// ---------------------------------------------------------------------------
+
+const REALTIME_SKILL = Paths.skill('voice-realtime.md');
+const RT_VOICES = { female: 'marin', male: 'cedar' };
+/** כמה מהר לקבוע שהמשפט נגמר — לפי ‎voice.pause‎ (שנייה כברירת מחדל; "תן לי זמן לסיים" — ארוך יותר) */
+const eagerness = (pause = PAUSE) => (pause < 1 ? 'high' : pause < 1.3 ? 'auto' : pause < 2 ? 'medium' : 'low');
+const REALTIME_TOOLS = [
+  {
+    type: 'function', name: 'ask_bot',
+    description: 'מעביר לבוט של משימון את מה שהעובד אמר — כל בקשה לעבודה (דרישת רכש, קבלת סחורה, מייל, משימה, תזכורת, פריוריטי, מה יש היום) וכל תשובה לשאלה של הבוט. מחזיר את מה שהבוט ענה.',
+    parameters: { type: 'object', properties: { text: { type: 'string', description: 'מה שהעובד אמר, כמעט מילה במילה' } }, required: ['text'] }
+  },
+  {
+    type: 'function', name: 'set_voice',
+    description: 'משנה את הקול והקצב של השיחה לפי בקשת העובד, ושומר לפעם הבאה. שדה ריק — בלי שינוי.',
+    parameters: {
+      type: 'object',
+      properties: {
+        speed: { type: 'string', enum: ['', 'slower', 'faster', 'normal'] },
+        gender: { type: 'string', enum: ['', 'female', 'male'] },
+        pause: { type: 'string', enum: ['', 'longer', 'shorter', 'normal'], description: 'כמה לחכות לסוף משפט של העובד' },
+        address: { type: 'string', enum: ['', 'female', 'male'], description: 'לפנות לעובד בלשון נקבה / זכר' }
+      },
+      required: ['speed', 'gender', 'pause', 'address']
+    }
+  },
+  { type: 'function', name: 'end_call', description: 'מסיים את השיחה — אחרי פרידה, כשהעובד סיים.', parameters: { type: 'object', properties: {} } }
+];
+
+/**
+ * ההגדרות לשיחה בזמן אמת של העובד: ההנחיות (הסקיל + פנייה + שיחה קודמת), הקול והמהירות שלו, זיהוי סוף משפט וכלים.
+ * טהור (קורא רק את קובץ הסקיל) — לבדיקות.
+ */
+function realtimeSession({ voice: v = {}, recent = [] } = {}) {
+  const prefs = applyVoice(v);
+  const earlier = recent.filter((x) => x.who !== 'note');
+  const instructions = [
+    fs.readFileSync(REALTIME_SKILL, 'utf8'),
+    `\n## עכשיו\n\n${addressLine(prefs.address)}${prefs.style ? `\nסגנון שהעובד ביקש: ${prefs.style}` : ''}`,
+    earlier.length ? `\n## שיחה קודמת\n\n${transcript(recent)}` : ''
+  ].join('\n');
+  return {
+    instructions,
+    output_modalities: ['audio'],
+    audio: {
+      input: {
+        transcription: { model: 'gpt-4o-mini-transcribe', language: 'he' },
+        noise_reduction: { type: 'near_field' },
+        turn_detection: { type: 'semantic_vad', eagerness: eagerness(prefs.pause), create_response: true, interrupt_response: true }
+      },
+      output: { voice: RT_VOICES[prefs.gender] || RT_VOICES.male, speed: Math.min(1.5, Math.max(0.25, prefs.speed)) }
+    },
+    tools: REALTIME_TOOLS,
+    tool_choice: 'auto'
+  };
+}
+
+module.exports = { front, voice, applyVoice, safeAnswer, direct, realtimeSession, eagerness };

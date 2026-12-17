@@ -7,6 +7,10 @@
  *   GET  /api/call/:id/pending    — מה שהבוט אמר ברקע אחרי שהתור נגמר ("שלחתי") ← ‎{ lines }‎
  *   POST /api/call/:id/end        — ניתוק (סיכום בוואטסאפ)
  *   POST /api/call/tts            — ‎{ text, callId }‎ ← MP3 בקול של השיחה (204 — אין הקראה בשרת; הדפדפן מקריא בעצמו)
+ *   GET  /api/call/tts?text&callId — אותו דבר, בזרם (מתחיל לנגן מהבייטים הראשונים)
+ *   POST /api/call/realtime       — 🎙️ ‎{ callId }‎ ← מפתח זמני לשיחה בזמן אמת (OpenAI Realtime) ‎{ secret, model }‎; 204 — השיחה הרגילה
+ *   POST /api/call/:id/bot        — 🎙️ הכלי ‎ask_bot‎: ‎{ text }‎ ← ‎{ lines, hangup }‎ (מה שהבוט כתב, נקי)
+ *   POST /api/call/:id/voice      — 🎙️ הכלי ‎set_voice‎: ‎{ speed, gender, pause, address }‎ ← ‎{ voice }‎
  *
  * רק מי שברשימת "מי יכול להתקשר" (‎voice_call_users‎ — ריק = מנהל המערכת הראשי בלבד), ורק כעצמו. הבוט עושה
  * הכול כמו בוואטסאפ — שום דבר לא "מדומה": מייל נשלח, דרישה נכתבת (עם אותם אישורים).
@@ -16,6 +20,7 @@ const D = require('../core').Db;
 const WaCall = require('../whatsapp').WaCall;
 const Claude = require('../integrations').Claude;
 const Tts = require('../integrations').Tts;
+const Realtime = require('../integrations').Realtime;
 const { badRequest, forbidden, notFound, readJson, sendJson } = require('../core').HttpKit;
 
 const IDLE_MS = 10 * 60 * 1000;
@@ -89,6 +94,51 @@ function register(router) {
     live.delete(x.call.id);
     await WaCall.end(x.call);
     sendJson(res, 200, { ok: true });
+  });
+
+  /*
+   * 🎙️ שיחה בזמן אמת: מפתח זמני לשיחה אחת, עם ההנחיות, הקול והכלים של העובד. 204 — אין (כבוי / בלי מפתח / תקלה):
+   * הדפדפן ממשיך בשיחה הרגילה.
+   */
+  router.post('/api/call/realtime', async (req, res, ctx) => {
+    const actor = caller(ctx);
+    const b = await readJson(req);
+    const x = live.get(String(b.callId ?? ''));
+    if (!x || x.call.user.id !== actor.id) throw notFound('השיחה הסתיימה');
+    if (!D.getSetting('voice_call_realtime', true) || !Realtime.isEnabled()) { res.writeHead(204); res.end(); return; }
+    try {
+      const r = await Realtime.clientSecret(WaCall.realtimeSession(x.call));
+      x.realtime = true;
+      sendJson(res, 200, { secret: r.secret, model: r.model, expiresAt: r.expiresAt });
+    } catch (err) {
+      console.error('[משימון] 🎙️ שיחה בזמן אמת לא נפתחה — השיחה הרגילה:', err.message);
+      res.writeHead(204); res.end();
+    }
+  });
+
+  // 🎙️ ‎ask_bot‎ — המודל מעביר לבוט את מה שהעובד אמר; משפט אחד בכל פעם, לפי הסדר
+  router.post('/api/call/:id/bot', async (req, res, ctx) => {
+    const x = mine(ctx);
+    const b = await readJson(req);
+    const prev = x.chain ?? Promise.resolve();
+    let release;
+    x.chain = new Promise((r) => { release = r; });
+    await prev;
+    try {
+      const lines = await Claude.forUser(x.call.user.id, () => WaCall.botTurn(x.call, String(b.text ?? '').slice(0, 2000)));
+      // מה שימשיך ברקע — לשליפה (‎/pending‎)
+      x.call.speak = (text, kind) => x.pending.push({ text, kind, voice: x.call.voice });
+      sendJson(res, 200, { lines, hangup: Boolean(x.call.hangup) });
+    } finally { release(); }
+  });
+
+  // 🎙️ ‎set_voice‎ — הקול והקצב שהעובד ביקש (נשמר לשיחות הבאות)
+  router.post('/api/call/:id/voice', async (req, res, ctx) => {
+    const x = mine(ctx);
+    const b = await readJson(req);
+    const pick = (k, ok) => (ok.includes(b[k]) ? b[k] : '');
+    const voice = WaCall.setVoice(x.call, { speed: pick('speed', ['slower', 'faster', 'normal']), gender: pick('gender', ['female', 'male']), pause: pick('pause', ['longer', 'shorter', 'normal']), address: pick('address', ['female', 'male']) });
+    sendJson(res, 200, { voice });
   });
 
   // ⚡ הקראה בזרם — ‎<audio src>‎ מתחיל לנגן מהבייטים הראשונים (המשפט הראשון של כל תשובה)
