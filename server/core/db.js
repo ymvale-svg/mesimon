@@ -665,6 +665,23 @@ CREATE TABLE IF NOT EXISTS wa_messages (
 );
 CREATE INDEX IF NOT EXISTS idx_wa_messages_chat ON wa_messages(chat_id, processed, at);
 
+/*
+ * 📞 יומן השיחות הקוליות שהיו בהן סימני אי-הבנה (‎voice-review.js‎): התמליל, הסימנים והלקחים. נמחק אחרי 30 יום.
+ */
+CREATE TABLE IF NOT EXISTS voice_call_reviews (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id     INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  at          TEXT    NOT NULL,
+  reason      TEXT    NOT NULL DEFAULT '',
+  flags       TEXT    NOT NULL DEFAULT '[]',
+  log         TEXT    NOT NULL DEFAULT '[]',
+  personal    TEXT    NOT NULL DEFAULT '[]',
+  global      TEXT    NOT NULL DEFAULT '[]',
+  pr_url      TEXT    NOT NULL DEFAULT '',
+  error       TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_voice_call_reviews_at ON voice_call_reviews(at);
+
 /* שיחה פרטית של עובד עם הבוט: טיוטת המשימה שנבנית ושורות אחרונות להקשר */
 CREATE TABLE IF NOT EXISTS wa_chats (
   user_id     INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -2286,6 +2303,8 @@ const DEFAULT_SETTINGS = {
   mail_memory_enabled: true,
   wa_calls_enabled: false,                 // 📞 הבוט עונה לשיחות וואטסאפ (Green API Calls, ניסיון) — כבוי עד שמפעילים
   voice_call_priority_companies: 'test11', // 📞 בשיחה קולית — פריוריטי רק בחברת ההדגמה (17.12.26)
+  voice_call_review: true,                // 🎓 שיחה קולית: לומד מאי-הבנות — לקחים אישיים מיד, כלליים ב-PR (17.12.26)
+  voice_review_repo: 'ymvale-svg/mesimon', // 🎓 המאגר ל-PR של הלקחים (צריך GITHUB_TOKEN בשרת)
   voice_call_realtime: true,              // 🎙️ שיחה קולית בזמן אמת (OpenAI Realtime, 17.12.26) — כבוי: השיחה הרגילה
   voice_call_users: '',                    // 📞 שיחה קולית עם הבוט (ניסיון, 17.12.26) — ריק = מנהל המערכת הראשי בלבד
   mail_memory_auto: true,                  // כל עובד מחובר נסרק אוטומטית, בלי הפעלה ואישור עלות; השליטה — במסך הניהול

@@ -41,6 +41,7 @@ const FEATURES = Object.freeze({
   'bot.chat': '🤖 בוט — הבנת בקשה',
   'bot.voice': '🎤 בוט — פיצול הקלטה',
   'bot.call': '📞 בוט — שיחה קולית',
+  'bot.call_review': '🎓 בוט — לימוד משיחות קוליות',
   'bot.reminders': '⏰ בוט — תזכורות',
   'bot.solve': '🛠 בוט — פתרון תקלה',
   'bot.notice': '📢 בוט — מודעות',

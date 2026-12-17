@@ -20,6 +20,7 @@ const WaBot = require('./wa-bot');
 const { withCall, registerCall, userByPhone, log, sendText } = require('./wa-base');
 const VoiceSpeech = require('./voice-speech');
 const VoiceHost = require('./voice-host');
+const VoiceReview = require('./voice-review');
 const WhatsApp = require('../integrations').Whatsapp;
 const Priority = require('../integrations').Priority;
 const D = require('../core').Db;
@@ -81,7 +82,7 @@ function open(phone, { speak = null } = {}) {
   const call = {
     id: `${Date.now().toString(36)}${++seq}`, user, phone: n, chatId: `${n}@c.us`,
     buttons: [], asked: false, n: 0, turns: 0, done: [], startedAt: Date.now(), ended: false, speak: null,
-    recent: [], lastBot: '', hangup: false,
+    recent: [], log: [], lastBot: '', hangup: false,
     // 🔊 הקול של השיחה — "תדבר מהר יותר", "קול של אישה" משנים אותו (‎VoiceHost.applyVoice‎)
     // 🔊 הקול והקצב שהעובד ביקש בשיחה קודמת
     voice: VoiceHost.applyVoice(D.userPrefs(user.id).callVoice ?? {})
@@ -109,8 +110,16 @@ function open(phone, { speak = null } = {}) {
 }
 
 /** השיחה עד כה — להקשר של ה-AI */
-function remember(call, who, text) {
+/** תמליל השיחה ללימוד (‎voice-review.js‎) — כל מה שנאמר, עד 300 שורות */
+function logLine(call, who, text) {
+  if (!text || !call.log) return;
+  call.log.push({ who, text: String(text).slice(0, 600), at: Date.now() });
+  if (call.log.length > 300) call.log.shift();
+}
+
+function remember(call, who, text, logAs = who) {
   if (!text) return;
+  logLine(call, logAs, text);
   call.recent.push({ who, text: String(text).slice(0, 400) });
   if (call.recent.length > 24) call.recent.shift();
   if (who === 'bot') call.lastBot = text;
@@ -244,7 +253,13 @@ async function fromChat(call, msg) {
 // ---------------------------------------------------------------------------
 
 /** ההגדרות לשיחה: ההנחיות, הקול והקצב של העובד, והשיחה הקודמת (‎VoiceHost.realtimeSession‎) */
-const realtimeSession = (call) => VoiceHost.realtimeSession({ voice: call.voice, recent: call.recent });
+const realtimeSession = (call) => VoiceHost.realtimeSession({ voice: call.voice, recent: call.recent, lessons: VoiceReview.lessonsOf(call.user.id) });
+
+/** 🎙️ מה שנאמר בשיחה בזמן אמת ולא עבר בשרת — העובד (תמלול) והקול — לתמליל הלימוד */
+function heard(call, who, text) {
+  if (!call || call.ended || !['user', 'voice'].includes(who)) return;
+  logLine(call, who, String(text ?? '').trim());
+}
 
 /**
  * ‎ask_bot‎ — מה שהעובד אמר, ישר לבוט (כמו ‎hear‎ בלי שכבת ה-AI: המודל כבר הבין). התשובה — הטקסט שהבוט כתב, נקי,
@@ -260,7 +275,7 @@ async function botTurn(call, text, heard = '') {
   call.raw = true;
   call.asked = false;
   call.turns++;
-  remember(call, 'user', t);
+  remember(call, 'user', t, 'to_bot');
   try {
     await asBot(call, out, { phone: call.phone, chatId: call.chatId, id: `call-${call.id}-${++call.n}`, text: t, kind: 'textMessage', call: true });
   } catch (err) {
@@ -291,6 +306,8 @@ async function end(call, { reason = '' } = {}) {
   calls.delete(call.id);
   call.unregister?.();
   lastCalls.set(call.user.id, { at: Date.now(), recent: call.recent.filter((x) => x.who !== 'note').slice(-12) });
+  // 🎓 היו סימני אי-הבנה — לומדים (ברקע; לקח אישי — כבר לשיחה הבאה)
+  call.reviewed = VoiceReview.review(call, { reason });
   const sec = Math.round((Date.now() - call.startedAt) / 1000);
   log({ channel: 'private', chatId: call.chatId, userId: call.user.id, who: call.user.full_name, text: '[📞 שיחה]', action: 'voice_call', status: 'ok',
     result: `השיחה הסתיימה · ${sec} שנ׳ · ${call.turns} משפטים · ${call.done.length} פעולות${reason ? ` · ${String(reason).slice(0, 120)}` : ''}` });
@@ -302,4 +319,4 @@ async function end(call, { reason = '' } = {}) {
 
 const active = () => [...calls.values()];
 
-module.exports = { open, hear, end, active, allowed, callCompanies, botTurn, setVoice, realtimeSession, mayEnd, NOT_REGISTERED, MORE, MORES };
+module.exports = { open, hear, end, active, allowed, callCompanies, botTurn, setVoice, realtimeSession, mayEnd, heard, NOT_REGISTERED, MORE, MORES };
