@@ -4189,5 +4189,6 @@ Tiful360.register(router, {
   }
 });
 BotReview.register(router);
+require('../whatsapp').FileLinks.register(router);
 
 module.exports = { router, PRIORITIES, shapeTask, canSeeTask };
