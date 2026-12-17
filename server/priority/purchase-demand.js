@@ -1063,6 +1063,8 @@ async function sendMissing(user, s, mode) {
 async function waitForParts(user, s) {
   const err = await sendMissing(user, s, 'wait');
   if (err) return err;
+  // הבחירה נשמרת גם כשעוד לא נכתב דבר בפריוריטי — בדרישה הבאה לא שואלים שוב חברה ופרויקט (יומן 17.12.26)
+  Prefs.remember(user.id, { company: s.company, project: s.project, warehouse: s.warehouse });
   const w = missing(s).length;
   return { s: null, replies: [[`📨 אצל *${s.sentTo}* (רכש), בבוט ובמייל: ${w === 1 ? 'מק"ט אחד' : `${w} מק"טים`} לבנייה בהקדם.`,
     `⏳ *הדרישה נשמרה ומחכה לרכש* — ${s.items.length} ${s.items.length === 1 ? 'פריט' : 'פריטים'}. עוד לא נכתב דבר בפריוריטי.`,
