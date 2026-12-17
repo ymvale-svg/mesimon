@@ -17,7 +17,7 @@
  * מי שמחבר את השמע (טלפוניה, דפדפן) קורא ל-‎open‎ ← ‎hear‎ לכל משפט ← ‎end‎, ומקריא את מה ש-‎speak‎ מקבל.
  */
 const WaBot = require('./wa-bot');
-const { withCall, outsideCall, registerCall, userByPhone, log, sendText, firstName } = require('./wa-base');
+const { withCall, registerCall, userByPhone, log, sendText } = require('./wa-base');
 const VoiceSpeech = require('./voice-speech');
 const VoiceHost = require('./voice-host');
 const WhatsApp = require('../integrations').Whatsapp;
@@ -32,6 +32,9 @@ const NOT_OPEN = 'שלום, כאן הבוט של משימון. השיחה הקו
 const FAILED = 'משהו השתבש אצלי. אפשר לנסות שוב?';
 
 const calls = new Map(); // ‎id‎ → השיחה
+/** השיחה האחרונה של כל עובד — לחזרה אחרי ניתוק (‎RESUME_MS‎) */
+const lastCalls = new Map();
+const RESUME_MS = 30 * 60 * 1000;
 let seq = 0;
 
 const firstLine = (text) => String(text ?? '').split('\n').find((l) => l.trim())?.trim() ?? '';
@@ -80,7 +83,8 @@ function open(phone, { speak = null } = {}) {
     buttons: [], asked: false, n: 0, turns: 0, done: [], startedAt: Date.now(), ended: false, speak: null,
     recent: [], lastBot: '', hangup: false,
     // 🔊 הקול של השיחה — "תדבר מהר יותר", "קול של אישה" משנים אותו (‎VoiceHost.applyVoice‎)
-    voice: VoiceHost.applyVoice()
+    // 🔊 הקול והקצב שהעובד ביקש בשיחה קודמת
+    voice: VoiceHost.applyVoice(D.userPrefs(user.id).callVoice ?? {})
   };
   // ‎speak‎ — לאן נאמר מה שלא בתשובה למשפט (קובץ מהצ׳אט, עבודה ברקע) עד המשפט הראשון
   call.speak = speak;
@@ -88,7 +92,18 @@ function open(phone, { speak = null } = {}) {
   // 📎 מה שהעובד שולח בוואטסאפ בזמן השיחה (קובץ, הודעה) — לשיחה
   call.unregister = registerCall(call.chatId, (msg) => fromChat(call, msg));
   log({ channel: 'private', chatId: call.chatId, userId: user.id, who: user.full_name, text: '[📞 שיחה]', action: 'voice_call', status: 'ok', result: 'השיחה התחילה' });
-  const text = `שלום ${firstName(user.full_name)}, כאן הבוט של משימון. במה אפשר לעזור?`;
+  /*
+   * 🔁 חזרה אחרי ניתוק (17.12.26, ישראל: "ניתקתי, חוזר אחרי 10 דקות — שימשיך מאותו מקום"): עד 30 דקות — השיחה הקודמת
+   * בהקשר של ה-AI, האפשרויות שחיכו, והשאלה הפתוחה נשאלת שוב. מה שהבוט עצמו באמצעו (דרישה פתוחה) — ממשיך ממילא.
+   */
+  const prev = lastCalls.get(user.id);
+  lastCalls.delete(user.id);
+  let text = 'שלום, במה אפשר לעזור היום?';   // פתיחה קצרה, כמו בין אנשים ("בלי 'כאן הבוט של משימון'")
+  if (prev && Date.now() - prev.at < RESUME_MS) {
+    call.recent = [...prev.recent];
+    call.buttons = [...prev.buttons];
+    text = prev.question ? `שלום שוב, ממשיכים מאיפה שעצרנו. ${prev.question}` : 'שלום שוב, ממשיכים מאיפה שעצרנו. במה עוד אפשר לעזור?';
+  }
   remember(call, 'bot', text);
   return { ok: true, call, text };
 }
@@ -122,10 +137,6 @@ function sinkOf(call, out) {
       // שאלה שלא שייכת לשיחה (תפריט, הכרזה) — ה-AI עונה עליה לבד, והעובד לא שומע אותה
       if (s.answer && (call.auto ?? 0) < MAX_AUTO) { call.autoAnswer = s.answer; call.buttons = []; return id; }
       if (/^\s*✅/.test(String(message ?? ''))) call.done.push(firstLine(message).replace(/^\s*✅\s*/, ''));
-      // התשובה ארוכה מדי לדיבור — המלאה בוואטסאפ, כמו שהייתה נשלחת
-      if (s.full) {
-        void outsideCall(() => sendText(call.chatId, message)).catch((err) => console.error('[משימון] 📞 התשובה המלאה לא נשלחה בוואטסאפ:', err.message));
-      }
       emit(call, out, s.text, 'reply');
       // יש אפשרויות — זו שאלה, גם כשהמשפט לא נגמר ב-? (ובלי "מה עוד?" אחריה)
       if (buttons?.length) call.asked = true;
@@ -164,7 +175,7 @@ async function hear(call, said, speak = null) {
   remember(call, 'user', raw);
   if (text === raw && !VoiceHost.direct(raw)) {
     const f = await VoiceHost.front({ said: raw, recent: call.recent.slice(0, -1), lastBot });
-    if (f.voice) call.voice = VoiceHost.applyVoice(call.voice, f.voice);
+    if (f.voice) { call.voice = VoiceHost.applyVoice(call.voice, f.voice); D.setUserPref(call.user.id, 'callVoice', call.voice); }
     if (f.route === 'host') {
       emit(call, out, f.reply, 'reply');
       if (f.end) call.hangup = true;
@@ -223,11 +234,14 @@ async function end(call) {
   call.ended = true;
   calls.delete(call.id);
   call.unregister?.();
+  const q = String(call.lastBot ?? '');
+  lastCalls.set(call.user.id, { at: Date.now(), recent: call.recent.slice(-10), buttons: call.buttons ?? [], question: /\?\s*$/.test(q) && !MORES.includes(q) && !call.hangup ? q : '' });
   const sec = Math.round((Date.now() - call.startedAt) / 1000);
   log({ channel: 'private', chatId: call.chatId, userId: call.user.id, who: call.user.full_name, text: '[📞 שיחה]', action: 'voice_call', status: 'ok',
     result: `השיחה הסתיימה · ${sec} שנ׳ · ${call.turns} משפטים · ${call.done.length} פעולות` });
   if (!call.done.length) return;
-  await sendText(call.chatId, `📞 *מהשיחה עכשיו:*\n${call.done.map((d) => `✅ ${d}`).join('\n')}`)
+  // רק מה שבוצע — בלי היסטוריית השיחה
+  await sendText(call.chatId, `📞 *בשיחה עם הבוט:*\n${call.done.map((d) => `✅ ${d}`).join('\n')}`)
     .catch((err) => console.error('[משימון] 📞 סיכום השיחה לא נשלח:', err.message));
 }
 

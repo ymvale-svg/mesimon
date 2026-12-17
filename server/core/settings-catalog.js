@@ -248,7 +248,8 @@ const PERSONAL = {
   boardFilters: { ui: false }, boardView: { ui: false }, projectScope: { ui: false }, sidebar: { ui: false }, mobileFilter: { ui: false },
   projectOrder: { ui: false }, trackerProject: { ui: false }, trackerScope: { ui: false }, trackerColumns: { ui: false },
   trackerCollapsed: { ui: false }, homeLayout: { ui: false }, homeProject: { ui: false }, calendarUsers: { ui: false }, calendarDock: { ui: false },
-  whatsNewSeenAt: { ui: false }
+  whatsNewSeenAt: { ui: false },
+  callVoice: { label: '📞 שיחה קולית — מהירות הקול, קול, סגנון וכמה לחכות לסוף משפט (‎voice-host.js‎)', ui: false }
 };
 
 /** הלשוניות של "ההגדרות שלי" */

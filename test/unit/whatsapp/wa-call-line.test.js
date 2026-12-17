@@ -45,8 +45,8 @@ function fakeLine(t, { transcripts = [] } = {}) {
   D.setSetting('wa_calls_enabled', true);
   Line.check();
   t.after(() => { Line.stop(); D.setSetting('wa_calls_enabled', false); });
-  /** העובד אומר משפט: 600ms דיבור ואז שקט */
-  env.talk = () => { for (let i = 0; i < 30; i++) env.onPcm(tone(50)); for (let i = 0; i < 30; i++) env.onPcm(tone(6000)); for (let i = 0; i < 45; i++) env.onPcm(tone(50)); };
+  /** העובד אומר משפט: 600ms דיבור ואז 1.2 שניות שקט (סוף משפט — אחרי שנייה) */
+  env.talk = () => { for (let i = 0; i < 30; i++) env.onPcm(tone(50)); for (let i = 0; i < 30; i++) env.onPcm(tone(6000)); for (let i = 0; i < 60; i++) env.onPcm(tone(50)); };
   return { ops, played, spoken, env };
 }
 
@@ -68,7 +68,7 @@ test('שיחה נכנסת מעובד: עונה, אומר שלום, מקשיב �
   L.env.h.onIncoming({ id: 'c1', wid: '972504200001@c.us', name: 'דני' });
   await waitFor(() => L.spoken.length >= 1);
   assert.deepEqual(L.ops.slice(0, 1), [{ op: 'accept' }]);
-  assert.equal(L.spoken[0], 'שלום דני, כאן הבוט של משימון. במה אפשר לעזור?');
+  assert.equal(L.spoken[0], 'שלום, במה אפשר לעזור היום?');
   L.env.talk();
   await waitFor(() => L.spoken.length >= 3);
   const tr = L.ops.find((o) => o.op === 'transcribe');
@@ -119,7 +119,7 @@ test('לא נשמע דיבור (התמלול ריק) — "לא שמעתי טוב
   await waitFor(() => L.spoken.length >= 1);
   // משפט ארוך (מעל שנייה) שלא תומלל
   for (let i = 0; i < 80; i++) L.env.onPcm(tone(6000));
-  for (let i = 0; i < 45; i++) L.env.onPcm(tone(50));
+  for (let i = 0; i < 60; i++) L.env.onPcm(tone(50));
   await waitFor(() => L.spoken.length >= 2);
   assert.equal(L.spoken[1], 'סליחה, לא שמעתי טוב. אפשר לחזור על זה?');
   L.env.h.onEnd('hangup');

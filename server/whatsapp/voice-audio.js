@@ -57,7 +57,7 @@ function wav(pcm, rate) {
  *   דיבור קצר מ-‎minSpeechMs‎ (שיעול, טריקה) — נזרק.
  */
 class Endpointer {
-  constructor({ onUtterance, onSpeech = null, frameMs = 20, startMs = 160, endMs = 800, maxMs = 30000, prerollMs = 300, minSpeechMs = 300, minLevel = 600, ratio = 3, bargeMs = 600, bargeRatio = 1.5 } = {}) {
+  constructor({ onUtterance, onSpeech = null, frameMs = 20, startMs = 160, endMs = 650, maxMs = 30000, prerollMs = 300, minSpeechMs = 300, minLevel = 600, ratio = 3, bargeMs = 600, bargeRatio = 1.5 } = {}) {
     Object.assign(this, { onUtterance, onSpeech, frameMs, startMs, endMs, maxMs, prerollMs, minSpeechMs, minLevel, ratio, bargeMs, bargeRatio });
     this.noise = 200;
     this.reset();
