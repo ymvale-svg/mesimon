@@ -93,9 +93,10 @@ const phoneOf = (wid) => (/@(c\.us|s\.whatsapp\.net)$/.test(String(wid ?? '')) |
 
 async function incoming(conn, info) {
   if (current) { await conn.reject().catch(() => {}); return; }
-  const phone = phoneOf(info?.wid);
+  // וואטסאפ שולח לפעמים מזהה פנימי (‎…@lid‎) במקום מספר — מאנשי הקשר של הבוט (באג 17.12.26: "למה הוואטסאפ לא עונה?")
+  const phone = phoneOf(info?.wid) ?? (/@lid$/.test(String(info?.wid ?? '')) ? await conn.phoneOfLid?.(String(info.wid)).catch(() => null) : null);
   if (!phone) {
-    log({ channel: 'private', chatId: String(info?.wid ?? ''), who: info?.name || String(info?.wid ?? ''), text: '[📞 שיחה בוואטסאפ]', action: 'voice_call', status: 'denied', result: 'המספר לא ידוע (LID) — נדחתה' });
+    log({ channel: 'private', chatId: String(info?.wid ?? ''), who: info?.name || String(info?.wid ?? ''), text: '[📞 שיחה בוואטסאפ]', action: 'voice_call', status: 'denied', result: 'המספר לא ידוע (מזהה LID שלא נמצא באנשי הקשר של הבוט) — נדחתה' });
     await conn.reject().catch(() => {});
     return;
   }
