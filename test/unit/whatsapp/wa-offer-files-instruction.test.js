@@ -134,3 +134,10 @@ test('ציטוט של הודעה שאינה קובץ — לא מביא קובץ'
   assert.equal(toInstinct(wa).length, 0);
   assert.equal(Instinct.peekFile(u.id), null);
 });
+
+// יומן 16.12.26: אלבום של שתי תמונות — "כתבו לי בטקסט 🙏" על הודעת האלבום, ואז ההצעה על התמונות
+test('אלבום — אין "כתבו לי בטקסט" על הודעת הפתיחה (התמונות מגיעות בנפרד)', async (t) => {
+  const { wa, u } = setup(t);
+  await say(u.phone, '', { kind: 'albumMessage' });
+  assert.doesNotMatch(wa.texts().join('\n'), /כתבו לי בטקסט/);
+});
