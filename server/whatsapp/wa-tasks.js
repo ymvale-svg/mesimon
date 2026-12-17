@@ -12,7 +12,7 @@ const TaskOutreach = require('../tasks').TaskOutreach;
 const PurchaseDemand = require('../priority').PurchaseDemand;
 const MailActions = require('../mail').MailActions;
 const MeetCoord = require('../meetings').MeetingCoord;
-const { DAY, HISTORY_TURNS, channel, emailText, firstName, hooks, isConfigured, localDate, log, pickText, sendButtons, sendText, signatureFields, splitMessage, taskLink, workHours } = require('./wa-base');
+const { DAY, HISTORY_TURNS, channel, sendFileTo, emailText, firstName, hooks, isConfigured, localDate, log, pickText, sendButtons, sendText, signatureFields, splitMessage, taskLink, workHours } = require('./wa-base');
 const { nameOf } = require('./wa-groups');
 const { PRIORITY, chatOf, saveChat, shortDate } = require('./wa-private');
 
@@ -185,7 +185,7 @@ async function sendFilesToUser(userId, { files = [], text = '', action = 'notice
   const ch = channel();
   if (!u?.phone || !ch) return false;
   const chatId = `${u.phone}@c.us`;
-  for (const f of files) await WhatsApp.sendFile(ch, chatId, f);
+  for (const f of files) await sendFileTo(ch, chatId, f);
   for (const part of splitMessage(text)) await sendText(chatId, part);
   log({ channel: 'private', chatId, userId: u.id, who: u.full_name, action, status: 'ok', text: files.map((f) => `[📄 ${f.fileName}]`).join(' '), result: result || String(text).slice(0, 200) });
   return true;

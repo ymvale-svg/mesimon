@@ -17,6 +17,7 @@ module.exports = {
   get WhatsappScan() { return require('./whatsapp-scan'); },
   get VoiceRouter() { return require('./voice-router'); },
   get BotReview() { return require('./bot-review'); },
+  get FileLinks() { return require('./wa-file-links'); },
   get Reminders() { return require('./reminders'); },
   get Places() { return require('./places'); },
   get Notice() { return require('./notice'); },

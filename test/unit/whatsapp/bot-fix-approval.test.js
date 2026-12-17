@@ -65,3 +65,14 @@ test('ענף שאינו claude/… — נדחה; בלי בעיה או תיקון
   await assert.rejects(() => Review.proposeFix({ ...FIX, branch: 'main' }), /ענף/);
   await assert.rejects(() => Review.proposeFix({ ...FIX, fix: '' }), /חסרים/);
 });
+
+test('🔐 רק מנהל מערכת מאשר: עובד שענה "כן" על תיקון — לא מאושר', async (t) => {
+  setup(t);
+  await Review.proposeFix(FIX);
+  const worker = user({ role: 'employee', full_name: `עובד ${++seq}`, phone: `97250660000${seq}` });
+  const actor = Auth.loadActor('user', worker.id);
+  Bot._internal.saveChat(worker.id, { ...Bot._internal.chatOf(worker.id), draft: { kind: 'bot_fix', id: 1 }, awaiting: true });
+  const r = await Bot._internal.converse(worker, actor, 'כן ✅', Bot._internal.chatOf(worker.id));
+  assert.match(r.reply, /רק מנהל מערכת/);
+  assert.equal(Review.botFix(1).status, 'pending');
+});

@@ -8,6 +8,7 @@ const Paths = require('../core').Paths;
 const D = require('../core').Db;
 const Claude = require('../integrations').Claude;
 const WhatsApp = require('../integrations').Whatsapp;
+const FileLinks = require('./wa-file-links');
 const Secrets = require('../core').Secrets;
 const Auth = require('../core').Auth;
 const Workdays = require('../core').Workdays;
@@ -721,6 +722,23 @@ function emailText(p) {
 
 const appRoot = () => String(D.getSetting('public_url', '') || process.env.PUBLIC_URL || '').trim().replace(/\/+$/, '');
 
+/**
+ * 📄 שליחת קובץ לעובד: קודם בקישור זמני מהשרת שלנו (‎sendFileByUrl‎ — ההעלאה לשרת ה-media של Green API נתקעת מאז 9.12,
+ * ‎wa-file-links.js‎), ואם זה נכשל או שאין כתובת ציבורית — בהעלאה, כמו קודם.
+ */
+async function sendFileTo(ch, chatId, file) {
+  const root = appRoot();
+  if (root && /^https:\/\//.test(root) && file?.buf) {
+    try {
+      const token = FileLinks.put(file);
+      return await WhatsApp.call(ch, 'sendFileByUrl', { http: 'POST', body: { chatId, urlFile: FileLinks.urlOf(root, token, file.fileName), fileName: file.fileName || 'file', ...(file.caption ? { caption: file.caption } : {}) } });
+    } catch (err) {
+      console.error('[משימון] שליחת קובץ בקישור נכשלה — מנסה בהעלאה:', err.message);
+    }
+  }
+  return WhatsApp.sendFile(ch, chatId, file);
+}
+
 const taskLink = (id) => {
   const root = appRoot();
   return root ? `${root}/?task=${id}` : null;
@@ -773,5 +791,5 @@ const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
 const stripInvisible = (text) => String(text ?? '').replace(INVISIBLE, '');
 
 module.exports = {
-  stripInvisible, waFormat, appRoot, withCall, outsideCall, callFor, registerCall, callRunner, BACKLOG_DAYS, isLinked, NOT_LINKED, refreshState, staleIncoming, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, CHAT_SKILL, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, unmarkDone, usableClosure, userByPhone, WALK, workHours
+  stripInvisible, waFormat, appRoot, sendFileTo, withCall, outsideCall, callFor, registerCall, callRunner, BACKLOG_DAYS, isLinked, NOT_LINKED, refreshState, staleIncoming, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, CHAT_SKILL, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, unmarkDone, usableClosure, userByPhone, WALK, workHours
 };
