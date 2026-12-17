@@ -152,7 +152,7 @@ async function work(c) {
 
 function say(c, text) {
   if (c.ended || !text) return;
-  c.speech.push({ text, pcm: Tts.speakPcm(text).then((a) => Audio.up2(a.pcm)).catch((err) => { console.error('[משימון] 📞 הקראה נכשלה:', err.message); return null; }) });
+  c.speech.push({ text, pcm: Tts.speakPcm(text, c.call.voice).then((a) => Audio.up2(a.pcm)).catch((err) => { console.error('[משימון] 📞 הקראה נכשלה:', err.message); return null; }) });
   if (!c.speaking) void speakAll(c);
 }
 

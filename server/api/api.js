@@ -40,6 +40,7 @@ const Gmail = require('../integrations').Gmail;
 const MailScan = require('../mail').MailScan;
 const WhatsApp = require('../integrations').Whatsapp;
 const WaBot = require('../whatsapp').WaBot;
+const WaCall = require('../whatsapp').WaCall;
 const TaskOutreach = require('../tasks').TaskOutreach;
 const Dupes = require('../tasks').TaskDupes;
 const TaskSync = require('../tasks').TaskSync;
@@ -896,6 +897,8 @@ function publicActor(actor) {
     tracker: actor.type === 'user' && D.trackerAccess(actor.id),
     // מסך הקלטות ה-Zoom — כשיש חיבור Zoom
     zoomRecordings: actor.type === 'user' && Zoom.isEnabled(),
+    // 📞 שיחה קולית עם הבוט (‎/call.html‎) — כפתור השפורפרת בסרגל העליון, רק למי שהשיחה פתוחה לו (‎voice_call_users‎)
+    voiceCall: actor.type === 'user' && WaCall.allowed({ id: actor.id }),
     // 🗂 משימון פריוריטי (‎/priority‎) — קישור בתפריט למי שמורשה לפחות לסוג מסמך אחד (או מנהל מערכת)
     priority: actor.type === 'user' && (PriorityAccess.isAdmin(actor) || PriorityAccess.of({ id: actor.id, role: actor.role }).docs.length > 0),
     // 💰 מי שהעביר לתשלום (קבלת סחורה, חשבון חלקי, חשבון עסקה) — או עובד שלו, למנהל מחלקה — ומשהו מזה עוד מחכה: "התשלומים שלי", בלי הרשאה

@@ -10,6 +10,7 @@
  * הגדרת המערכת ‎priority_fast_mode‎ (דלוקה כברירת מחדל): כבויה — אין הצעה ואין מצב מהיר.
  */
 const D = require('../core').Db;
+const Priority = require('../integrations').Priority;
 const { normalize } = require('../whatsapp').WaUi;
 
 const PREF = 'priorityFast';
@@ -43,10 +44,14 @@ function set(userId, flow, fast) {
   try { D.setUserPref(userId, PREF, { ...prefs(userId), [flow]: Boolean(fast) }); } catch (err) { console.error('[משימון] מצב מהיר:', err.message); }
 }
 
+/*
+ * 📞 בשיחה קולית (‎Priority.inCall()‎) — תמיד הרגילה, ובלי לשאול: שאלה אחת בכל פעם מתאימה לשיחה, וטיוטא שלמה בהקראה לא
+ * (ביקש ישראל 17.12.26: "הקריא לי את ההודעה על דרישה מהירה — זה לא רלוונטי פה"). הבחירה של העובד בוואטסאפ לא משתנה.
+ */
 /** המצב המהיר פועל לעובד בזרימה הזו */
-const on = (userId, flow) => enabled() && choice(userId, flow) === true;
+const on = (userId, flow) => enabled() && !Priority.inCall() && choice(userId, flow) === true;
 /** צריך לשאול "מהירה / רגילה" — פעם ראשונה */
-const needsOffer = (userId, flow) => Boolean(userId) && enabled() && choice(userId, flow) === null;
+const needsOffer = (userId, flow) => Boolean(userId) && enabled() && !Priority.inCall() && choice(userId, flow) === null;
 
 function offerText(flow) {
   return flow === 'gr'

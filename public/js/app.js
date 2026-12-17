@@ -2745,6 +2745,9 @@ const App = (() => {
       !isVendor()
         ? el(`button.btn.today-btn${state.route.name === 'today' ? '.active' : ''}`, { title: 'מה צריך לעשות היום', onclick: () => navigate('today') }, [UI.lineIcon('sun'), 'Today', todayBadge()])
         : null,
+      state.actor.voiceCall
+        ? el('a.btn.mic-btn.call-btn', { href: '/call.html', title: 'שיחה קולית עם הבוט', 'aria-label': 'שיחה קולית עם הבוט' }, [UI.lineIcon('phone')])
+        : null,
       !isVendor() && may('create_task')
         ? el('button.btn.mic-btn', { title: 'משימה מהקלטה', 'aria-label': 'משימה מהקלטה', onclick: () => VoiceView.open() }, [UI.lineIcon('mic')])
         : null,
@@ -3188,6 +3191,9 @@ const App = (() => {
       ]),
       may('create_task')
         ? el('button.m-action.m-action-mic', { onclick: () => VoiceView.open() }, [UI.lineIcon('mic'), el('span', { text: 'הקלטה' })])
+        : null,
+      state.actor.voiceCall
+        ? el('a.m-action.m-action-call', { href: '/call.html', 'aria-label': 'שיחה קולית עם הבוט' }, [UI.lineIcon('phone'), el('span', { text: 'שיחה' })])
         : null,
       wake
         ? el(`button.m-action.m-action-wake${VoiceWake.isOn() ? '.on' : ''}`, {

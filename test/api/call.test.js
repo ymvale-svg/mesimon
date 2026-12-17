@@ -40,3 +40,9 @@ test('המסך /call.html — מוגש', async () => {
   assert.equal(r.status, 200);
   assert.match(r.text, /שיחה עם הבוט/);
 });
+
+test('📞 כפתור השפורפרת — ‎actor.voiceCall‎ למי שהשיחה פתוחה לו (ברירת מחדל: מנהל המערכת הראשי)', async () => {
+  const r = await srv.api('GET', '/api/bootstrap', { cookie });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.actor.voiceCall, true);
+});

@@ -6,7 +6,7 @@
  *   POST /api/call/:id/say        — משפט מתומלל ‎{ text }‎ ← שורות NDJSON תוך כדי (‎{ text, kind }‎), ובסוף ‎{ done, hangup }‎
  *   GET  /api/call/:id/pending    — מה שהבוט אמר ברקע אחרי שהתור נגמר ("שלחתי") ← ‎{ lines }‎
  *   POST /api/call/:id/end        — ניתוק (סיכום בוואטסאפ)
- *   POST /api/call/tts            — ‎{ text }‎ ← MP3 (204 — אין הקראה בשרת; הדפדפן מקריא בעצמו)
+ *   POST /api/call/tts            — ‎{ text, callId }‎ ← MP3 בקול של השיחה (204 — אין הקראה בשרת; הדפדפן מקריא בעצמו)
  *
  * רק מי שברשימת "מי יכול להתקשר" (‎voice_call_users‎ — ריק = מנהל המערכת הראשי בלבד), ורק כעצמו. הבוט עושה
  * הכול כמו בוואטסאפ — שום דבר לא "מדומה": מייל נשלח, דרישה נכתבת (עם אותם אישורים).
@@ -52,7 +52,7 @@ function register(router) {
     if (!r.ok) throw forbidden(r.text);
     const pending = [];
     live.set(r.call.id, { call: r.call, pending, lastAt: Date.now() });
-    sendJson(res, 200, { callId: r.call.id, text: r.text, tts: Tts.isEnabled() });
+    sendJson(res, 200, { callId: r.call.id, text: r.text, tts: Tts.isEnabled(), voice: r.call.voice });
   });
 
   router.post('/api/call/:id/say', async (req, res, ctx) => {
@@ -63,10 +63,10 @@ function register(router) {
     // מה שנאמר ברקע לפני המשפט הזה — קודם
     for (const l of x.pending.splice(0)) write(l);
     try {
-      await Claude.forUser(x.call.user.id, () => WaCall.hear(x.call, String(b.text ?? '').slice(0, 2000), (text, kind) => write({ text, kind })));
+      await Claude.forUser(x.call.user.id, () => WaCall.hear(x.call, String(b.text ?? '').slice(0, 2000), (text, kind) => write({ text, kind, voice: x.call.voice })));
     } finally {
       // מכאן — עבודה שממשיכה ברקע מחכה לשליפה (‎/pending‎)
-      x.call.speak = (text, kind) => x.pending.push({ text, kind });
+      x.call.speak = (text, kind) => x.pending.push({ text, kind, voice: x.call.voice });
       write({ done: true, hangup: Boolean(x.call.hangup) });
       res.end();
     }
@@ -89,7 +89,9 @@ function register(router) {
     const b = await readJson(req);
     if (!Tts.isEnabled()) { res.writeHead(204); res.end(); return; }
     try {
-      const a = await Tts.speak(String(b.text ?? ''));
+      // הקול של השיחה ("תדבר מהר יותר", "קול של אישה")
+      const live1 = live.get(String(b.callId ?? ''));
+      const a = await Tts.speak(String(b.text ?? ''), live1 && live1.call.user.id === ctx.requireActor().id ? live1.call.voice : {});
       res.writeHead(200, { 'content-type': a.mime, 'cache-control': 'no-store', 'content-length': a.buf.length });
       res.end(a.buf);
     } catch (err) {

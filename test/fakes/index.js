@@ -55,6 +55,8 @@ const WRITES = ['createReceipt', 'addOrderLine', 'addFreeLine', 'setLineQty', 's
  * פריוריטי: ‎reads‎ — מימושים לקריאות; ‎writes‎ — מימושים לכתיבות (ברירת מחדל: נרשם ומחזיר ‎{}‎).
  * כל פונקציה אחרת שנקראת ולא זויפה — זורקת, כדי שבדיקה לא תסתמך בטעות על התנהגות אמיתית.
  */
+/** לא פונות לרשת — נשארות אמיתיות (סינכרוניות) */
+const LOCAL = new Set(['isEnabled', 'inCall', 'withWriteLimit']);
 function priority(t, reads = {}, { writes = {}, enabled = true } = {}) {
   const log = [];
   // הרשימות השמורות מפריוריטי (‎priority-lists.js‎) — כל בדיקה מתחילה בלעדיהן, ורואה את הזיוף שלה
@@ -63,7 +65,7 @@ function priority(t, reads = {}, { writes = {}, enabled = true } = {}) {
   require('../../server/core').Db.run("DELETE FROM settings WHERE key LIKE 'gr_lines:%'");
   t.mock.method(Priority, 'isEnabled', () => enabled);
   for (const name of Object.keys(Priority)) {
-    if (typeof Priority[name] !== 'function' || name === 'isEnabled' || /^[A-Z]/.test(name)) continue;
+    if (typeof Priority[name] !== 'function' || LOCAL.has(name) || /^[A-Z]/.test(name)) continue;
     if (reads[name]) t.mock.method(Priority, name, async (...a) => reads[name](...a));
     else if (WRITES.includes(name)) {
       t.mock.method(Priority, name, async (...a) => { log.push({ name, args: a }); return writes[name] ? writes[name](...a) : {}; });

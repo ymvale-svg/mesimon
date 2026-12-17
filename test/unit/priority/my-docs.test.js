@@ -139,6 +139,20 @@ test('🔒 הגיע אחרי שהרשימה ל-15 נסגרה — הבוט אומ
   assert.match(r.text, /ישולם ב-\*15\.01\.27\*.*הרשימה ל-15\.12\.26 כבר נסגרה/);
 });
 
+test('"החשבונית של …" — רק מסמכים שעליהם נפתחת חשבונית, והתשובה על החשבונית, לא קבלה במקומה (17.12.26)', async (t) => {
+  reset(); fake(t);
+  const q = MyDocs.parse('תביא לי את החשבונית של כלי עבודה');
+  assert.deepEqual(q.kinds, ['receipt', 'partial', 'deal']);
+  assert.equal(q.wants.invoice, true);
+  assert.deepEqual(MyDocs.parse('דרישה על חשבונית').kinds, ['demand'], 'סוג מפורש — גובר');
+  assert.equal(MyDocs.parse('שולמה החשבונית של אפקון?').wants.paid, true, 'שאלת תשלום — נשארת שאלת תשלום');
+  const u = user({ role: 'employee' });
+  pay('receipt', 'GR26000395', [u.id], { stage: 'invoiced', invoices: ['PIV26000011'] }, { supplier: { name: 'כלי עבודה' } });
+  const r = await ask(u, 'מה עם החשבונית של כלי עבודה?');
+  assert.match(r.text, /^✅ \*כן\* — נפתחה עליה חשבונית ספק/);
+  assert.match(r.text, /PIV26000011/);
+});
+
 test('"נפתחה חשבונית על הקבלה?" — לא / בחלקה / כן, מרשימת התשלומים; ובכל תשובה על קבלה פתוחה — שאין עליה חשבונית (16.12.26)', async (t) => {
   reset(); fake(t);
   const u = user({ role: 'employee' });

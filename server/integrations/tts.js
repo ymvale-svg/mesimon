@@ -14,19 +14,30 @@ const model = () => String(process.env.OPENAI_TTS_MODEL ?? '').trim() || 'gpt-4o
 const voice = () => String(process.env.OPENAI_TTS_VOICE ?? '').trim() || 'ash';
 const MAX_CHARS = 1500;
 
-const INSTRUCTIONS = 'דבר בעברית ישראלית טבעית, כמו מזכיר אדיב ויעיל בשיחת טלפון: קצב רגיל, חם וענייני, בלי הדגשות מוגזמות.';
+const INSTRUCTIONS = 'דבר בעברית ישראלית טבעית, כמו מזכיר אדיב ויעיל בשיחת טלפון: בקצב של שיחה רגילה בין אנשים — שוטף ולא איטי, חם וענייני, בלי הפסקות ארוכות ובלי הדגשות מוגזמות.';
+/*
+ * 🔊 הקול של השיחה (‎opts‎, ‎voice-host.js‎ ‎applyVoice‎): ‎speed‎ 0.8–1.6 (ברירת מחדל 1.15 — הקצב של אנשים; 1 נשמע איטי),
+ * ‎gender‎ — ‎female‎ / ‎male‎ (קול אחר), ‎style‎ — מה שהעובד ביקש ("יותר שמח"), נוסף להנחיה.
+ */
+const VOICES = { female: 'coral', male: 'ash' };
+function body(input, opts = {}, format) {
+  const speed = Math.min(1.6, Math.max(0.8, Number(opts.speed) || 1.15));
+  const pace = speed >= 1.3 ? ' דבר מהר.' : speed <= 0.95 ? ' דבר לאט וברור.' : '';
+  const style = opts.style ? ` ${String(opts.style).slice(0, 200)}` : '';
+  return JSON.stringify({ model: model(), voice: VOICES[opts.gender] || voice(), input, speed, instructions: `${INSTRUCTIONS}${pace}${style}`, response_format: format });
+}
 
 const isEnabled = () => Boolean(key());
 
 /** ‎{ buf, mime }‎ — MP3 של הטקסט. נכשל — זורק (מי שקורא עובר להקראה בדפדפן) */
-async function speak(text) {
+async function speak(text, opts = {}) {
   if (!isEnabled()) throw new Error('ההקראה אינה מוגדרת (OPENAI_API_KEY)');
   const input = String(text ?? '').trim().slice(0, MAX_CHARS);
   if (!input) throw new Error('אין מה להקריא');
   const res = await fetch(URL, {
     method: 'POST',
     headers: { authorization: `Bearer ${key()}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ model: model(), voice: voice(), input, instructions: INSTRUCTIONS, response_format: 'mp3' }),
+    body: body(input, opts, 'mp3'),
     signal: AbortSignal.timeout(30000)
   });
   if (!res.ok) throw new Error(`OpenAI (הקראה) החזיר ${res.status}: ${(await res.text()).slice(0, 200)}`);
@@ -34,14 +45,14 @@ async function speak(text) {
 }
 
 /** ‎{ pcm, rate }‎ — PCM גולמי (24kHz מונו ‎Int16LE‎) לשיחת וואטסאפ, בלי פענוח MP3 */
-async function speakPcm(text) {
+async function speakPcm(text, opts = {}) {
   if (!isEnabled()) throw new Error('ההקראה אינה מוגדרת (OPENAI_API_KEY)');
   const input = String(text ?? '').trim().slice(0, MAX_CHARS);
   if (!input) throw new Error('אין מה להקריא');
   const res = await fetch(URL, {
     method: 'POST',
     headers: { authorization: `Bearer ${key()}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ model: model(), voice: voice(), input, instructions: INSTRUCTIONS, response_format: 'pcm' }),
+    body: body(input, opts, 'pcm'),
     signal: AbortSignal.timeout(30000)
   });
   if (!res.ok) throw new Error(`OpenAI (הקראה) החזיר ${res.status}: ${(await res.text()).slice(0, 200)}`);

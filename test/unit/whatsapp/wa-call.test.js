@@ -207,7 +207,7 @@ test('מעורב — התנצלות קצרה, והתוכן לבוט; תשובת 
     ? { route: 'bot', text: 'פרויקט הגפן', reply: 'סליחה, הבנתי עכשיו.', end: false }
     : { spoken: 'מצאתי את הגפן. מה להזמין?' }));
   const seen = [];
-  t.mock.method(Bot, 'handleDirect', async (msg) => { seen.push(msg); await Base.sendText(msg.chatId, '📁 *פרויקט:* הגפן\nמה להזמין? כתבו פריט וכמות.'); });
+  t.mock.method(Bot, 'handleDirect', async (msg) => { seen.push(msg); await Base.sendButtons(msg.chatId, '📁 *פרויקט:* הגפן\nמה להזמין? כתבו פריט וכמות.', ['פרויקט אחר']); });
   const out = await Call.hear(call, 'אמרתי לך כבר, פרויקט הגפן!');
   assert.equal(seen[0].text, 'פרויקט הגפן');
   assert.deepEqual(out.map((x) => x.text), ['סליחה, הבנתי עכשיו.', 'מצאתי את הגפן. מה להזמין?']);
@@ -310,5 +310,67 @@ test('בשיחה הבוט פתוח בפריוריטי רק לחברת ההדגמ
   t.after(() => D.setSetting('voice_call_priority_companies', 'test11'));
   await Call.hear(call, 'דרישת רכש');
   assert.deepEqual(seen.at(-1), ['test11', 'a160226']);
+  await Call.end(call);
+});
+
+// ---------------------------------------------------------------------------
+// 🧠 סוכן חכם (17.12.26, ישראל: "איטי", "נכנס ללופ עם דרישה מהירה", "תשנה את הקול שלך")
+
+test('בשיחה — בלי הצעת "דרישה מהירה / רגילה": תמיד הרגילה; בוואטסאפ — בלי שינוי', (t) => {
+  const Priority = require('../../../server/integrations/priority');
+  const FastMode = require('../../../server/priority/fast-mode');
+  t.mock.method(FastMode, 'enabled', () => true);
+  const u = user({ phone: '972504100060' });
+  const outside = FastMode.needsOffer(u.id, 'demand');
+  const inside = Priority.withWriteLimit(['test11'], () => [FastMode.needsOffer(u.id, 'demand'), FastMode.on(u.id, 'demand')], { call: true });
+  assert.deepEqual(inside, [false, false]);
+  assert.equal(Priority.inCall(), false);
+  assert.equal(typeof outside, 'boolean');
+});
+
+test('"תדבר מהר יותר" / "קול של אישה" — הקול של השיחה משתנה, בלי לעבור בבוט', async (t) => {
+  Fakes.whatsapp(t);
+  user({ phone: '972504100061' });
+  const { call } = Call.open('0504100061');
+  assert.equal(call.voice.speed, 1.15, 'ברירת המחדל — קצב של אנשים, לא איטי');
+  Fakes.claude(t, () => ({ route: 'host', text: '', reply: 'בסדר, מדבר מהר יותר.', end: false, voice: { speed: 'faster', gender: 'female', style: '' } }));
+  const seen = [];
+  t.mock.method(Bot, 'handleDirect', async (msg) => { seen.push(msg); });
+  const out = await Call.hear(call, 'תדבר יותר מהר ובקול של אישה');
+  assert.equal(seen.length, 0);
+  assert.equal(out[0].text, 'בסדר, מדבר מהר יותר.');
+  assert.deepEqual(call.voice, { speed: 1.3, gender: 'female', style: '' });
+  await Call.end(call);
+});
+
+test('applyVoice — גבולות המהירות, ו-normal מחזיר לברירת המחדל', () => {
+  const VoiceHost = require('../../../server/whatsapp/voice-host');
+  let v = VoiceHost.applyVoice();
+  for (let i = 0; i < 10; i++) v = VoiceHost.applyVoice(v, { speed: 'faster' });
+  assert.equal(v.speed, 1.6);
+  for (let i = 0; i < 20; i++) v = VoiceHost.applyVoice(v, { speed: 'slower' });
+  assert.equal(v.speed, 0.8);
+  assert.equal(VoiceHost.applyVoice(v, { speed: 'normal' }).speed, 1.15);
+});
+
+test('שאלת תפריט של הבוט — ה-AI עונה לבד (עד פעמיים); אישור — לעולם לא', async (t) => {
+  const VoiceHost = require('../../../server/whatsapp/voice-host');
+  assert.equal(VoiceHost.safeAnswer('רגילה', ['מהירה ⚡', 'רגילה']), 'רגילה');
+  assert.equal(VoiceHost.safeAnswer(BTN.yes, [BTN.yes, BTN.no]), '', 'כן — של העובד');
+  assert.equal(VoiceHost.safeAnswer('משהו אחר', ['א', 'ב']), '', 'לא אחד הכפתורים');
+
+  Fakes.whatsapp(t);
+  user({ phone: '972504100062' });
+  const { call } = Call.open('0504100062');
+  Fakes.claude(t, (opts) => (opts.content[0].text.startsWith('משימה: front')
+    ? { route: 'bot', text: 'דרישת רכש', reply: '', end: false, voice: { speed: '', gender: '', style: '' } }
+    : { spoken: '', answer: 'בכל פעם' }));
+  const seen = [];
+  t.mock.method(Bot, 'handleDirect', async (msg) => {
+    seen.push(msg.text);
+    await Base.sendButtons(msg.chatId, 'איך להציג את זה?\nאפשר לבחור.', ['בכל פעם', 'אף פעם']);
+  });
+  await Call.hear(call, 'תפתח דרישת רכש');
+  assert.deepEqual(seen, ['דרישת רכש', 'בכל פעם', 'בכל פעם'], 'ענה לבד פעמיים ואז עצר — לא לופ');
   await Call.end(call);
 });

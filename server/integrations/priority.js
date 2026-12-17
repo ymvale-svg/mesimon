@@ -80,8 +80,13 @@ const connection = () => { const c = credentials(); return { host: c.host || DEF
  * ‎wa-call.js‎): בתוך הקטע ‎allowed()‎ היא הרשימה הזו במקום הרגילה — הבוט מציע רק אותה וכותב רק אליה, גם בעבודה שממשיכה ברקע.
  */
 const writeLimit = new AsyncLocalStorage();
-const withWriteLimit = (companies, fn) => (Array.isArray(companies) && companies.length ? writeLimit.run([...companies], fn) : fn());
-const allowed = () => writeLimit.getStore() ?? (provider?.writable
+/** ‎call‎ — הקטע הוא שיחה קולית (‎inCall()‎): זרימות מדלגות על מה שלא שייך לשיחה (למשל "מהירה / רגילה") */
+const withWriteLimit = (companies, fn, { call = false } = {}) => {
+  const list = Array.isArray(companies) && companies.length ? [...companies] : null;
+  return list || call ? writeLimit.run({ companies: list, call }, fn) : fn();
+};
+const inCall = () => Boolean(writeLimit.getStore()?.call);
+const allowed = () => writeLimit.getStore()?.companies ?? (provider?.writable
   ? [...provider.writable()]
   : String(process.env.PRIORITY_COMPANIES || 'test11').split(',').map((s) => s.trim()).filter(Boolean));
 
@@ -2037,7 +2042,7 @@ async function screenDocs(company, s, filter, top = 30) {
 }
 
 module.exports = {
-  standingPayments, withWriteLimit,
+  standingPayments, withWriteLimit, inCall,
   connection, onUsage, _rowsIn: rowsIn, _entityOf: entityOf,
   newParts, rankParts,
   myDemands, ordersOfDemand, projectOrders, projectDemands, screenDocs,

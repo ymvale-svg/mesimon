@@ -48,10 +48,17 @@
   form#typed input { flex: 1; font: inherit; padding: 12px 14px; border-radius: 24px; border: 0; }
   form#typed button { font: inherit; padding: 0 18px; border-radius: 24px; border: 0; background: var(--ink); color: var(--bg); cursor: pointer; }
   .err { color: #fecaca; }
+  header { position: relative; }
+  .back { position: absolute; top: 14px; inset-inline-start: 12px; color: var(--mute); text-decoration: none; font-size: 15px; padding: 10px 12px; min-height: 44px; display: inline-flex; align-items: center; border-radius: 22px; }
+  .back:focus-visible, form#typed button:focus-visible, form#typed input:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+  button.round.small { width: 52px; height: 52px; background: rgba(255,255,255,.12); }
+  button.round.small svg { width: 22px; height: 22px; }
+  .buttons { gap: 28px; }
 </style>
 </head>
 <body>
 <header>
+  <a class="back" href="/" aria-label="חזרה למשימון">→ משימון</a>
   <div class="avatar" id="avatar" aria-hidden="true">🤖</div>
   <h1>שיחה עם הבוט</h1>
   <div id="status" role="status" aria-live="polite">לחצו על הכפתור הירוק כדי להתקשר</div>
@@ -60,9 +67,10 @@
 <footer>
   <form id="typed" autocomplete="off"><input id="typedText" placeholder="אפשר גם לכתוב…" aria-label="לכתוב לבוט"><button type="submit">שלח</button></form>
   <div class="buttons">
-    <button class="round" id="talk" title="לקטוע את הבוט ולדבר" aria-label="לדבר עכשיו" disabled>🎙</button>
-    <button class="round" id="call" title="להתקשר" aria-label="להתקשר לבוט">📞</button>
-    <button class="round" id="hang" title="לנתק" aria-label="לנתק" hidden>✆</button>
+    <button class="round small" id="again" title="לחזור על מה שהבוט אמר" aria-label="לחזור על מה שהבוט אמר" disabled><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
+    <button class="round" id="talk" title="לקטוע את הבוט ולדבר" aria-label="לדבר עכשיו" disabled><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg></button>
+    <button class="round" id="call" title="להתקשר" aria-label="להתקשר לבוט"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg></button>
+    <button class="round" id="hang" title="לנתק" aria-label="לנתק" hidden><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform: rotate(135deg)"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg></button>
   </div>
   <div class="hint" id="hint">הבוט עושה הכול כמו בוואטסאפ — באמת: מייל נשלח, דרישה נכתבת לפריוריטי. לפני כל דבר כזה הוא שואל.</div>
 </footer>
@@ -98,7 +106,7 @@
     return new Promise((resolve) => {
       if (!('speechSynthesis' in window)) return resolve();
       const u = new SpeechSynthesisUtterance(text);
-      u.lang = 'he-IL'; const v = hebrewVoice(); if (v) u.voice = v; u.rate = 1.05;
+      u.lang = 'he-IL'; const v = hebrewVoice(); if (v) u.voice = v; u.rate = state.rate || 1.2;
       u.onend = u.onerror = () => resolve();
       speechSynthesis.speak(u);
     });
@@ -106,7 +114,7 @@
   async function audioFor(text) {
     if (!state.tts) return null;
     try {
-      const res = await post('/api/call/tts', { text });
+      const res = await post('/api/call/tts', { text, callId: state.callId });
       if (res.status !== 200) return null;
       return URL.createObjectURL(await res.blob());
     } catch { return null; }
@@ -121,6 +129,7 @@
   // תור הקראה: הקול של המשפט הבא נטען בזמן שהנוכחי מושמע
   function say(text, kind = 'reply') {
     line(text, kind === 'progress' ? 'progress' : 'bot');
+    if (kind !== 'progress') state.last = text;
     state.queue.push({ text, audio: audioFor(text) });
     if (!state.speaking) void drain();
   }
@@ -156,7 +165,7 @@
       for (let i = e.resultIndex; i < e.results.length; i++) {
         if (e.results[i].isFinal) final += e.results[i][0].transcript; else text += e.results[i][0].transcript;
       }
-      if (text) { if (!interim) interim = line('', 'me interim'); interim.textContent = text; logEl.scrollTop = logEl.scrollHeight; }
+      if (text) { if (!interim) { interim = line('', 'me interim'); interim.setAttribute('aria-hidden', 'true'); } interim.textContent = text; logEl.scrollTop = logEl.scrollHeight; }
     };
     rec.onerror = (e) => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { status('אין גישה למיקרופון — אשרו בדפדפן ונסו שוב', 'err'); state.micDenied = true; } };
     rec.onend = () => {
@@ -189,7 +198,7 @@
           const raw = buf.slice(0, i); buf = buf.slice(i + 1);
           if (!raw.trim()) continue;
           const o = JSON.parse(raw);
-          if (o.done) { if (o.hangup) state.hangup = true; } else if (o.text) say(o.text, o.kind);
+          if (o.done) { if (o.hangup) state.hangup = true; } else if (o.text) { if (o.voice?.speed) state.rate = Math.min(1.6, Math.max(0.8, o.voice.speed * 1.05)); say(o.text, o.kind); }
         }
       }
     } catch (err) {
@@ -232,7 +241,7 @@
     const r = await res.json();
     Object.assign(state, { callId: r.callId, tts: r.tts, ended: false, hangup: false, startedAt: Date.now(), micDenied: false });
     logEl.innerHTML = '';
-    $('call').hidden = true; $('hang').hidden = false; $('talk').disabled = false;
+    $('call').hidden = true; $('hang').hidden = false; $('talk').disabled = false; $('again').disabled = false;
     if (!Rec) $('typed').style.display = 'flex';
     state.poll = setInterval(pollPending, 4000);
     state.tick = setInterval(() => { if (state.listening) status(`מקשיב… ${timer()}`); }, 1000);
@@ -245,13 +254,15 @@
     const id = state.callId; state.callId = null;
     if (id) await post(`/api/call/${id}/end`).catch(() => {});
     avatar(''); status(`השיחה הסתיימה · ${timer()} · סיכום נשלח בוואטסאפ אם בוצע משהו`);
-    $('hang').hidden = true; $('call').hidden = false; $('call').disabled = false; $('talk').disabled = true;
+    $('hang').hidden = true; $('call').hidden = false; $('call').disabled = false; $('talk').disabled = true; $('again').disabled = true;
   }
 
   $('call').addEventListener('click', () => { void dial(); });
   $('hang').addEventListener('click', () => { void hangUp(); });
   // קוטעים את הבוט ומדברים
   $('talk').addEventListener('click', () => { if (state.ended) return; hush(); state.speaking = false; state.micDenied = false; listen(); });
+  // "תחזור" — בלי לפנות לשרת: המשפט האחרון של הבוט שוב
+  $('again').addEventListener('click', () => { if (state.ended || !state.last) return; hush(); stopListening(); state.speaking = false; say(state.last); });
   $('typed').addEventListener('submit', (e) => { e.preventDefault(); const t = $('typedText').value.trim(); if (!t || state.ended) return; $('typedText').value = ''; hush(); state.speaking = false; void send(t); });
   window.addEventListener('pagehide', () => { if (state.callId) navigator.sendBeacon?.(`/api/call/${state.callId}/end`); });
 })();

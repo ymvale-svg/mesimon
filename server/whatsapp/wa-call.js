@@ -43,7 +43,9 @@ const fileLabel = (name) => String(name ?? 'הקובץ').replace(/\.[a-z0-9]{2,5
  */
 const callCompanies = () => String(D.getSetting('voice_call_priority_companies', 'test11') ?? '').split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
 /** הבוט בשיחה — עם גבול הכתיבה לפריוריטי */
-const asBot = (call, out, msg) => Priority.withWriteLimit(callCompanies(), () => withCall(sinkOf(call, out), () => WaBot.handleDirect(msg)));
+const asBot = (call, out, msg) => Priority.withWriteLimit(callCompanies(), () => withCall(sinkOf(call, out), () => WaBot.handleDirect(msg)), { call: true });
+/** שאלות שה-AI ענה עליהן לבד בתור אחד — יותר מזה זו לולאה, ועוצרים */
+const MAX_AUTO = 2;
 
 /**
  * מי רשאי להתקשר (ניסיון) — ‎voice_call_users‎: ריק = מנהל המערכת הראשי בלבד · ‎*‎ = כל העובדים · או רשימת מיילים
@@ -76,7 +78,9 @@ function open(phone, { speak = null } = {}) {
   const call = {
     id: `${Date.now().toString(36)}${++seq}`, user, phone: n, chatId: `${n}@c.us`,
     buttons: [], asked: false, n: 0, turns: 0, done: [], startedAt: Date.now(), ended: false, speak: null,
-    recent: [], lastBot: '', hangup: false
+    recent: [], lastBot: '', hangup: false,
+    // 🔊 הקול של השיחה — "תדבר מהר יותר", "קול של אישה" משנים אותו (‎VoiceHost.applyVoice‎)
+    voice: VoiceHost.applyVoice()
   };
   // ‎speak‎ — לאן נאמר מה שלא בתשובה למשפט (קובץ מהצ׳אט, עבודה ברקע) עד המשפט הראשון
   call.speak = speak;
@@ -115,6 +119,8 @@ function sinkOf(call, out) {
       if (buttons?.length) call.buttons = buttons;
       const id = `call-${call.id}-${++call.n}`;
       const s = await VoiceHost.voice({ message, buttons: buttons ?? [], recent: call.recent });
+      // שאלה שלא שייכת לשיחה (תפריט, הכרזה) — ה-AI עונה עליה לבד, והעובד לא שומע אותה
+      if (s.answer && (call.auto ?? 0) < MAX_AUTO) { call.autoAnswer = s.answer; call.buttons = []; return id; }
       if (/^\s*✅/.test(String(message ?? ''))) call.done.push(firstLine(message).replace(/^\s*✅\s*/, ''));
       // התשובה ארוכה מדי לדיבור — המלאה בוואטסאפ, כמו שהייתה נשלחת
       if (s.full) {
@@ -158,6 +164,7 @@ async function hear(call, said, speak = null) {
   remember(call, 'user', raw);
   if (text === raw) {
     const f = await VoiceHost.front({ said: raw, recent: call.recent.slice(0, -1), lastBot });
+    if (f.voice) call.voice = VoiceHost.applyVoice(call.voice, f.voice);
     if (f.route === 'host') {
       emit(call, out, f.reply, 'reply');
       if (f.end) call.hangup = true;
@@ -168,9 +175,17 @@ async function hear(call, said, speak = null) {
   }
   call.buttons = [];
   call.turns++;
-  const msg = { phone: call.phone, chatId: call.chatId, id: `call-${call.id}-${++call.n}`, text, kind: 'textMessage', call: true };
+  call.auto = 0;
   try {
-    await asBot(call, out, msg);
+    await asBot(call, out, { phone: call.phone, chatId: call.chatId, id: `call-${call.id}-${++call.n}`, text, kind: 'textMessage', call: true });
+    // ה-AI ענה לבוט על שאלה שלא שייכת לשיחה — ממשיכים מיד עם התשובה
+    while (call.autoAnswer && !call.ended) {
+      const answer = call.autoAnswer;
+      call.autoAnswer = null;
+      call.auto++;
+      log({ channel: 'private', chatId: call.chatId, userId: call.user.id, who: call.user.full_name, text: '[📞 שיחה]', action: 'voice_call', status: 'ok', result: `ה-AI ענה לבד: "${answer}"` });
+      await asBot(call, out, { phone: call.phone, chatId: call.chatId, id: `call-${call.id}-${++call.n}`, text: answer, kind: 'textMessage', call: true });
+    }
   } catch (err) {
     console.error('[משימון] 📞 משפט בשיחה נכשל:', err.message);
     emit(call, out, FAILED, 'reply');
