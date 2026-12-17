@@ -21,7 +21,9 @@
  *     ✍️ ‎POST …/payments/letter/sign‎ — שליחה למורשי החתימה; ‎GET …/letter/signed?ref=‎ — ה-PDF החתום (הכפתור הירוק); ‎POST …/payments/letters‎ — מצב ההוראות (לעדכון בלי רענון); ‎DELETE …/letter/sign/:id‎ — ביטול. ‎/api/priority/sign/:token‎ (+‎/pdf‎, ‎/reject‎) —
  *     הדף לחתימה, בלי התחברות.
  *     ‎GET …/payments/missing-banks‎ — ספקים בלוח בלי חשבון בנק בכרטיס (להשלמה בפריוריטי).
- *   • ‎POST /api/priority/payments/move‎ — 📅 להעביר שורה ל-15 אחר (כספים). ‎POST …/payments/closing/nag‎ — תזכורת לספק: לשלוח / להפסיק / מייל.
+ *   • ‎POST /api/priority/payments/move‎ — 📅 להעביר שורה ל-15 אחר (כספים).
+ *     ‎POST …/payments/planned-date‎ — 📅 "תאריך לתשלום" במשימון; ‎POST …/planned-date/priority‎ — כתיבה לפריוריטי, רק עם ‎confirm: true‎.
+ *     ‎POST …/payments/closing/nag‎ — תזכורת לספק: לשלוח / להפסיק / מייל.
  *   • טור המיילים והגרירה (‎priority-docs.js‎): ‎/api/priority/inbox‎, ‎/api/priority/docs‎ — כל עובד, רק שלו.
  *   • ✍️ "ממתין לאישורך" (‎priority-waiting.js‎): ‎GET /api/priority/waiting‎, ‎POST …/waiting/refresh‎, ‎GET …/waiting/:id/check‎ —
  *     כל עובד, רק מה שהוא החותם הבא בו (פריוריטי קובע — בלי מטריצת ההרשאות, הוחלט 24.11.26).
@@ -45,6 +47,7 @@ const Usage = require('../priority').PriorityUsage;
 const PdParts = require('../priority').PdParts;
 const PoPricelist = require('../priority').PoPricelist;
 const Payments = require('../priority').Payments;
+const PlannedPayDate = require('../priority').PlannedPayDate;
 const ToInvoice = require('../priority').ToInvoice;
 const ToPayment = require('../priority').ToPayment;
 const FinanceAudit = require('../priority').FinanceAudit;
@@ -415,6 +418,28 @@ function register(router) {
     } catch (err) {
       if (!err.status) throw err;
       sendJson(res, err.status, { error: err.message });
+    }
+  });
+  // 📅 "תאריך לתשלום" (כספים ומנהל מערכת, 17.12.26): ‎{ ref, date }‎ — במשימון בלבד; ‎date‎ ריק — חזרה למועד המחושב
+  router.post('/api/priority/payments/planned-date', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, PlannedPayDate.set(actor, b?.ref, b?.date));
+    } catch (err) {
+      if (!err.status) throw err;
+      sendJson(res, err.status, { error: err.message });
+    }
+  });
+  // 📅 …ולפריוריטי — רק אחרי אישור מפורש: ‎{ ref, confirm: true }‎ (בלי ‎confirm‎ — 428 עם השאלה, ושום דבר לא נכתב)
+  router.post('/api/priority/payments/planned-date/priority', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, await PlannedPayDate.writeToPriority(actor, b?.ref, { confirm: b?.confirm === true }));
+    } catch (err) {
+      if (!err.status) throw err;
+      sendJson(res, err.status, { error: err.message, question: err.question ?? null });
     }
   });
   // 🔒 סגירת הרשימה ל-15 (כספים ומנהל מערכת): ‎{ reopen }‎ — ‎true‎: פתיחה מחדש

@@ -33,6 +33,7 @@ const SupplierCards = require('./supplier-cards');
 const Closing = require('./invoice-closing');
 const FinanceAudit = require('./finance-audit');
 const Unbilled = require('./unbilled');
+const PlannedPayDate = require('./planned-pay-date');
 const Ports = require('../core').Ports;
 
 const ORG = 1;
@@ -835,6 +836,7 @@ async function report(actor, f = {}) {
   // 🧾 רענון של מי שרואה את סגירת החשבוניות — גם "חשבוניות פתוחות" (הוראות קבע, העברות, המחאות בלי חשבונית), ברקע
   if (f.refresh && closer) void refreshUnbilled();
   const moved = movedMap();
+  const planned = PlannedPayDate.map();
   // 🔗 בלי כפילות (03.12.26): לכספים — תשלום שנפתח מהלוח ונסגר (ואין חשבונית) עובר לסגירת חשבוניות, ויוצא מ"ממתין לתשלום"
   // 🧹 (17.12.26, ישראל: "בלתשלום נמצא רק מה שלא שולם") — מה שזוהה ששולם (לפי סכום ‎guess‎, או נפתח מהלוח ונסגר ‎board‎) יוצא
   //   מ"ממתין לתשלום" ומהמועדים. הוא בהתאמות ספקים (לכספים — לאשר / לשייך) ובחיפוש, עם "שולם". הצעה ("שולם?") — נשארת: לא ודאי
@@ -854,8 +856,11 @@ async function report(actor, f = {}) {
       const mv = moved[it.ref];
       const x0 = mv && it.payDay !== mv.to ? { ...it, movedFrom: it.payDay, payDay: mv.to } : it;
       // מי העביר ומתי — לכולם ("הועבר מ-… · רבקה · 03.12")
-      const x = mv && x0.movedFrom ? { ...x0, moved: { from: x0.movedFrom, by: nameOf(mv.by), at: String(mv.at ?? '').slice(0, 10), ...(mv.mgr ? { mgr: true } : {}) } } : x0;
-      return { ...x, bucket: bucketOf(x.payDay, run), mine: mine.is(x), inProject: proj.has(x.company, x.project?.code, x.project?.name),
+      const x1 = mv && x0.movedFrom ? { ...x0, moved: { from: x0.movedFrom, by: nameOf(mv.by), at: String(mv.at ?? '').slice(0, 10), ...(mv.mgr ? { mgr: true } : {}) } } : x0;
+      // 📅 "תאריך לתשלום" שהכספים קבעו (17.12.26) — מוצג במקום המועד המחושב, והשורה ב-15 שלו (‎planned-pay-date.js‎)
+      const pp = PlannedPayDate.forItem(x1, planned);
+      const x = pp ? { ...x1, ...pp } : x1;
+      return { ...x, bucket: bucketOf(pp ? payDay(pp.plannedPay) : x.payDay, run), mine: mine.is(x), inProject: proj.has(x.company, x.project?.code, x.project?.name),
         initiatorName: x.initiatorName || x.initiator };
     });
     return all ? xs.filter((it) => allowedCos.includes(it.company)) : xs.filter((it) => it.mine || it.inProject || it.owners?.some((o) => team.has(o)));
