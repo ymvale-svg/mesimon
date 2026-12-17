@@ -133,11 +133,13 @@ function sinkOf(call, out) {
     async say(message, buttons) {
       if (buttons?.length) call.buttons = buttons;
       const id = `call-${call.id}-${++call.n}`;
-      if (/^\s*✅/.test(String(message ?? ''))) call.done.push(firstLine(message).replace(/^\s*✅\s*/, ''));
-      // 🎙️ בזמן אמת — מה שהבוט כתב, כטקסט נקי; המודל אומר אותו בקול (בלי שכבת ה-AI של ‎voice‎)
+      const done = /^\s*✅/.test(String(message ?? ''));
+      if (done) call.done.push(firstLine(message).replace(/^\s*✅\s*/, ''));
+      // 🎙️ בזמן אמת — מה שהבוט כתב, כטקסט נקי; המודל אומר אותו בקול (בלי שכבת ה-AI של ‎voice‎). ✅ ← ‎kind: 'done'‎ —
+      // רק אז המודל אומר שמשהו בוצע (באג 17.12.26: "אמר שהוא שלח לרכש למרות שהוא טרם שלח")
       if (call.raw) {
         const opts = buttons?.length ? ` (אפשרויות: ${buttons.map((b) => VoiceSpeech.plain(b)).join(' / ')})` : '';
-        emit(call, out, `${VoiceSpeech.plain(message)}${opts}`, 'bot');
+        emit(call, out, `${VoiceSpeech.plain(message)}${opts}`, done ? 'done' : 'bot');
         return id;
       }
       const s = await VoiceHost.voice({ message, buttons: buttons ?? [], recent: call.recent, address: call.voice.address });

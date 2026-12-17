@@ -392,6 +392,14 @@
     rt.reconnecting = false;
     if (!ok && !state.ended) { status('החיבור נפל', 'err'); void hangUp('החיבור ל-OpenAI נפל ולא חזר'); }
   }
+  /** קול אחר באמצע השיחה — חיבור חדש עם הקול החדש (ההנחיות והשיחה עד כה — מהשרת) */
+  async function switchVoice() {
+    rt.reconnecting = true;
+    stopRealtime();
+    const ok = await startRealtime({ callId: state.callId, text: rt.gender === 'female' ? 'זה הקול החדש שלי. איך ממשיכים?' : 'זה הקול החדש. איך ממשיכים?' });
+    rt.reconnecting = false;
+    if (!ok && !state.ended) { status('החיבור נפל', 'err'); void hangUp('החלפת הקול נכשלה'); }
+  }
   function stopRealtime() {
     try { rt.dc?.close(); rt.pc?.close(); rt.mic?.getTracks().forEach((t) => t.stop()); } catch {}
     Object.assign(rt, { pc: null, dc: null, mic: null }); rt.lines.clear();
@@ -437,14 +445,19 @@
         const ask = () => post(`/api/call/${state.callId}/bot`, { text: String(args.text || ''), heard });
         let res = await ask();
         if (!res.ok && res.status >= 500) res = await ask();   // תקלה רגעית — פעם אחת שוב
-        output = res.ok
-          ? { bot: ((await res.json()).lines || []).map((l) => l.text).filter(Boolean).join('\n') || '(הבוט לא ענה כלום)' }
-          : { error: await errorOf(res) };
+        if (res.ok) {
+          const lines = (await res.json()).lines || [];
+          const of = (done) => lines.filter((l) => (l.kind === 'done') === done).map((l) => l.text).filter(Boolean);
+          output = { bot: of(false).join('\n') || '(הבוט לא ענה כלום)', done: of(true) };
+          if (!output.done.length) output.note = 'שום דבר עוד לא בוצע — לא לומר "נשלח" / "נכתב"';
+        } else output = { error: await errorOf(res) };
       } else if (ev.name === 'set_voice') {
         const res = await post(`/api/call/${state.callId}/voice`, args);
         const { voice } = await res.json();
+        // קול אחר (אישה / גבר) — OpenAI לא מחליף באמצע: מתחברים מחדש עם הקול החדש, והשיחה ממשיכה
+        if (args.gender && args.gender !== rt.gender) { rt.gender = args.gender; void switchVoice(); return; }
         if (args.speed) rtSend({ type: 'session.update', session: { type: 'realtime', audio: { output: { speed: Math.min(1.5, voice.speed) } } } });
-        output = { ok: true, voice, note: args.gender ? 'קול אחר — מהשיחה הבאה' : '' };
+        output = { ok: true, voice };
       } else if (ev.name === 'end_call') {
         // רק כשהעובד נפרד במילים — המודל לא מנתק מעצמו
         const res = await post(`/api/call/${state.callId}/may-end`, { said: rt.saidLast || '' });
@@ -453,6 +466,7 @@
       }
     } catch (err) { output = { error: 'תקלה זמנית — אפשר לנסות שוב' }; }
     rtSend({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: ev.call_id, output: JSON.stringify(output) } });
+    if (!rt.pc) return;   // התחבר מחדש באמצע (קול אחר) — אין למי לענות
     if (!(ev.name === 'end_call' && state.endAfter)) rtSend({ type: 'response.create' });
   }
   /** הודעה מהבוט שהגיעה ברקע (קובץ מהוואטסאפ, עבודה שהסתיימה) — המודל אומר אותה */
@@ -480,6 +494,7 @@
     if (res.status === 401) { status('צריך להתחבר למשימון קודם — מתחברים ואז חוזרים לכאן', 'err'); setTimeout(() => { location.href = '/'; }, 1800); return; }
     if (!res.ok) { status(await errorOf(res), 'err'); $('call').disabled = false; return; }
     const r = await res.json();
+    rt.gender = r.voice?.gender || '';
     Object.assign(state, { pause: r.voice?.pause || 1, callId: r.callId, tts: r.tts, ended: false, hangup: false, endAfter: false, startedAt: Date.now(), micDenied: false });
     logEl.innerHTML = '';
     $('call').hidden = true; $('hang').hidden = false; $('talk').disabled = false; $('again').disabled = false; $('mute').disabled = false;
