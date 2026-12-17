@@ -44,10 +44,10 @@ const MailInsights = require('../mail').MailInsights;
 const Range = require('../mail').InsightWindow;
 const Instinct = require('./instinct');
 const People = require('./people');
-const { appRoot, currentMsg, outsideCall, timeGreeting, sendText, incoming, doneEmoji, emailText, enqueueAs, firstName, hooks, localDate, log, react, reactNow, recentFiles, signatureFields, taskLink, WALK, MSG_BREAK } = require('./wa-base');
-const { actionOf, CANCEL, checkDraft, draftText, featuresText, helpText, localDay, PLAIN_FEATURES, PLAIN_GREETING, PLAIN_HELP, PLAIN_INSIGHTS, PLAIN_LIST, PLAIN_TODAY, READ_ALOUD, shortDate, YES } = require('./wa-private');
+const { appRoot, currentMsg, outsideCall, timeGreeting, sendButtons, sendText, incoming, doneEmoji, emailText, enqueueAs, firstName, hooks, localDate, log, react, reactNow, recentFiles, signatureFields, taskLink, WALK, MSG_BREAK } = require('./wa-base');
+const { chatOf, saveChat, actionOf, CANCEL, checkDraft, draftText, featuresText, helpText, localDay, PLAIN_FEATURES, PLAIN_GREETING, PLAIN_HELP, PLAIN_INSIGHTS, PLAIN_LIST, PLAIN_TODAY, READ_ALOUD, shortDate, YES } = require('./wa-private');
 const { messageUserNow } = require('./wa-tasks');
-const { meetCoordRun, pushToUser, rfqHandoff, rfqPrepare, rfqSend } = require('./wa-proactive');
+const { freeToAsk, meetCoordRun, pushToUser, rfqHandoff, rfqPrepare, rfqSend } = require('./wa-proactive');
 const { businessCommand, closeAlerted, closureDecision, confirmPending, contactOf, draftEmail, findRecipients, sendPlainMail, replyOffer, MAIL_WALK_BTN, isMailWalkStart, mailWalkIntro, mailWalkAt, mailWalkEnd, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON } = require('./wa-mail');
 const { agentsText, cut, menuButtons, pairsOf, menuOptions, menuText, parseClosureCommand, parseSuggestionCommand, PLAIN_AGENTS, walkAction, walkButtons, walkText } = require('./wa-menu');
 const { meetingAudioAllowed, meetingAudioRelink, meetingSummaryEdit, meetingAudioTurn, timelessAudioCheck, TRANSLATE } = require('./wa-meeting');
@@ -1068,6 +1068,35 @@ async function flowOnCallPerson({ actor, dry, out, state, t }) {
   return callPersonDo({ actor, dry, out, meta, target, d, how });
 }
 
+/**
+ * 📣 מה קרה עם השיחה — למי שביקש אותה (ישראל, 17.12.26: "איך יודעים אם בוצעה השיחה שביקשתי, ואם הוא ענה?"):
+ * ענה ← "📞 אלכס ענה"; נגמרה ← כמה זמן ומה הוא אמר; לא ענה / לא יצאה ← "לשלוח לו הודעה לחזור אליך, או לנסות שוב?" (בכפתורים).
+ */
+function callPersonReport(actor, target, d) {
+  const first = firstName(target.full_name);
+  const he = (m, f) => byGender(target.id, m, f);
+  return async (r) => {
+    const me = D.get("SELECT phone FROM users WHERE id = ? AND status = 'active'", actor.id);
+    if (!me?.phone) return;
+    const chatId = `${me.phone}@c.us`;
+    if (r.stage === 'answered') {
+      await sendText(chatId, `📞 *${first}* ${he('ענה', 'ענתה')} — אני ${d.message ? `מוסרת ${he('לו', 'לה')} את ההודעה` : `מבקשת ${he('שיחזור', 'שתחזור')} אליך`}.`);
+      return;
+    }
+    if (r.answered) {
+      const time = `${Math.floor(r.seconds / 60)}:${String(r.seconds % 60).padStart(2, '0')}`;
+      const said = (r.said ?? []).join(' · ').slice(0, 500);
+      await sendText(chatId, `📞 השיחה עם *${first}* הסתיימה (${time}).${said ? `\n${he('הוא אמר', 'היא אמרה')}: «${said}»` : ''}`);
+      return;
+    }
+    const why = r.cause === 'dropped' ? ` (${r.why})` : /declin|reject/i.test(String(r.cause ?? '')) ? ` (${he('דחה', 'דחתה')} את השיחה)` : '';
+    const text = `📞 *${first}* לא ${he('ענה', 'ענתה')}${why}. לשלוח ${he('לו', 'לה')} הודעה לחזור אליך, או לנסות שוב?`;
+    await sendButtons(chatId, text, [CALL_PERSON_BTN.message, CALL_PERSON_BTN.call, WaUi.BTN.cancel]);
+    const now = chatOf(actor.id);
+    if (freeToAsk(actor.id, now)) saveChat(actor.id, { ...now, draft: { kind: 'call_person', step: 'how', targetId: target.id, message: d.message ?? '' }, awaiting: true });
+  };
+}
+
 /** 📞 להתקשר / 💬 הודעה לחזור / 📒 המספר — ל-‎target‎ */
 async function callPersonDo({ actor, dry, out, meta, target, d, how }) {
   const first = firstName(target.full_name);
@@ -1077,8 +1106,10 @@ async function callPersonDo({ actor, dry, out, meta, target, d, how }) {
   const back = byGender(actor.id, 'אליו', 'אליה');
   const you = byGender(target.id, 'שתחזור', 'שתחזרי');
   if (how === 'call') {
-    const intro = `שלום ${first}, כאן הבוט של משימון. ${me.full_name} ${asked} ${you} ${back}${d.message ? `, ו${asked} למסור: ${d.message}` : ''}.`;
-    const r = dry || !Ports.has('voiceLine') ? false : await Promise.resolve(Ports.get('voiceLine').dialOut(target.phone, intro, { requesterId: actor.id, about: target.full_name })).catch(() => false);
+    const relay = byGender(target.id, 'אם תרצה שאמסור משהו — פשוט תגיד.', 'אם תרצי שאמסור משהו — פשוט תגידי.');
+    const intro = `שלום ${first}, כאן הבוט של משימון. ${me.full_name} ${asked} ${you} ${back}${d.message ? `, ו${asked} למסור: ${d.message}` : ''}. ${relay}`;
+    const report = callPersonReport(actor, target, d);
+    const r = dry || !Ports.has('voiceLine') ? false : await Promise.resolve(Ports.get('voiceLine').dialOut(target.phone, intro, { requesterId: actor.id, about: target.full_name, report })).catch(() => false);
     if (r === 'queued') return out(`📞 אתקשר ל*${first}* ברגע שהקו יתפנה${onCallNow(actor.id) ? ' — מיד אחרי השיחה שלנו' : ''}.`, { draft: null, awaiting: false }, meta('ok', `${target.full_name} — בתור לשיחה`));
     if (r) return out(`📞 החיוג ל*${first}* יצא.`, { draft: null, awaiting: false }, meta('ok', `${target.full_name} — חיוג`));
     // אין קו (כבוי / לא ענה לבקשה / העובד לא ברשימת השיחות) — הודעה במקום

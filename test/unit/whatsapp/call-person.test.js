@@ -83,7 +83,7 @@ test('בוט: "תתקשרי לאלכס הופמן" — מחייג מיד לאל�
   assert.doesNotMatch(r, /מייל/);
   assert.equal(dialed.length, 1);
   assert.equal(dialed[0].phone, '972504700002');
-  assert.match(dialed[0].intro, /^שלום אלכס, כאן הבוט של משימון\. ישראל ישראלי ביקש שתחזור אליו, וביקש למסור: המשאית בדרך\.$/);
+  assert.match(dialed[0].intro, /^שלום אלכס, כאן הבוט של משימון\. ישראל ישראלי ביקש שתחזור אליו, וביקש למסור: המשאית בדרך\. אם תרצה שאמסור משהו — פשוט תגיד\.$/);
 });
 
 test('בוט: הקו תפוס — לתור ("אתקשר ברגע שהקו יתפנה"); אין קו — הודעה לחזור / המספר בכפתורים', async (t) => {
@@ -182,4 +182,29 @@ test('ברכה לפי השעה: 01–12 בוקר טוב · 12–17 צהריים 
   assert.equal(at(16), 'צהריים טובים');
   assert.equal(at(17), 'ערב טוב');
   assert.equal(at(22), 'ערב טוב');
+});
+
+test('📣 מה קרה עם השיחה — למי שביקש: ענה, נגמרה (כמה זמן ומה נאמר), לא ענה (כפתורים: הודעה / שוב)', async (t) => {
+  const wa = Fakes.whatsapp(t);
+  const me = user({ full_name: 'דנה שקד', phone: '972504700061' });
+  user({ full_name: 'אלכס פלד', phone: '972504700062' });
+  let report = null;
+  const dialed = [];
+  t.after(Ports.provide('voiceLine', { dialOut: async (phone, intro, o) => { dialed.push(phone); report = o.report; return true; } }));
+  let n = 0;
+  const say = async (text) => { await Bot.handleDirect({ phone: me.phone, chatId: `${me.phone}@c.us`, id: `rep-${++n}`, text, kind: 'textMessage' }); return wa.texts().at(-1); };
+  assert.match(await say('תתקשרי לאלכס פלד'), /החיוג ל\*אלכס\* יצא/);
+  assert.equal(typeof report, 'function');
+  await report({ stage: 'answered' });
+  assert.match(wa.texts().at(-1), /^📞 \*אלכס\* ענה — אני מבקשת שיחזור אליך\.$/);
+  await report({ stage: 'ended', answered: true, seconds: 75, said: ['בסדר', 'אחזור אליה בעוד חצי שעה'] });
+  assert.match(wa.texts().at(-1), /^📞 השיחה עם \*אלכס\* הסתיימה \(1:15\)\.\nהוא אמר: «בסדר · אחזור אליה בעוד חצי שעה»$/);
+  // לא ענה — שאלה עם כפתורים, ו"להתקשר" מחייג שוב
+  await report({ stage: 'ended', answered: false, cause: 'no-answer' });
+  assert.match(wa.texts().at(-1), /^📞 \*אלכס\* לא ענה\. לשלוח לו הודעה לחזור אליך, או לנסות שוב\?$/);
+  assert.deepEqual(wa.buttons(), [Flows.CALL_PERSON_BTN.message, Flows.CALL_PERSON_BTN.call, 'ביטול 🗑️']);
+  assert.match(await say(Flows.CALL_PERSON_BTN.call), /החיוג ל\*אלכס\* יצא/);
+  assert.equal(dialed.length, 2);
+  await report({ stage: 'ended', answered: false, cause: 'declined' });
+  assert.match(wa.texts().at(-1), /לא ענה \(דחה את השיחה\)/);
 });

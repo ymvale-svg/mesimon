@@ -306,3 +306,28 @@ test('🩺 סיכום השיחה ביומן — כמה השרת נתקע, כמה
   assert.ok(row, 'יש סיכום');
   assert.match(row.result, /השרת נתקע עד 180ms \(p99 12ms\) · חיכה לקול מהמודל 3 פעמים · 4 חבילות מהעובד אבדו/);
 });
+
+test('📣 שיחה יוצאת עם ‎report‎ — "ענה" כשעונה, ובסוף כמה זמן ומה נאמר; לא ענה — "לא ענה" עם הסיבה', async (t) => {
+  Fakes.whatsapp(t);
+  user({ phone: '972504200090' });
+  user({ phone: '972504200091' });
+  const L = fakeLine(t, { transcripts: [] });
+  const got = [];
+  assert.equal(await Line.dialOut('972504200090', 'שלום', { report: (r) => got.push(r) }), true);
+  L.env.h.onState({ state: 'on-call' });
+  await waitFor(() => got.length === 1);
+  assert.deepEqual(got[0], { stage: 'answered' });
+  Line._internal.current().call.log.push({ who: 'user', text: 'בסדר, אחזור אליו', at: Date.now() });
+  L.env.h.onEnd('hangup');
+  await waitFor(() => got.length === 2);
+  assert.equal(got[1].stage, 'ended');
+  assert.equal(got[1].answered, true);
+  assert.deepEqual(got[1].said, ['בסדר, אחזור אליו']);
+  // לא ענה — נגמרה לפני שענה
+  await waitFor(() => !Line._internal.current());
+  const got2 = [];
+  assert.equal(await Line.dialOut('972504200091', 'שלום', { report: (r) => got2.push(r) }), true);
+  L.env.h.onEnd('declined');
+  await waitFor(() => got2.length === 1);
+  assert.deepEqual(got2[0], { stage: 'ended', answered: false, cause: 'declined' });
+});

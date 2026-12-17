@@ -172,13 +172,13 @@ async function begin(c, text) {
 const RING_MS = 45000;
 /** כמה מחכים להתראת "שיחה נכנסת" (עם המספר) — היא מגיעה בתור של הבוט, תוך שניות */
 const timing = { callerWait: 12000, next: 3000 };
-async function dialOut(phone, intro, { requesterId = null, about = '' } = {}) {
+async function dialOut(phone, intro, { requesterId = null, about = '', report = null } = {}) {
   const conn = line?.conn;
   if (!conn?.connected()) return false;
   // מי שמקבל את השיחה — עובד פעיל עם טלפון (לא צריך להיות ברשימת "מי יכול להתקשר": הבוט מתקשר אליו)
   if (!userByPhone(String(phone ?? ''))) return false;
   // הקו תפוס — לתור; מתקשרים כשהוא מתפנה
-  if (current) { enqueue(String(phone), intro, { requesterId, about }); return 'queued'; }
+  if (current) { enqueue(String(phone), intro, { requesterId, about, report }); return 'queued'; }
   let c = null;
   const r = WaCall.open(phone, { speak: (text) => c && say(c, text), outgoing: true });
   if (!r.ok) return false;
@@ -197,9 +197,17 @@ async function dialOut(phone, intro, { requesterId = null, about = '' } = {}) {
     await finish('dial-failed');
     return false;
   }
+  // 📣 מי שביקש את השיחה ("תתקשרי לאלכס") יודע מה קרה: ענה / לא ענה / מה נאמר (ישראל, 17.12.26: "איך יודעים אם בוצעה
+  // השיחה ואם הוא ענה?") — רק מכאן, אחרי שהחיוג יצא (חיוג שנכשל — מי שקרא כבר יודע מ-‎false‎)
+  c.report = report;
   const ring = setTimeout(() => { if (current === c && !c.answered) void conn.hangUp().catch(() => {}).then(() => finish('no-answer')); }, RING_MS);
   ring.unref?.();
-  void answered.then(() => { c.answered = true; clearTimeout(ring); if (!c.ended) void begin(c, intro || r.text); });
+  void answered.then(() => {
+    c.answered = true; c.answeredAt = Date.now(); clearTimeout(ring);
+    if (c.ended) return;
+    tell(c, { stage: 'answered' });
+    void begin(c, intro || r.text);
+  });
   return true;
 }
 
@@ -234,10 +242,10 @@ async function busy(phone) {
 /** שיחות יוצאות שמחכות לקו — אחת אחרי השנייה. אחת לכל עובד (האחרונה גוברת); אחרי 30 דקות — כבר לא רלוונטי */
 const QUEUE_MS = 30 * 60 * 1000;
 const queue = [];
-function enqueue(phone, intro, { requesterId = null, about = '' } = {}) {
+function enqueue(phone, intro, { requesterId = null, about = '', report = null } = {}) {
   const i = queue.findIndex((x) => x.phone === phone);
   if (i >= 0) queue.splice(i, 1);
-  queue.push({ phone, intro, requesterId, about, at: Date.now() });
+  queue.push({ phone, intro, requesterId, about, report, at: Date.now() });
   log({ channel: 'private', chatId: `${phone}@c.us`, text: '[📞 שיחה יוצאת]', action: 'voice_call', status: 'ok', result: `הקו תפוס — בתור (${queue.length})` });
 }
 /** מוציא מהתור את השיחות למספר הזה (שעונות על ‎which‎) */
@@ -249,7 +257,7 @@ async function next() {
   while (queue.length && !current) {
     const item = queue.shift();
     const expired = Date.now() - item.at > QUEUE_MS;
-    if (!expired && await dialOut(item.phone, item.intro, { requesterId: item.requesterId, about: item.about })) return;
+    if (!expired && await dialOut(item.phone, item.intro, { requesterId: item.requesterId, about: item.about, report: item.report })) return;
     await dropped(item, expired ? 'עברו יותר מ-30 דקות והקו לא התפנה' : 'החיוג לא יצא');
   }
 }
@@ -260,6 +268,7 @@ async function dropped(item, why) {
     await sendText(`${item.phone}@c.us`, `📞 לא הצלחתי לחזור אליך — ${why}. אפשר להתקשר שוב, או לכתוב לי כאן.`).catch(() => null);
     return;
   }
+  if (item.report) { tell({ report: item.report }, { stage: 'ended', answered: false, cause: 'dropped', why }); return; }
   const who = item.requesterId ? D.get("SELECT phone FROM users WHERE id = ? AND status = 'active'", item.requesterId) : null;
   if (!who?.phone || who.phone === item.phone) return;
   await sendText(`${who.phone}@c.us`, `📞 לא הצלחתי להתקשר${item.about ? ` ל*${item.about}*` : ''} — ${why}. אפשר לבקש שוב, או שאשלח הודעה לחזור אליך.`).catch(() => null);
@@ -345,12 +354,22 @@ function audioNote(c) {
   return parts.length ? ` · 🩺 ${parts.join(' · ')}` : '';
 }
 
+/** לדווח למי שביקש את השיחה (‎report‎ מ-‎wa-flows‎); תקלה בדיווח — לא מפילה את הקו */
+function tell(c, outcome) {
+  if (!c.report) return;
+  void Promise.resolve().then(() => c.report(outcome)).catch((err) => console.error('[משימון] 📞 דיווח על שיחה יוצאת:', err.message));
+}
+
 async function finish(cause) {
   const c = current;
   if (!c || c.ended) return;
   c.ended = true;
   current = null;
   Rt.stop(c);
+  if (c.outgoing) {
+    const said = (c.call.log ?? []).filter((x) => x.who === 'user' && x.text).map((x) => x.text);
+    tell(c, c.answeredAt ? { stage: 'ended', answered: true, seconds: Math.round((Date.now() - c.answeredAt) / 1000), said } : { stage: 'ended', answered: false, cause });
+  }
   c.speech.length = 0;
   c.heard.length = 0;
   log({ channel: 'private', chatId: c.call.chatId, userId: c.call.user.id, who: c.call.user.full_name, text: '[📞 שיחה בוואטסאפ]', action: 'voice_call', status: 'ok', result: `נותקה (${cause})${audioNote(c)}` });
