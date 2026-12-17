@@ -125,6 +125,8 @@ function register(router) {
     x.chain = new Promise((r) => { release = r; });
     await prev;
     try {
+      // מה שהבוט אומר בתור — חוזר לכלי בלבד (לא גם ל"ברקע": אחרת המודל אומר אותו פעמיים — באג 17.12.26)
+      x.call.speak = null;
       const lines = await Claude.forUser(x.call.user.id, () => WaCall.botTurn(x.call, String(b.text ?? '').slice(0, 2000)));
       // מה שימשיך ברקע — לשליפה (‎/pending‎)
       x.call.speak = (text, kind) => x.pending.push({ text, kind, voice: x.call.voice });

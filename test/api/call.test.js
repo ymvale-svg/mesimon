@@ -70,6 +70,11 @@ test('🎙️ שיחה בזמן אמת — בלי מפתח בשרת: 204 (השי
   const bot = await srv.api('POST', `/api/call/${callId}/bot`, { cookie, body: { text: 'המשימות שלי' } });
   assert.equal(bot.status, 200, bot.text);
   assert.ok(bot.json.lines.length > 0);
+  // באג (ישראל, 17.12.26: "הוא אמר פעמיים"): מהמשפט השני — התשובה נכנסה גם ל"ברקע", והמודל אמר אותה שוב
+  const bot2 = await srv.api('POST', `/api/call/${callId}/bot`, { cookie, body: { text: 'המשימות שלי' } });
+  assert.ok(bot2.json.lines.length > 0);
+  const pend = await srv.api('GET', `/api/call/${callId}/pending`, { cookie });
+  assert.deepEqual(pend.json.lines, [], 'מה שחזר לכלי — לא נאמר שוב מ"ברקע"');
   const v = await srv.api('POST', `/api/call/${callId}/voice`, { cookie, body: { speed: 'faster', gender: 'hack' } });
   assert.equal(v.status, 200);
   assert.equal(v.json.voice.speed, 1.3);
