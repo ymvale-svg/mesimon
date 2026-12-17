@@ -341,8 +341,97 @@
       const res = await fetch(`/api/call/${state.callId}/pending`, { credentials: 'same-origin' });
       if (!res.ok) return;
       const { lines } = await res.json();
-      for (const l of lines) say(l.text, l.kind);
+      for (const l of lines) { if (state.rt) rtBackground(l.text); else say(l.text, l.kind); }
     } catch {}
+  }
+
+  // ---------- 🎙️ שיחה בזמן אמת (OpenAI Realtime, 17.12.26): המודל שומע ומדבר ישירות (WebRTC) — סוף משפט, קטיעה
+  // וסינון הד אצלו. הבוט של משימון עושה את העבודה דרך הכלים (‎ask_bot‎ ← ‎/api/call/:id/bot‎).
+  const rt = { pc: null, dc: null, mic: null, lines: new Map() };
+  const rtSend = (o) => { if (rt.dc?.readyState === 'open') rt.dc.send(JSON.stringify(o)); };
+  async function startRealtime(r) {
+    if (!window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia) return false;
+    let res;
+    try { res = await post('/api/call/realtime', { callId: r.callId }); } catch { return false; }
+    if (res.status !== 200) return false;
+    const { secret, model } = await res.json();
+    try {
+      const pc = new RTCPeerConnection();
+      pc.ontrack = (e) => { state.audio.srcObject = e.streams[0]; state.audio.play().catch(() => {}); };
+      const mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      pc.addTrack(mic.getTracks()[0], mic);
+      const dc = pc.createDataChannel('oai-events');
+      dc.onmessage = (e) => { try { void onRt(JSON.parse(e.data)); } catch {} };
+      dc.onopen = () => rtSend({ type: 'response.create', response: { instructions: `אמור בדיוק, בטבעיות: "${r.text}"` } });
+      pc.onconnectionstatechange = () => { if (['failed', 'closed'].includes(pc.connectionState) && !state.ended) { status('השיחה נותקה', 'err'); void hangUp(); } };
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      const ans = await fetch(`https://api.openai.com/v1/realtime/calls?model=${encodeURIComponent(model)}`, {
+        method: 'POST', body: offer.sdp, headers: { authorization: `Bearer ${secret}`, 'content-type': 'application/sdp' }
+      });
+      if (!ans.ok) throw new Error(`realtime ${ans.status}`);
+      await pc.setRemoteDescription({ type: 'answer', sdp: await ans.text() });
+      Object.assign(rt, { pc, dc, mic });
+      state.rt = true;
+      return true;
+    } catch (err) {
+      console.warn('שיחה בזמן אמת לא עלתה — השיחה הרגילה', err);
+      stopRealtime();
+      return false;
+    }
+  }
+  function stopRealtime() {
+    try { rt.dc?.close(); rt.pc?.close(); rt.mic?.getTracks().forEach((t) => t.stop()); } catch {}
+    Object.assign(rt, { pc: null, dc: null, mic: null }); rt.lines.clear();
+    state.rt = false;
+    try { state.audio.srcObject = null; } catch {}
+  }
+  /** שורה של הבוט שנכתבת תוך כדי הדיבור (התמלול של הקול מגיע בחלקים) */
+  function rtLine(id) {
+    let el = rt.lines.get(id);
+    if (!el) { el = line('', 'bot'); rt.lines.set(id, el); }
+    return el;
+  }
+  async function onRt(ev) {
+    switch (ev.type) {
+      case 'input_audio_buffer.speech_started': avatar('listening'); status(`מקשיב… ${timer()}`); break;
+      case 'conversation.item.input_audio_transcription.completed': if (ev.transcript?.trim()) line(ev.transcript.trim(), 'me'); break;
+      case 'response.output_audio_transcript.delta': case 'response.audio_transcript.delta':
+        avatar('talking'); status('מדבר…'); rtLine(ev.item_id).textContent += ev.delta || ''; logEl.scrollTop = logEl.scrollHeight; break;
+      case 'response.output_audio_transcript.done': case 'response.audio_transcript.done':
+        if (ev.transcript) { rtLine(ev.item_id).textContent = ev.transcript; state.last = ev.transcript; } break;
+      case 'response.done': if (!state.ended) { avatar(state.muted ? '' : 'listening'); status(state.muted ? '🔇 מושתק — הבוט ממשיך ולא שומע אותך' : `מקשיב… ${timer()}`); }
+        if (state.endAfter) setTimeout(() => void hangUp(), 1500); break;
+      case 'response.function_call_arguments.done': await rtTool(ev); break;
+      case 'error': console.warn('realtime', ev.error); break;
+    }
+  }
+  async function rtTool(ev) {
+    let args = {}; try { args = JSON.parse(ev.arguments || '{}'); } catch {}
+    let output = { ok: true };
+    try {
+      if (ev.name === 'ask_bot') {
+        status('עובד על זה…');
+        const res = await post(`/api/call/${state.callId}/bot`, { text: String(args.text || '') });
+        const r = res.ok ? await res.json() : { lines: [{ text: await errorOf(res) }] };
+        output = { bot: (r.lines || []).map((l) => l.text).filter(Boolean).join('\n') || '(הבוט לא ענה כלום)' };
+        if (r.hangup) state.endAfter = true;
+      } else if (ev.name === 'set_voice') {
+        const res = await post(`/api/call/${state.callId}/voice`, args);
+        const { voice } = await res.json();
+        if (args.speed) rtSend({ type: 'session.update', session: { type: 'realtime', audio: { output: { speed: Math.min(1.5, voice.speed) } } } });
+        output = { ok: true, voice, note: args.gender ? 'קול אחר — מהשיחה הבאה' : '' };
+      } else if (ev.name === 'end_call') {
+        state.endAfter = true;
+      }
+    } catch (err) { output = { error: 'תקלה זמנית — אפשר לנסות שוב' }; }
+    rtSend({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: ev.call_id, output: JSON.stringify(output) } });
+    if (ev.name !== 'end_call') rtSend({ type: 'response.create' });
+  }
+  /** הודעה מהבוט שהגיעה ברקע (קובץ מהוואטסאפ, עבודה שהסתיימה) — המודל אומר אותה */
+  function rtBackground(text) {
+    rtSend({ type: 'conversation.item.create', item: { type: 'message', role: 'system', content: [{ type: 'input_text', text: `הבוט (ברקע): ${text}` }] } });
+    rtSend({ type: 'response.create' });
   }
 
   // ---------- התקשרות וניתוק
@@ -367,15 +456,21 @@
     Object.assign(state, { pause: r.voice?.pause || 1, callId: r.callId, tts: r.tts, ended: false, hangup: false, startedAt: Date.now(), micDenied: false });
     logEl.innerHTML = '';
     $('call').hidden = true; $('hang').hidden = false; $('talk').disabled = false; $('again').disabled = false; $('mute').disabled = false;
-    if (!Rec) $('typed').style.display = 'flex';
     state.poll = setInterval(pollPending, 4000);
+    // 🎙️ קודם — שיחה בזמן אמת; אין (כבוי / בלי מפתח / דפדפן ישן) — השיחה הרגילה
+    status('מתחבר…');
+    if (await startRealtime(r)) {
+      state.tick = setInterval(() => { if (!state.ended && /^מקשיב/.test($('status').textContent)) status(`מקשיב… ${timer()}`); }, 1000);
+      return;
+    }
+    if (!Rec) $('typed').style.display = 'flex';
     state.tick = setInterval(() => { if (state.listening) status(`מקשיב… ${timer()}`); }, 1000);
     void startMeter();
     say(r.text);
   }
   async function hangUp() {
     if (state.ended) return;
-    state.ended = true; hush(); stopListening(); stopMeter();
+    state.ended = true; hush(); stopListening(); stopMeter(); stopRealtime();
     clearInterval(state.poll); clearInterval(state.tick);
     const id = state.callId; state.callId = null;
     if (id) await post(`/api/call/${id}/end`).catch(() => {});
@@ -387,18 +482,19 @@
   $('call').addEventListener('click', () => { void dial(); });
   $('hang').addEventListener('click', () => { void hangUp(); });
   // קוטעים את הבוט ומדברים
-  $('talk').addEventListener('click', () => { if (state.ended) return; interrupt(); hush(); state.speaking = false; state.micDenied = false; listen(); });
+  $('talk').addEventListener('click', () => { if (state.ended) return; if (state.rt) { rtSend({ type: 'response.cancel' }); rtSend({ type: 'output_audio_buffer.clear' }); return; } interrupt(); hush(); state.speaking = false; state.micDenied = false; listen(); });
   $('mute').addEventListener('click', () => {
     if (state.ended) return;
     state.muted = !state.muted;
     $('mute').setAttribute('aria-pressed', String(state.muted));
     $('mute').setAttribute('aria-label', state.muted ? 'ביטול ההשתקה' : 'השתקה');
+    if (state.rt) { rt.mic?.getTracks().forEach((t) => { t.enabled = !state.muted; }); status(state.muted ? '🔇 מושתק — הבוט ממשיך ולא שומע אותך' : `מקשיב… ${timer()}`); return; }
     if (state.muted) { stopListening(); if (!state.speaking) avatar(''); status('🔇 מושתק — הבוט ממשיך ולא שומע אותך'); }
     else { status(state.speaking ? 'מדבר…' : state.busy ? 'עובד על זה…' : 'מקשיב…'); listen(); }
   });
   // "תחזור" — בלי לפנות לשרת: המשפט האחרון של הבוט שוב
-  $('again').addEventListener('click', () => { if (state.ended || !state.last) return; hush(); stopListening(); state.speaking = false; say(state.last); });
-  $('typed').addEventListener('submit', (e) => { e.preventDefault(); const t = $('typedText').value.trim(); if (!t || state.ended) return; $('typedText').value = ''; interrupt(); hush(); state.speaking = false; void send(t); });
+  $('again').addEventListener('click', () => { if (state.ended) return; if (state.rt) { rtSend({ type: 'response.create', response: { instructions: 'חזור בקצרה, במילים אחרות, על מה שאמרת אחרון.' } }); return; } if (!state.last) return; hush(); stopListening(); state.speaking = false; say(state.last); });
+  $('typed').addEventListener('submit', (e) => { e.preventDefault(); const t = $('typedText').value.trim(); if (!t || state.ended) return; $('typedText').value = ''; if (state.rt) { line(t, 'me'); rtSend({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text: t }] } }); rtSend({ type: 'response.create' }); return; } interrupt(); hush(); state.speaking = false; void send(t); });
   window.addEventListener('pagehide', () => { if (state.callId) navigator.sendBeacon?.(`/api/call/${state.callId}/end`); });
 })();
 </script>
