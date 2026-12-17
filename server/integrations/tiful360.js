@@ -315,4 +315,54 @@ function closeNote(data) {
   return `הקריאה סומנה "טופלה" בתפעול 360${data.emailed ? ' ונשלח דואר לפותח' : ''}`;
 }
 
-module.exports = { register, onTaskCompleted, SOURCE };
+// ---------------------------------------------------------------------------
+// 🚗 רכבים — דרך ה-API החיצוני של תפעול 360 (‎open-api‎), במפתח נפרד מזה של ‎it-api‎.
+// "תוכנית — יומן תחלופת רכבים ופיצול חשבוניות רכב (17.12.26).md", סעיף 2. המפתח: קריאה, write ליומן בלבד, ו-scope שכר.
+//   TIFUL360_OPEN_API_URL  — כתובת הפונקציה ‎open-api‎
+//   TIFUL360_OPEN_API_KEY  — המפתח שהונפק למשימון
+//   TIFUL360_COMPANY_ID    — החברה בתפעול 360 (uuid)
+// ---------------------------------------------------------------------------
+class Tiful360Error extends Error {
+  constructor(message, { status = 502, unknownResource = false } = {}) { super(message); this.status = status; this.unknownResource = unknownResource; }
+}
+
+const vehiclesEnabled = () => Boolean(env('TIFUL360_OPEN_API_URL') && env('TIFUL360_OPEN_API_KEY') && env('TIFUL360_COMPANY_ID'));
+
+/** קריאה אחת ל-‎open-api‎. ‎{ rows, count }‎ / השורה. זורק ‎Tiful360Error‎ (‎unknownResource‎ — המשאב עוד לא קיים שם) */
+async function openApi(action, resource, extra = {}) {
+  if (!vehiclesEnabled()) throw new Tiful360Error('החיבור לרכבים בתפעול 360 אינו מוגדר', { status: 503 });
+  let r;
+  try {
+    r = await fetch(env('TIFUL360_OPEN_API_URL'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${env('TIFUL360_OPEN_API_KEY')}` },
+      body: JSON.stringify({ action, resource, company_id: env('TIFUL360_COMPANY_ID'), ...extra }),
+      signal: AbortSignal.timeout(20000)
+    });
+  } catch (err) {
+    throw new Tiful360Error(`תפעול 360 לא ענה: ${err.message}`);
+  }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok || data.ok === false) {
+    const msg = String(data.error || `HTTP ${r.status}`);
+    // מפתח / הרשאה שגויים שם — תקלה של החיבור (502), לא "לא מחובר" של המשתמש כאן
+    const status = r.status >= 500 || r.status === 401 || r.status === 403 ? 502 : r.status;
+    throw new Tiful360Error(msg, { status, unknownResource: /אינו מוכר/.test(msg) });
+  }
+  return data;
+}
+
+/** כל השורות לפי הסינון, בדפים של 200 (עד 5,000) */
+async function listAll(resource, filters = [], extra = {}) {
+  const out = [];
+  for (let offset = 0; offset < 5000; offset += 200) {
+    const d = await openApi('list', resource, { filters, limit: 200, offset, ...extra });
+    out.push(...(d.rows ?? []));
+    if ((d.rows ?? []).length < 200) break;
+  }
+  return out;
+}
+
+const createRow = (resource, data) => openApi('create', resource, { data });
+
+module.exports = { register, onTaskCompleted, SOURCE, vehiclesEnabled, openApi, listAll, createRow, Tiful360Error };

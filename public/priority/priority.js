@@ -86,6 +86,7 @@
     pricelist: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
     contract: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 17c1.5-2 2.5-2 3.5 0s2 2 3.5 0"/>',
     deal: '<path d="M12 2v20M17 6H9.5a3 3 0 0 0 0 6h5a3 3 0 0 1 0 6H6"/>',
+    vehicles: '<path d="M5 17h14M5 17a2 2 0 1 0 4 0M15 17a2 2 0 1 0 4 0M3 17v-4l2-5a2 2 0 0 1 1.9-1.4h10.2A2 2 0 0 1 19 8l2 5v4"/><path d="M3 13h18"/>',
     doc: '<path d="M6 2h9l5 5v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z"/><path d="M14 2v6h6M9 15l2 2 4-4"/>'
   };
   const UI = {
@@ -155,7 +156,7 @@
   const workDocs = () => me.docs.filter((d) => d.allowed && !d.report);
 
   // ---------------------------------------------------------------- ניווט
-  const ROUTES = { '': home, settings, access, pricelist, payments, approvals, projects };
+  const ROUTES = { '': home, settings, access, pricelist, payments, approvals, projects, vehicles };
   const routeOf = () => location.pathname.replace(/^\/priority\/?/, '').split('/')[0];
   const subOf = () => location.pathname.replace(/^\/priority\/?/, '').split('/')[1] ?? '';
   function go(path) { history.pushState(null, '', path); render(); }
@@ -173,6 +174,7 @@
       ? [['/priority', 'בית', '', ui('home')], ['/priority/payments', 'תשלומים', 'payments', icon('payments')]]
       : [['/priority', 'בית', '', ui('home')], ['/priority/payments', 'התשלומים שלי', 'payments', icon('payments')]];
     if (me.pricelist !== null && me.pricelist !== undefined) tabs.push(['/priority/pricelist', 'מחירונים', 'pricelist', icon('pricelist')]);
+    if (me.vehicles) tabs.push(['/priority/vehicles', 'חשבוניות רכב', 'vehicles', icon('vehicles')]);
     // הרשאות, סוגי אישורים ופרויקטים — בתוך "הגדרות" (בכרטסת שלה, 06.12.26)
     if (me.admin) tabs.push(['/priority/settings', 'הגדרות', 'settings', ui('settings')]);
     const tabKey = SETTINGS_ROUTES.has(r) ? 'settings' : r;
@@ -272,6 +274,161 @@
           <span class="foot"><span class="count num">${me.pricelist}<small>מחכים</small></span><span class="pill p-ok">גם בבוט</span></span></a>` : ''}</div>
       <p class="note">לחצו על פעולה: בצד שמאל המיילים שהגיעו אליכם עם חשבונית או תעודת משלוח, ואפשר לגרור לשם קבצים. דרישת רכש וקבלת סחורה — המסמך נשלח לבוט, והשיחה ממשיכה בוואטסאפ.</p>`;
     Waiting.mount($('#waiting'), waiting);
+  }
+
+  // ---------------------------------------------------------------- 🚗 חשבוניות רכב (17.12.26)
+  // "תוכנית — יומן תחלופת רכבים ופיצול חשבוניות רכב (17.12.26).md": חשבונית ריכוז ← מי החזיק ברכב (תפעול 360) ← סכום לכל
+  // עובד לפני מע"מ. בלי תאריכים בתוצאה. רק הנהלה, מנהלי מערכת וכספים (‎me.vehicles‎).
+  const vehMoney = (n) => `₪${Number(n || 0).toLocaleString('he-IL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const vehDm = (iso) => (iso ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}` : '');
+  async function vehicles() {
+    if (!me.vehicles) { main.innerHTML = '<div class="note">חשבוניות רכב — להנהלה ולמחלקת כספים בלבד.</div>'; return; }
+    const id = subOf();
+    if (id) return vehicleSplit(id);
+    const { splits, connected } = await api('GET', '/api/fleet/splits');
+    main.innerHTML = `
+      <div class="greet"><h1>${icon('vehicles')} חשבוניות רכב</h1><p>חשבונית ריכוז (פנגו, כביש 6, מנהרות הכרמל) ← מי החזיק בכל רכב באותו יום, לפי תפעול 360 ← סכום לכל עובד לפני מע"מ.</p></div>
+      ${connected ? '' : '<div class="note">החיבור לתפעול 360 לא הוגדר — אפשר להעלות, אבל כל הרכבים יופיעו כ"לא משויך".</div>'}
+      <div class="panel"><div class="panel-h"><h2>חשבונית חדשה</h2></div>
+        <button type="button" class="drop" id="veh-drop">${ui('upload')}<b>גררו לכאן את החשבונית עם הפירוט</b><span>אקסל, CSV או PDF · או לחצו לבחירה</span></button>
+        <input type="file" id="veh-file" accept=".xlsx,.xls,.csv,.pdf,image/*" hidden>
+      </div>
+      <div class="panel"><div class="panel-h"><h2>אחרונות</h2></div>
+        ${splits.length ? `<table class="t"><thead><tr><th>ספק</th><th>חשבונית</th><th>תקופה</th><th class="num">לפני מע"מ</th><th>מצב</th><th>הועלתה</th></tr></thead><tbody>
+          ${splits.map((s) => `<tr><td><a href="/priority/vehicles/${s.id}" data-nav>${esc(s.supplier || s.fileName || '—')}</a></td><td class="num">${esc(s.number || '')}</td><td>${esc(s.period || '')}</td>
+            <td class="num">${vehMoney(s.result?.totals?.net)}</td><td>${s.status === 'ready' ? '<span class="pill p-ok">מוכן</span>' : '<span class="pill p-warn">ממתין לבדיקה</span>'}</td>
+            <td>${esc(s.by)} · ${new Date(s.createdAt).toLocaleDateString('he-IL')}</td></tr>`).join('')}</tbody></table>` : '<p class="note">עוד לא הועלתה חשבונית.</p>'}
+      </div>`;
+    const drop = $('#veh-drop'), input = $('#veh-file');
+    const send = async (file, force = false) => {
+      drop.setAttribute('aria-busy', 'true'); drop.querySelector('b').textContent = `קורא את ${file.name} ושואל את תפעול 360…`;
+      try {
+        const data = String(await readAsDataUrl(file)).split(',')[1] || '';
+        const r = await api('POST', '/api/fleet/splits', { name: file.name, mime: file.type, data, force });
+        if (r.duplicate) {
+          drop.removeAttribute('aria-busy'); drop.querySelector('b').textContent = 'גררו לכאן את החשבונית עם הפירוט';
+          if (confirm(`חשבונית ${r.duplicate.number} של ${r.duplicate.supplier} כבר פוצלה (${new Date(r.duplicate.createdAt).toLocaleDateString('he-IL')}). לפצל שוב?`)) return send(file, true);
+          return go(`/priority/vehicles/${r.duplicate.id}`);
+        }
+        go(`/priority/vehicles/${r.split.id}`);
+      } catch (e) {
+        drop.removeAttribute('aria-busy'); drop.querySelector('b').textContent = 'גררו לכאן את החשבונית עם הפירוט';
+        toast(e.message, true);
+      }
+    };
+    drop.addEventListener('click', () => input.click());
+    input.addEventListener('change', () => { if (input.files[0]) send(input.files[0]); });
+    drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+    drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+    drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) send(f); });
+  }
+
+  async function vehicleSplit(id) {
+    const s = await api('GET', `/api/fleet/splits/${encodeURIComponent(id)}`);
+    const r = s.result;
+    const cnt = { emp: r.employees.length, un: r.unassigned.length, ch: r.check.length };
+    const sumLine = r.sumOk === null ? '<span class="pill p-mute">אין סכום בחשבונית להשוואה</span>'
+      : r.sumOk ? `<span class="pill p-ok">✓ הסכום תואם לחשבונית (${vehMoney(s.totalNet)})</span>` : `<span class="pill p-bad">הסכום לא תואם: בחשבונית ${vehMoney(s.totalNet)}, בפיצול ${vehMoney(r.totals.net)}</span>`;
+    const row = (name, plates, x, extra = '') => `<tr><td>${name}</td><td dir="ltr" class="num">${esc(plates)}</td><td class="num">${vehMoney(x.net)}</td><td class="num">${vehMoney(x.vat)}</td><td class="num">${vehMoney(x.gross)}</td><td>${extra}</td></tr>`;
+    main.classList.add('wide');
+    main.innerHTML = `
+      <p><a href="/priority/vehicles" data-nav>← כל החשבוניות</a></p>
+      <div class="greet"><h1>${esc(s.supplier || 'חשבונית רכב')} ${s.number ? `· ${esc(s.number)}` : ''}</h1>
+        <p>${s.period ? `תקופה ${esc(s.period)} · ` : ''}${s.lineCount} שורות · ${esc(s.fileName || '')} · הועלתה ע"י ${esc(s.by)}</p></div>
+      <div class="row-actions">${sumLine}
+        ${s.basis === 'current' ? '<span class="pill p-warn">יומן הרכבים בתפעול 360 עוד לא פעיל — לפי המחזיק הנוכחי בכל רכב. לבדוק רכבים שהוחלפו בתקופה.</span>' : ''}
+        ${s.answeredAt ? `<span class="pill p-mute">תפעול 360 נשאל ${new Date(s.answeredAt).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' })}</span>` : ''}</div>
+      <div class="kpis veh-kpis">
+        <div class="kpi"><span class="kpi-h">עובדים</span><span class="kpi-v">${cnt.emp}</span></div>
+        <div class="kpi"><span class="kpi-h"><i class="kpi-dot ${cnt.un ? 'bad' : 'ok'}"></i>לא משויך</span><span class="kpi-v">${cnt.un}</span></div>
+        <div class="kpi"><span class="kpi-h"><i class="kpi-dot ${cnt.ch ? 'brand' : 'ok'}"></i>לבדיקה</span><span class="kpi-v">${cnt.ch}</span></div>
+        <div class="kpi"><span class="kpi-h">לפני מע"מ</span><span class="kpi-v">${vehMoney(r.totals.net)}</span><span class="kpi-n">מע"מ ${vehMoney(r.totals.vat)} · סה"כ ${vehMoney(r.totals.gross)}</span></div>
+      </div>
+      <div class="panel"><div class="panel-h"><h2>לפי עובד</h2>
+        <div class="row-actions"><button class="btn small" id="veh-refresh" type="button">${ui('refresh')} שאל שוב את תפעול 360</button>
+          <a class="btn small pri" href="/api/fleet/splits/${s.id}/xlsx">${ui('download')} אקסל לפי עובד</a></div>
+        ${r.ready ? '' : '<p>יש שורות שמחכות לך ("לא משויך" / "לבדיקה"). אפשר להוריד אקסל כבר עכשיו — הן יופיעו בו בנפרד.</p>'}</div>
+        <table class="t veh-t"><thead><tr><th>עובד</th><th>רכב</th><th class="num">לפני מע"מ</th><th class="num">מע"מ</th><th class="num">סה"כ</th><th></th></tr></thead><tbody>
+          ${r.unassigned.map((u) => row(`<span class="pill p-bad">לא משויך</span>`, u.plate, u, `<span class="veh-note">${u.count} שורות · מ-${vehDm(u.from)} עד ${vehDm(u.to)}</span> <button class="btn small" type="button" data-assign="${esc(u.raw)}" data-label="${esc(u.plate)}" data-from="${esc(u.from)}" data-to="${esc(u.to)}">שייך</button>`)).join('')}
+          ${r.check.map((c) => row(`<span class="pill p-warn">לבדיקה</span>`, c.plate, c, `<span class="veh-note">${vehDm(c.date)} · יום החלפה: ${c.candidates.map((x) => esc(x.name)).join(' / ')}</span> <button class="btn small" type="button" data-choose="${esc(c.key)}">בחר</button>`)).join('')}
+          ${r.employees.map((e) => row(`${esc(e.name)}${e.code ? ` <span class="veh-note">${esc(e.code)}</span>` : ''}${e.left ? ' <span class="pill p-mute">עזב</span>' : ''}`, e.plates.join(', '), e)).join('')}
+          ${r.general.map((g) => row(`<span class="pill p-mute">כללי</span> ${esc(g.desc)}`, '', g)).join('')}
+          <tr class="veh-sum"><td><b>סה"כ</b></td><td></td><td class="num"><b>${vehMoney(r.totals.net)}</b></td><td class="num">${vehMoney(r.totals.vat)}</td><td class="num"><b>${vehMoney(r.totals.gross)}</b></td><td></td></tr>
+        </tbody></table>
+        <p class="note">בלי תאריכים ובלי פירוט נסיעות — רק סכום לכל עובד. מע"מ לפי השיעור ביום החיוב (17% עד 2024, 18% מ-2025); המע"מ המוכר מחושב בפריוריטי.</p>
+      </div>`;
+    const reload = (fresh) => { if (fresh) render(); };
+    $('#veh-refresh').addEventListener('click', async (e) => {
+      e.currentTarget.disabled = true;
+      try { await api('POST', `/api/fleet/splits/${s.id}/refresh`); toast('עודכן מתפעול 360'); reload(true); } catch (err) { toast(err.message, true); e.currentTarget.disabled = false; }
+    });
+    for (const b of main.querySelectorAll('[data-choose]')) b.addEventListener('click', () => vehChoose(s, r.check.find((c) => c.key === b.dataset.choose)));
+    for (const b of main.querySelectorAll('[data-assign]')) b.addEventListener('click', () => vehAssign(s, b.dataset.assign, b.dataset.from, b.dataset.to, b.dataset.label));
+  }
+
+  function vehDialog(html) {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'pay-inv-dlg';
+    dlg.innerHTML = html;
+    document.body.append(dlg);
+    dlg.addEventListener('close', () => dlg.remove());
+    dlg.querySelector('[data-close]')?.addEventListener('click', () => dlg.close());
+    dlg.showModal();
+    return dlg;
+  }
+
+  function vehChoose(s, c) {
+    if (!c) return;
+    const dlg = vehDialog(`<form method="dialog" class="pay-inv-f"><h2>מי נסע? רכב <span dir="ltr">${esc(c.plate)}</span> · ${vehDm(c.date)}</h2>
+      <p>ביום הזה הרכב עבר בין עובדים, ובחשבונית אין שעה. ${c.count} שורות · ${vehMoney(c.net)} לפני מע"מ.</p>
+      <fieldset><legend>לחייב את</legend>
+        ${c.candidates.map((x, i) => `<label class="chk"><input type="radio" name="who" value="${esc(String(x.id))}" ${i === 0 ? 'checked' : ''}> ${esc(x.name)}</label>`).join('')}
+        ${c.candidates.length >= 2 ? '<label class="chk"><input type="radio" name="who" value="half"> חצי-חצי</label>' : ''}
+      </fieldset>
+      <div class="row-actions"><button class="btn pri" type="submit">${ui('check')} שמור</button><button class="btn" type="button" data-close>ביטול</button></div></form>`);
+    dlg.querySelector('form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const choice = new FormData(e.currentTarget).get('who');
+      try { await api('POST', `/api/fleet/splits/${s.id}/choose`, { key: c.key, choice }); dlg.close(); render(); } catch (err) { toast(err.message, true); }
+    });
+  }
+
+  function vehAssign(s, plate, from, to, label = plate) {
+    const dlg = vehDialog(`<form method="dialog" class="pay-inv-f"><h2>שייך רכב <span dir="ltr">${esc(label)}</span></h2>
+      <p>נרשם ביומן הרכבים בתפעול 360, ואז הפיצול מתעדכן.</p>
+      <label>עובד<input type="search" name="q" placeholder="שם או מספר עובד" autocomplete="off" required></label>
+      <div class="veh-emps" id="veh-emps"></div>
+      <div class="pay-inv-row"><label>מתאריך<input type="date" name="from" value="${esc(from)}" required></label><label>עד תאריך<input type="date" name="to" value="${esc(to)}"></label></div>
+      <label>סוג<select name="kind"><option value="permanent">צמוד</option><option value="temporary">זמני</option><option value="replacement">חלופי (מוסך)</option><option value="private">פרטי של העובד</option></select></label>
+      <div class="row-actions"><button class="btn pri" type="submit" disabled>${ui('check')} שייך</button><button class="btn" type="button" data-close>ביטול</button></div></form>`);
+    const f = dlg.querySelector('form'), box = dlg.querySelector('#veh-emps'), ok = f.querySelector('[type=submit]');
+    let picked = null, timer = null;
+    f.q.addEventListener('input', () => {
+      picked = null; ok.disabled = true; clearTimeout(timer);
+      const q = f.q.value.trim();
+      if (q.length < 2) { box.innerHTML = ''; return; }
+      timer = setTimeout(async () => {
+        try {
+          const { employees } = await api('GET', `/api/fleet/employees?q=${encodeURIComponent(q)}`);
+          box.innerHTML = employees.length ? employees.map((x) => `<button type="button" class="chip" data-emp="${esc(String(x.id))}" data-name="${esc(x.name)}">${esc(x.name)}${x.code ? ` · ${esc(x.code)}` : ''}</button>`).join('') : '<span class="veh-note">לא נמצא עובד</span>';
+        } catch (err) { box.innerHTML = `<span class="veh-note">${esc(err.message)}</span>`; }
+      }, 250);
+    });
+    box.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-emp]');
+      if (!b) return;
+      picked = b.dataset.emp; f.q.value = b.dataset.name; ok.disabled = false;
+      for (const x of box.querySelectorAll('[data-emp]')) x.setAttribute('aria-pressed', String(x === b));
+    });
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!picked) return;
+      ok.disabled = true;
+      try {
+        await api('POST', `/api/fleet/splits/${s.id}/assign`, { plate, employeeId: picked, from: f.from.value, to: f.to.value || null, kind: f.kind.value });
+        dlg.close(); toast('נרשם בתפעול 360'); render();
+      } catch (err) { toast(err.message, true); ok.disabled = false; }
+    });
   }
 
   // ---------------------------------------------------------------- ✍️ ממתין לאישורך (בראש הבית)

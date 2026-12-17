@@ -70,6 +70,7 @@ const FEATURES = Object.freeze({
   'priority.po': '🧾 התראות הזמנות רכש',
   'priority.invoice_scan': '🧾 קריאת חשבונית ספק (לוח התשלומים)',
   'priority.invoice_inbox': '📎 תיבת החשבוניות (משימון פריוריטי)',
+  'fleet.toll_read': '🚗 קריאת חשבונית רכב (אגרה / חניה)',
   other: '❔ לא מסווג'
 });
 

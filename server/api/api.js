@@ -21,6 +21,7 @@ const PhonebookApi = require('./api-phonebook');
 const PlacesApi = require('./api-places');
 const CallApi = require('./api-call');
 const PriorityApi = require('./api-priority');
+const FleetApi = require('./api-fleet');
 const PriorityAccess = require('../priority').PriorityAccess;
 const Payments = require('../priority').Payments;
 const MeetingsApi = require('./api-meetings');
@@ -4174,6 +4175,7 @@ PhonebookApi.register(router);
 PlacesApi.register(router);
 CallApi.register(router);
 PriorityApi.register(router);
+FleetApi.register(router);
 WhatsNew.register(router);
 MeetingsApi.register(router, { getTaskOr404, assertVisible, shapeTask, canSeeTask });
 Tiful360.register(router, {

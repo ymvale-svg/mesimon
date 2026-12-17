@@ -13,6 +13,7 @@ module.exports = {
   get ApiBoard() { return require('./api-board'); },
   get ApiBranding() { return require('./api-branding'); },
   get ApiCall() { return require('./api-call'); },
+  get ApiFleet() { return require('./api-fleet'); },
   get ApiGoogleLogin() { return require('./api-google-login'); },
   get ApiHome() { return require('./api-home'); },
   get ApiInvite() { return require('./api-invite'); },

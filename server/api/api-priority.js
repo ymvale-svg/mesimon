@@ -104,7 +104,9 @@ function register(router) {
       allCompanies: a.companies === null,
       connected: Priority.isEnabled(),
       // 🏷️ כמה הצעות למחירון מחכות; ‎null‎ — העובד אינו ברשימה "רכש — מחירונים"
-      pricelist: PoPricelist.openCount(actor.id)
+      pricelist: PoPricelist.openCount(actor.id),
+      // 🚗 חשבוניות רכב (פיצול לפי עובד) — הנהלה, מנהלי מערכת וכספים
+      vehicles: Access.seesAllPayments(actor.id)
     });
   });
 

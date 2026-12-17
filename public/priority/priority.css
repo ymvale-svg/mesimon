@@ -1105,3 +1105,10 @@ table.t tr.cf-head > th { position: sticky; top: var(--top-h, 0px); z-index: 3; 
 .pay-nagline .ico { width: 15px; height: 15px; }
 .pay-proj { display: flex; align-items: center; justify-content: center; gap: 3px; }
 .pay-proj .ico { width: 12px; height: 12px; }
+
+/* 🚗 חשבוניות רכב (17.12.26) */
+.veh-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; margin: 12px 0; }
+.veh-kpis .kpi { cursor: default; border-color: var(--border); background: var(--surface); }
+.veh-note { color: var(--mute); font-size: 12.5px; }
+table.t.veh-t tr.veh-sum td { border-top: 2px solid var(--border-strong); }
+.veh-emps { display: flex; flex-wrap: wrap; gap: 6px; }

@@ -2018,6 +2018,33 @@ CREATE TABLE IF NOT EXISTS instinct_requests (
 );
 CREATE INDEX IF NOT EXISTS idx_instinct_out ON instinct_requests(out_id);
 CREATE INDEX IF NOT EXISTS idx_instinct_user ON instinct_requests(user_id, kind, status);
+
+/*
+ * 🚗 פיצול חשבוניות רכב (פנגו, כביש 6, מנהרות הכרמל) — "תוכנית — יומן תחלופת רכבים ופיצול חשבוניות רכב (17.12.26).md".
+ * ‎lines_json‎ — רכב, תאריך וסכום בלבד (בלי שעה ובלי מקום), כדי לחשב מחדש אחרי "שייך" / "בחר".
+ * ‎answers_json‎ — מה שתפעול 360 ענה "מי החזיק ברכב", לבדיקה אחר כך. ‎result_json‎ — הסיכום לפי עובד.
+ */
+CREATE TABLE IF NOT EXISTS vehicle_splits (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  supplier      TEXT    NOT NULL DEFAULT '',
+  invoice_no    TEXT    NOT NULL DEFAULT '',
+  period        TEXT    NOT NULL DEFAULT '',
+  file_name     TEXT    NOT NULL DEFAULT '',
+  source        TEXT    NOT NULL DEFAULT '',      -- sheet | ai
+  total_net     REAL,
+  lines_json    TEXT    NOT NULL DEFAULT '[]',
+  fees_json     TEXT    NOT NULL DEFAULT '[]',
+  answers_json  TEXT    NOT NULL DEFAULT '{}',
+  basis         TEXT    NOT NULL DEFAULT '',      -- log | current
+  answered_at   TEXT,
+  choices_json  TEXT    NOT NULL DEFAULT '{}',
+  result_json   TEXT    NOT NULL DEFAULT '{}',
+  status        TEXT    NOT NULL DEFAULT 'open',  -- open | ready
+  created_by    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at    TEXT    NOT NULL,
+  updated_at    TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_vehicle_splits_inv ON vehicle_splits(supplier, invoice_no);
 `);
 
 // ---------------------------------------------------------------------------
