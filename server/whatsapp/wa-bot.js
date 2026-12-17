@@ -98,6 +98,26 @@ const BOQ_FILE_BTN = 'בדיקת כתב כמויות 📐';
 
 function rememberFile(userId, file) { recentFiles.set(userId, { file, at: Date.now() }); }
 
+/*
+ * 📎 קבצים לפי ההודעה שבה נשלחו — לציטוט: עובד ענה בציטוט על PDF ששלח ("." / "תפרק אותו לאקסל"), והבוט ענה "הקובץ עדיין
+ * לא הגיע אליי" (סקירה 17.12.26). ציטוט מביא רק את שם הקובץ, לא את הקובץ — אז זוכרים אותו כאן.
+ */
+const FILE_MSGS_MS = 60 * 60 * 1000;
+const FILE_MSGS_MAX = 10;
+const fileMsgs = new Map(); // userId → [{ id, file, at }]
+function rememberFileMsg(userId, id, file) {
+  if (!id || !file?.url) return;
+  const list = (fileMsgs.get(userId) ?? []).filter((x) => x.id !== id && Date.now() - x.at < FILE_MSGS_MS);
+  fileMsgs.set(userId, [...list, { id: String(id), file, at: Date.now() }].slice(-FILE_MSGS_MAX));
+}
+function quotedFileOf(userId, id) {
+  const hit = id ? (fileMsgs.get(userId) ?? []).find((x) => x.id === String(id)) : null;
+  return hit && Date.now() - hit.at < FILE_MSGS_MS ? hit.file : null;
+}
+// הטקסט בלי שורת הציטוט ‎(בתגובה ל: "…")‎ — ריק או סימן בלבד: אין הוראה
+const QUOTE_LINE = /\n?\(בתגובה ל: "[\s\S]*"\)\s*$/;
+const bareQuote = (text) => /^[\p{P}\p{S}\s]*$/u.test(String(text ?? '').replace(QUOTE_LINE, ''));
+
 function takeRecentFile(userId) {
   const r = recentFiles.get(userId);
   recentFiles.delete(userId);
@@ -1356,6 +1376,7 @@ async function handleDirectAs(msg) {
   // 🤖 קובץ באמצע שיחה עם אינסטינקט ("צרף את התמונה כאן") — אליו, עם ההקשר; לא "לקלוט כקבלת סחורה?" (באג 15.11.26).
   // "קבלת סחורה" בכיתוב — קבלת סחורה, כרגיל; אבל שאלה ("איך מוסיפים שורה בקבלת סחורה?") — לאינסטינקט (סקירה 14.12.26)
   // באמצע קבלת סחורה / דרישת רכש (נספחים, צילום רשימה) — הקובץ שלהן
+  if (msg.file) rememberFileMsg(user.id, msg.id, msg.file);
   if (msg.file && !msg.forwarded && Instinct.allowed(actor) && !GoodsReceipt.opens(text) && !GoodsReceipt.active(user.id, true)
     && !PurchaseDemand.active(user.id, true) && Instinct.inConversation(user.id)) {
     const question = Instinct.openQuestion(user.id);
@@ -1568,7 +1589,8 @@ async function handleDirectAs(msg) {
     grPassed = Boolean(r.pass);
     grNotice = r.note ?? '';
     // 📎 הצעת קבלת סחורה על קבצים ירדה, וההודעה היא בקשה אחרת ("לאחד אותם לקובץ אחד") — הקבצים זמינים לה (סקירה 7.12.26)
-    if (grPassed && r.offerFiles?.length && Instinct.allowed(actor)) for (const f of r.offerFiles) Instinct.offerFile(user.id, f);
+    // וגם אחרי "לא" להצעה — הקבצים לבקשה שאחריה ("פרק לי את המחירון לאקסל", סקירה 17.12.26)
+    if (r.offerFiles?.length && Instinct.allowed(actor)) for (const f of r.offerFiles) Instinct.offerFile(user.id, f);
     if (!grPassed) {
       await notice;
       // קובץ (ה-PDF לבדיקה) — לפני הטקסט, כדי שהשאלה "מאשר?" תהיה ההודעה האחרונה
@@ -1611,6 +1633,19 @@ async function handleDirectAs(msg) {
   // 🤖 קובץ — זמין לבקשה הכללית שאיתו או אחריו ("תמיר לי את זה ל-PDF")
   const instinctOn = Instinct.allowed(actor);
   if (instinctOn && msg.file && !msg.forwarded) Instinct.offerFile(user.id, msg.file);
+  // 📎 ציטוט של קובץ ששלחו קודם — הקובץ חוזר, והבקשה שבציטוט היא ההוראה עליו (העובד הצביע עליו — זה האישור).
+  // ציטוט בלי הוראה (".") — שואלים מה לעשות, והתשובה יוצאת עם הקובץ
+  const quotedFile = instinctOn && !msg.file && !msg.button && msg.replyTo?.id ? quotedFileOf(user.id, msg.replyTo.id) : null;
+  if (quotedFile) {
+    Instinct.offerFile(user.id, quotedFile, { asked: true });
+    if (bareQuote(text)) {
+      const ask = 'קיבלתי את הקובץ 📎 מה לעשות איתו?';
+      log({ ...base, text, action: 'instinct', status: 'unclear', result: `ציטוט של קובץ (${quotedFile.name || 'קובץ'}) בלי הוראה — נשאל מה לעשות`, reply: ask });
+      await notice;
+      await sendText(msg.chatId, ask);
+      return;
+    }
+  }
   if (!text && msg.file && instinctOn) {
     log({ ...base, text: `[📎 ${msg.file.name || msg.kind || 'קובץ'}]`, action: 'instinct', status: 'unclear', result: 'קובץ בלי הוראה — נשאל מה לעשות' });
     await sendText(msg.chatId, 'קיבלתי את הקובץ 📎 מה לעשות איתו?');
