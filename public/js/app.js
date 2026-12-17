@@ -2743,12 +2743,12 @@ const App = (() => {
       globalSearch(),
       el('div.topbar-spacer'),
       !isVendor()
-        ? el(`button.btn.today-btn${state.route.name === 'today' ? '.active' : ''}`, { title: 'מה צריך לעשות היום', onclick: () => navigate('today') }, [UI.lineIcon('sun'), 'Today', todayBadge()])
+        ? el(`button.btn.today-btn.icon-only${state.route.name === 'today' ? '.active' : ''}`, { title: 'Today — מה צריך לעשות היום', 'aria-label': 'Today — מה צריך לעשות היום', onclick: () => navigate('today') }, [UI.lineIcon('sun'), todayBadge()])
         : null,
       state.actor.voiceCall
         ? el('a.btn.mic-btn.call-btn', { href: '/call.html', title: 'שיחה קולית עם הבוט', 'aria-label': 'שיחה קולית עם הבוט' }, [UI.lineIcon('phone')])
         : null,
-      !isVendor() && may('create_task')
+      !isVendor() && may('create_task') && !state.actor.voiceCall
         ? el('button.btn.mic-btn', { title: 'משימה מהקלטה', 'aria-label': 'משימה מהקלטה', onclick: () => VoiceView.open() }, [UI.lineIcon('mic')])
         : null,
       !isVendor() && may('create_task')
@@ -3186,14 +3186,15 @@ const App = (() => {
   function actionBar() {
     const wake = VoiceWake.enabledInPrefs() && VoiceWake.supported() && may('create_task');
     return el(`div.m-actionbar${wake ? '.has-wake' : ''}`, {}, [
-      el(`button.m-action.m-action-today${state.route.name === 'today' ? '.active' : ''}`, { onclick: () => navigate('today') }, [
-        UI.lineIcon('sun'), el('span', { text: 'Today' }), todayBadge()
+      // ☀ ו-📞 — אייקונים בלבד (17.12.26, ישראל: "השיחה מחליפה את ההקלטה… רק אייקון")
+      el(`button.m-action.m-action-today.icon-only${state.route.name === 'today' ? '.active' : ''}`, { 'aria-label': 'Today — מה צריך לעשות היום', onclick: () => navigate('today') }, [
+        UI.lineIcon('sun'), todayBadge()
       ]),
-      may('create_task')
+      may('create_task') && !state.actor.voiceCall
         ? el('button.m-action.m-action-mic', { onclick: () => VoiceView.open() }, [UI.lineIcon('mic'), el('span', { text: 'הקלטה' })])
         : null,
       state.actor.voiceCall
-        ? el('a.m-action.m-action-call', { href: '/call.html', 'aria-label': 'שיחה קולית עם הבוט' }, [UI.lineIcon('phone'), el('span', { text: 'שיחה' })])
+        ? el('a.m-action.m-action-call.icon-only', { href: '/call.html', 'aria-label': 'שיחה קולית עם הבוט' }, [UI.lineIcon('phone')])
         : null,
       wake
         ? el(`button.m-action.m-action-wake${VoiceWake.isOn() ? '.on' : ''}`, {
