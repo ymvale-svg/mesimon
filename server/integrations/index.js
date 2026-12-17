@@ -17,6 +17,8 @@ module.exports = {
   get GoogleAuth() { return require('./google-auth'); },
   get Push() { return require('./push'); },
   get Speech() { return require('./speech'); },
+  get Tts() { return require('./tts'); },
+  get WaCalls() { return require('./wa-calls'); },
   get Zoom() { return require('./zoom'); },
   get Timeless() { return require('./timeless'); },
   get Tiful360() { return require('./tiful360'); },

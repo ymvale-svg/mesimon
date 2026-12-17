@@ -274,6 +274,12 @@ const EDIT_SCHEMA = {
   required: ['action', 'adds', 'updates', 'removes', 'question', 'guess'], additionalProperties: false
 };
 
+/** 🗣 משפט הפתיחה ← חברה / פרויקט / אזור / פריטים (‎task: opening‎) */
+const OPENING_SCHEMA = {
+  type: 'object',
+  properties: { company: str, project: str, area: str, items: str },
+  required: ['company', 'project', 'area', 'items'], additionalProperties: false
+};
 const DETAIL_SCHEMA = {
   type: 'object',
   properties: { results: { type: 'array', items: { type: 'object', properties: { line: { type: 'integer' }, specific: { type: 'boolean' }, question: str, maker: str }, required: ['line', 'specific', 'question', 'maker'], additionalProperties: false } } },
@@ -336,6 +342,11 @@ const ai = {
   async makerProducts(it) {
     const content = JSON.stringify({ task: 'maker', maker: it.maker, item: it.description, note: it.note ?? '' });
     return Claude.json({ feature: 'priority.demand', system: MAKER_SYSTEM, content: [{ type: 'text', text: content }], schema: MAKER_SCHEMA, effort: 'medium', serverTools: [Claude.WEB_SEARCH(5)] });
+  },
+  /** 🗣 משפט הפתיחה בשפה חופשית — מה שייך לחברה, לפרויקט, לאזור ומה הפריטים. רק המשפט ושמות החברות הפתוחות */
+  async opening(text, companies) {
+    const content = JSON.stringify({ task: 'opening', companies, text });
+    return Claude.json({ feature: 'priority.demand', system: skill(), content: [{ type: 'text', text: content }], schema: OPENING_SCHEMA, effort: 'low', live: true });
   },
   async edit(lines, text, asked = '') {
     const content = JSON.stringify({ task: 'edit', lines: lines.map((l) => ({ line: l.n, description: l.description, qty: l.qty, unit: l.unit })), asked, text });
@@ -2421,11 +2432,37 @@ async function withChatItems(user, s, out, heard) {
   return r2;
 }
 
-async function start(user, pre = [], hint = '') {
+/*
+ * 🗣 משפט פתיחה מלא (17.12.26, ישראל: "אני רוצה דרישת רכש בחברת אשל הירדן, פרויקט הפסגה הירוקה, 15 פטישים — שיבין את זה
+ * בשפה פשוטה ולא ייכנס ללולאות; אם חסר משהו — ישאל רק עליו"): ה-AI מפרק את המשפט לחברה, פרויקט, אזור ופריטים.
+ * החברה — רק אחת מהפתוחות לעובד; הפרויקט והאזור — רמז לבחירה הרגילה (‎afterCompany‎); הפריטים — לשלב הפריטים.
+ * מה שלא נאמר — ברירת המחדל הרגילה (הבחירה האחרונה, מוצגת) או שאלה. בלי AI, או בתקלה — כמו קודם.
+ */
+const OPENING_HINT = /(?<![\u0590-\u05FF])(?:[בלמו]{0,2})(?:חבר(?:ה|ת)|סביב(?:ה|ת)|פרויקט|מגרש|אתר|אזור|איזור|בניין|מבנה|תת\s*פרק)(?![\u0590-\u05FF])/;
+async function opening(user, rest) {
+  const words = rest.split(/\s+/).filter(Boolean).length;
+  if (!Claude.isEnabled() || words < 3 || !(OPENING_HINT.test(rest) || Priority.inCall())) return null;
+  const list = writable(user.id);
+  const companies = list.map((code) => ({ code, name: Priority.companyOf(code)?.name ?? code }));
+  try {
+    const o = await ai.opening(rest, companies);
+    if (!o || typeof o.items !== 'string') return null;
+    const said = String(o.company ?? '').trim();
+    const n = (x) => normalize(String(x ?? '')).toLowerCase().replace(/\s+/g, ' ');
+    const company = said ? (companies.find((c) => n(c.code) === n(said)) ?? companies.find((c) => n(c.name).includes(n(said)) || n(said).includes(n(c.name).replace(/ — .*/, ''))))?.code ?? null : null;
+    return { company, companySaid: said && !company ? said : '', project: String(o.project ?? '').trim(), area: String(o.area ?? '').trim(), items: String(o.items ?? '').trim() };
+  } catch (err) {
+    console.error('[דרישת רכש] פירוק משפט הפתיחה נכשל:', err.message);
+    return null;
+  }
+}
+
+async function start(user, pre = [], hint = '', { company = null } = {}) {
   const s = { step: 'start', uid: user.id, startedAt: Date.now(), date: today(), items: [], files: [], partHint: hint || null, fast: FastMode.on(user.id, 'pd') };
   const list = writable(user.id);
   const last = Prefs.lastCompany(user.id);
-  if (last && list.includes(last)) s.company = last;
+  if (company && list.includes(company)) { s.company = company; s.companyFrom = 'said'; }
+  else if (last && list.includes(last)) s.company = last;
   else if (list.length === 1) s.company = list[0];
   else return askCompany(s, pre);
   return afterCompany(s, pre);
@@ -2505,10 +2542,14 @@ async function handle({ user, text = '', file = null, reaction = false, voice = 
       return { ...r, replies: [[...heard, FastMode.chosenText('pd', sw), '', r.replies?.[0] ?? ''].join('\n').trim(), ...(r.replies ?? []).slice(1)] };
     }
     const fastDrive = (o) => (o?.s?.fast ? pdFastDrive(user, o.s, o) : o);
-    const out = await start(user, heard, afterTrigger(t));
+    let rest = afterTrigger(t).replace(/^[\s:\-–,]+/, '').trim();
+    const said = file ? null : await opening(user, rest);
+    const pre = [...heard];
+    if (said?.companySaid) pre.push(`ℹ️ החברה "${said.companySaid}" לא פתוחה לך לדרישות מהבוט — ממשיכים בחברה הרגילה.`, '');
+    const out = await start(user, pre, said ? [said.project, said.area].filter(Boolean).join(' ') : afterTrigger(t), { company: said?.company });
     if (out.s) save(user.id, out.s);
     // תמונה או רשימה כבר בהודעה הראשונה ("דרישת רכש: 10 שקי מלט…")
-    const rest = afterTrigger(t).replace(/^[\s:\-–,]+/, '').trim();
+    if (said) rest = said.items;
     if (out.s?.step === 'items' && (file || rest.split(/\s+/).length >= 2)) {
       const r2 = await fastDrive(await (file ? onFile(user, out.s, file) : onText(user, out.s, rest)) ?? out);
       if (heard.length && r2 !== out && r2.replies?.length) r2.replies[0] = `${heard.join('\n')}\n${r2.replies[0]}`;

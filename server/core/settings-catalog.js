@@ -102,6 +102,9 @@ const FORM = {
   ai_scan_model: { tab: 'models', label: "📧 סריקת מיילים: מודל המיון", hint: "מחליט לכל מייל אם יש בו משימה או בקשה לתשובה — קריאה לכל מייל. ברירת המחדל claude-haiku-5-5 (זול). ריק = המודל הראשי. התשובה למייל — תמיד במודל הראשי" },
   mail_memory_model: { tab: 'models', label: "🧠 זיכרון העבודה: מודל", hint: "ברירת המחדל claude-haiku-5-5 — זול, ומספיק לסיכום שרשורים" },
   // 🏢 הארגון
+  wa_calls_enabled: { tab: 'org', label: "📞 הבוט עונה לשיחות בוואטסאפ (ניסיון)", hint: "מתקשרים למספר של הבוט בוואטסאפ, והוא עונה ומדבר — רק למי שברשימה \"מי יכול להתקשר\". צריך: Calls פתוח ב-Green API של הבוט, ו-OPENAI_API_KEY בשרת (הקראה ותמלול)" },
+  voice_call_priority_companies: { tab: 'org', label: "📞 שיחה קולית: חברות בפריוריטי", hint: "בשיחה הבוט מציע וכותב רק לחברות האלה (קודים מופרדים בפסיק). ברירת המחדל: חברת ההדגמה test11. ריק = כמו בוואטסאפ. בוואטסאפ עצמו — אין שינוי" },
+  voice_call_users: { tab: 'org', label: "📞 שיחה קולית עם הבוט (ניסיון): מי יכול להתקשר", hint: "המסך /call.html — מדברים עם הבוט, והוא שואל ועושה כמו בוואטסאפ. ריק = מנהל המערכת הראשי בלבד · * = כל העובדים · או רשימת כתובות מייל מופרדות בפסיק" },
   priority_fast_mode: { tab: 'org', label: "⚡ פריוריטי בבוט: קבלת סחורה ודרישת רכש מהירות", hint: "דלוק: כל עובד בוחר בפעם הראשונה מהירה / רגילה (טיוטא אחת לפני הכתיבה, ובלי שאלות באמצע). כבוי — רק התהליך הרגיל" },
   max_upload_mb: { tab: 'org', label: "גודל מרבי לקובץ (MB)", hint: "נאכף בכל העלאת קובץ — הן במשימות והן בפורטל הספקים" },
   allowed_extensions: { tab: 'org', label: "סוגי קבצים מותרים (מופרדים בפסיק)", hint: "קובץ מסוג שאינו ברשימה יידחה בהעלאה" },
@@ -214,7 +217,7 @@ const LEGACY_PER_USER = Object.freeze(['goods_receipt:', 'goods_receipt_done:', 
  * קבצים שקוראים לטבלת ההגדרות עם מפתח מחושב (לא מחרוזת קבועה). רשימה שרק מצטמצמת — מפתח חדש: מחרוזת קבועה כאן בקטלוג.
  */
 const COMPUTED_KEY_FILES = Object.freeze([
-  'server/api/api.js',              // שמירת הטופס — רק מפתחות מ-DEFAULT_SETTINGS
+  'server/api/api-admin-settings.js', // שמירת הטופס — רק מפתחות מ-DEFAULT_SETTINGS
   'server/mail/mail-scan.js',
   'server/tasks/rules-engine.js',   // ‎settingKey‎ של כלל — מפתח מ-FORM
   'server/priority/goods-receipt.js',

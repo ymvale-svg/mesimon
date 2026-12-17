@@ -98,6 +98,7 @@ const ORDER_Q = /(?<![\u0590-\u05FF])(?:ה|ו)?(?:היה|היתה|הייתה|י�
 const CHECK = /(?<![\u0590-\u05FF])(?:[הוש]|כש)?(?:המחא(?:ה|ות|ת)|צ['׳]?ק(?:ים)?|שיק(?:ים)?)(?![\u0590-\u05FF])|העבר(?:ה|ות)\s+(?:ה)?בנקאי/;
 /** מילים שאינן הפריט ("6 מטר") */
 const UNITS = new Set(['מטר', 'מטרים', 'מר', 'יח', 'יחידות', 'קוב', 'טון', 'ליטר', 'סמ', 'ממ', 'קג', 'למגרש', 'מגרש', 'בפרויקט', 'לפרויקט', 'פרויקט', 'לאתר', 'באתר']);
+const INVOICE_WORD = new RegExp(`(?<![${HE}])(?:[הוש]|כש)?חשבוני(?:ת|ות)(?![${HE}])`);
 const ANY_DOC = new RegExp(`חשבוני(?:ת|ות)|(?<![${HE}])(?:[הוש]|כש)?תשלומ`);
 const DOCNO = /(?:^|[^A-Za-z])([A-Za-z]{1,3})?\s*(\d{4,})/;
 
@@ -184,9 +185,15 @@ function parse(text, { today } = {}) {
   const words = t.replace(new RegExp(CHECK.source, 'g'), ' ').replace(/[^֐-׿a-zA-Z0-9\s]/g, ' ').split(/\s+/)
     .filter((w) => w.length >= 2 && !/^\d+$/.test(w) && !/^[A-Za-z]{1,3}$/.test(w) && !isStop(w)).map(norm);
   const wantsPaid = PAID.test(t) || HOW_MUCH.test(t) || CHECK.test(t);
+  /*
+   * 🧾 "החשבונית של …" בלי סוג מסמך אחר (17.12.26, ישראל: "הביא קבלה במקום חשבונית"): חשבונית ספק נפתחת על קבלת סחורה,
+   * חשבון חלקי או חשבון עסקה — מחפשים רק בהם (לא דרישות והזמנות), והתשובה היא על החשבונית: נפתחה? מה המספר?
+   */
+  const invoiceWord = INVOICE_WORD.test(t) && !kinds.length && !wantsPaid;
+  if (invoiceWord) kinds = ['receipt', 'partial', 'deal'];
   return {
     kinds, number, words, personWord: norm(personWord),
-    wants: { paid: wantsPaid, approved: APPROVED.test(t) || (!wantsPaid && WHERE.test(t)), invoice: INVOICE_Q.test(t) },
+    wants: { paid: wantsPaid, approved: APPROVED.test(t) || (!wantsPaid && WHERE.test(t)), invoice: INVOICE_Q.test(t) || invoiceWord },
     howMuch: HOW_MUCH.test(t), mineOnly: MINE_ONLY.test(t), text: t,
     from: range.from, to: range.to, dateLabel: range.label
   };

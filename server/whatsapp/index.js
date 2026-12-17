@@ -8,6 +8,9 @@
  */
 module.exports = {
   get WaBot() { return require('./wa-bot'); },
+  get WaCall() { return require('./wa-call'); },
+  get WaCallLine() { return require('./wa-call-line'); },
+  get VoiceSpeech() { return require('./voice-speech'); },
   get WaUi() { return require('./wa-ui'); },
   get WaActions() { return require('./wa-actions'); },
   get WaBusiness() { return require('./wa-business'); },

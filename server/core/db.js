@@ -2284,6 +2284,9 @@ const DEFAULT_SETTINGS = {
    * ‎*‎ = כל העובדים, או רשימת כתובות מופרדות בפסיק.
    */
   mail_memory_enabled: true,
+  wa_calls_enabled: false,                 // 📞 הבוט עונה לשיחות וואטסאפ (Green API Calls, ניסיון) — כבוי עד שמפעילים
+  voice_call_priority_companies: 'test11', // 📞 בשיחה קולית — פריוריטי רק בחברת ההדגמה (17.12.26)
+  voice_call_users: '',                    // 📞 שיחה קולית עם הבוט (ניסיון, 17.12.26) — ריק = מנהל המערכת הראשי בלבד
   mail_memory_auto: true,                  // כל עובד מחובר נסרק אוטומטית, בלי הפעלה ואישור עלות; השליטה — במסך הניהול
   mail_memory_users: '*',                  // פתוח לכל העובדים; כל אחד מפעיל ומאשר עלות לעצמו
   mail_memory_model: 'claude-haiku-5-5',   // מודל זול: הקריאה רבה, ואין צורך בשיקול דעת עמוק

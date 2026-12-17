@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0b3b37">
+<title>📞 שיחה עם הבוט — משימון</title>
+<link rel="icon" type="image/png" href="/icons/icon-192.png">
+<!--
+  📞 שיחה קולית עם הבוט — הדמיה בדפדפן ("אפיון — שיחה קולית עם הבוט.md").
+  מקשיבים בדפדפן (SpeechRecognition, עברית), שולחים לשרת (/api/call/…), ומקריאים את מה שהבוט אומר — קול מהשרת
+  כשיש (/api/call/tts), אחרת הקול של המכשיר. בזמן שהבוט מדבר המיקרופון סגור; לחיצה על העיגול — קוטעים אותו ומדברים.
+-->
+<style>
+  :root { --bg: #0b3b37; --bg2: #0f766e; --ink: #f0fdfa; --mute: #99f6e4; --me: #134e4a; --bot: #f0fdfa; --red: #dc2626; --green: #16a34a; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; }
+  body { font-family: "Segoe UI", "Assistant", "Rubik", system-ui, Arial, sans-serif;   /* כמו משימון (styles.css) */ background: linear-gradient(170deg, var(--bg2), var(--bg) 60%); color: var(--ink);
+    display: flex; flex-direction: column; min-height: 100dvh; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  header { text-align: center; padding: 28px 16px 8px; }
+  .avatar { width: 96px; height: 96px; border-radius: 50%; margin: 0 auto 12px; background: var(--ink); color: var(--bg2); display: grid; place-items: center;
+    font-size: 44px; box-shadow: 0 0 0 0 rgba(153,246,228,.6); transition: box-shadow .2s; }
+  .avatar.talking { animation: pulse 1.2s infinite; }
+  .avatar.listening { box-shadow: 0 0 0 6px rgba(22,163,74,.55); }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(153,246,228,.6); } 70% { box-shadow: 0 0 0 18px rgba(153,246,228,0); } 100% { box-shadow: 0 0 0 0 rgba(153,246,228,0); } }
+  @media (prefers-reduced-motion: reduce) { .avatar.talking { animation: none; box-shadow: 0 0 0 6px rgba(153,246,228,.5); } }
+  h1 { margin: 0; font-size: 22px; font-weight: 600; }
+  #status { margin-top: 6px; color: var(--mute); font-size: 15px; min-height: 1.4em; }
+  #timer { font-variant-numeric: tabular-nums; }
+  main { flex: 1; overflow-y: auto; padding: 8px 16px 16px; display: flex; flex-direction: column; gap: 8px; }
+  .line { max-width: 85%; padding: 10px 14px; border-radius: 18px; line-height: 1.45; font-size: 16px; white-space: pre-wrap; }
+  .line.me { align-self: flex-start; background: var(--me); border-bottom-right-radius: 4px; }
+  .line.bot { align-self: flex-end; background: var(--bot); color: #0f172a; border-bottom-left-radius: 4px; }
+  .line.progress { align-self: flex-end; background: transparent; color: var(--mute); font-style: italic; padding: 2px 14px; }
+  .line.interim { opacity: .6; }
+  footer { padding: 12px 16px 24px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .buttons { display: flex; gap: 40px; align-items: center; justify-content: center; }
+  button.round { width: 72px; height: 72px; border-radius: 50%; border: 0; color: #fff; font-size: 30px; cursor: pointer; display: grid; place-items: center; }
+  button.round:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+  button.round:disabled { opacity: .4; cursor: default; }
+  #call { background: var(--green); }
+  #hang { background: var(--red); }
+  #talk { background: rgba(255,255,255,.15); }
+  .hint { color: var(--mute); font-size: 13px; text-align: center; max-width: 420px; }
+  form#typed { display: none; width: 100%; max-width: 520px; gap: 8px; }
+  form#typed input { flex: 1; font: inherit; padding: 12px 14px; border-radius: 24px; border: 0; }
+  form#typed button { font: inherit; padding: 0 18px; border-radius: 24px; border: 0; background: var(--ink); color: var(--bg); cursor: pointer; }
+  .err { color: #fecaca; }
+  header { position: relative; }
+  .back { position: absolute; top: 14px; inset-inline-start: 12px; color: var(--mute); text-decoration: none; font-size: 15px; padding: 10px 12px; min-height: 44px; display: inline-flex; align-items: center; border-radius: 22px; }
+  .back:focus-visible, form#typed button:focus-visible, form#typed input:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+  button.round.small { width: 52px; height: 52px; background: rgba(255,255,255,.12); }
+  button.round.small svg { width: 22px; height: 22px; }
+  .buttons { gap: 28px; }
+</style>
+</head>
+<body>
+<header>
+  <a class="back" href="/" aria-label="חזרה למשימון">→ משימון</a>
+  <div class="avatar" id="avatar" aria-hidden="true">🤖</div>
+  <h1>שיחה עם הבוט</h1>
+  <div id="status" role="status" aria-live="polite">לחצו על הכפתור הירוק כדי להתקשר</div>
+</header>
+<main id="log" aria-live="polite" aria-label="תמליל השיחה"></main>
+<footer>
+  <form id="typed" autocomplete="off"><input id="typedText" placeholder="אפשר גם לכתוב…" aria-label="לכתוב לבוט"><button type="submit">שלח</button></form>
+  <div class="buttons">
+    <button class="round small" id="again" title="לחזור על מה שהבוט אמר" aria-label="לחזור על מה שהבוט אמר" disabled><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>
+    <button class="round" id="talk" title="לקטוע את הבוט ולדבר" aria-label="לדבר עכשיו" disabled><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg></button>
+    <button class="round" id="call" title="להתקשר" aria-label="להתקשר לבוט"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg></button>
+    <button class="round" id="hang" title="לנתק" aria-label="לנתק" hidden><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform: rotate(135deg)"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg></button>
+  </div>
+  <div class="hint" id="hint">הבוט עושה הכול כמו בוואטסאפ — באמת: מייל נשלח, דרישה נכתבת לפריוריטי. לפני כל דבר כזה הוא שואל.</div>
+</footer>
+<script>
+'use strict';
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const logEl = $('log');
+  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const state = { callId: null, tts: false, speaking: false, queue: [], listening: false, busy: false, ended: true, hangup: false, rec: null, startedAt: 0, audio: new Audio(), poll: null, tick: null, voice: null };
+
+  // ---------- תצוגה
+  function status(text, cls = '') { $('status').innerHTML = ''; const s = document.createElement('span'); s.textContent = text; if (cls) s.className = cls; $('status').append(s); }
+  function line(text, who) { const d = document.createElement('div'); d.className = `line ${who}`; d.textContent = text; logEl.append(d); logEl.scrollTop = logEl.scrollHeight; return d; }
+  function avatar(mode) { $('avatar').className = `avatar ${mode || ''}`; }
+  function timer() { const s = Math.floor((Date.now() - state.startedAt) / 1000); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }
+
+  // ---------- שרת
+  async function post(url, body, signal) {
+    const res = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}), signal });
+    return res;
+  }
+  async function errorOf(res) { try { return (await res.json()).error || `שגיאה ${res.status}`; } catch { return `שגיאה ${res.status}`; } }
+
+  // ---------- הקראה: קודם קול מהשרת, אחרת קול המכשיר
+  function hebrewVoice() {
+    if (state.voice) return state.voice;
+    const vs = speechSynthesis.getVoices();
+    state.voice = vs.find((v) => /^he|^iw/i.test(v.lang)) || null;
+    return state.voice;
+  }
+  function speakDevice(text) {
+    return new Promise((resolve) => {
+      if (!('speechSynthesis' in window)) return resolve();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'he-IL'; const v = hebrewVoice(); if (v) u.voice = v; u.rate = state.rate || 1.2;
+      u.onend = u.onerror = () => resolve();
+      speechSynthesis.speak(u);
+    });
+  }
+  async function audioFor(text) {
+    if (!state.tts) return null;
+    try {
+      const res = await post('/api/call/tts', { text, callId: state.callId });
+      if (res.status !== 200) return null;
+      return URL.createObjectURL(await res.blob());
+    } catch { return null; }
+  }
+  function playUrl(url) {
+    return new Promise((resolve) => {
+      const a = state.audio; a.src = url;
+      // ‎hush‎ עוצר באמצע — ‎pause‎ לא מפעיל ‎onended‎, אז משחררים מכאן
+      state.stopPlay = () => { state.stopPlay = null; URL.revokeObjectURL(url); resolve(); };
+      a.onended = a.onerror = () => state.stopPlay?.();
+      a.play().catch(() => resolve());
+    });
+  }
+  // תור הקראה: הקול של המשפט הבא נטען בזמן שהנוכחי מושמע
+  function say(text, kind = 'reply') {
+    if (kind !== 'progress') state.last = text;
+    // ✍️ השורה נכתבת כשהבוט מתחיל לומר אותה, מילה אחרי מילה בקצב הדיבור — לא לפני (17.12.26)
+    state.queue.push({ text, kind, audio: audioFor(text) });
+    if (!state.speaking) void drain();
+  }
+  async function drain() {
+    // 🎙 המיקרופון נשאר פתוח בזמן שהבוט מדבר — מי שמתחיל לדבר קוטע אותו (‎interrupt‎)
+    state.speaking = true; avatar('talking'); status('מדבר…'); listen();
+    while (state.queue.length && !state.ended && state.speaking) {
+      const item = state.queue.shift();
+      const url = await item.audio;
+      if (state.ended || !state.speaking) break;
+      state.current = item.text;
+      const typing = typeOut(item.text, item.kind === 'progress' ? 'progress' : 'bot', url);
+      if (url) await playUrl(url); else await speakDevice(item.text);
+      typing.finish();
+      state.spokeAt = Date.now();
+    }
+    state.speaking = false;
+    afterSpeech();
+  }
+  /** כותב את השורה תוך כדי הדיבור: משך הקול (מהשרת) או הערכה לפי האורך; ‎finish‎ — השאר מיד */
+  function typeOut(text, who, url) {
+    const el = line('', who);
+    const parts = text.split(/(\s+)/);
+    let i = 0; let timer = null;
+    const step = () => { if (i < parts.length) { el.textContent += parts[i++]; logEl.scrollTop = logEl.scrollHeight; } else clearInterval(timer); };
+    const run = (secs) => { clearInterval(timer); timer = setInterval(step, Math.max(25, (secs * 1000) / Math.max(1, parts.length))); };
+    run(text.length / (14 * (state.rate || 1.2)));
+    if (url) state.audio.addEventListener('loadedmetadata', () => { if (isFinite(state.audio.duration)) run(state.audio.duration * 0.9); }, { once: true });
+    step();
+    return { finish() { clearInterval(timer); el.textContent = text; logEl.scrollTop = logEl.scrollHeight; } };
+  }
+  function hush() { state.queue.length = 0; try { state.audio.pause(); } catch {} state.stopPlay?.(); if ('speechSynthesis' in window) speechSynthesis.cancel(); }
+  /*
+   * 🔁 הבוט שומע את עצמו (רמקול): מה שנקלט ודומה למשפט שהבוט אומר עכשיו (או סיים לפני רגע) — לא קטיעה.
+   */
+  const words = (t) => String(t).replace(/[^\u0590-\u05FFa-zA-Z0-9\s]/g, ' ').split(/\s+/).filter((w) => w.length > 1);
+  function isEcho(t) {
+    if (!state.speaking && Date.now() - (state.spokeAt || 0) > 1500) return false;
+    const cur = words(state.current || '').join(' ');
+    const w = words(t);
+    if (!w.length) return true;
+    return cur && w.filter((x) => cur.includes(x)).length / w.length >= 0.6;
+  }
+  /** העובד התחיל לדבר — הבוט שותק מיד, ומה שעוד לא נאמר מהתשובה הקודמת — נזרק; שומעים הכול ושולחים מחדש */
+  function interrupt() {
+    if (!state.speaking && !state.busy) return;
+    hush(); state.speaking = false;
+    if (state.busy && state.ctrl) { state.ctrl.abort(); state.aborted = true; }
+    avatar('listening'); status('מקשיב…');
+  }
+  function afterSpeech() {
+    if (state.ended) return;
+    if (state.hangup && !state.busy) { void hangUp(); return; }
+    if (!state.busy) listen();
+    else { avatar(''); status('עובד על זה…'); }
+  }
+
+  // ---------- הקשבה
+  /*
+   * 🎚 הקול שלך מול קולות ברקע (17.12.26, ישראל: "מישהו מדבר מאחוריי והוא מפסיק לדבר"): מד עוצמה על המיקרופון.
+   * מי שמדבר לטלפון קרוב ורם בהרבה מהרקע; קול רחוק — חלש. קוטעים את הבוט רק בדיבור קרוב ורציף (שלוש מילים לפחות),
+   * ומשפט שכל כולו נשמע מרחוק — לא נשלח. רצפת הרעש מתעדכנת לבד.
+   */
+  const meter = { level: 0, floor: 0.01, peak: 0, ok: false };
+  async function startMeter() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false } });
+      const ac = new (window.AudioContext || window.webkitAudioContext)();
+      const an = ac.createAnalyser(); an.fftSize = 1024;
+      ac.createMediaStreamSource(stream).connect(an);
+      const buf = new Float32Array(an.fftSize);
+      meter.stream = stream; meter.ac = ac; meter.ok = true;
+      meter.timer = setInterval(() => {
+        an.getFloatTimeDomainData(buf);
+        let sum = 0; for (const v of buf) sum += v * v;
+        const rms = Math.sqrt(sum / buf.length);
+        meter.level = rms;
+        meter.floor = rms < meter.floor ? rms * 0.3 + meter.floor * 0.7 : meter.floor * 0.995 + rms * 0.005;
+        if (near()) meter.peak = Math.max(meter.peak, rms);
+      }, 50);
+    } catch { meter.ok = false; }
+  }
+  function stopMeter() { clearInterval(meter.timer); try { meter.stream?.getTracks().forEach((t) => t.stop()); meter.ac?.close(); } catch {} meter.ok = false; }
+  /** דיבור קרוב: פי 4 מהרעש לפחות, ומעל סף מוחלט. בלי מד (אין הרשאה / דפדפן ישן) — כל דיבור נחשב */
+  const near = () => !meter.ok || (meter.level > Math.max(0.02, meter.floor * 4));
+  const wordCount = (t) => String(t).trim().split(/\s+/).filter(Boolean).length;
+
+  function listen() {
+    if (state.ended || state.micDenied) return;
+    if (!Rec) { avatar(''); status('כתבו לבוט למטה (הדפדפן הזה לא מזהה דיבור — נסו Chrome)'); return; }
+    if (state.listening) return;
+    const rec = new Rec(); state.rec = rec;
+    rec.lang = 'he-IL'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
+    let interim = null; let final = ''; meter.peak = 0;
+    rec.onresult = (e) => {
+      let text = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        if (e.results[i].isFinal) final += e.results[i][0].transcript; else text += e.results[i][0].transcript;
+      }
+      const heard = `${final} ${text}`.trim();
+      if (heard && (state.speaking || state.busy)) {
+        if (isEcho(heard)) { final = ''; return; }
+        // רק דיבור קרוב ורציף קוטע את הבוט — לא מישהו שמדבר ברקע, ולא "אהה"
+        if (!(meter.peak > 0 || !meter.ok) || wordCount(heard) < 3) return;
+        interrupt();
+      }
+      if (text) { if (!interim) { interim = line('', 'me interim'); interim.setAttribute('aria-hidden', 'true'); } interim.textContent = text; logEl.scrollTop = logEl.scrollHeight; }
+    };
+    rec.onerror = (e) => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { status('אין גישה למיקרופון — אשרו בדפדפן ונסו שוב', 'err'); state.micDenied = true; } };
+    rec.onend = () => {
+      state.listening = false;
+      if (interim) interim.remove();
+      const said = final.trim();
+      // נשמע רק מרחוק (אף רגע לא קרוב לטלפון) — מישהו אחר בחדר; לא נשלח
+      if (said && !isEcho(said) && (meter.peak > 0 || !meter.ok)) { void send(said); return; }
+      // שקט — ממשיכים להקשיב (כמו בשיחה, גם בזמן שהבוט מדבר או עובד)
+      if (!state.ended && !state.micDenied) setTimeout(listen, 150);
+    };
+    try { rec.start(); state.listening = true; if (!state.speaking && !state.busy) { avatar('listening'); status(`מקשיב… ${timer()}`); } } catch { state.listening = false; }
+  }
+  function stopListening() { if (state.rec && state.listening) { try { state.rec.abort(); } catch {} } state.listening = false; }
+
+  // ---------- משפט לבוט: התשובה מגיעה שורה-שורה, ונאמרת מיד
+  async function send(text) {
+    if (state.ended) return;
+    // קטיעה בזמן שהבוט עבד — מחכים שהבקשה הקודמת תשתחרר, ואז המשפט החדש
+    if (state.inflight) await state.inflight.catch(() => {});
+    state.inflight = sendNow(text);
+    return state.inflight;
+  }
+  async function sendNow(text) {
+    if (state.ended) return;
+    line(text, 'me');
+    state.busy = true; state.aborted = false; state.ctrl = new AbortController(); avatar(''); status('חושב…');
+    try {
+      const res = await post(`/api/call/${state.callId}/say`, { text }, state.ctrl.signal);
+      if (!res.ok) { say(await errorOf(res)); if (res.status === 404) state.hangup = true; return; }
+      const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const raw = buf.slice(0, i); buf = buf.slice(i + 1);
+          if (!raw.trim()) continue;
+          const o = JSON.parse(raw);
+          if (state.aborted) continue;
+          if (o.done) { if (o.hangup) state.hangup = true; } else if (o.text) { if (o.voice?.speed) state.rate = Math.min(1.6, Math.max(0.8, o.voice.speed * 1.05)); say(o.text, o.kind); }
+        }
+      }
+    } catch (err) {
+      if (!state.aborted) say('יש בעיה בחיבור. אפשר לנסות שוב?');
+    } finally {
+      state.busy = false; state.ctrl = null; state.inflight = null;
+      if (!state.speaking) afterSpeech();
+    }
+  }
+
+  // מה שהבוט סיים ברקע ("שלחתי") — נבדק כל כמה שניות
+  async function pollPending() {
+    if (state.ended || state.busy || !state.callId) return;
+    try {
+      const res = await fetch(`/api/call/${state.callId}/pending`, { credentials: 'same-origin' });
+      if (!res.ok) return;
+      const { lines } = await res.json();
+      for (const l of lines) say(l.text, l.kind);
+    } catch {}
+  }
+
+  // ---------- התקשרות וניתוק
+  /** WAV שקט קצר — מושמע בלחיצה, כדי שהדפדפן יתיר שמע בהמשך השיחה */
+  function silentWav() {
+    const n = 800; const b = new ArrayBuffer(44 + n); const v = new DataView(b);
+    const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, 'data'); v.setUint32(40, n, true);
+    for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
+    return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+  }
+  async function dial() {
+    // פותחים את השמע בלחיצה (מדיניות הדפדפנים)
+    try { state.audio.src = silentWav(); await state.audio.play().catch(() => {}); } catch {}
+    if ('speechSynthesis' in window) speechSynthesis.getVoices();
+    $('call').disabled = true; status('מתקשר…');
+    const res = await post('/api/call/start');
+    if (res.status === 401) { status('צריך להתחבר למשימון קודם — מתחברים ואז חוזרים לכאן', 'err'); setTimeout(() => { location.href = '/'; }, 1800); return; }
+    if (!res.ok) { status(await errorOf(res), 'err'); $('call').disabled = false; return; }
+    const r = await res.json();
+    Object.assign(state, { callId: r.callId, tts: r.tts, ended: false, hangup: false, startedAt: Date.now(), micDenied: false });
+    logEl.innerHTML = '';
+    $('call').hidden = true; $('hang').hidden = false; $('talk').disabled = false; $('again').disabled = false;
+    if (!Rec) $('typed').style.display = 'flex';
+    state.poll = setInterval(pollPending, 4000);
+    state.tick = setInterval(() => { if (state.listening) status(`מקשיב… ${timer()}`); }, 1000);
+    void startMeter();
+    say(r.text);
+  }
+  async function hangUp() {
+    if (state.ended) return;
+    state.ended = true; hush(); stopListening(); stopMeter();
+    clearInterval(state.poll); clearInterval(state.tick);
+    const id = state.callId; state.callId = null;
+    if (id) await post(`/api/call/${id}/end`).catch(() => {});
+    avatar(''); status(`השיחה הסתיימה · ${timer()} · סיכום נשלח בוואטסאפ אם בוצע משהו`);
+    $('hang').hidden = true; $('call').hidden = false; $('call').disabled = false; $('talk').disabled = true; $('again').disabled = true;
+  }
+
+  $('call').addEventListener('click', () => { void dial(); });
+  $('hang').addEventListener('click', () => { void hangUp(); });
+  // קוטעים את הבוט ומדברים
+  $('talk').addEventListener('click', () => { if (state.ended) return; interrupt(); hush(); state.speaking = false; state.micDenied = false; listen(); });
+  // "תחזור" — בלי לפנות לשרת: המשפט האחרון של הבוט שוב
+  $('again').addEventListener('click', () => { if (state.ended || !state.last) return; hush(); stopListening(); state.speaking = false; say(state.last); });
+  $('typed').addEventListener('submit', (e) => { e.preventDefault(); const t = $('typedText').value.trim(); if (!t || state.ended) return; $('typedText').value = ''; interrupt(); hush(); state.speaking = false; void send(t); });
+  window.addEventListener('pagehide', () => { if (state.callId) navigator.sendBeacon?.(`/api/call/${state.callId}/end`); });
+})();
+</script>
+</body>
+</html>

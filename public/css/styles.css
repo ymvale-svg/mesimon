@@ -3127,6 +3127,9 @@ td > .loader, .today-pad > .loader { padding: 14px; }
   font-size: 11px; font-weight: 800; display: inline-grid; place-items: center; padding: 0 5px;
 }
 .mic-btn { font-size: 16px; padding: 6px 11px; }
+/* 📞 שפורפרת — שיחה קולית עם הבוט, ליד ההקלטה */
+.call-btn { color: var(--ok); text-decoration: none; display: inline-flex; align-items: center; }
+.today-btn.icon-only { padding: 6px 11px; }
 .nav-emoji { font-size: 16px; line-height: 1; }
 
 /* ================================================================ הקלטה */

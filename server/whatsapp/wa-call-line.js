@@ -1,0 +1,189 @@
+'use strict';
+/**
+ * 📞 הקו: מתקשרים לבוט בוואטסאפ, והוא עונה ומדבר — "אפיון — שיחה קולית עם הבוט.md".
+ *
+ * השכבה העליונה (מעל ‎wa-call‎). שיחה נכנסת למספר של הבוט (Green API, ‎integrations/wa-calls.js‎):
+ *   1. מי מתקשר — לפי המספר. לא רשום / לא ברשימת "מי יכול להתקשר" (‎voice_call_users‎) — דחייה, ונרשם ביומן.
+ *   2. עונים, מעלים שמע, והבוט אומר שלום.
+ *   3. מה שהעובד אומר — ‎Endpointer‎ (‎voice-audio.js‎) מזהה סוף משפט ← תמלול (‎Speech‎, קודם הספק המהיר) ←
+ *      ‎WaCall.hear‎ (אותו בוט בדיוק) ← כל משפט שהבוט אומר ← הקראה (‎Tts.speakPcm‎) ← לתוך השיחה.
+ *   4. מדברים על הבוט באמצע — הוא שותק ומקשיב (‎onSpeech‎ ← ‎stop‎).
+ *   5. "זהו, תודה" — פרידה וניתוק; ניתוק מהצד של העובד — סיכום בוואטסאפ (‎WaCall.end‎).
+ * שיחה אחת בכל רגע (כך Green API עובד: ‎state‎ אחד ל-Instance) — שיחה שנייה בזמן שיחה נדחית.
+ *
+ * דלוק רק כשההגדרה ‎wa_calls_enabled‎ דלוקה, הספריות מותקנות (‎WaCalls.available‎) וההקראה מוגדרת (‎Tts‎).
+ * ‎start‎ בודק כל 30 שניות — הדלקה / כיבוי בהגדרות נכנסים לתוקף בלי הפעלה מחדש.
+ */
+const D = require('../core').Db;
+const WaCalls = require('../integrations').WaCalls;
+const Tts = require('../integrations').Tts;
+const Speech = require('../integrations').Speech;
+const Claude = require('../integrations').Claude;
+const { channel, log } = require('./wa-base');
+const WaCall = require('./wa-call');
+const Audio = require('./voice-audio');
+
+const CHECK_MS = 30000;
+const CALL_ORDER = ['openai', 'google', 'ivrit'];
+const NOT_HEARD = 'סליחה, לא שמעתי טוב. אפשר לחזור על זה?';
+
+let line = null;      // ‎{ conn, key }‎ — החיבור לשיחות של הבוט
+let current = null;   // השיחה שעכשיו
+let timer = null;
+let lastRefused = '';
+
+const enabled = () => Boolean(D.getSetting('wa_calls_enabled', false));
+const keyOf = (ch) => `${ch.api_url}|${ch.instance_id}`;
+
+/** מצב הקו — למסך הבוט */
+function status() {
+  return {
+    enabled: enabled(), libs: WaCalls.available(), tts: Tts.isEnabled(), speech: Speech.isEnabled(),
+    connected: Boolean(line?.conn.connected()), refused: line?.conn.refused() || lastRefused, inCall: Boolean(current)
+  };
+}
+
+/** מתחבר / מתנתק לפי ההגדרה. נקרא ב-‎start‎ וכל 30 שניות */
+function check() {
+  const ch = channel();
+  const want = enabled() && ch && WaCalls.available() && Tts.isEnabled() && Speech.isEnabled();
+  if (!want || (line && line.key !== keyOf(ch))) {
+    if (line) { line.conn.close(); line = null; }
+    if (!want) return;
+  }
+  if (line) {
+    // השרת סירב (אין Calls ב-Instance) — לא מתעקשים; ננסה שוב בבדיקה הבאה
+    if (line.conn.refused()) { lastRefused = line.conn.refused(); line.conn.close(); line = null; }
+    return;
+  }
+  try {
+    const conn = WaCalls.connect(ch, {
+      onIncoming: (info) => void incoming(conn, info).catch((err) => console.error('[משימון] 📞 שיחה נכנסת:', err.message)),
+      onEnd: (cause) => void finish(cause),
+      onRefused: (reason) => {
+        lastRefused = reason;
+        console.error('[משימון] 📞 Green API סירב לחיבור השיחות:', reason);
+      }
+    });
+    line = { conn, key: keyOf(ch) };
+  } catch (err) {
+    console.error('[משימון] 📞 החיבור לשיחות נכשל:', err.message);
+  }
+}
+
+function start() {
+  if (timer) return;
+  check();
+  timer = setInterval(check, CHECK_MS);
+  timer.unref?.();
+}
+
+function stop() {
+  clearInterval(timer); timer = null;
+  if (line) { line.conn.close(); line = null; }
+}
+
+/** מספר הטלפון מהמזהה של וואטסאפ (‎972…@c.us‎ / ‎@s.whatsapp.net‎). LID (‎…@lid‎) — אין מספר */
+const phoneOf = (wid) => (/@(c\.us|s\.whatsapp\.net)$/.test(String(wid ?? '')) || /^\d+$/.test(String(wid ?? '')) ? String(wid).replace(/@.*$/, '') : null);
+
+async function incoming(conn, info) {
+  if (current) { await conn.reject().catch(() => {}); return; }
+  const phone = phoneOf(info?.wid);
+  if (!phone) {
+    log({ channel: 'private', chatId: String(info?.wid ?? ''), who: info?.name || String(info?.wid ?? ''), text: '[📞 שיחה בוואטסאפ]', action: 'voice_call', status: 'denied', result: 'המספר לא ידוע (LID) — נדחתה' });
+    await conn.reject().catch(() => {});
+    return;
+  }
+  let c = null;
+  const r = WaCall.open(phone, { speak: (text) => c && say(c, text) });
+  if (!r.ok) { await conn.reject().catch(() => {}); return; }
+  c = { call: r.call, conn, audio: null, speech: [], speaking: false, heard: [], working: false, ended: false };
+  c.ep = endpointerOf(c);
+  current = c;
+  try {
+    await conn.accept();
+    c.audio = await conn.startAudio({ onPcm: (f) => c.ep.feed(f) });
+  } catch (err) {
+    console.error('[משימון] 📞 לא הצלחתי לענות לשיחה:', err.message);
+    log({ channel: 'private', chatId: r.call.chatId, userId: r.call.user.id, who: r.call.user.full_name, text: '[📞 שיחה בוואטסאפ]', action: 'voice_call', status: 'error', result: `המענה נכשל: ${err.message}`.slice(0, 300) });
+    await conn.hangUp().catch(() => {});
+    await finish('answer-failed');
+    return;
+  }
+  say(c, r.text);
+}
+
+// ---------------------------------------------------------------------------
+// מה שהעובד אומר
+
+/** זיהוי המשפטים — נוצר עם השיחה, לפני שהשמע עולה (‎onPcm‎ מגיע מיד) */
+function endpointerOf(c) {
+  return new Audio.Endpointer({
+    // מדברים על הבוט — הוא שותק (וממשיך להקשיב)
+    onSpeech: () => { if (c.speaking) { c.speech.length = 0; c.audio?.stop(); } },
+    onUtterance: (pcm) => { c.heard.push(pcm); void work(c); }
+  });
+}
+
+async function work(c) {
+  if (c.working || c.ended) return;
+  c.working = true;
+  try {
+    while (c.heard.length && !c.ended) {
+      const pcm = c.heard.shift();
+      let text = '';
+      try {
+        const t = await Speech.transcribeDetailed(Audio.wav(Audio.down3(pcm), 16000), 'audio/wav', { order: CALL_ORDER });
+        text = t.text;
+      } catch (err) {
+        console.error('[משימון] 📞 תמלול בשיחה נכשל:', err.message);
+      }
+      if (!text.trim()) { if (pcm.length > 48000 * 2) say(c, NOT_HEARD); continue; }
+      await Claude.forUser(c.call.user.id, () => WaCall.hear(c.call, text, (line) => say(c, line)));
+      if (c.call.hangup) { await drained(c); await c.conn.hangUp().catch(() => {}); await finish('bot-hangup'); return; }
+    }
+  } finally {
+    c.working = false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// מה שהבוט אומר — תור: ההקראה של המשפט הבא נטענת בזמן שהנוכחי מושמע
+
+function say(c, text) {
+  if (c.ended || !text) return;
+  c.speech.push({ text, pcm: Tts.speakPcm(text, c.call.voice).then((a) => Audio.up2(a.pcm)).catch((err) => { console.error('[משימון] 📞 הקראה נכשלה:', err.message); return null; }) });
+  if (!c.speaking) void speakAll(c);
+}
+
+async function speakAll(c) {
+  c.speaking = true;
+  try {
+    while (c.speech.length && !c.ended) {
+      const item = c.speech.shift();
+      const pcm = await item.pcm;
+      if (pcm && !c.ended && c.audio) await c.audio.play(pcm);
+    }
+  } finally {
+    c.speaking = false;
+    c.drainedWaiters?.splice(0).forEach((w) => w());
+  }
+}
+
+function drained(c) {
+  if (!c.speaking && !c.speech.length) return Promise.resolve();
+  return new Promise((r) => { (c.drainedWaiters ??= []).push(r); });
+}
+
+async function finish(cause) {
+  const c = current;
+  if (!c || c.ended) return;
+  c.ended = true;
+  current = null;
+  c.speech.length = 0;
+  c.heard.length = 0;
+  log({ channel: 'private', chatId: c.call.chatId, userId: c.call.user.id, who: c.call.user.full_name, text: '[📞 שיחה בוואטסאפ]', action: 'voice_call', status: 'ok', result: `נותקה (${cause})` });
+  await WaCall.end(c.call);
+}
+
+module.exports = { start, stop, check, status, phoneOf, _internal: { incoming, finish, work, current: () => current, endpointerOf } };

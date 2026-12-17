@@ -40,6 +40,7 @@ const FEATURES = Object.freeze({
   'mail.followup': '📤 מעקב אחרי מיילים שנשלחו',
   'bot.chat': '🤖 בוט — הבנת בקשה',
   'bot.voice': '🎤 בוט — פיצול הקלטה',
+  'bot.call': '📞 בוט — שיחה קולית',
   'bot.reminders': '⏰ בוט — תזכורות',
   'bot.solve': '🛠 בוט — פתרון תקלה',
   'bot.notice': '📢 בוט — מודעות',
