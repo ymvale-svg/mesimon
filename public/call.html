@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0b3b37">
+<title>📞 שיחה עם הבוט — משימון</title>
+<link rel="icon" type="image/png" href="/icons/icon-192.png">
+<!--
+  📞 שיחה קולית עם הבוט — הדמיה בדפדפן ("אפיון — שיחה קולית עם הבוט.md").
+  מקשיבים בדפדפן (SpeechRecognition, עברית), שולחים לשרת (/api/call/…), ומקריאים את מה שהבוט אומר — קול מהשרת
+  כשיש (/api/call/tts), אחרת הקול של המכשיר. בזמן שהבוט מדבר המיקרופון סגור; לחיצה על העיגול — קוטעים אותו ומדברים.
+-->
+<style>
+  :root { --bg: #0b3b37; --bg2: #0f766e; --ink: #f0fdfa; --mute: #99f6e4; --me: #134e4a; --bot: #f0fdfa; --red: #dc2626; --green: #16a34a; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", Arial, sans-serif; background: linear-gradient(170deg, var(--bg2), var(--bg) 60%); color: var(--ink);
+    display: flex; flex-direction: column; min-height: 100dvh; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  header { text-align: center; padding: 28px 16px 8px; }
+  .avatar { width: 96px; height: 96px; border-radius: 50%; margin: 0 auto 12px; background: var(--ink); color: var(--bg2); display: grid; place-items: center;
+    font-size: 44px; box-shadow: 0 0 0 0 rgba(153,246,228,.6); transition: box-shadow .2s; }
+  .avatar.talking { animation: pulse 1.2s infinite; }
+  .avatar.listening { box-shadow: 0 0 0 6px rgba(22,163,74,.55); }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(153,246,228,.6); } 70% { box-shadow: 0 0 0 18px rgba(153,246,228,0); } 100% { box-shadow: 0 0 0 0 rgba(153,246,228,0); } }
+  @media (prefers-reduced-motion: reduce) { .avatar.talking { animation: none; box-shadow: 0 0 0 6px rgba(153,246,228,.5); } }
+  h1 { margin: 0; font-size: 22px; font-weight: 600; }
+  #status { margin-top: 6px; color: var(--mute); font-size: 15px; min-height: 1.4em; }
+  #timer { font-variant-numeric: tabular-nums; }
+  main { flex: 1; overflow-y: auto; padding: 8px 16px 16px; display: flex; flex-direction: column; gap: 8px; }
+  .line { max-width: 85%; padding: 10px 14px; border-radius: 18px; line-height: 1.45; font-size: 16px; white-space: pre-wrap; }
+  .line.me { align-self: flex-start; background: var(--me); border-bottom-right-radius: 4px; }
+  .line.bot { align-self: flex-end; background: var(--bot); color: #0f172a; border-bottom-left-radius: 4px; }
+  .line.progress { align-self: flex-end; background: transparent; color: var(--mute); font-style: italic; padding: 2px 14px; }
+  .line.interim { opacity: .6; }
+  footer { padding: 12px 16px 24px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .buttons { display: flex; gap: 40px; align-items: center; justify-content: center; }
+  button.round { width: 72px; height: 72px; border-radius: 50%; border: 0; color: #fff; font-size: 30px; cursor: pointer; display: grid; place-items: center; }
+  button.round:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+  button.round:disabled { opacity: .4; cursor: default; }
+  #call { background: var(--green); }
+  #hang { background: var(--red); }
+  #talk { background: rgba(255,255,255,.15); }
+  .hint { color: var(--mute); font-size: 13px; text-align: center; max-width: 420px; }
+  form#typed { display: none; width: 100%; max-width: 520px; gap: 8px; }
+  form#typed input { flex: 1; font: inherit; padding: 12px 14px; border-radius: 24px; border: 0; }
+  form#typed button { font: inherit; padding: 0 18px; border-radius: 24px; border: 0; background: var(--ink); color: var(--bg); cursor: pointer; }
+  .err { color: #fecaca; }
+</style>
+</head>
+<body>
+<header>
+  <div class="avatar" id="avatar" aria-hidden="true">🤖</div>
+  <h1>שיחה עם הבוט</h1>
+  <div id="status" role="status" aria-live="polite">לחצו על הכפתור הירוק כדי להתקשר</div>
+</header>
+<main id="log" aria-live="polite" aria-label="תמליל השיחה"></main>
+<footer>
+  <form id="typed" autocomplete="off"><input id="typedText" placeholder="אפשר גם לכתוב…" aria-label="לכתוב לבוט"><button type="submit">שלח</button></form>
+  <div class="buttons">
+    <button class="round" id="talk" title="לקטוע את הבוט ולדבר" aria-label="לדבר עכשיו" disabled>🎙</button>
+    <button class="round" id="call" title="להתקשר" aria-label="להתקשר לבוט">📞</button>
+    <button class="round" id="hang" title="לנתק" aria-label="לנתק" hidden>✆</button>
+  </div>
+  <div class="hint" id="hint">הבוט עושה הכול כמו בוואטסאפ — באמת: מייל נשלח, דרישה נכתבת לפריוריטי. לפני כל דבר כזה הוא שואל.</div>
+</footer>
+<script>
+'use strict';
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const logEl = $('log');
+  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const state = { callId: null, tts: false, speaking: false, queue: [], listening: false, busy: false, ended: true, hangup: false, rec: null, startedAt: 0, audio: new Audio(), poll: null, tick: null, voice: null };
+
+  // ---------- תצוגה
+  function status(text, cls = '') { $('status').innerHTML = ''; const s = document.createElement('span'); s.textContent = text; if (cls) s.className = cls; $('status').append(s); }
+  function line(text, who) { const d = document.createElement('div'); d.className = `line ${who}`; d.textContent = text; logEl.append(d); logEl.scrollTop = logEl.scrollHeight; return d; }
+  function avatar(mode) { $('avatar').className = `avatar ${mode || ''}`; }
+  function timer() { const s = Math.floor((Date.now() - state.startedAt) / 1000); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }
+
+  // ---------- שרת
+  async function post(url, body) {
+    const res = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+    return res;
+  }
+  async function errorOf(res) { try { return (await res.json()).error || `שגיאה ${res.status}`; } catch { return `שגיאה ${res.status}`; } }
+
+  // ---------- הקראה: קודם קול מהשרת, אחרת קול המכשיר
+  function hebrewVoice() {
+    if (state.voice) return state.voice;
+    const vs = speechSynthesis.getVoices();
+    state.voice = vs.find((v) => /^he|^iw/i.test(v.lang)) || null;
+    return state.voice;
+  }
+  function speakDevice(text) {
+    return new Promise((resolve) => {
+      if (!('speechSynthesis' in window)) return resolve();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'he-IL'; const v = hebrewVoice(); if (v) u.voice = v; u.rate = 1.05;
+      u.onend = u.onerror = () => resolve();
+      speechSynthesis.speak(u);
+    });
+  }
+  async function audioFor(text) {
+    if (!state.tts) return null;
+    try {
+      const res = await post('/api/call/tts', { text });
+      if (res.status !== 200) return null;
+      return URL.createObjectURL(await res.blob());
+    } catch { return null; }
+  }
+  function playUrl(url) {
+    return new Promise((resolve) => {
+      const a = state.audio; a.src = url;
+      a.onended = a.onerror = () => { URL.revokeObjectURL(url); resolve(); };
+      a.play().catch(() => resolve());
+    });
+  }
+  // תור הקראה: הקול של המשפט הבא נטען בזמן שהנוכחי מושמע
+  function say(text, kind = 'reply') {
+    line(text, kind === 'progress' ? 'progress' : 'bot');
+    state.queue.push({ text, audio: audioFor(text) });
+    if (!state.speaking) void drain();
+  }
+  async function drain() {
+    state.speaking = true; stopListening(); avatar('talking'); status('מדבר…');
+    while (state.queue.length && !state.ended) {
+      const item = state.queue.shift();
+      const url = await item.audio;
+      if (state.ended) break;
+      if (url) await playUrl(url); else await speakDevice(item.text);
+    }
+    state.speaking = false;
+    afterSpeech();
+  }
+  function hush() { state.queue.length = 0; try { state.audio.pause(); } catch {} if ('speechSynthesis' in window) speechSynthesis.cancel(); }
+  function afterSpeech() {
+    if (state.ended) return;
+    if (state.hangup && !state.busy) { void hangUp(); return; }
+    if (!state.busy) listen();
+    else { avatar(''); status('עובד על זה…'); }
+  }
+
+  // ---------- הקשבה
+  function listen() {
+    if (state.ended || state.speaking || state.busy) return;
+    if (!Rec) { avatar(''); status('כתבו לבוט למטה (הדפדפן הזה לא מזהה דיבור — נסו Chrome)'); return; }
+    if (state.listening) return;
+    const rec = new Rec(); state.rec = rec;
+    rec.lang = 'he-IL'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
+    let interim = null; let final = '';
+    rec.onresult = (e) => {
+      let text = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        if (e.results[i].isFinal) final += e.results[i][0].transcript; else text += e.results[i][0].transcript;
+      }
+      if (text) { if (!interim) interim = line('', 'me interim'); interim.textContent = text; logEl.scrollTop = logEl.scrollHeight; }
+    };
+    rec.onerror = (e) => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { status('אין גישה למיקרופון — אשרו בדפדפן ונסו שוב', 'err'); state.micDenied = true; } };
+    rec.onend = () => {
+      state.listening = false;
+      if (interim) interim.remove();
+      const said = final.trim();
+      if (said) { void send(said); return; }
+      // שקט — ממשיכים להקשיב (כמו בשיחה)
+      if (!state.ended && !state.speaking && !state.busy && !state.micDenied) setTimeout(listen, 150);
+    };
+    try { rec.start(); state.listening = true; avatar('listening'); status(`מקשיב… ${timer()}`); } catch { state.listening = false; }
+  }
+  function stopListening() { if (state.rec && state.listening) { try { state.rec.abort(); } catch {} } state.listening = false; }
+
+  // ---------- משפט לבוט: התשובה מגיעה שורה-שורה, ונאמרת מיד
+  async function send(text) {
+    if (state.ended) return;
+    line(text, 'me');
+    state.busy = true; avatar(''); status('חושב…');
+    try {
+      const res = await post(`/api/call/${state.callId}/say`, { text });
+      if (!res.ok) { say(await errorOf(res)); if (res.status === 404) state.hangup = true; return; }
+      const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const raw = buf.slice(0, i); buf = buf.slice(i + 1);
+          if (!raw.trim()) continue;
+          const o = JSON.parse(raw);
+          if (o.done) { if (o.hangup) state.hangup = true; } else if (o.text) say(o.text, o.kind);
+        }
+      }
+    } catch (err) {
+      say('יש בעיה בחיבור. אפשר לנסות שוב?');
+    } finally {
+      state.busy = false;
+      if (!state.speaking) afterSpeech();
+    }
+  }
+
+  // מה שהבוט סיים ברקע ("שלחתי") — נבדק כל כמה שניות
+  async function pollPending() {
+    if (state.ended || state.busy || !state.callId) return;
+    try {
+      const res = await fetch(`/api/call/${state.callId}/pending`, { credentials: 'same-origin' });
+      if (!res.ok) return;
+      const { lines } = await res.json();
+      for (const l of lines) say(l.text, l.kind);
+    } catch {}
+  }
+
+  // ---------- התקשרות וניתוק
+  /** WAV שקט קצר — מושמע בלחיצה, כדי שהדפדפן יתיר שמע בהמשך השיחה */
+  function silentWav() {
+    const n = 800; const b = new ArrayBuffer(44 + n); const v = new DataView(b);
+    const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, 'data'); v.setUint32(40, n, true);
+    for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
+    return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+  }
+  async function dial() {
+    // פותחים את השמע בלחיצה (מדיניות הדפדפנים)
+    try { state.audio.src = silentWav(); await state.audio.play().catch(() => {}); } catch {}
+    if ('speechSynthesis' in window) speechSynthesis.getVoices();
+    $('call').disabled = true; status('מתקשר…');
+    const res = await post('/api/call/start');
+    if (res.status === 401) { status('צריך להתחבר למשימון קודם — מתחברים ואז חוזרים לכאן', 'err'); setTimeout(() => { location.href = '/'; }, 1800); return; }
+    if (!res.ok) { status(await errorOf(res), 'err'); $('call').disabled = false; return; }
+    const r = await res.json();
+    Object.assign(state, { callId: r.callId, tts: r.tts, ended: false, hangup: false, startedAt: Date.now(), micDenied: false });
+    logEl.innerHTML = '';
+    $('call').hidden = true; $('hang').hidden = false; $('talk').disabled = false;
+    if (!Rec) $('typed').style.display = 'flex';
+    state.poll = setInterval(pollPending, 4000);
+    state.tick = setInterval(() => { if (state.listening) status(`מקשיב… ${timer()}`); }, 1000);
+    say(r.text);
+  }
+  async function hangUp() {
+    if (state.ended) return;
+    state.ended = true; hush(); stopListening();
+    clearInterval(state.poll); clearInterval(state.tick);
+    const id = state.callId; state.callId = null;
+    if (id) await post(`/api/call/${id}/end`).catch(() => {});
+    avatar(''); status(`השיחה הסתיימה · ${timer()} · סיכום נשלח בוואטסאפ אם בוצע משהו`);
+    $('hang').hidden = true; $('call').hidden = false; $('call').disabled = false; $('talk').disabled = true;
+  }
+
+  $('call').addEventListener('click', () => { void dial(); });
+  $('hang').addEventListener('click', () => { void hangUp(); });
+  // קוטעים את הבוט ומדברים
+  $('talk').addEventListener('click', () => { if (state.ended) return; hush(); state.speaking = false; state.micDenied = false; listen(); });
+  $('typed').addEventListener('submit', (e) => { e.preventDefault(); const t = $('typedText').value.trim(); if (!t || state.ended) return; $('typedText').value = ''; hush(); state.speaking = false; void send(t); });
+  window.addEventListener('pagehide', () => { if (state.callId) navigator.sendBeacon?.(`/api/call/${state.callId}/end`); });
+})();
+</script>
+</body>
+</html>

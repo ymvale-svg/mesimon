@@ -3,6 +3,7 @@
  * בוט הוואטסאפ — החיבור לוואטסאפ, שליחה וכפתורים, מי זה, היומן ושעות הפעילות, ועזרים משותפים לכל הזרימות.
  * פוצל מ-‎wa-bot.js‎ (11.11.26). מייבא רק מהשכבות שמתחתיו: —.
  */
+const { AsyncLocalStorage } = require('node:async_hooks');
 const Paths = require('../core').Paths;
 const D = require('../core').Db;
 const Claude = require('../integrations').Claude;
@@ -198,8 +199,30 @@ function waFormat(text) {
     .replace(/\n{4,}/g, '\n\n');
 }
 
+/*
+ * 📞 שיחה קולית (‎wa-call.js‎) — מה שהבוט היה שולח לעובד שבשיחה הולך לשיחה ולא לוואטסאפ: טקסט וכפתורים ← ‎say‎,
+ * אימוג'י על ההודעה ("👀 מחפש", "📤 שולח") ← ‎progress‎ (נאמר מיד), קובץ ← ‎file‎ (הוא עצמו יוצא בוואטסאפ).
+ * רק לעובד שבשיחה (‎chatId‎) — הודעה לעובד אחר (משימה ששויכה אליו, התראה למנהל) יוצאת בוואטסאפ כרגיל.
+ * נגמרה השיחה (‎ended‎) — מה שעוד רץ ברקע חוזר לוואטסאפ.
+ */
+const callScope = new AsyncLocalStorage();
+const callFor = (chatId) => { const c = callScope.getStore(); return c && !c.ended && chatId && c.chatId === chatId ? c : null; };
+/** מריץ את ‎fn‎ כשכל מה שנשלח לעובד שבשיחה הולך ל-‎sink‎ (‎{ chatId, ended, say, progress, file }‎) */
+const withCall = (sink, fn) => callScope.run(sink, fn);
+/*
+ * 📎 בזמן שיחה העובד שולח בוואטסאפ קובץ או הודעה ("קח את המסמך שאני מעלה עכשיו") — היא נכנסת לשיחה: ‎wa-call‎ רושם
+ * כאן מי בשיחה, והניתוב (‎WaBot.handleDirect‎) מעביר אליו את ההודעה, כדי שהתשובה תיאמר ולא תיכתב.
+ */
+const callRunners = new Map(); // ‎chatId‎ → ‎(msg) => Promise‎
+const registerCall = (chatId, run) => { callRunners.set(chatId, run); return () => { if (callRunners.get(chatId) === run) callRunners.delete(chatId); }; };
+const callRunner = (chatId) => callRunners.get(chatId) ?? null;
+/** מתוך שיחה — שליחה אמיתית לוואטסאפ (התשובה המלאה כשבדיבור נאמרה רק ההתחלה, סיכום השיחה) */
+const outsideCall = (fn) => callScope.exit(fn);
+
 /** מחזיר את מזהה ההודעה (👁 ‎wa-reads.js‎), או ‎null‎. ‎q‎ — שאלה בלי כפתורים (‎{ owner, draft, awaiting }‎): נרשמת כמו הודעה עם כפתורים, כדי ש-👍 עליה יגיע אליה */
 async function sendText(chatId, message, q = null) {
+  const call = callFor(chatId);
+  if (call) return call.say(waFormat(message), null, q);
   const ch = channel();
   if (!ch) return null;
   if (!isLinked()) throw new Error(NOT_LINKED_ERROR);
@@ -227,6 +250,8 @@ let buttonsOffUntil = 0;
  * עליה תגיע לשאלה הזו גם אם בינתיים נפתח משהו אחר (‎wa-questions.js‎)
  */
 async function sendButtons(chatId, message, buttons, q = null) {
+  const call = callFor(chatId);
+  if (call) return call.say(waFormat(message), buttons?.length ? buttons.slice(0, 3) : null, q);
   const ch = channel();
   if (!ch) return null;
   if (!isLinked()) throw new Error(NOT_LINKED_ERROR);
@@ -288,6 +313,8 @@ const incoming = new Map();
 const reacted = new Map();    // ‎messageId‎ → האימוג'י שעליה עכשיו (בלי "להסיר" כשאין מה להסיר)
 
 async function react(ref, emoji) {
+  const call = callFor(ref?.chatId);
+  if (call) { if (emoji) call.progress(emoji); return; }
   const ch = channel();
   if (!ch || !ref?.id || !ref?.chatId || /^(bot-|mail-goods-|sim)/.test(String(ref.id))) return;
   if ((reacted.get(ref.id) ?? '') === emoji) return;
@@ -746,5 +773,5 @@ const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
 const stripInvisible = (text) => String(text ?? '').replace(INVISIBLE, '');
 
 module.exports = {
-  stripInvisible, waFormat, appRoot, BACKLOG_DAYS, isLinked, NOT_LINKED, refreshState, staleIncoming, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, CHAT_SKILL, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, unmarkDone, usableClosure, userByPhone, WALK, workHours
+  stripInvisible, waFormat, appRoot, withCall, outsideCall, callFor, registerCall, callRunner, BACKLOG_DAYS, isLinked, NOT_LINKED, refreshState, staleIncoming, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, CHAT_SKILL, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, unmarkDone, usableClosure, userByPhone, WALK, workHours
 };

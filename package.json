@@ -15,7 +15,9 @@
   },
   "optionalDependencies": {
     "priority-web-sdk": "3.0.39",
-    "teleproto": "^1.237.0"
+    "teleproto": "^1.237.0",
+    "werift": "^0.29.4",
+    "opusscript": "^0.1.1"
   },
   "engines": {
     "node": ">=22.5.0"

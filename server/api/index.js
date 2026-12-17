@@ -11,6 +11,7 @@ module.exports = {
   get ApiAdminSettings() { return require('./api-admin-settings'); },
   get ApiAi() { return require('./api-ai'); },
   get ApiBoard() { return require('./api-board'); },
+  get ApiCall() { return require('./api-call'); },
   get ApiMeetings() { return require('./api-meetings'); },
   get ApiNotifications() { return require('./api-notifications'); },
   get ApiPersonal() { return require('./api-personal'); },

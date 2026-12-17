@@ -1,0 +1,133 @@
+'use strict';
+/**
+ * 📞 הקו (‎wa-call-line.js‎): שיחת וואטסאפ נכנסת לבוט — מענה, ברכה, משפט ← תמלול ← הבוט ← הקראה, דחייה, ניתוק.
+ * Green API, ההקראה והתמלול מזויפים; הבוט עצמו — אמיתי.
+ */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { boot, user: rawUser, D } = require('../../helpers/db');
+const Fakes = require('../../fakes');
+const Bot = require('../../../server/whatsapp/wa-bot');
+const Line = require('../../../server/whatsapp/wa-call-line');
+const WaCalls = require('../../../server/integrations/wa-calls');
+const Tts = require('../../../server/integrations/tts');
+const Speech = require('../../../server/integrations/speech');
+
+boot();
+Bot.save({ apiUrl: 'http://localhost:9', instanceId: '1', apiToken: 'tok', phone: '0509999999' });
+D.setSetting('wa_actions', {});
+D.setSetting('voice_call_users', '*');
+const user = (o = {}) => rawUser({ full_name: 'דני כהן', role: 'employee', ...o });
+const tick = () => new Promise((r) => setTimeout(r, 5));
+const waitFor = async (fn, ms = 2000) => { const t0 = Date.now(); while (!fn()) { if (Date.now() - t0 > ms) throw new Error('timeout'); await tick(); } };
+
+const FRAME = 960;
+const tone = (amp) => { const b = Buffer.alloc(FRAME * 2); for (let i = 0; i < FRAME; i++) b.writeInt16LE(Math.round(amp * Math.sin(2 * Math.PI * 300 * i / 48000)), i * 2); return b; };
+
+/** Green API מזויף: מה שנעשה (‎ops‎), מה שהושמע (‎played‎), והמטפלים של הקו (‎h‎) */
+function fakeLine(t, { transcripts = [] } = {}) {
+  const ops = []; const played = []; const spoken = []; const env = { h: null, onPcm: null };
+  t.mock.method(WaCalls, 'available', () => true);
+  t.mock.method(Tts, 'isEnabled', () => true);
+  t.mock.method(Speech, 'isEnabled', () => true);
+  t.mock.method(Tts, 'speakPcm', async (text) => { spoken.push(text); return { pcm: Buffer.alloc(480), rate: 24000 }; });
+  t.mock.method(Speech, 'transcribeDetailed', async (buf, mime, opts) => { ops.push({ op: 'transcribe', mime, order: opts.order }); return { text: transcripts.shift() ?? '' }; });
+  t.mock.method(WaCalls, 'connect', (ch, h) => {
+    env.h = h;
+    return {
+      accept: async () => ops.push({ op: 'accept' }),
+      reject: async () => ops.push({ op: 'reject' }),
+      hangUp: async () => ops.push({ op: 'hangUp' }),
+      startAudio: async ({ onPcm }) => { env.onPcm = onPcm; return { play: async (pcm) => { played.push(pcm.length); }, stop: () => ops.push({ op: 'stop' }), playing: () => false }; },
+      connected: () => true, refused: () => '', close: () => ops.push({ op: 'close' }), state: () => null
+    };
+  });
+  D.setSetting('wa_calls_enabled', true);
+  Line.check();
+  t.after(() => { Line.stop(); D.setSetting('wa_calls_enabled', false); });
+  /** העובד אומר משפט: 600ms דיבור ואז שקט */
+  env.talk = () => { for (let i = 0; i < 30; i++) env.onPcm(tone(50)); for (let i = 0; i < 30; i++) env.onPcm(tone(6000)); for (let i = 0; i < 45; i++) env.onPcm(tone(50)); };
+  return { ops, played, spoken, env };
+}
+
+test('כבוי בהגדרה — לא מתחבר לשיחות בכלל', (t) => {
+  let connected = 0;
+  t.mock.method(WaCalls, 'available', () => true);
+  t.mock.method(Tts, 'isEnabled', () => true);
+  t.mock.method(WaCalls, 'connect', () => { connected++; return {}; });
+  D.setSetting('wa_calls_enabled', false);
+  Line.check();
+  assert.equal(connected, 0);
+  assert.equal(Line.status().connected, false);
+});
+
+test('שיחה נכנסת מעובד: עונה, אומר שלום, מקשיב — ומה שנאמר עובר בבוט ונאמר בחזרה', async (t) => {
+  Fakes.whatsapp(t);
+  user({ phone: '972504200001' });
+  const L = fakeLine(t, { transcripts: ['המשימות שלי'] });
+  L.env.h.onIncoming({ id: 'c1', wid: '972504200001@c.us', name: 'דני' });
+  await waitFor(() => L.spoken.length >= 1);
+  assert.deepEqual(L.ops.slice(0, 1), [{ op: 'accept' }]);
+  assert.equal(L.spoken[0], 'שלום דני, כאן הבוט של משימון. במה אפשר לעזור?');
+  L.env.talk();
+  await waitFor(() => L.spoken.length >= 3);
+  const tr = L.ops.find((o) => o.op === 'transcribe');
+  assert.equal(tr.mime, 'audio/wav');
+  assert.equal(tr.order[0], 'openai', 'בשיחה — קודם הספק המהיר');
+  assert.deepEqual(L.spoken.slice(1), ['אין לך משימות פתוחות.', 'מה עוד?']);
+  await waitFor(() => L.played.length >= 3);
+  assert.equal(L.played[0], 960, 'ההקראה (24kHz) הוכפלה ל-48kHz');
+  L.env.h.onEnd('hangup');
+  await waitFor(() => Line.status().inCall === false);
+  assert.ok(Bot.readLog({}).some((r) => r.action === 'voice_call' && /נותקה \(hangup\)/.test(r.result)));
+});
+
+test('מספר לא רשום — דחייה, בלי לענות', async (t) => {
+  Fakes.whatsapp(t);
+  const L = fakeLine(t);
+  L.env.h.onIncoming({ id: 'c2', wid: '972507770000@c.us', name: 'זר' });
+  await waitFor(() => L.ops.length > 0);
+  assert.deepEqual(L.ops, [{ op: 'reject' }]);
+  assert.equal(L.spoken.length, 0);
+});
+
+test('מזהה בלי מספר (LID) — דחייה, ונרשם ביומן', async (t) => {
+  Fakes.whatsapp(t);
+  const L = fakeLine(t);
+  L.env.h.onIncoming({ id: 'c3', wid: '1062110180230@lid', name: '?' });
+  await waitFor(() => L.ops.length > 0);
+  assert.deepEqual(L.ops, [{ op: 'reject' }]);
+  assert.ok(Bot.readLog({}).some((r) => r.action === 'voice_call' && /LID/.test(r.result)));
+});
+
+test('לא ברשימת "מי יכול להתקשר" — דחייה', async (t) => {
+  Fakes.whatsapp(t);
+  user({ phone: '972504200004' });
+  D.setSetting('voice_call_users', '');
+  t.after(() => D.setSetting('voice_call_users', '*'));
+  const L = fakeLine(t);
+  L.env.h.onIncoming({ id: 'c4', wid: '972504200004@c.us' });
+  await waitFor(() => L.ops.length > 0);
+  assert.deepEqual(L.ops, [{ op: 'reject' }]);
+});
+
+test('לא נשמע דיבור (התמלול ריק) — "לא שמעתי טוב", בלי לפנות לבוט', async (t) => {
+  Fakes.whatsapp(t);
+  user({ phone: '972504200005' });
+  const L = fakeLine(t, { transcripts: [''] });
+  L.env.h.onIncoming({ id: 'c5', wid: '972504200005@c.us' });
+  await waitFor(() => L.spoken.length >= 1);
+  // משפט ארוך (מעל שנייה) שלא תומלל
+  for (let i = 0; i < 80; i++) L.env.onPcm(tone(6000));
+  for (let i = 0; i < 45; i++) L.env.onPcm(tone(50));
+  await waitFor(() => L.spoken.length >= 2);
+  assert.equal(L.spoken[1], 'סליחה, לא שמעתי טוב. אפשר לחזור על זה?');
+  L.env.h.onEnd('hangup');
+  await waitFor(() => !Line.status().inCall);
+});
+
+test('מספר הטלפון מהמזהה: ‎@c.us‎ / ‎@s.whatsapp.net‎ — כן; LID — לא', () => {
+  assert.equal(Line.phoneOf('972501234567@c.us'), '972501234567');
+  assert.equal(Line.phoneOf('972501234567@s.whatsapp.net'), '972501234567');
+  assert.equal(Line.phoneOf('1062110180230@lid'), null);
+});
