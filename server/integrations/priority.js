@@ -785,7 +785,7 @@ async function readReceipt(company, docno) {
 /*
  * תנאי תשלום (‎MED_MXPAYCODE‎ ב-GR). מסך תנאי התשלום (‎PAY‎) סגור ל-API, ולכן הרשימה
  * כאן — הקודים שבשימוש בהזמנות, בספקים ובקבלות הסחורה, זהים בכל החברות שנבדקו
- * (a160226, test11, elad1). ברירת המחדל: ‎04‎ = שוטף + 45. פריוריטי דוחה קוד שאינו קיים.
+ * (a160226, test11, elad1). ברירת המחדל: ‎02‎ = שוטף + 15 (עד 17.12.26 — ‎04‎, שוטף + 45). פריוריטי דוחה קוד שאינו קיים.
  */
 const PAY_TERMS = [
   { code: '01', name: 'שוטף', days: 0 },
@@ -796,7 +796,7 @@ const PAY_TERMS = [
   { code: '08', name: 'ש75', days: 75 },
   { code: '06', name: 'ש90', days: 90 }
 ];
-const DEFAULT_PAY = '04';
+const DEFAULT_PAY = '02';
 const payTerm = (code) => PAY_TERMS.find((p) => p.code === code) ?? null;
 const payLabel = (code) => { const p = payTerm(code); return !p ? code : p.days ? `שוטף + ${p.days}` : 'שוטף'; };
 /**

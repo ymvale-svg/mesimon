@@ -210,3 +210,23 @@ test('✍️ חותמת לכל חברה: PNG בלבד (שקוף — מהדפדפ
   Settings.clearStamp('raba');
   assert.equal(Settings.stampOf('raba'), null);
 });
+
+test('תנאי התשלום: ברירת המחדל שוטף + 15 (02, החלטה 17.12.26)', () => {
+  reset();
+  assert.equal(Settings.defaults().payCode, '02');
+});
+
+test('תנאי התשלום: 04 שנשמר כשהוא היה ברירת המחדל — מומר פעם אחת ל-02; בחירה מחדש ב-04 נשארת', () => {
+  reset();
+  D.setSetting('priority_settings:1', { connection: {}, companies: [], defaults: { payCode: '04', warehouse: 'Main' } });
+  assert.equal(Settings.defaults().payCode, '02');
+  assert.equal(D.getSetting('priority_settings:1').defaults.payCode, '02', 'נשמר');
+  Settings.save({ defaults: { payCode: '04' } });
+  assert.equal(Settings.defaults().payCode, '04', 'מי שבחר שוב 04 במסך — נשאר 04');
+});
+
+test('תנאי התשלום: ערך אחר שנשמר (03) — לא משתנה', () => {
+  reset();
+  D.setSetting('priority_settings:1', { connection: {}, companies: [], defaults: { payCode: '03' } });
+  assert.equal(Settings.defaults().payCode, '03');
+});

@@ -33,6 +33,8 @@ const SEED_COMPANIES = Priority.COMPANIES.map((c) => ({ ...c }));
 
 const DEFAULTS = Object.freeze({
   payCode: Priority.DEFAULT_PAY,
+  // שוטף + 15 כברירת מחדל (17.12.26): ‎04‎ שנשמר לפני כן (כשהוא היה ברירת המחדל) מומר פעם אחת ל-‎02‎ — ‎pay15‎ מסמן שההמרה נעשתה
+  pay15: true,
   warehouse: 'Main',
   generalPart: '000',
   chapter: Priority.GENERAL.chapter,
@@ -85,7 +87,16 @@ function seed() {
   };
 }
 
-const saved = (org) => D.getSetting(key(org), null);
+/** ‎04‎ (שוטף + 45) שנשמר כשהוא היה ברירת המחדל — ‎02‎ (שוטף + 15), פעם אחת. מי שבוחר שוב ‎04‎ במסך — נשאר */
+function migratePay(org, s) {
+  const d = s?.defaults;
+  if (!d || d.pay15) return s;
+  const next = { ...s, defaults: { ...d, payCode: d.payCode === '04' ? Priority.DEFAULT_PAY : d.payCode, pay15: true } };
+  D.setSetting(key(org), next);
+  return next;
+}
+
+const saved = (org) => migratePay(org, D.getSetting(key(org), null));
 
 /** ההגדרות המלאות (פנימי — כולל הסיסמה המוצפנת) */
 function raw(org = DEFAULT_ORG) {

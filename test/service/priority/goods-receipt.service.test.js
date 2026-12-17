@@ -132,7 +132,7 @@ test('קבלת סחורה מלאה בכפתורים: כל שאלה עם עד 3 �
   // מה נכתב — רק לעותק הבדיקה, עם מה שנבחר
   assert.ok(pr.writes.every((w) => w.args[0] === 'test11'), 'כל הכתיבות ל-test11');
   const [head] = pr.wrote('createReceipt');
-  assert.deepEqual(head.args[1], { supname: 'S100', booknum: '5501', date: '2026-11-09', project: 'PR2', warehouse: 'W2', payCode: '04' });
+  assert.deepEqual(head.args[1], { supname: 'S100', booknum: '5501', date: '2026-11-09', project: 'PR2', warehouse: 'W2', payCode: '02' });
   const [line] = pr.wrote('addFreeLine');
   assert.deepEqual(line.args.slice(1), ['GR26000123', { part: 'B-30', qty: 5, price: 200, discount: 0, chapter: '20', topic: '20-10' }]);
   assert.equal(pr.wrote('attach').length, 1, 'צילום המסמך — נספח');

@@ -145,8 +145,8 @@ test('companiesByName — קצר מדי או לא קיים', () => {
 test('PAY_TERMS — קודים ייחודיים, ברירת המחדל קיימת', () => {
   const codes = Priority.PAY_TERMS.map((p) => p.code);
   assert.equal(new Set(codes).size, codes.length);
-  assert.equal(Priority.DEFAULT_PAY, '04');
-  assert.equal(Priority.payTerm(Priority.DEFAULT_PAY).days, 45);
+  assert.equal(Priority.DEFAULT_PAY, '02');
+  assert.equal(Priority.payTerm(Priority.DEFAULT_PAY).days, 15);
 });
 
 test('payTerm — קוד לא קיים: null', () => {
