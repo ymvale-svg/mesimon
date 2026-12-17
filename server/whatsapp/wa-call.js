@@ -255,6 +255,11 @@ async function fromChat(call, msg) {
 /** ההגדרות לשיחה: ההנחיות, הקול והקצב של העובד, והשיחה הקודמת (‎VoiceHost.realtimeSession‎) */
 const realtimeSession = (call) => VoiceHost.realtimeSession({ voice: call.voice, recent: call.recent, lessons: VoiceReview.lessonsOf(call.user.id) });
 
+/** 📞 שיחה שנפתחת בהודעה (תשובה למייל שביקשו שאתקשר עליה) — הקול אומר אותה, והיא בהקשר של השיחה */
+function intro(call, text) {
+  remember(call, 'bot', text);
+}
+
 /** 🎙️ מה שנאמר בשיחה בזמן אמת ולא עבר בשרת — העובד (תמלול) והקול — לתמליל הלימוד */
 function heard(call, who, text) {
   if (!call || call.ended || !['user', 'voice'].includes(who)) return;
@@ -265,12 +270,29 @@ function heard(call, who, text) {
  * ‎ask_bot‎ — מה שהעובד אמר, ישר לבוט (כמו ‎hear‎ בלי שכבת ה-AI: המודל כבר הבין). התשובה — הטקסט שהבוט כתב, נקי,
  * עם האפשרויות; המודל אומר אותה בקול. ‎{ lines: [{ text, kind }], hangup }‎.
  */
+/*
+ * 🎧 מה עובר לבוט: התמלול המדויק (‎heard‎) כשהמודל רק שמע אחרת את אותו משפט; הניסוח של המודל (‎text‎) כשהוא איחד בו
+ * דברים שהעובד אמר קודם (באג 17.12.26: "מבואות חיפה, חמישה פטישים" ← "כן, תשקפי לי קודם" — לבוט עבר רק המשפט האחרון,
+ * והוא חזר לתפריט). איחוד — לפחות 2 מילים בניסוח שאינן בתמלול האחרון, ושהעובד אמר קודם בשיחה (‎earlier‎).
+ */
+const tokens = (s) => String(s ?? '').replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter((w) => w.length > 1);
+function pickSaid(text, heard, earlier = []) {
+  const t = String(text ?? '').trim(), h = String(heard ?? '').trim();
+  if (!h) return t;
+  if (!t) return h;
+  const inHeard = new Set(tokens(h));
+  const before = new Set(earlier.flatMap(tokens));
+  const stem = (w) => w.replace(/^[ולבהמש](?=\S{2,})/, '');
+  const said = (w) => before.has(w) || [...before].some((b) => stem(b) === stem(w));
+  return tokens(t).filter((w) => !inHeard.has(w) && said(w)).length >= 2 ? t : h;
+}
+
 async function botTurn(call, text, heard = '') {
   const out = [];
   if (!call || call.ended) return out;
   // 🎧 מה שהעובד אמר, מהתמלול המדויק (‎gpt-4o-transcribe‎) — קודם לניסוח של המודל, ששומע פחות טוב (באג 17.12.26,
   // ישראל: "אמרתי את זה בצורה מאוד ברורה")
-  const t = String(heard || text || '').trim();
+  const t = pickSaid(text, heard, (call.log ?? []).filter((x) => x.who === 'user' && x.text !== String(heard ?? '').trim()).slice(-6).map((x) => x.text));
   if (!t) return out;
   call.raw = true;
   call.asked = false;
@@ -319,4 +341,4 @@ async function end(call, { reason = '' } = {}) {
 
 const active = () => [...calls.values()];
 
-module.exports = { open, hear, end, active, allowed, callCompanies, botTurn, setVoice, realtimeSession, mayEnd, heard, NOT_REGISTERED, MORE, MORES };
+module.exports = { open, hear, end, active, allowed, callCompanies, botTurn, setVoice, realtimeSession, mayEnd, heard, pickSaid, intro, NOT_REGISTERED, MORE, MORES };

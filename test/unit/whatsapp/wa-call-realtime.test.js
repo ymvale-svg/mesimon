@@ -99,7 +99,7 @@ test('botTurn — 🎧 התמלול המדויק קודם לניסוח של המ
   Fakes.whatsapp(t);
   user({ phone: '972504200005' });
   const { call } = Call.open('0504200005');
-  const lines = await Call.botTurn(call, 'משהו שהמודל שמע לא נכון', 'המשימות שלי');
+  const lines = await Call.botTurn(call, 'משהו שהמודל שמע לא נכון', 'המשימות שלי');   // מילים שהעובד לא אמר — לא איחוד
   assert.deepEqual(lines, [{ text: 'אין לך משימות פתוחות.', kind: 'bot' }]);
   assert.ok(call.recent.some((x) => x.who === 'user' && x.text === 'המשימות שלי'));
   await Call.end(call);
@@ -159,4 +159,27 @@ test('botTurn — טיוטא שמזכירה בחירה עתידית: ‎options�
 
 test('realtimeSession — התמלול בלי רמז מילים (בשקט הרמז "נשמע" ונשלח לבוט)', () => {
   assert.equal(VoiceHost.realtimeSession().audio.input.transcription.prompt, undefined);
+});
+
+test('pickSaid — המודל איחד את מה שנאמר קודם: הניסוח שלו; רק שמע אחרת: התמלול (באג: "למה הוא חזר איתי להתחלה?")', () => {
+  const earlier = ['מבואות חיפה, אני צריך שם חמש פטישים'];
+  assert.equal(Call.pickSaid('דרישת רכש למבואות חיפה, חמישה פטישים', 'כן, תשקפי לי קודם כל מה את פותחת', earlier), 'דרישת רכש למבואות חיפה, חמישה פטישים');
+  assert.equal(Call.pickSaid('משהו שהמודל שמע לא נכון', 'המשימות שלי', earlier), 'המשימות שלי', 'מילים שלא נאמרו — לא איחוד: התמלול');
+  assert.equal(Call.pickSaid('קולר מאיים עשרים ליטר', 'קולר מים 20 ליטר'), 'קולר מים 20 ליטר');
+  assert.equal(Call.pickSaid('כן', 'כן'), 'כן');
+  assert.equal(Call.pickSaid('', 'רק המזוהים'), 'רק המזוהים');
+  assert.equal(Call.pickSaid('המשימות שלי', ''), 'המשימות שלי');
+});
+
+test('botTurn — המודל איחד את הבקשה מקודם: לבוט עובר הניסוח המאוחד, לא רק "כן, תשקפי"', async (t) => {
+  Fakes.whatsapp(t);
+  user({ phone: '972504200009' });
+  const { call } = Call.open('0504200009');
+  const got = [];
+  t.mock.method(Bot, 'handleDirect', async (msg) => { got.push(msg.text); });
+  Call.heard(call, 'user', 'מבואות חיפה, אני צריך שם חמש פטישים');
+  Call.heard(call, 'user', 'כן, תשקפי לי קודם כל מה את פותחת');
+  await Call.botTurn(call, 'דרישת רכש למבואות חיפה, חמישה פטישים', 'כן, תשקפי לי קודם כל מה את פותחת');
+  assert.deepEqual(got, ['דרישת רכש למבואות חיפה, חמישה פטישים']);
+  await Call.end(call);
 });

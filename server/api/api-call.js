@@ -3,6 +3,7 @@
  * 📞 שיחה קולית עם הבוט — הדמיה בדפדפן (‎public/call.html‎), "אפיון — שיחה קולית עם הבוט.md".
  *
  *   POST /api/call/start          — שיחה חדשה מהטלפון שבפרופיל של מי שמחובר ← ‎{ callId, text, tts }‎
+ *   (‎/api/call/start‎ עם ‎{ about: 'reply-<id>' }‎ — מהקישור "ביקשת שאתקשר": השיחה נפתחת בהקראת התשובה למייל)
  *   POST /api/call/:id/say        — משפט מתומלל ‎{ text }‎ ← שורות NDJSON תוך כדי (‎{ text, kind }‎), ובסוף ‎{ done, hangup }‎
  *   GET  /api/call/:id/pending    — מה שהבוט אמר ברקע אחרי שהתור נגמר ("שלחתי") ← ‎{ lines }‎
  *   POST /api/call/:id/end        — ניתוק (סיכום בוואטסאפ)
@@ -23,6 +24,7 @@ const WaCall = require('../whatsapp').WaCall;
 const Claude = require('../integrations').Claude;
 const Tts = require('../integrations').Tts;
 const Realtime = require('../integrations').Realtime;
+const ReplyWatch = require('../mail').ReplyWatch;
 const { badRequest, forbidden, notFound, readJson, sendJson } = require('../core').HttpKit;
 
 const IDLE_MS = 10 * 60 * 1000;
@@ -58,6 +60,11 @@ function register(router) {
     if (!phone) throw badRequest('אין טלפון בפרופיל שלך — הבוט מזהה אותך לפיו. הוסיפו אותו בפרופיל ונסו שוב.');
     const r = WaCall.open(phone);
     if (!r.ok) throw forbidden(r.text);
+    // 📞 נפתחה מהקישור "ביקשת שאתקשר" — מתחילים בהקראת התשובה למייל (‎ReplyWatch.announcement‎)
+    const b = await readJson(req).catch(() => ({}));
+    const m = /^reply-(\d+)$/.exec(String(b?.about ?? ''));
+    const intro = m ? ReplyWatch.announcement(actor.id, m[1]) : null;
+    if (intro) { r.text = intro; WaCall.intro(r.call, intro); }
     const pending = [];
     live.set(r.call.id, { call: r.call, pending, lastAt: Date.now() });
     sendJson(res, 200, { callId: r.call.id, text: r.text, tts: Tts.isEnabled(), voice: r.call.voice });

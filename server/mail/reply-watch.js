@@ -40,6 +40,34 @@ function track(userId, reply, sent) {
     userId, box, threadId, reply.toName ?? '', reply.to ?? '', String(reply.subject ?? '').slice(0, 300), now, now);
 }
 
+/*
+ * 📞 "תתקשר אליי כשאיציק עונה, ותקריא לי" (17.12.26): המייל שמחכה לתשובה (לפי שם / נושא שנאמר; אחרת — האחרון) מסומן,
+ * וכשהתשובה מגיעה — בהודעה גם קישור לשיחה עם הבוט שנפתחת בהקראת התשובה (‎announcement‎).
+ */
+const cleanSubject = (s) => oneLine(String(s ?? '').replace(/^(?:\s*(?:re|fwd?|תשובה|השב)\s*:\s*)+/i, ''), 90);
+const appUrl = () => String(D.getSetting('public_url', '') || process.env.PUBLIC_URL || '').trim().replace(/\/+$/, '');
+const callUrl = (id) => `${appUrl()}/call.html?about=reply-${id}`;
+
+/** מסמן "להתקשר" על המייל שמחכה לתשובה. ‎hint‎ — שם או נושא מהבקשה. ‎row | null‎ (אין מייל שמחכה) */
+function callMe(userId, hint = '') {
+  const rows = D.all("SELECT * FROM mail_reply_watch WHERE user_id = ? AND status = 'waiting' ORDER BY sent_at DESC, id DESC", userId);
+  if (!rows.length) return null;
+  const words = String(hint ?? '').split(/[\s,.?!]+/).filter((w) => w.length > 1).map((w) => w.replace(/^(?:וכש|כש|ש|ו|ל|ב|ה|מ|כ)(?=\S{2,})/, ''));
+  const score = (r) => words.filter((w) => `${r.to_name} ${r.to_email} ${r.subject}`.includes(w)).length;
+  const best = words.length ? [...rows].sort((a, b) => score(b) - score(a))[0] : rows[0];
+  const row = score(best) || !words.length ? best : rows[0];
+  D.run('UPDATE mail_reply_watch SET callback = 1 WHERE id = ?', row.id);
+  return row;
+}
+
+/** פתיחת השיחה מהקישור: מה לומר קודם — מי ענה, על מה, ומה כתב. רק לבעל המייל, ורק כשהגיעה תשובה */
+function announcement(userId, id) {
+  const row = D.get("SELECT * FROM mail_reply_watch WHERE id = ? AND user_id = ? AND status = 'answered'", Number(id), userId);
+  if (!row) return null;
+  const who = row.reply_from || row.to_name || row.to_email;
+  return `${who} ענה על המייל${row.subject ? ` "${cleanSubject(row.subject)}"` : ''}. ${row.reply_text ? `הוא כתב: ${oneLine(row.reply_text, 900)}` : 'בלי טקסט בגוף המייל.'} רוצה לענות לו?`;
+}
+
 /** התשובה הראשונה שהגיעה אחרי המייל שיצא — או ‎null‎ */
 function firstReply(msgs, sentAt) {
   const after = new Date(sentAt).getTime();
@@ -73,12 +101,14 @@ async function tick(io) {
       const hit = firstReply(await Gmail.threadMeta(who, row.thread_id), row.sent_at);
       if (!hit) continue;
       const mail = Mime.parse((await Gmail.raw(who, hit.id)).raw);
-      if (await io.push(row.user_id, { text: message(row, mail) }) === false) continue;
-      D.run("UPDATE mail_reply_watch SET status = 'answered' WHERE id = ?", row.id);
+      const call = row.callback ? `\n\n📞 ביקשת שאתקשר — לשיחה, ואקריא לך את התשובה:\n${callUrl(row.id)}` : '';
+      if (await io.push(row.user_id, { text: `${message(row, mail)}${call}` }) === false) continue;
+      D.run("UPDATE mail_reply_watch SET status = 'answered', reply_from = ?, reply_text = ? WHERE id = ?",
+        mail.from?.name || mail.from?.address || '', oneLine(mail.newText || mail.text, 2000), row.id);
     } catch (err) {
       console.error('[משימון] מעקב תשובה למייל נכשל:', err.message);
     }
   }
 }
 
-module.exports = { track, tick, _internal: { firstReply, message } };
+module.exports = { track, tick, callMe, announcement, _internal: { firstReply, message } };

@@ -63,6 +63,10 @@ test('🎙️ שיחה בזמן אמת — בלי מפתח בשרת: 204 (השי
   const me = (await srv.api('GET', '/api/bootstrap', { cookie })).json.actor;
   const p = await srv.api('PATCH', `/api/admin/users/${me.id}`, { cookie, body: { phone: '0504300001' } });
   assert.equal(p.status, 200, p.text);
+  // קישור "ביקשת שאתקשר" למייל שלא קיים / לא שלו — השיחה הרגילה
+  const other = await srv.api('POST', '/api/call/start', { cookie, body: { about: 'reply-999' } });
+  assert.equal(other.status, 200, other.text);
+  assert.equal(other.json.text, 'שלום, במה אפשר לעזור היום?');
   const start = await srv.api('POST', '/api/call/start', { cookie, body: {} });
   assert.equal(start.status, 200, start.text);
   const { callId } = start.json;

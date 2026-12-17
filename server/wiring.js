@@ -18,6 +18,8 @@ Ports.provide('classification', require('./core').Classification);
 Ports.provide('mailMemory', require('./mail').MailMemory);
 Ports.provide('whatsappScan', require('./whatsapp').WhatsappScan);
 Ports.provide('agents', require('./agents').Agents);
+// 📞 מי יכול לדבר עם הבוט בשיחה קולית — ל"תתקשר אליי כש…" (‎wa-flows.js‎, שכבה מתחת לשיחה)
+Ports.provide('voiceCall', require('./whatsapp').WaCall);
 // כלי Timeless של הסוכנים — מהשמירה המקומית (הצינור היחיד מ-Timeless)
 Ports.provide('timelessStore', require('./meetings').TimelessStore);
 Ports.provide('waBot', require('./whatsapp').WaBot);

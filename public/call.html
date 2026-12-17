@@ -490,7 +490,7 @@
     try { state.audio.src = silentWav(); await state.audio.play().catch(() => {}); } catch {}
     if ('speechSynthesis' in window) speechSynthesis.getVoices();
     $('call').disabled = true; status('מתקשר…');
-    const res = await post('/api/call/start');
+    const res = await post('/api/call/start', { about: new URLSearchParams(location.search).get('about') || '' });
     if (res.status === 401) { status('צריך להתחבר למשימון קודם — מתחברים ואז חוזרים לכאן', 'err'); setTimeout(() => { location.href = '/'; }, 1800); return; }
     if (!res.ok) { status(await errorOf(res), 'err'); $('call').disabled = false; return; }
     const r = await res.json();
