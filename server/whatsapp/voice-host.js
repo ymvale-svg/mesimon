@@ -151,12 +151,15 @@ async function voice({ message, buttons = [], recent = [], address = '' }) {
 const REALTIME_SKILL = Paths.skill('voice-realtime.md');
 // התמלול — בלי ‎prompt‎: בשקט המודל "שמע" את הרמז עצמו והוא נשלח לבוט כאילו העובד אמר אותו (באג 17.12.26)
 const RT_VOICES = { female: 'marin', male: 'cedar' };
-/** כמה מהר לקבוע שהמשפט נגמר — לפי ‎voice.pause‎ (שנייה כברירת מחדל; "תן לי זמן לסיים" — ארוך יותר) */
-const eagerness = (pause = PAUSE) => (pause < 1 ? 'high' : pause < 1.3 ? 'auto' : pause < 2 ? 'medium' : 'low');
+/**
+ * כמה מהר לקבוע שהמשפט נגמר — לפי ‎voice.pause‎ (שנייה כברירת מחדל; "תן לי זמן לסיים" — ארוך יותר). ברירת המחדל — ‎high‎
+ * (עד כ-2 שניות; ‎auto‎ = ‎medium‎ חיכה עד כ-4 — באג 17.12.26, ישראל: "יש הרבה רווחים בין משפטים").
+ */
+const eagerness = (pause = PAUSE) => (pause <= 1.2 ? 'high' : pause < 2.2 ? 'medium' : 'low');
 const REALTIME_TOOLS = [
   {
     type: 'function', name: 'ask_bot',
-    description: 'מעביר לבוט של משימון את מה שהעובד אמר — כל בקשה לעבודה (דרישת רכש, קבלת סחורה, מייל, משימה, תזכורת, פריוריטי, מה יש היום) וכל תשובה לשאלה של הבוט. מחזיר { say: מה הבוט כתב — לומר כמעט מילה במילה, options: התשובות האפשריות לשאלה של עכשיו (ריק = אין שאלה), done: מה בוצע (ריק = כלום לא בוצע) }.',
+    description: 'מעביר לבוט של משימון את מה שהעובד אמר — כל בקשה לעבודה (דרישת רכש, קבלת סחורה, מייל, משימה, תזכורת, פריוריטי, מה יש היום, להתקשר לעובד / להשיג מישהו) וכל תשובה לשאלה של הבוט. מחזיר { say: מה הבוט כתב — לומר כמעט מילה במילה, options: התשובות האפשריות לשאלה של עכשיו (ריק = אין שאלה), done: מה בוצע (ריק = כלום לא בוצע) }.',
     parameters: { type: 'object', properties: { text: { type: 'string', description: 'מה שהעובד אמר, כמעט מילה במילה' } }, required: ['text'] }
   },
   {

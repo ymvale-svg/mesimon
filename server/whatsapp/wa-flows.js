@@ -43,8 +43,10 @@ const Solve = require('./solve');
 const MailInsights = require('../mail').MailInsights;
 const Range = require('../mail').InsightWindow;
 const Instinct = require('./instinct');
-const { appRoot, currentMsg, incoming, doneEmoji, emailText, enqueueAs, firstName, hooks, localDate, log, react, reactNow, recentFiles, signatureFields, taskLink, WALK, MSG_BREAK } = require('./wa-base');
+const People = require('./people');
+const { appRoot, currentMsg, outsideCall, sendText, incoming, doneEmoji, emailText, enqueueAs, firstName, hooks, localDate, log, react, reactNow, recentFiles, signatureFields, taskLink, WALK, MSG_BREAK } = require('./wa-base');
 const { actionOf, CANCEL, checkDraft, draftText, featuresText, helpText, localDay, PLAIN_FEATURES, PLAIN_GREETING, PLAIN_HELP, PLAIN_INSIGHTS, PLAIN_LIST, PLAIN_TODAY, READ_ALOUD, shortDate, YES } = require('./wa-private');
+const { messageUserNow } = require('./wa-tasks');
 const { meetCoordRun, pushToUser, rfqHandoff, rfqPrepare, rfqSend } = require('./wa-proactive');
 const { businessCommand, closeAlerted, closureDecision, confirmPending, contactOf, draftEmail, findRecipients, sendPlainMail, replyOffer, MAIL_WALK_BTN, isMailWalkStart, mailWalkIntro, mailWalkAt, mailWalkEnd, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON } = require('./wa-mail');
 const { agentsText, cut, menuButtons, pairsOf, menuOptions, menuText, parseClosureCommand, parseSuggestionCommand, PLAIN_AGENTS, walkAction, walkButtons, walkText } = require('./wa-menu');
@@ -935,6 +937,117 @@ async function flowCallMe({ actor, dry, out, t }) {
   return out(`✅ כש*${who}* יענה${about} — אתקשר ואקריא את התשובה.`, {}, meta('ok', `${who}${about}`));
 }
 
+/*
+ * 📞 "תתקשרי לאלכס אופמן" (17.12.26, ישראל: "ביקשתי ממנה להתקשר לאלכס… והיא לא הבינה אותי… אמור להיות שהבוט יתקשר
+ * לאלכס, למספר שלו שרשום במשימון"). הבוט מחייג מיד (‎WaCallLine.dialOut‎ — הקו תפוס: בתור, מיד כשמתפנה) ואומר לאלכס מי
+ * ביקש ומה למסור. אין קו — הודעה לחזור / המספר (בכפתורים). השם — לפי "שלד" (‎people.js‎: "הופמן" = "אופמן"), בתמלול
+ * ובניסוח של המודל (‎alt‎), רק עובדים פעילים; כמה בשם הזה — "למי מהם?" בכפתורים עם השמות המלאים.
+ */
+const CALL_VERB = '(?:תתקשר|תתקשרי|תצלצל|תצלצלי|תחייג|תחייגי|תשיג|תשיגי|תוציא\\s+שיחה|תוציאי\\s+שיחה)';
+const CALL_PERSON = new RegExp(`^(?:(?:אפשר|תוכל|תוכלי)\\s+(?:בבקשה\\s+)?(?:להתקשר|לצלצל|לחייג|להשיג)|(?:בבקשה\\s+)?${CALL_VERB})\\s+(?:בבקשה\\s+)?(?:(?:אל|עם)\\s+|ל-?)(.+)$`);
+const TALK_TO = /^(?:אני\s+)?(?:צריך|צריכה|רוצה)\s+(?:לדבר|לשוחח)\s+(?:עכשיו\s+)?עם\s+(.+)$/;
+const TO_ME = new RegExp(`^${CALL_VERB}\\s+(?:לי|אליי|אלי|אותי)(?:\\s|$)`);
+const RELAY = /\s+ו(?:תגיד|תגידי|תאמר|תאמרי|תמסור|תמסרי|תעביר|תעבירי|תבקש|תבקשי|תשאל|תשאלי|תספר|תספרי)\s+(?:לו|לה)?\s*/;
+const WHEN = /(?:^|\s)(?:מחר|בעוד|בשעה|אחרי|לפני|כש|ב-?\d|ביום|בבוקר|בערב|בצהריים)/;
+const CALL_PERSON_BTN = Object.freeze({ call: 'להתקשר 📞', message: 'הודעה לחזור אליך 💬', number: 'המספר בצ׳אט 📒' });
+
+/** "תתקשרי לאלכס ותגידי לו שהפגישה נדחתה" ← ‎{ name: 'אלכס', message: 'הפגישה נדחתה' }‎; לא בקשה כזו — ‎null‎ */
+function parseCallPerson(text) {
+  const t = String(text ?? '').trim().replace(/[.!?]+$/, '');
+  if (TO_ME.test(t) || CALL_ME.test(t)) return null;
+  const m = t.match(CALL_PERSON) ?? t.match(TALK_TO);
+  if (!m) return null;
+  const [name, ...rest] = m[1].split(RELAY);
+  const message = rest.join(' ').replace(/^ש(?=\S)/, '').trim();
+  // מתי ("מחר", "בעוד שעה") — זו תזכורת / משימה, לא עכשיו
+  if (!name.trim() || WHEN.test(` ${name}`)) return null;
+  return { name: name.trim(), message };
+}
+
+/** לשון לפי מה שהעובד ביקש בשיחה (‎callVoice.address‎); לא ידוע — זכר */
+const genderOf = (userId) => (D.userPrefs(userId)?.callVoice?.address === 'female' ? 'female' : 'male');
+const byGender = (userId, m, f) => (genderOf(userId) === 'female' ? f : m);
+const onCallNow = (userId) => Ports.has('voiceCall') && (Ports.get('voiceCall').active?.() ?? []).some((c) => c.user?.id === userId && !c.ended);
+const localPhone = (p) => String(p ?? '').replace(/^972/, '0');
+
+async function flowCallPerson({ actor, dry, out, t }) {
+  const req = parseCallPerson(t);
+  if (!req) return NEXT;
+  if (Ports.has('voiceCall') && !Ports.get('voiceCall').allowed(actor)) return NEXT;
+  const meta = (status, result) => ({ action: 'call_person', status, result });
+  const alt = parseCallPerson(currentMsg.get(actor.id)?.alt ?? '');
+  const found = People.findAny([req.name, alt?.name].filter(Boolean), { exclude: actor.id });
+  const message = req.message || alt?.message || '';
+  if (!found.length) return out(`👥 לא מצאתי עובד בשם *${req.name}*. אפשר את השם המלא?`, {}, meta('unclear', `לא נמצא: ${req.name}`));
+  if (found.length > 1) {
+    const options = found.slice(0, 3).map((u) => ({ id: u.id, name: u.full_name }));
+    const more = found.length > 3 ? `\n(יש עוד ${found.length - 3} — אפשר להגיד את שם המשפחה)` : '';
+    return out(`👥 למי מהם?${more}`, { draft: { kind: 'call_person', step: 'who', options, message }, awaiting: true }, { ...meta('ok', `כמה בשם ${req.name}`), buttons: WaUi.labels(options.map((o) => o.name)) });
+  }
+  return callPersonAsk(actor, found[0], message, out, meta, dry);
+}
+
+/** עובד אחד — מתקשרים אליו מיד, למספר שלו במשימון (ישראל, 17.12.26: "אמור להיות שהבוט יתקשר לאלכס, למספר שלו") */
+async function callPersonAsk(actor, target, message, out, meta, dry) {
+  if (!target.phone) return out(`ל*${target.full_name}* אין טלפון במשימון, אז אין לי איך להשיג ${byGender(target.id, 'אותו', 'אותה')}.`, { draft: null, awaiting: false }, meta('unclear', `${target.full_name} — בלי טלפון`));
+  return callPersonDo({ actor, dry, out, meta, target, d: { kind: 'call_person', targetId: target.id, message }, how: 'call' });
+}
+
+/** התשובה לשאלה של ‎flowCallPerson‎ ("למי מהם?" / "להתקשר, הודעה או המספר?"). בלי השאלה — ‎NEXT‎ */
+async function flowOnCallPerson({ actor, dry, out, state, t }) {
+  const d = state.draft;
+  if (d?.kind !== 'call_person' || !state.awaiting) return NEXT;
+  const meta = (status, result) => ({ action: 'call_person', status, result });
+  const n = WaUi.normalize(t);
+  if (WaUi.CANCEL.test(n) || WaUi.NO.test(n)) return out('👍 בסדר, לא עשיתי כלום.', { draft: null, awaiting: false }, meta('ok', 'בוטל'));
+  if (d.step === 'who') {
+    const pick = d.options.find((o) => WaUi.sameLabel(t, WaUi.label(o.name))) ?? (() => { const f = People.find(t, { users: d.options.map((o) => ({ id: o.id, full_name: o.name })) }); return f.length === 1 ? f[0] : null; })();
+    if (!pick) return NEXT;
+    const target = D.get("SELECT u.id, u.full_name, u.phone, d.name AS department FROM users u LEFT JOIN departments d ON d.id = u.department_id WHERE u.id = ? AND u.status = 'active'", pick.id);
+    if (!target) return out('👥 לא מצאתי את העובד הזה במשימון.', { draft: null, awaiting: false }, meta('unclear', 'העובד לא פעיל'));
+    return callPersonAsk(actor, target, d.message, out, meta, dry);
+  }
+  const target = D.get("SELECT id, full_name, phone FROM users WHERE id = ? AND status = 'active'", d.targetId);
+  if (!target?.phone) return out('👥 לא מצאתי את העובד הזה במשימון.', { draft: null, awaiting: false }, meta('unclear', 'העובד לא פעיל'));
+  const how = WaUi.sameLabel(t, CALL_PERSON_BTN.call) || /(?:^|\s)(?:להתקשר|תתקשר|תתקשרי|לחייג|תחייג|תחייגי|שיחה|טלפון)(?:\s|$)/.test(n) || WaUi.YES.test(n) ? 'call'
+    : WaUi.sameLabel(t, CALL_PERSON_BTN.message) || /הודעה|תשלח|תשלחי|לשלוח|תכתוב|תכתבי/.test(n) ? 'message'
+      : WaUi.sameLabel(t, CALL_PERSON_BTN.number) || /מספר|הטלפון של/.test(n) ? 'number' : null;
+  if (!how) return NEXT;
+  return callPersonDo({ actor, dry, out, meta, target, d, how });
+}
+
+/** 📞 להתקשר / 💬 הודעה לחזור / 📒 המספר — ל-‎target‎ */
+async function callPersonDo({ actor, dry, out, meta, target, d, how }) {
+  const first = firstName(target.full_name);
+  // מי שביקש — השם והטלפון מהטבלה (‎actor‎ הוא הרשאות, בלי פרטים)
+  const me = D.get('SELECT full_name, phone FROM users WHERE id = ?', actor.id) ?? {};
+  const asked = byGender(actor.id, 'ביקש', 'ביקשה');
+  const back = byGender(actor.id, 'אליו', 'אליה');
+  const you = byGender(target.id, 'שתחזור', 'שתחזרי');
+  if (how === 'call') {
+    const intro = `שלום ${first}, כאן הבוט של משימון. ${me.full_name} ${asked} ${you} ${back}${d.message ? `, ו${asked} למסור: ${d.message}` : ''}.`;
+    const r = dry || !Ports.has('voiceLine') ? false : await Promise.resolve(Ports.get('voiceLine').dialOut(target.phone, intro)).catch(() => false);
+    if (r === 'queued') return out(`📞 אתקשר ל*${first}* ברגע שהקו יתפנה${onCallNow(actor.id) ? ' — מיד אחרי השיחה שלנו' : ''}.`, { draft: null, awaiting: false }, meta('ok', `${target.full_name} — בתור לשיחה`));
+    if (r) return out(`📞 החיוג ל*${first}* יצא.`, { draft: null, awaiting: false }, meta('ok', `${target.full_name} — חיוג`));
+    // אין קו (כבוי / לא ענה לבקשה / העובד לא ברשימת השיחות) — הודעה במקום
+    return out(`📞 כרגע אין לי איך להתקשר ל*${first}* (קו השיחות לא זמין). לשלוח ${byGender(target.id, 'לו', 'לה')} הודעה לחזור אליך, או לשלוח לך את המספר?`, { draft: { ...d, step: 'how' }, awaiting: true }, { ...meta('unclear', `${target.full_name} — אין קו`), buttons: [CALL_PERSON_BTN.message, CALL_PERSON_BTN.number, WaUi.BTN.cancel] });
+  }
+  if (how === 'message') {
+    const text = `📞 *${me.full_name}* ${asked} ${you} ${back}${d.message ? `:\n"${d.message}"` : '.'}${me.phone ? `\nhttps://wa.me/${me.phone}` : ''}`;
+    const r = dry ? true : await messageUserNow(target.id, text, 'call_person').catch(() => false);
+    if (r === 'later') return out(`💬 ${first} מחוץ לשעות העבודה — ההודעה תגיע ${byGender(target.id, 'אליו', 'אליה')} כשהן מתחילות.`, { draft: null, awaiting: false }, meta('ok', `${target.full_name} — הודעה (מחוץ לשעות)`));
+    if (!r) return out(`💬 לא הצלחתי לשלוח ל*${first}* הודעה כרגע.`, { draft: null, awaiting: false }, meta('error', `${target.full_name} — ההודעה לא יצאה`));
+    return out(`💬 שלחתי ל*${first}* לחזור אליך.`, { draft: null, awaiting: false }, { ...meta('ok', `${target.full_name} — הודעה`), done: true });
+  }
+  const card = `📒 *${target.full_name}*\n📞 ${localPhone(target.phone)}\nhttps://wa.me/${target.phone}`;
+  // בשיחה — המספר לצ'אט (לא להקריא ספרות בקול); בצ'אט — כאן
+  if (onCallNow(actor.id) && me.phone && !dry) {
+    await outsideCall(() => sendText(`${me.phone}@c.us`, card)).catch(() => null);
+    return out(`📒 שלחתי לך את המספר של ${first} בוואטסאפ.`, { draft: null, awaiting: false }, meta('ok', `${target.full_name} — מספר לצ'אט`));
+  }
+  return out(card, { draft: null, awaiting: false }, meta('ok', `${target.full_name} — מספר`));
+}
+
 // וואטסאפ אישי: "יוסי עסקי", "אל תסרוק את דני", ותשובה לשאלה "עסקי או אישי?"
 async function flowBusinessCommand({ actor, dry, out, t }) {
   const scanCmd = businessCommand(actor, t, { dry, out });
@@ -1662,6 +1775,7 @@ const switchCancels = () => Boolean(D.getSetting('wa_topic_switch_cancels', true
 const DRAFT_ONLY = /(?:(?:בלי|לא\s+משנה|אין\s+לי\s+(?:את\s+)?|עזוב(?:\s+את)?)\s*ה?(?:כתובת|מייל|נמען)|רק\s+ת?(?:נסח|כתוב)|ת?נסח\s+(?:לי\s+)?(?:רק\s+)?(?:את\s+)?ה?(?:מלל|טקסט|נוסח))/;
 
 module.exports = {
+  flowCallPerson, flowOnCallPerson, parseCallPerson, CALL_PERSON_BTN,
   flowCallMe,
   CAL_WISH, taskWithCalendar, flowOnTaskCalendar, itemList,
   SEND_NOW, DRAFT_ONLY, BOQ_REQUEST, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowPriorityTopic, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowTelegramSetup, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowIntentPurchase, flowPdList, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnBotFix, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqQuantity, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels

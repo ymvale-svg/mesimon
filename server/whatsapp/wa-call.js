@@ -300,7 +300,7 @@ async function botTurn(call, text, heard = '') {
   call.turns++;
   remember(call, 'user', t, 'to_bot');
   try {
-    await asBot(call, out, { phone: call.phone, chatId: call.chatId, id: `call-${call.id}-${++call.n}`, text: t, kind: 'textMessage', call: true });
+    await asBot(call, out, { phone: call.phone, chatId: call.chatId, id: `call-${call.id}-${++call.n}`, text: t, alt: t === String(text ?? '').trim() ? String(heard ?? '').trim() : String(text ?? '').trim(), kind: 'textMessage', call: true, realtime: true });
   } catch (err) {
     console.error('[משימון] 📞 משפט בשיחה (זמן אמת) נכשל:', err.message);
     emit(call, out, FAILED, 'bot');

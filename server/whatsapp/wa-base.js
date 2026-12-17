@@ -431,7 +431,12 @@ function noteIncomingCall({ id, from, status, at = Date.now() } = {}) {
   if (!m) return;
   callNotes.push({ id: String(id ?? ''), phone: m[1], at, used: false });
   while (callNotes.length && Date.now() - callNotes[0].at > CALL_NOTE_MS) callNotes.shift();
+  // 📵 הקו תפוס — מי שמתקשר מקבל קישור לשיחה באפליקציה (‎wa-call-line‎ נרשם; כאן רק מודיעים)
+  for (const fn of callNoteHooks) { try { fn({ id: String(id ?? ''), phone: m[1] }); } catch (err) { console.error('[משימון] 📞 התראת שיחה:', err.message); } }
 }
+const callNoteHooks = [];
+/** נרשם להתראות "שיחה נכנסת" (מספר המתקשר) — ‎wa-call-line‎, בשביל "הקו תפוס" */
+const onCallNote = (fn) => { callNoteHooks.push(fn); return () => { const i = callNoteHooks.indexOf(fn); if (i >= 0) callNoteHooks.splice(i, 1); }; };
 /** מדליק ב-Instance את התראות "שיחה נכנסת" אם כבויות (נקרא כשקו השיחות מתחבר). ‎'on' | 'turned-on' | null‎ */
 async function ensureCallNotes() {
   const ch = channel();
@@ -844,5 +849,5 @@ const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
 const stripInvisible = (text) => String(text ?? '').replace(INVISIBLE, '');
 
 module.exports = {
-  noteIncomingCall, callerOf, ensureCallNotes, stripInvisible, waFormat, appRoot, sendFileTo, withCall, outsideCall, callFor, registerCall, callRunner, BACKLOG_DAYS, isLinked, NOT_LINKED, refreshState, staleIncoming, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, CHAT_SKILL, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickButtons, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, unmarkDone, usableClosure, userByPhone, WALK, workHours
+  noteIncomingCall, onCallNote, callerOf, ensureCallNotes, stripInvisible, waFormat, appRoot, sendFileTo, withCall, outsideCall, callFor, registerCall, callRunner, BACKLOG_DAYS, isLinked, NOT_LINKED, refreshState, staleIncoming, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, CHAT_SKILL, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickButtons, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, unmarkDone, usableClosure, userByPhone, WALK, workHours
 };

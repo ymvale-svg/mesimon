@@ -20,7 +20,7 @@ const WaCalls = require('../integrations').WaCalls;
 const Tts = require('../integrations').Tts;
 const Speech = require('../integrations').Speech;
 const Claude = require('../integrations').Claude;
-const { channel, log, callerOf, ensureCallNotes } = require('./wa-base');
+const { channel, log, callerOf, ensureCallNotes, onCallNote, appRoot, sendText, userByPhone } = require('./wa-base');
 const WaCall = require('./wa-call');
 const Audio = require('./voice-audio');
 const Rt = require('./voice-line-rt');
@@ -79,8 +79,10 @@ function check() {
   }
 }
 
+let offNote = null;
 function start() {
   if (timer) return;
+  offNote ??= onCallNote(({ phone }) => { if (current && phone !== current.call.phone) void busy(phone); });
   // 🩺 ביומן של השרת (Render ← Logs): האם אפשר לשיחות וואטסאפ בכלל
   const s = status();
   console.log(`[משימון] 📞 שיחות וואטסאפ: ספריות ${s.libs ? 'מותקנות' : 'חסרות (werift / opusscript)'} · הקראה ${s.tts ? 'כן' : 'לא'} · תמלול ${s.speech ? 'כן' : 'לא'} · ${s.enabled ? 'דלוק' : 'כבוי בהגדרות'}`);
@@ -91,6 +93,8 @@ function start() {
 
 function stop() {
   clearInterval(timer); timer = null;
+  offNote?.(); offNote = null;
+  queue.length = 0;
   if (line) { line.conn.close(); line = null; }
 }
 
@@ -104,7 +108,13 @@ function callers() {
 const phoneOf = (wid) => (/@(c\.us|s\.whatsapp\.net)$/.test(String(wid ?? '')) || /^\d+$/.test(String(wid ?? '')) ? String(wid).replace(/@.*$/, '') : null);
 
 async function incoming(conn, info) {
-  if (current) { await conn.reject().catch(() => {}); return; }
+  // 📵 הקו תפוס (מספר אחד = שיחה אחת) — דוחים, ומי שהתקשר מקבל קישור לשיחה באפליקציה (בלי הגבלה)
+  if (current) {
+    await conn.reject().catch(() => {});
+    const busyPhone = phoneOf(info?.wid) ?? (/@lid$/.test(String(info?.wid ?? '')) ? await conn.phoneOfLid?.(String(info.wid), callers()).catch(() => null) : null);
+    if (busyPhone) await busy(busyPhone);
+    return;
+  }
   // וואטסאפ שולח לפעמים מזהה פנימי (‎…@lid‎) במקום מספר — מאנשי הקשר של הבוט (באג 17.12.26: "למה הוואטסאפ לא עונה?")
   // ואם לא — מהתראת "שיחה נכנסת" של Green API, שבה המספר (‎callerOf‎; באג 17.12.26: גם ‎checkWhatsapp‎ לא החזיר)
   const lid = /@lid$/.test(String(info?.wid ?? ''));
@@ -151,14 +161,17 @@ async function begin(c, text) {
 /*
  * 📞 שיחה יוצאת (17.12.26, ישראל: "תתקשרי אליי כשהוא עונה, ותקריאי לי את המייל"): הבוט מחייג לעובד בוואטסאפ
  * (‎callsDial‎), ומשהעובד עונה — אומר את ‎intro‎ (למשל התשובה למייל), והשיחה ממשיכה כרגיל. לא ענה תוך ‎RING_MS‎ — מנתק.
- * ‎true‎ — החיוג יצא; ‎false‎ — אין קו (כבוי / אין ספריות / שיחה אחרת / העובד לא ברשימה) — מי שקרא נשאר עם ההודעה.
+ * ‎true‎ — החיוג יצא; ‎'queued'‎ — הקו תפוס, בתור (‎next‎); ‎false‎ — אין קו (כבוי / אין ספריות / העובד לא ברשימה) — מי
+ * שקרא נשאר עם ההודעה.
  */
 const RING_MS = 45000;
 /** כמה מחכים להתראת "שיחה נכנסת" (עם המספר) — היא מגיעה בתור של הבוט, תוך שניות */
-const timing = { callerWait: 12000 };
+const timing = { callerWait: 12000, next: 3000 };
 async function dialOut(phone, intro) {
   const conn = line?.conn;
-  if (!conn?.connected() || current) return false;
+  if (!conn?.connected()) return false;
+  // הקו תפוס — לתור; מתקשרים כשהוא מתפנה
+  if (current) { enqueue(String(phone), intro); return 'queued'; }
   let c = null;
   const r = WaCall.open(phone, { speak: (text) => c && say(c, text) });
   if (!r.ok) return false;
@@ -184,7 +197,47 @@ async function dialOut(phone, intro) {
 }
 
 // ---------------------------------------------------------------------------
-// מה שהעובד אומר
+// 📵 קו אחד (17.12.26, ישראל: "נשארים עם מספר אחד… מי שמתקשר — מפנה אותו לשיחה כמו דרך האפליקציה, ככה זה לא תופס
+// מספר. וכשהבוט צריך להתקשר — תור, אחד אחרי השני")
+
+/** מי שהתקשר כשהקו תפוס — הודעה עם קישור לשיחה באפליקציה. פעם אחת בדקה למספר; רק למי שרשאי להתקשר */
+const BUSY_EVERY_MS = 60 * 1000;
+const busySent = new Map();
+async function busy(phone) {
+  const n = String(phone ?? '').replace(/\D/g, '');
+  if (!n || (current && current.call.phone === n)) return false;
+  if (Date.now() - (busySent.get(n) ?? 0) < BUSY_EVERY_MS) return false;
+  const user = userByPhone(n);
+  if (!user || !WaCall.allowed(user)) return false;
+  busySent.set(n, Date.now());
+  const root = appRoot();
+  const text = root
+    ? `📞 אני באמצע שיחה אחרת כרגע. אפשר לדבר איתי מיד מהאפליקציה:\n${root}/call.html\nאו לכתוב לי כאן.`
+    : '📞 אני באמצע שיחה אחרת כרגע. אפשר לדבר איתי מיד ממסך השיחה באפליקציה, או לכתוב לי כאן.';
+  log({ channel: 'private', chatId: `${n}@c.us`, userId: user.id, who: user.full_name, text: '[📞 שיחה בוואטסאפ]', action: 'voice_call', status: 'denied', result: 'הקו תפוס בשיחה אחרת — נשלח קישור לשיחה באפליקציה' });
+  await sendText(`${n}@c.us`, text).catch((err) => console.error('[משימון] 📞 הודעת "הקו תפוס" נכשלה:', err.message));
+  return true;
+}
+
+/** שיחות יוצאות שמחכות לקו — אחת אחרי השנייה. אחת לכל עובד (האחרונה גוברת); אחרי 30 דקות — כבר לא רלוונטי */
+const QUEUE_MS = 30 * 60 * 1000;
+const queue = [];
+function enqueue(phone, intro) {
+  const i = queue.findIndex((x) => x.phone === phone);
+  if (i >= 0) queue.splice(i, 1);
+  queue.push({ phone, intro, at: Date.now() });
+  log({ channel: 'private', chatId: `${phone}@c.us`, text: '[📞 שיחה יוצאת]', action: 'voice_call', status: 'ok', result: `הקו תפוס — בתור (${queue.length})` });
+}
+/** הקו התפנה — השיחה הבאה בתור */
+async function next() {
+  while (queue.length && !current) {
+    const item = queue.shift();
+    if (Date.now() - item.at > QUEUE_MS) continue;
+    if (await dialOut(item.phone, item.intro)) return;
+  }
+}
+
+
 
 /** זיהוי המשפטים — נוצר עם השיחה, לפני שהשמע עולה (‎onPcm‎ מגיע מיד) */
 function endpointerOf(c) {
@@ -257,6 +310,8 @@ async function finish(cause) {
   c.heard.length = 0;
   log({ channel: 'private', chatId: c.call.chatId, userId: c.call.user.id, who: c.call.user.full_name, text: '[📞 שיחה בוואטסאפ]', action: 'voice_call', status: 'ok', result: `נותקה (${cause})` });
   await WaCall.end(c.call);
+  // 📞 שיחות יוצאות שחיכו לקו — הבאה בתור (רגע אחרי, שוואטסאפ יסגור את הקודמת)
+  if (queue.length) { const t = setTimeout(() => void next().catch((err) => console.error('[משימון] 📞 התור:', err.message)), timing.next); t.unref?.(); }
 }
 
-module.exports = { start, stop, check, status, phoneOf, dialOut, _internal: { timing, incoming, finish, work, current: () => current, endpointerOf } };
+module.exports = { start, stop, check, status, phoneOf, dialOut, _internal: { timing, queue, busy, next, incoming, finish, work, current: () => current, endpointerOf } };

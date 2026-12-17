@@ -347,7 +347,17 @@
 
   // ---------- 🎙️ שיחה בזמן אמת (OpenAI Realtime, 17.12.26): המודל שומע ומדבר ישירות (WebRTC) — סוף משפט, קטיעה
   // וסינון הד אצלו. הבוט של משימון עושה את העבודה דרך הכלים (‎ask_bot‎ ← ‎/api/call/:id/bot‎).
-  const rt = { pc: null, dc: null, mic: null, lines: new Map() };
+  const rt = { pc: null, dc: null, mic: null, lines: new Map(), active: false, creating: false, pending: [] };
+  /*
+   * תשובה מהמודל — אחת בכל פעם (באג 17.12.26): בזמן שתשובה רצה, בקשה חדשה מחכה ל-‎response.done‎; אחרת OpenAI דוחה
+   * (‎conversation_already_has_active_response‎) והתשובה נעלמת — שקט.
+   */
+  function rtRespond(response = null) {
+    if (rt.active || rt.creating) { rt.pending.push(response); return; }
+    rt.creating = true; rt.lastCreate = response;
+    rtSend(response ? { type: 'response.create', response } : { type: 'response.create' });
+  }
+  function rtNext() { if (!rt.active && !rt.creating && rt.pending.length) rtRespond(rt.pending.shift()); }
   const rtSend = (o) => { if (rt.dc?.readyState === 'open') rt.dc.send(JSON.stringify(o)); };
   async function startRealtime(r) {
     if (!window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia) return false;
@@ -363,7 +373,7 @@
       pc.addTrack(mic.getTracks()[0], mic);
       const dc = pc.createDataChannel('oai-events');
       dc.onmessage = (e) => { try { void onRt(JSON.parse(e.data)); } catch {} };
-      dc.onopen = () => rtSend({ type: 'response.create', response: { instructions: `אמור בדיוק, בטבעיות: "${r.text}"` } });
+      dc.onopen = () => rtRespond({ instructions: `אמור בדיוק, בטבעיות: "${r.text}"` });
       pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed' && !state.ended && rt.pc === pc) void reconnect(r); };
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
@@ -402,7 +412,7 @@
   }
   function stopRealtime() {
     try { rt.dc?.close(); rt.pc?.close(); rt.mic?.getTracks().forEach((t) => t.stop()); } catch {}
-    Object.assign(rt, { pc: null, dc: null, mic: null }); rt.lines.clear();
+    Object.assign(rt, { pc: null, dc: null, mic: null, active: false, creating: false, pending: [] }); rt.lines.clear();
     state.rt = false;
     try { state.audio.srcObject = null; } catch {}
   }
@@ -423,13 +433,17 @@
         break;
       }
       case 'response.output_audio_transcript.delta': case 'response.audio_transcript.delta':
-        avatar('talking'); status('מדבר…'); rtLine(ev.item_id).textContent += ev.delta || ''; logEl.scrollTop = logEl.scrollHeight; break;
+        rt.spokeAt = Date.now(); avatar('talking'); status('מדבר…'); rtLine(ev.item_id).textContent += ev.delta || ''; logEl.scrollTop = logEl.scrollHeight; break;
       case 'response.output_audio_transcript.done': case 'response.audio_transcript.done':
         if (ev.transcript) { rtLine(ev.item_id).textContent = ev.transcript; state.last = ev.transcript; void post(`/api/call/${state.callId}/heard`, { who: 'voice', text: ev.transcript }).catch(() => {}); } break;
-      case 'response.done': if (!state.ended) { avatar(state.muted ? '' : 'listening'); status(state.muted ? '🔇 מושתק — הבוט ממשיך ולא שומע אותך' : `מקשיב… ${timer()}`); }
+      case 'response.created': rt.active = true; rt.creating = false; break;
+      case 'response.done': rt.active = false; rt.creating = false; setTimeout(rtNext, 0); if (!state.ended) { avatar(state.muted ? '' : 'listening'); status(state.muted ? '🔇 מושתק — הבוט ממשיך ולא שומע אותך' : `מקשיב… ${timer()}`); }
         if (state.endAfter) setTimeout(() => void hangUp(String(state.endAfter)), 1500); break;
       case 'response.function_call_arguments.done': await rtTool(ev); break;
-      case 'error': console.warn('realtime', ev.error); break;
+      case 'error':
+        // תשובה בזמן שאחרת רצה — חוזרת לתור (‎rtRespond‎ אמור למנוע)
+        if (ev.error?.code === 'conversation_already_has_active_response') { rt.creating = false; rt.active = true; rt.pending.unshift(rt.lastCreate ?? null); break; }
+        console.warn('realtime', ev.error); if (rt.creating) { rt.creating = false; rtNext(); } break;
     }
   }
   async function rtTool(ev) {
@@ -443,8 +457,17 @@
         const heard = rt.heard && Date.now() - rt.heard.at < 20000 ? rt.heard.text : '';
         rt.heard = null;
         const ask = () => post(`/api/call/${state.callId}/bot`, { text: String(args.text || ''), heard });
-        let res = await ask();
-        if (!res.ok && res.status >= 500) res = await ask();   // תקלה רגעית — פעם אחת שוב
+        // 🤫 הבוט עובד לאט — "רגע, אני בודקת…" (תשובה מחוץ לשיחה), אם לא דיברו בשתי השניות האחרונות (באג 17.12.26)
+        const fillers = [[2500, 'רגע, אני בודקת…', 'רגע, אני בודק…'], [9000, 'עוד רגע, אני עוד על זה…'], [18000, 'זה לוקח קצת יותר זמן, עוד שנייה…']].map(([ms, f, m]) => setTimeout(() => {
+          if (!rt.pc || rt.active || rt.creating || Date.now() - (rt.spokeAt || 0) < 2000) return;
+          const line1 = rt.gender === 'male' ? (m || f) : f;
+          rtRespond({ conversation: 'none', input: [], output_modalities: ['audio'], tool_choice: 'none', instructions: `אמור רק את זה, בטבעיות, ולא שום דבר אחר: "${line1}"` });
+        }, ms));
+        let res;
+        try {
+          res = await ask();
+          if (!res.ok && res.status >= 500) res = await ask();   // תקלה רגעית — פעם אחת שוב
+        } finally { fillers.forEach(clearTimeout); }
         if (res.ok) {
           const lines = (await res.json()).lines || [];
           const of = (done) => lines.filter((l) => (l.kind === 'done') === done).map((l) => l.text).filter(Boolean);
@@ -467,12 +490,12 @@
     } catch (err) { output = { error: 'תקלה זמנית — אפשר לנסות שוב' }; }
     rtSend({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: ev.call_id, output: JSON.stringify(output) } });
     if (!rt.pc) return;   // התחבר מחדש באמצע (קול אחר) — אין למי לענות
-    if (!(ev.name === 'end_call' && state.endAfter)) rtSend({ type: 'response.create' });
+    if (!(ev.name === 'end_call' && state.endAfter)) rtRespond();
   }
   /** הודעה מהבוט שהגיעה ברקע (קובץ מהוואטסאפ, עבודה שהסתיימה) — המודל אומר אותה */
   function rtBackground(text) {
     rtSend({ type: 'conversation.item.create', item: { type: 'message', role: 'system', content: [{ type: 'input_text', text: `הבוט (ברקע): ${text}` }] } });
-    rtSend({ type: 'response.create' });
+    rtRespond();
   }
 
   // ---------- התקשרות וניתוק
@@ -535,8 +558,8 @@
     else { status(state.speaking ? 'מדבר…' : state.busy ? 'עובד על זה…' : 'מקשיב…'); listen(); }
   });
   // "תחזור" — בלי לפנות לשרת: המשפט האחרון של הבוט שוב
-  $('again').addEventListener('click', () => { if (state.ended) return; if (state.rt) { rtSend({ type: 'response.create', response: { instructions: 'חזור בקצרה, במילים אחרות, על מה שאמרת אחרון.' } }); return; } if (!state.last) return; hush(); stopListening(); state.speaking = false; say(state.last); });
-  $('typed').addEventListener('submit', (e) => { e.preventDefault(); const t = $('typedText').value.trim(); if (!t || state.ended) return; $('typedText').value = ''; if (state.rt) { line(t, 'me'); rtSend({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text: t }] } }); rtSend({ type: 'response.create' }); return; } interrupt(); hush(); state.speaking = false; void send(t); });
+  $('again').addEventListener('click', () => { if (state.ended) return; if (state.rt) { rtRespond({ instructions: 'חזור בקצרה, במילים אחרות, על מה שאמרת אחרון.' }); return; } if (!state.last) return; hush(); stopListening(); state.speaking = false; say(state.last); });
+  $('typed').addEventListener('submit', (e) => { e.preventDefault(); const t = $('typedText').value.trim(); if (!t || state.ended) return; $('typedText').value = ''; if (state.rt) { line(t, 'me'); rtSend({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text: t }] } }); rtRespond(); return; } interrupt(); hush(); state.speaking = false; void send(t); });
   window.addEventListener('pagehide', () => { if (state.callId) navigator.sendBeacon?.(`/api/call/${state.callId}/end`); });
 })();
 </script>

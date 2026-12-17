@@ -60,6 +60,28 @@ function pacer(ms = 20, maxBurst = 10) {
   };
 }
 
+/** חותך זרם ‎PCM‎ לחבילות של 20ms בדיוק; השארית מחכה לחתיכה הבאה. ‎flush‎ — השארית, מרופדת בשקט */
+function framer(bytes = FRAME * 2) {
+  let rest = Buffer.alloc(0);
+  return {
+    push(pcm) {
+      const buf = rest.length ? Buffer.concat([rest, pcm]) : pcm;
+      const out = [];
+      let i = 0;
+      for (; i + bytes <= buf.length; i += bytes) out.push(Buffer.from(buf.subarray(i, i + bytes)));
+      rest = Buffer.from(buf.subarray(i));
+      return out;
+    },
+    flush() {
+      if (!rest.length) return [];
+      const f = Buffer.alloc(bytes);
+      rest.copy(f);
+      rest = Buffer.alloc(0);
+      return [f];
+    }
+  };
+}
+
 const ACTIVE = new Set(['inc-call', 'out-call', 'on-call']);
 
 /*
@@ -224,7 +246,7 @@ function connect(ch, handlers = {}) {
     const tx = pc.addTransceiver(track, { direction: 'sendrecv' });
     const dec = new L.Opus(RATE, 1, L.Opus.Application.VOIP);
     const enc = new L.Opus(RATE, 1, L.Opus.Application.VOIP);
-    const a = { pc, track, ready: false, early: [], queue: [], waiters: [], timer: null, seq: Math.floor(Math.random() * 65535), ts: Math.floor(Math.random() * 2 ** 31), resolve: null, reject: null };
+    const a = { pc, track, framer: framer(), ready: false, early: [], queue: [], waiters: [], timer: null, seq: Math.floor(Math.random() * 65535), ts: Math.floor(Math.random() * 2 ** 31), resolve: null, reject: null };
     audio = a;
     tx.onTrack.subscribe((t) => t.onReceiveRtp.subscribe((rtp) => {
       if (!rtp.payload?.length) return;
@@ -253,18 +275,21 @@ function connect(ch, handlers = {}) {
       setTimeout(() => reject(new Error('השמע לא עלה תוך 15 שניות')), 15000);
     }).finally(() => { a.resolve = null; a.reject = null; });
     return {
-      /** משמיע ‎pcm‎ (48kHz מונו); מסתיים כשהושמע עד הסוף, או כשנעצר */
-      play(pcm) {
+      /**
+       * משמיע ‎pcm‎ (48kHz מונו); מסתיים כשהושמע עד הסוף, או כשנעצר. ‎partial‎ — עוד חתיכה מזרם (המודל שולח את הקול
+       * בחתיכות): השארית שלא ממלאת 20ms מחכה לחתיכה הבאה, ולא מרופדת בשקט (באג 17.12.26: ריפוד של כל חתיכה = חור קטן
+       * באמצע המילים, "חותך מילה מילה"). בסוף הזרם — ‎flush‎.
+       */
+      play(pcm, { partial = false } = {}) {
         if (audio !== a) return Promise.resolve();
-        for (let i = 0; i < pcm.length; i += FRAME * 2) {
-          const f = Buffer.alloc(FRAME * 2);
-          pcm.copy(f, 0, i, Math.min(i + FRAME * 2, pcm.length));
-          a.queue.push(f);
-        }
+        for (const f of a.framer.push(pcm)) a.queue.push(f);
+        if (!partial) for (const f of a.framer.flush()) a.queue.push(f);
         return new Promise((r) => a.waiters.push(r));
       },
+      /** סוף הזרם — השארית (מרופדת בשקט עד 20ms) */
+      flush() { if (audio === a) for (const f of a.framer.flush()) a.queue.push(f); },
       /** קוטע את מה שמושמע (המתקשר התחיל לדבר) */
-      stop() { a.queue.length = 0; a.waiters.splice(0).forEach((w) => w()); },
+      stop() { a.queue.length = 0; a.framer.flush(); a.waiters.splice(0).forEach((w) => w()); },
       playing: () => a.queue.length > 0
     };
   }
@@ -288,4 +313,4 @@ function connect(ch, handlers = {}) {
   };
 }
 
-module.exports = { available, connect, resetLidCache, pacer, RATE, FRAME };
+module.exports = { available, connect, resetLidCache, pacer, framer, RATE, FRAME };

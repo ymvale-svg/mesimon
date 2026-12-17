@@ -49,6 +49,7 @@ function fakeLine(t, { transcripts = [] } = {}) {
   });
   D.setSetting('wa_calls_enabled', true);
   Line._internal.timing.callerWait = 300;
+  Line._internal.timing.next = 20;
   Line.check();
   t.after(() => { Line.stop(); D.setSetting('wa_calls_enabled', false); });
   /** העובד אומר משפט: 600ms דיבור ואז 1.2 שניות שקט (סוף משפט — אחרי שנייה) */
@@ -193,19 +194,45 @@ test('מספר הטלפון מהמזהה: ‎@c.us‎ / ‎@s.whatsapp.net‎ �
   assert.equal(Line.phoneOf('1062110180230@lid'), null);
 });
 
-test('📞 שיחה יוצאת ("תתקשר אליי כשהוא עונה"): מחייג, ומשהעובד עונה — אומר את ההודעה; שיחה נוספת בזמן שיחה — לא', async (t) => {
+test('📞 שיחה יוצאת ("תתקשר אליי כשהוא עונה"): מחייג, ומשהעובד עונה — אומר את ההודעה; שיחה נוספת בזמן שיחה — לתור, ויוצאת כשהקו מתפנה', async (t) => {
   Fakes.whatsapp(t);
   user({ phone: '972504200050' });
   const L = fakeLine(t, { transcripts: ['תודה, זהו'] });
   assert.equal(await Line.dialOut('972504200050', 'איציק ענה על המייל "הצעה". הוא כתב: מאשר. רוצה לענות לו?'), true);
   assert.deepEqual(L.ops.filter((o) => o.op === 'dial'), [{ op: 'dial', chatId: '972504200050@c.us' }]);
   assert.equal(L.spoken.length, 0, 'עוד לא ענה — שקט');
-  assert.equal(await Line.dialOut('972504200050', 'עוד'), false, 'הקו תפוס');
+  user({ phone: '972504200052' });
+  assert.equal(await Line.dialOut('972504200052', 'עוד'), 'queued', 'הקו תפוס — לתור');
   L.env.h.onState({ state: 'on-call' });
   await waitFor(() => L.spoken.length >= 1);
   assert.equal(L.spoken[0], 'איציק ענה על המייל "הצעה". הוא כתב: מאשר. רוצה לענות לו?');
   L.env.h.onEnd('hangup');
+  // הקו התפנה — השיחה מהתור יוצאת
+  await waitFor(() => L.ops.filter((o) => o.op === 'dial').length === 2);
+  assert.deepEqual(L.ops.filter((o) => o.op === 'dial').at(-1), { op: 'dial', chatId: '972504200052@c.us' });
+  assert.equal(Line._internal.queue.length, 0);
+  L.env.h.onEnd('no-answer');
   await waitFor(() => !Line._internal.current());
+});
+
+test('📵 הקו תפוס — מי שמתקשר נדחה ומקבל הודעה עם הדרך לדבר באפליקציה; פעם אחת בדקה', async (t) => {
+  const wa = Fakes.whatsapp(t);
+  user({ phone: '972504200070' });
+  user({ phone: '972504200071' });
+  D.setSetting('public_url', 'https://app.example');
+  t.after(() => D.setSetting('public_url', ''));
+  const L = fakeLine(t);
+  L.env.h.onIncoming({ id: 'a1', wid: '972504200070@c.us', name: '' });
+  await waitFor(() => Boolean(Line._internal.current()));
+  L.env.h.onIncoming({ id: 'a2', wid: '972504200071@c.us', name: '' });
+  await waitFor(() => Bot.readLog({}).some((r) => r.action === 'voice_call' && /הקו תפוס בשיחה אחרת/.test(r.result ?? '')));
+  assert.ok(L.ops.some((o) => o.op === 'reject'));
+  assert.equal(Line._internal.current().call.phone, '972504200070', 'השיחה הראשונה ממשיכה');
+  // גם בהתראת "שיחה נכנסת" (כשוואטסאפ לא מעביר את השיחה השנייה לקו) — רק פעם אחת בדקה
+  assert.equal(await Line._internal.busy('972504200071'), false);
+  L.env.h.onEnd('hangup');
+  await waitFor(() => !Line._internal.current());
+  void wa;
 });
 
 test('📞 שיחה יוצאת — העובד לא ברשימה / הקו כבוי: לא מחייג (נשארת ההודעה עם הקישור)', async (t) => {

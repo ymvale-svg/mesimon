@@ -30,8 +30,9 @@ test('realtimeSession — הנחיות מהסקיל, קול וקצב של העו
   assert.doesNotMatch(s.instructions, /## עכשיו[\s\S]*## שיחה קודמת/, 'בלי שיחה קודמת — בלי הסעיף');
 });
 
-test('eagerness — שנייה כברירת מחדל: auto; קצר — high; ארוך — medium / low', () => {
-  assert.equal(VoiceHost.eagerness(1), 'auto');
+test('eagerness — שנייה כברירת מחדל: high (בלי רווחים ארוכים); ארוך — medium / low', () => {
+  assert.equal(VoiceHost.eagerness(1), 'high');
+  assert.equal(VoiceHost.eagerness(1.2), 'high');
   assert.equal(VoiceHost.eagerness(0.6), 'high');
   assert.equal(VoiceHost.eagerness(1.6), 'medium');
   assert.equal(VoiceHost.eagerness(3), 'low');

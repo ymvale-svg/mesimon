@@ -86,3 +86,15 @@ test('pacer — חבילות לפי השעון: טיימר שמאחר משלים
   assert.equal(pace(2000), 1);   // תקיעה של שנייה — לא פרץ של 46
   assert.equal(pace(2020), 1);
 });
+
+test('framer — חבילות של 20ms בדיוק; חתיכה קטנה מחכה לבאה ולא מרופדת בשקט; flush — השארית', () => {
+  const f = WaCalls.framer(8);
+  assert.equal(f.push(Buffer.alloc(5, 1)).length, 0);
+  const two = f.push(Buffer.alloc(13, 2));
+  assert.equal(two.length, 2);
+  assert.deepEqual([...two[0]], [1, 1, 1, 1, 1, 2, 2, 2]);
+  const rest = f.flush();
+  assert.equal(rest.length, 1, '18 בתים = שתי חבילות של 8, ו-2 שארית — חבילה אחת מרופדת');
+  assert.deepEqual([...rest[0]], [2, 2, 0, 0, 0, 0, 0, 0]);
+  assert.equal(f.flush().length, 0);
+});

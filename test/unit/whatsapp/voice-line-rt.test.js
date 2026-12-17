@@ -26,7 +26,7 @@ function fakeModel(t, { enabled = true } = {}) {
   D.setSetting('voice_call_realtime', true);
   const c = {
     call: { user: { id: 1 }, voice: { gender: 'female' }, speak: null },
-    audio: { play: async (pcm) => { env.played.push(pcm.length); }, stop: () => { env.stops++; }, playing: () => false },
+    audio: { play: async (pcm) => { env.played.push(pcm.length); }, flush: () => { env.flushed = (env.flushed ?? 0) + 1; }, stop: () => { env.stops++; }, playing: () => false },
     ended: false
   };
   env.emit = (ev) => env.h.onEvent(ev);
@@ -52,9 +52,15 @@ test('פתיחה נאמרת; שמע מהעובד נשלח כל 100ms ב-24kHz; �
   const app = ofType(env, 'input_audio_buffer.append');
   assert.equal(app.length, 1);
   assert.equal(Buffer.from(app[0].audio, 'base64').length, 4800);
+  env.emit({ type: 'response.created' });
   env.emit({ type: 'response.output_audio.delta', delta: Buffer.alloc(480).toString('base64') });
   await env.wait();
-  assert.deepEqual(env.played, [960]);
+  // 240 דגימות ← 239 זוגות עכשיו; האחרונה מחכה לחתיכה הבאה (בלי "מדרגה" בין חתיכות), ונשלחת בסוף התשובה
+  assert.deepEqual(env.played, [956]);
+  env.emit({ type: 'response.output_audio.done' });
+  await env.wait();
+  assert.deepEqual(env.played, [956, 4]);
+  assert.equal(env.flushed, 1);
 });
 
 test('מדברים על הקול — שותק מיד', async (t) => {
@@ -70,6 +76,8 @@ test('ask_bot — לבוט התמלול המדויק; התשובה חוזרת ל
   const asked = [];
   t.mock.method(WaCall, 'botTurn', async (call, text, heard) => { asked.push({ text, heard }); return [{ text: 'איזה פרויקט?', kind: 'prompt', options: ['מבואות חיפה'] }]; });
   await Rt.start(c, 'שלום');
+  env.emit({ type: 'response.created' });
+  env.emit({ type: 'response.done' });
   env.emit({ type: 'input_audio_buffer.speech_stopped' });
   env.emit({ type: 'conversation.item.input_audio_transcription.completed', transcript: 'דרישת רכש' });
   env.emit({ type: 'response.function_call_arguments.done', name: 'ask_bot', call_id: 'k1', arguments: JSON.stringify({ text: 'דרישת רקש' }) });
@@ -111,4 +119,58 @@ test('החיבור למודל נפל — מתחבר מחדש וממשיך', asyn
   assert.match(ofType(env, 'response.create').at(-1).response.instructions, /נפל לי החיבור/);
   assert.deepEqual(env.ended, []);
   Rt.stop(c);
+});
+
+test('תור תשובות — בזמן שתשובה רצה, בקשה חדשה מחכה ל-response.done (אחרת OpenAI דוחה והתשובה נעלמת)', async (t) => {
+  const { c, env } = fakeModel(t);
+  await Rt.start(c, 'שלום');
+  env.emit({ type: 'response.created' });
+  c.call.speak('הקובץ הגיע');
+  assert.equal(ofType(env, 'response.create').length, 1, 'הפתיחה עוד רצה — ממתין');
+  env.emit({ type: 'response.done' });
+  await env.wait();
+  assert.equal(ofType(env, 'response.create').length, 2);
+  // ליתר ביטחון: OpenAI דחה — חוזר לתור ויוצא אחרי התשובה הבאה
+  env.emit({ type: 'error', error: { code: 'conversation_already_has_active_response' } });
+  env.emit({ type: 'response.done' });
+  await env.wait();
+  assert.equal(ofType(env, 'response.create').length, 3);
+});
+
+test('🤫 בוט שעובד לאט — "רגע, אני בודקת…" בקול האישה (תשובה מחוץ לשיחה); הבוט מהיר — בלי', async (t) => {
+  const { c, env } = fakeModel(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let release;
+  t.mock.method(WaCall, 'botTurn', () => new Promise((r) => { release = () => r([{ text: 'מצאתי', kind: 'reply' }]); }));
+  await Rt.start(c, 'שלום');
+  env.emit({ type: 'response.created' });
+  env.emit({ type: 'response.done' });
+  env.emit({ type: 'response.function_call_arguments.done', name: 'ask_bot', call_id: 'k9', arguments: JSON.stringify({ text: 'מה יש לי היום' }) });
+  t.mock.timers.tick(1000);   // ההמתנה לתמלול
+  await Promise.resolve(); await Promise.resolve();
+  const before = ofType(env, 'response.create').length;
+  t.mock.timers.tick(Rt.FILLER_AT[0]);
+  const filler = ofType(env, 'response.create').slice(before);
+  assert.equal(filler.length, 1);
+  assert.equal(filler[0].response.conversation, 'none');
+  assert.match(filler[0].response.instructions, /רגע, אני בודקת/);
+  // הבוט סיים בזמן שמשפט ההמתנה רץ — התשובה מחכה לו
+  env.emit({ type: 'response.created' });
+  release();
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  t.mock.timers.reset();
+  await env.wait();
+  assert.ok(ofType(env, 'conversation.item.create').some((o) => o.item.type === 'function_call_output' && o.item.call_id === 'k9'));
+  const n = ofType(env, 'response.create').length;
+  env.emit({ type: 'response.done' });
+  await env.wait();
+  assert.equal(ofType(env, 'response.create').length, n + 1, 'התשובה של הבוט — אחרי משפט ההמתנה');
+});
+
+test('upsampler — רציף בין חתיכות (בלי מדרגה), והשארית בסוף', () => {
+  const up = Rt.upsampler();
+  const s = (arr) => { const b = Buffer.alloc(arr.length * 2); arr.forEach((v, i) => b.writeInt16LE(v, i * 2)); return b; };
+  const read = (b) => Array.from({ length: b.length / 2 }, (_, i) => b.readInt16LE(i * 2));
+  const out = [...read(up.push(s([0, 100]))), ...read(up.push(s([200]))), ...read(up.flush())];
+  assert.deepEqual(out, [0, 50, 100, 150, 200, 200]);
 });

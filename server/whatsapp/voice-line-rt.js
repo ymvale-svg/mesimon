@@ -35,9 +35,50 @@ function down2(buf) {
   return out;
 }
 
+/**
+ * 24kHz → 48kHz בזרם: הדגימה האחרונה של חתיכה מחכה לראשונה של הבאה (אחרת כל חתיכה נגמרת ב"מדרגה" קטנה). ‎flush‎ — בסוף
+ * התשובה.
+ */
+function upsampler() {
+  let prev = null;
+  return {
+    push(buf) {
+      const n = Math.floor(buf.length / 2);
+      const out = Buffer.alloc(n * 4);
+      let o = 0;
+      for (let i = 0; i < n; i++) {
+        const x = buf.readInt16LE(i * 2);
+        if (prev !== null) { out.writeInt16LE(prev, o); out.writeInt16LE(Math.round((prev + x) / 2), o + 2); o += 4; }
+        prev = x;
+      }
+      return out.subarray(0, o);
+    },
+    flush() {
+      if (prev === null) return Buffer.alloc(0);
+      const out = Buffer.alloc(4);
+      out.writeInt16LE(prev, 0); out.writeInt16LE(prev, 2);
+      prev = null;
+      return out;
+    }
+  };
+}
+
 /** כמה שמע נאגר לפני שליחה למודל: 100ms ב-24kHz */
 const APPEND_BYTES = 4800;
 const NEW_VOICE = 'זה הקול החדש שלי. איך ממשיכים?';
+/**
+ * 🤫 בלי שקט כשהבוט עובד (17.12.26, ישראל: "כשהיא חושבת היא לא אומרת רגע אני בודקת, פשוט יש שקט"): ‎ask_bot‎ שלוקח יותר
+ * מ-‎FILLER_AT[i]‎ — המודל אומר משפט המתנה קצר (תשובה מחוץ לשיחה, ‎conversation: 'none'‎ — לא נכנס להקשר), אם לא דיברו
+ * בשתי השניות האחרונות.
+ */
+const FILLER_AT = [2500, 9000, 18000];
+const FILLER_LINES = [
+  { female: 'רגע, אני בודקת…', male: 'רגע, אני בודק…' },
+  { female: 'עוד רגע, אני עוד על זה…', male: 'עוד רגע, אני עוד על זה…' },
+  { female: 'זה לוקח קצת יותר זמן, עוד שנייה…', male: 'זה לוקח קצת יותר זמן, עוד שנייה…' }
+];
+/** כמה מחכים לתמלול המדויק של מה שהעובד אמר לפני שמעבירים לבוט */
+const HEARD_WAIT_MS = 900;
 const RECONNECTED = 'נפל לי החיבור לרגע. אפשר להמשיך.';
 
 /**
@@ -48,7 +89,7 @@ async function start(c, text, { onEnd } = {}) {
   if (!enabled() || c.ended) return false;
   try {
     const secret = await Realtime.clientSecret(WaCall.realtimeSession(c.call));
-    const rt = { sock: null, buf: [], bytes: 0, heard: null, heardWait: null, heardDone: null, saidLast: '', endAfter: '', onEnd, gender: c.call.voice?.gender ?? '', speaking: false };
+    const rt = { sock: null, buf: [], bytes: 0, heard: null, heardWait: null, heardDone: null, saidLast: '', endAfter: '', onEnd, gender: c.call.voice?.gender ?? '', active: false, creating: false, pending: [], up: upsampler(), spokeAt: 0, toolBusy: false };
     rt.sock = await Realtime.connect(secret, {
       onEvent: (ev) => void onEvent(c, rt, ev).catch((err) => console.error('[משימון] 🎙️ שיחת וואטסאפ בזמן אמת:', err.message)),
       onClose: () => { if (c.rt === rt && !c.ended && !rt.closing) void reconnect(c, RECONNECTED); }
@@ -57,7 +98,7 @@ async function start(c, text, { onEnd } = {}) {
     c.rt = rt;
     // מה שהבוט אומר ברקע (קובץ, עבודה שהסתיימה) — המודל אומר אותו
     c.call.speak = (t) => background(c, t);
-    rt.sock.send({ type: 'response.create', response: { instructions: `אמור בדיוק, בטבעיות: "${text}"` } });
+    respond(rt, { instructions: `אמור בדיוק, בטבעיות: "${text}"` });
     return true;
   } catch (err) {
     console.error('[משימון] 🎙️ שיחת וואטסאפ בזמן אמת לא עלתה — הדרך הרגילה:', err.message);
@@ -71,6 +112,21 @@ function stop(c) {
   rt.closing = true;
   c.rt = null;
   rt.sock?.close();
+}
+
+/**
+ * תשובה מהמודל — אחת בכל פעם: בזמן שתשובה רצה (גם כזו שהמודל פתח לבד אחרי שהעובד דיבר), הבקשה מחכה ל-‎response.done‎.
+ * בלי זה OpenAI דוחה (‎conversation_already_has_active_response‎) והתשובה הולכת לאיבוד — שקט.
+ */
+function respond(rt, response = null) {
+  if (rt.active || rt.creating) { rt.pending.push(response); return; }
+  rt.creating = true;
+  rt.lastCreate = response;
+  rt.sock.send(response ? { type: 'response.create', response } : { type: 'response.create' });
+}
+function nextResponse(rt) {
+  if (rt.active || rt.creating || !rt.pending.length) return;
+  respond(rt, rt.pending.shift());
 }
 
 /** החיבור נפל / קול אחר — חיבור חדש (השיחה עד כה — מהשרת, בהנחיות). לא עלה — מנתקים */
@@ -99,14 +155,15 @@ function background(c, text) {
   const rt = c.rt;
   if (!rt || !text) return;
   rt.sock.send({ type: 'conversation.item.create', item: { type: 'message', role: 'system', content: [{ type: 'input_text', text: `הבוט (ברקע): ${text}` }] } });
-  rt.sock.send({ type: 'response.create' });
+  respond(rt);
 }
 
 async function onEvent(c, rt, ev) {
   if (c.rt !== rt || c.ended) return;
   switch (ev.type) {
+    case 'response.created': rt.active = true; rt.creating = false; break;
     // מדברים על הקול — שותק מיד (המודל מבטל את התשובה בעצמו)
-    case 'input_audio_buffer.speech_started': c.audio?.stop(); break;
+    case 'input_audio_buffer.speech_started': c.audio?.stop(); rt.up.flush(); break;
     case 'input_audio_buffer.speech_stopped': rt.heardWait = new Promise((r) => { rt.heardDone = r; }); break;
     case 'conversation.item.input_audio_transcription.completed': {
       const said = String(ev.transcript ?? '').trim();
@@ -114,25 +171,56 @@ async function onEvent(c, rt, ev) {
       rt.heardDone?.(); rt.heardDone = null;
       break;
     }
+    case 'conversation.item.input_audio_transcription.failed': rt.heardDone?.(); rt.heardDone = null; break;
     case 'response.output_audio.delta': case 'response.audio.delta':
-      if (ev.delta) void c.audio?.play(up2(Buffer.from(ev.delta, 'base64')));
+      if (ev.delta) { rt.spokeAt = Date.now(); void c.audio?.play(rt.up.push(Buffer.from(ev.delta, 'base64')), { partial: true }); }
+      break;
+    case 'response.output_audio.done': case 'response.audio.done':
+      flushAudio(c, rt);
       break;
     case 'response.output_audio_transcript.done': case 'response.audio_transcript.done':
       if (ev.transcript) WaCall.heard(c.call, 'voice', ev.transcript);
       break;
     case 'response.done':
+      rt.active = false; rt.creating = false;
+      flushAudio(c, rt);
       if (rt.endAfter) {
         // הפרידה נאמרת עד הסוף, ואז מנתקים
         const reason = rt.endAfter;
         rt.endAfter = '';
         await drained(c);
         if (!c.ended) rt.onEnd?.(reason);
+        break;
       }
+      nextResponse(rt);
       break;
     case 'response.function_call_arguments.done': await tool(c, rt, ev); break;
-    case 'error': console.error('[משימון] 🎙️ המודל החזיר שגיאה:', ev.error?.message ?? JSON.stringify(ev.error ?? {})); break;
+    case 'error':
+      // תשובה בזמן שאחרת רצה — חוזרת לתור (‎respond‎ אמור למנוע; ליתר ביטחון)
+      if (ev.error?.code === 'conversation_already_has_active_response') { rt.creating = false; rt.active = true; rt.pending.unshift(rt.lastCreate ?? null); break; }
+      console.error('[משימון] 🎙️ המודל החזיר שגיאה:', ev.error?.message ?? JSON.stringify(ev.error ?? {}));
+      if (rt.creating) { rt.creating = false; nextResponse(rt); }
+      break;
     default:
   }
+}
+
+function flushAudio(c, rt) {
+  const tail = rt.up.flush();
+  if (tail.length) void c.audio?.play(tail, { partial: true });
+  c.audio?.flush?.();
+}
+
+/** 🤫 משפטי המתנה בזמן שהבוט עובד — מתוזמנים; ‎cancel‎ כשהבוט סיים */
+function fillers(c, rt) {
+  const timers = FILLER_AT.map((ms, i) => setTimeout(() => {
+    if (c.rt !== rt || c.ended || !rt.toolBusy) return;
+    if (c.audio?.playing?.() || rt.active || rt.creating || Date.now() - rt.spokeAt < 2000) return;
+    const line = FILLER_LINES[i][c.call.voice?.gender === 'male' ? 'male' : 'female'];
+    respond(rt, { conversation: 'none', input: [], output_modalities: ['audio'], tool_choice: 'none', instructions: `אמור רק את זה, בטבעיות, ולא שום דבר אחר: "${line}"` });
+  }, ms));
+  timers.forEach((t) => t.unref?.());
+  return () => timers.forEach(clearTimeout);
 }
 
 /** עד שמה שבתור הושמע (לכל היותר 8 שניות) */
@@ -150,21 +238,33 @@ async function tool(c, rt, ev) {
   let output = { ok: true };
   try {
     if (ev.name === 'ask_bot') {
-      // 🎧 לבוט — מה שהעובד אמר בתמלול המדויק (מחכים לו עד שנייה וחצי), לא הניסוח של המודל
-      await Promise.race([rt.heardWait, new Promise((r) => setTimeout(r, 1500))]);
-      const heard = rt.heard && Date.now() - rt.heard.at < 20000 ? rt.heard.text : '';
-      rt.heard = null;
-      // מה שהבוט אומר בתור — חוזר לכלי בלבד (אחרת המודל אומר אותו פעמיים)
-      c.call.speak = null;
-      let lines;
-      try {
-        lines = await Claude.forUser(c.call.user.id, () => WaCall.botTurn(c.call, String(args.text ?? '').slice(0, 2000), heard));
-      } finally {
-        c.call.speak = (t) => background(c, t);
+      // בקשה קודמת עוד בעבודה — לא שולחים שתיים במקביל
+      if (rt.toolBusy) {
+        output = { note: 'עדיין עובדת על הבקשה הקודמת — לומר "רגע, אני עוד על זה" ולחכות' };
+      } else {
+        rt.toolBusy = true;
+        const cancel = fillers(c, rt);
+        try {
+          // 🎧 לבוט — מה שהעובד אמר בתמלול המדויק (מחכים לו קצת), לא הניסוח של המודל
+          await Promise.race([rt.heardWait, new Promise((r) => setTimeout(r, HEARD_WAIT_MS))]);
+          const heard = rt.heard && Date.now() - rt.heard.at < 20000 ? rt.heard.text : '';
+          rt.heard = null;
+          // מה שהבוט אומר בתור — חוזר לכלי בלבד (אחרת המודל אומר אותו פעמיים)
+          c.call.speak = null;
+          let lines;
+          try {
+            lines = await Claude.forUser(c.call.user.id, () => WaCall.botTurn(c.call, String(args.text ?? '').slice(0, 2000), heard));
+          } finally {
+            c.call.speak = (t) => background(c, t);
+          }
+          const of = (done) => lines.filter((l) => (l.kind === 'done') === done).map((l) => l.text).filter(Boolean);
+          output = { say: of(false).join('\n') || '(הבוט לא ענה כלום)', options: [...lines].reverse().find((l) => l.options?.length)?.options ?? [], done: of(true) };
+          if (!output.done.length) output.note = 'שום דבר עוד לא בוצע — לא לומר "נשלח" / "נכתב"';
+        } finally {
+          cancel();
+          rt.toolBusy = false;
+        }
       }
-      const of = (done) => lines.filter((l) => (l.kind === 'done') === done).map((l) => l.text).filter(Boolean);
-      output = { say: of(false).join('\n') || '(הבוט לא ענה כלום)', options: [...lines].reverse().find((l) => l.options?.length)?.options ?? [], done: of(true) };
-      if (!output.done.length) output.note = 'שום דבר עוד לא בוצע — לא לומר "נשלח" / "נכתב"';
     } else if (ev.name === 'set_voice') {
       const voice = WaCall.setVoice(c.call, { speed: pick(args, 'speed', ['slower', 'faster', 'normal']), gender: pick(args, 'gender', ['female', 'male']), pause: pick(args, 'pause', ['longer', 'shorter', 'normal']), address: pick(args, 'address', ['female', 'male']) });
       // קול אחר (אישה / גבר) — המודל לא מחליף באמצע: חיבור חדש עם הקול החדש
@@ -182,7 +282,7 @@ async function tool(c, rt, ev) {
   }
   if (c.rt !== rt) return;
   rt.sock.send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: ev.call_id, output: JSON.stringify(output) } });
-  if (!(ev.name === 'end_call' && rt.endAfter)) rt.sock.send({ type: 'response.create' });
+  if (!(ev.name === 'end_call' && rt.endAfter)) respond(rt);
 }
 
-module.exports = { enabled, start, stop, feed, up2, down2 };
+module.exports = { enabled, start, stop, feed, up2, down2, upsampler, FILLER_AT };

@@ -90,7 +90,7 @@ const { answerLike, busyFor, meetCoordRun, meetCoordTick, pushToUser, questionTt
 const { businessCommand, closeAlerted, closureDecision, confirmPending, contactOf, createFromDraft, draftEmail, findRecipients, splitNames, mailActionAlerts, mailAlertFor, mailAlerts, parseThreadAdd, resolveCc, solveText, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON } = require('./wa-mail');
 const { MENU, MENU_FREE_HINT, MENU_MORE, PLAIN_AGENTS, agentsText, cut, dayItems, isMenuButton, menuButtonOf, menuButtons, menuOptions, menuPick, menuText, moreMenuGroups, pairsOf, parseClosureCommand, parseSuggestionCommand, recordingReply, todayMessage, walkAction, walkButtons, walkText } = require('./wa-menu');
 const { flowReply, logoIntent, meetingAudioAllowed, meetingAudioTurn, meetingFollowups, processMeetingAudio, receiveMeetingAudio, timelessAudioTick, TRANSLATE } = require('./wa-meeting');
-const { CAL_WISH, itemList, taskWithCalendar, flowOnTaskCalendar, DRAFT_ONLY, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowPriorityTopic, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowTelegramSetup, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowIntentPurchase, flowPdList, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowCallMe, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnBotFix, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqQuantity, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels } = require('./wa-flows');
+const { CAL_WISH, itemList, taskWithCalendar, flowOnTaskCalendar, DRAFT_ONLY, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowPriorityTopic, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowTelegramSetup, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowIntentPurchase, flowPdList, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowCallMe, flowCallPerson, flowOnCallPerson, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnBotFix, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqQuantity, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels } = require('./wa-flows');
 
 const RECENT_FILE_MS = 15 * 60 * 1000;
 // הכפתור הוא בדיוק הבקשה ש-flowBoqFile מבין
@@ -572,6 +572,9 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
   { const r = await flowTranslateRequest({ actor, dry, out, state, t }); if (r !== NEXT) return r; }
   // 📞 "תתקשר אליי כשאיציק עונה" — על מייל ששלחת (‎ReplyWatch.callMe‎)
   { const r = await flowCallMe({ actor, dry, out, t }); if (r !== NEXT) return r; }
+  // 📞 "תתקשרי לאלכס אופמן" — להתקשר אליו / הודעה לחזור / המספר (‎people.js‎ — השם כמו שנשמע), והתשובה לשאלה
+  { const r = await flowOnCallPerson({ actor, dry, out, state, t }); if (r !== NEXT) return r; }
+  { const r = await flowCallPerson({ actor, dry, out, t }); if (r !== NEXT) return r; }
   // ⏰ "תזכיר לי …", "התזכורות שלי", "בטל תזכורת 2" — ותשובה לתזכורת שהגיעה
   { const c = { actor, dry, keep, out, state, t }; const r = await flowOnReminder(c); if (r !== NEXT) return r; state = c.state; }
   { const r = await flowRemindersRequest({ actor, dry, out, state, t }); if (r !== NEXT) return r; }
@@ -1261,7 +1264,8 @@ async function handleDirectAs(msg) {
   const actor = Auth.loadActor('user', user.id);
   if (!actor) return;
   const base = { channel: 'private', chatId: msg.chatId, userId: user.id, who: user.full_name, text: msg.text, forwarded: msg.forwarded };
-  const ref = { chatId: msg.chatId, id: msg.id };
+  // ‎alt‎ — 🎙️ בשיחה בזמן אמת: הניסוח השני של אותו משפט (התמלול / המודל), לשמות שנשמעו אחרת (‎people.js‎)
+  const ref = { chatId: msg.chatId, id: msg.id, ...(msg.alt ? { alt: String(msg.alt) } : {}) };
   /*
    * 📍 מיקום — מיקום 📍 או שיתוף בזמן אמת. הגעה לנקודת ציון מוציאה את התזכורות שחיכו לה (הסבב שולח אותן תוך שניות).
    * לפני "העובד כתב": עדכוני מיקום מגיעים כל כמה שניות, והם לא שיחה. על העדכונים — לא עונים (‎text: null‎)
@@ -1716,7 +1720,8 @@ async function handleDirectAs(msg) {
   if (heard || thinking === '🔊') void react(ref, thinking);
   const slow = setTimeout(() => { void react(ref, thinking); }, SLOW_NOTICE_MS);
   try {
-    r = await turn(user, actor, text, state, { voice });
+    // 🎙️ שיחה בזמן אמת (‎msg.realtime‎) — המודל כבר איחד את הבקשה; בלי הפירוק ל-בקשות (עוד קריאה ל-AI = עוד שקט בשיחה)
+    r = await turn(user, actor, text, state, { voice: voice && !msg.realtime });
   } catch (err) {
     clearTimeout(slow);
     console.error('[משימון] בוט הוואטסאפ לא הבין הודעה:', err.message);
