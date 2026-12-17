@@ -111,3 +111,24 @@ test('end — הסיבה לניתוק נכתבת ביומן', async (t) => {
   await Call.end(call, { reason: 'החיבור ל-OpenAI נפל ולא חזר' });
   assert.ok(Bot.readLog({}).some((x) => x.action === 'voice_call' && /החיבור ל-OpenAI נפל/.test(x.result ?? '')));
 });
+
+test('realtimeSession — קול אישה: על עצמה בלשון נקבה; קול גבר — בלשון זכר', () => {
+  assert.match(VoiceHost.realtimeSession({ voice: { gender: 'female' } }).instructions, /הקול שלך: קול אישה — על עצמך בלשון נקבה/);
+  assert.match(VoiceHost.realtimeSession({ voice: { gender: 'male' } }).instructions, /הקול שלך: קול גבר/);
+});
+
+test('botTurn — ✅ ← ‎kind: done‎ (רק אז "נשלח"); הצעה "לשלוח לרכש?" — ‎bot‎, לא בוצע (באג: "אמר ששלח לפני ששלח")', async (t) => {
+  Fakes.whatsapp(t);
+  const Base = require('../../../server/whatsapp/wa-base');
+  user({ phone: '972504200007' });
+  const { call } = Call.open('0504200007');
+  t.mock.method(Bot, 'handleDirect', async (msg) => {
+    await Base.sendText(msg.chatId, 'לקולר מים אין מק"ט. לשלוח לרכש לבנות מק"ט?');
+    await Base.sendText(msg.chatId, '✅ הדרישה נשלחה לרכש');
+  });
+  const lines = await Call.botTurn(call, 'כן');
+  assert.deepEqual(lines.map((l) => l.kind), ['bot', 'done'], JSON.stringify(lines));
+  assert.match(lines[1].text, /הדרישה נשלחה לרכש/);
+  assert.deepEqual(call.done, ['הדרישה נשלחה לרכש']);
+  await Call.end(call);
+});

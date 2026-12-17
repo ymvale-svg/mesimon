@@ -186,7 +186,7 @@ function realtimeSession({ voice: v = {}, recent = [] } = {}) {
   const earlier = recent.filter((x) => x.who !== 'note');
   const instructions = [
     fs.readFileSync(REALTIME_SKILL, 'utf8'),
-    `\n## עכשיו\n\n${addressLine(prefs.address)}${prefs.style ? `\nסגנון שהעובד ביקש: ${prefs.style}` : ''}`,
+    `\n## עכשיו\n\n${addressLine(prefs.address)}\nהקול שלך: ${prefs.gender === 'female' ? 'קול אישה — על עצמך בלשון נקבה' : 'קול גבר — על עצמך בלשון זכר'}${prefs.style ? `\nסגנון שהעובד ביקש: ${prefs.style}` : ''}`,
     earlier.length ? `\n## שיחה קודמת\n\n${transcript(recent)}` : ''
   ].join('\n');
   return {
