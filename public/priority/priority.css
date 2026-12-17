@@ -846,6 +846,9 @@ th[aria-sort="ascending"] .pay-sort span, th[aria-sort="descending"] .pay-sort s
 .pay-inbox-i.has { border-color: var(--prio); }
 .pay-inbox-i:focus-visible { outline: 2px solid var(--prio); }
 .pay-inbox-go { justify-self: start; margin-top: 4px; }
+.pay-inbox-q { display: block; margin-top: 8px; }
+.pay-inbox-s { width: 100%; }
+.pay-inbox-n { margin: 4px 0 0; }
 /* מסך שאינו רחב — האינבויס מעל הטבלה, כרטיסים בשורה (הטבלה צריכה את כל הרוחב) */
 @media (max-width: 1279px) {
   .pay-close-wrap { grid-template-columns: 1fr; }

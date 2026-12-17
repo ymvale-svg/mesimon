@@ -1519,7 +1519,7 @@
       </div>
       <div class="pay-body">
         <section class="panel"><div class="panel-h"><h2>${searching ? `נמצאו ${docs(r.items.length)}` : `${r.items.length} מסמכים · ${money(r.totals.all)}${paidOutNote}`}</h2><p>כולל מע״מ. עודכן ${fmtAt(r.at)}${r.refreshing ? ' · <span class="pill p-brand">מתעדכן מפריוריטי ברקע…</span>' : ''}.</p></div>
-          ${r.view === 'closing' && (rows || !searching) ? `${rows ? closingStats(r.items) : ''}<div class="pay-close-wrap">${rows ? `<div class="scroll"><table class="t pay-t pay-close-t"><thead>${closingHead}</thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">אין כרגע תשלום שמחכה לחשבונית ספק.</p>'}<aside class="pay-inbox" aria-label="חשבוניות מהאינבויס"><h3>${ui('mail')} מהאינבויס</h3><p class="muted small" data-info>חשבוניות מס שעוד לא נפתחה מהן חשבונית ספק. לגרור לשורה של אותו ספק (עם שיוך לתשלום), או "חשבונית ספק" — בלי שיוך.</p><ul class="pay-inbox-l"><li class="muted small">טוען…</li></ul></aside></div>`
+          ${r.view === 'closing' && (rows || !searching) ? `${rows ? closingStats(r.items) : ''}<div class="pay-close-wrap">${rows ? `<div class="scroll"><table class="t pay-t pay-close-t"><thead>${closingHead}</thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">אין כרגע תשלום שמחכה לחשבונית ספק.</p>'}<aside class="pay-inbox" aria-label="חשבוניות מהאינבויס"><h3>${ui('mail')} מהאינבויס</h3><p class="muted small" data-info>חשבוניות מס שעוד לא נפתחה מהן חשבונית ספק. לגרור לשורה של אותו ספק (עם שיוך לתשלום), או "חשבונית ספק" — בלי שיוך.</p><label class="pay-inbox-q"><span class="sr-only">חיפוש באינבויס</span><input type="search" class="pay-inbox-s" placeholder="חיפוש — ספק, מספר, סכום, ח.פ." autocomplete="off"></label><p class="muted small pay-inbox-n" aria-live="polite" hidden></p><ul class="pay-inbox-l"><li class="muted small">טוען…</li></ul></aside></div>`
             : rows ? `<div class="scroll"><table class="t pay-t"><thead><tr>${firstTh}<th scope="col" title="מתי נקלט בפריוריטי">תאריך קליטה</th><th scope="col">סוג</th><th scope="col">ספק</th><th scope="col">מסמך</th><th scope="col">תאריך · תנאי</th><th scope="col">סכום לפני מע״מ</th><th scope="col">סכום אחרי מע״מ</th><th scope="col">פרויקט</th><th scope="col">יוזם</th>${r.toInvoice ? '<th scope="col">חשבונית ספק</th>' : ''}${r.toPayment ? '<th scope="col">תשלום</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="muted">${r.view === 'pending' ? 'אין מסמכים במועד הזה.' : r.view === 'closing' ? 'אין כרגע תשלום שמחכה לחשבונית ספק.' : 'אין מסמכים כאן.'}</p>`}
         </section>
         ${searching ? paidBoard(pd, company, opt, true) : ''}
@@ -2325,6 +2325,7 @@
             <span class="small ${n ? '' : 'muted'}">${n ? `${n} ${n === 1 ? 'שורה' : 'שורות'} של הספק כאן` : 'אין כאן שורה של הספק'} · <a href="${esc(m.file)}" target="_blank" rel="noopener">צפייה</a></span>
             ${m.suppliers.length ? `<button type="button" class="btn small pay-inbox-go" title="לפתוח ממנה חשבונית ספק מרכזת בפריוריטי — בלי שיוך לתשלום">${ui('invoice')}<span>חשבונית ספק</span></button>` : ''}</li>`;
         }).join('') : '<li class="muted small">אין חשבוניות פתוחות באינבויס.</li>';
+        filterInbox();   // מה שהוקלד בזמן הטעינה
       }).catch(() => { if (list) list.innerHTML = '<li class="muted small">האינבויס לא זמין כרגע.</li>'; });
       const mark = (li, on) => { const m = inboxItems.find((x) => x.id === Number(li?.dataset.mail)); if (m) rowsOf(m).forEach((tr) => tr.classList.toggle('pay-match', on)); };
       list?.addEventListener('dragstart', (e) => { const li = e.target.closest('.pay-inbox-i'); if (!li) return; e.dataTransfer.setData(MAIL_T, li.dataset.mail); e.dataTransfer.effectAllowed = 'copy'; mark(li, true); });
@@ -2345,6 +2346,22 @@
         else if (!trs.length && m?.suppliers.length) openInboxInvoice(m.id, {}, done);
         else toast(trs.length ? 'יש כמה שורות של הספק — לגרור לשורה הנכונה' : 'לא מצאנו ספק בפריוריטי עם הח.פ. של החשבונית', true);
       };
+      // 🔎 חיפוש בטור (17.12.26): ספק, מספר החשבונית, סכום (גם בלי פסיקים / ₪), ח.פ., תאריך — כל המילים
+      const qIn = main.querySelector('.pay-inbox-s');
+      const qN = main.querySelector('.pay-inbox-n');
+      const norm = (v) => String(v ?? '').toLowerCase().replace(/[,₪"'״׳]/g, '').trim();
+      const hay = (m) => norm([m.suppliers.map((x) => `${x.des} ${x.supname}`).join(' '), m.number, m.vat, m.total, m.total != null ? Number(m.total).toFixed(2) : '', m.net, m.date ? dm(m.date) : '', m.filename].join(' '));
+      const filterInbox = () => {
+        const words = norm(qIn?.value).split(/\s+/).filter(Boolean);
+        let n = 0;
+        for (const li of list?.querySelectorAll('.pay-inbox-i') ?? []) {
+          const m = inboxItems.find((x) => x.id === Number(li.dataset.mail));
+          const ok = !words.length || (m && words.every((w) => hay(m).includes(w)));
+          li.hidden = !ok; if (ok) n++;
+        }
+        if (qN) { qN.hidden = !words.length; qN.textContent = n ? `${n} מתוך ${inboxItems.length}` : 'לא נמצאה חשבונית'; }
+      };
+      qIn?.addEventListener('input', filterInbox);
       list?.addEventListener('keydown', pick);
       list?.addEventListener('click', pick);
     }
