@@ -87,7 +87,7 @@ test('כל השעות במקום אחד — לשונית "שעות וימים"',
 });
 
 test('הגדרה אישית שנשמרת מהמסך (‎/api/prefs‎) מוכרת בקטלוג האישי', () => {
-  const src = fs.readFileSync(path.join(ROOT, 'server/api/api.js'), 'utf8');
+  const src = fs.readFileSync(path.join(ROOT, 'server/api/api-personal.js'), 'utf8');
   const block = /const PREF_KEYS = \[([\s\S]*?)\];/.exec(src)[1].replace(/\/\/.*$/gm, '');
   const keys = [...block.matchAll(/'([A-Za-z]+)'/g)].map((m) => m[1]);
   assert.deepEqual(keys.filter((k) => !(k in C.PERSONAL)), []);
