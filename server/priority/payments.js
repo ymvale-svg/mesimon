@@ -423,9 +423,11 @@ async function attachOwners(items) {
 /**
  * שלב 2 — "שולם" (‎payments-paid.js‎): פעם ביום (כרטיסי הספקים — הקריאה הכבדה), ואחריו ההודעות (‎payments-notify.js‎):
  * "שולם" — למי שיזם, למנהל המחלקה ולמי שבהגדרה; "לא שולם ב-15" — רק למי שיזם. תקלה כאן לא עוצרת את הרשימה.
+ * ☀️ **פעם ביום — לפי היום בישראל** (17.12.26; היה 24 שעות מהריצה הקודמת, והשעה זזה מיום ליום). בסוף — ‎payments_paid_day‎ = היום,
+ * ומייל הבוקר (‎payments-digest.js‎) יוצא אחריו.
  */
-const PAID_EVERY_MS = 24 * 60 * 60 * 1000;
-let paidRanAt = 0;
+const PAID_DAY_KEY = 'payments_paid_day';
+let paidRanDay = '';
 let stage2Running = null;
 function stage2(opts) {
   if (!stage2Running) stage2Running = stage2Now(opts).finally(() => { stage2Running = null; });
@@ -433,8 +435,8 @@ function stage2(opts) {
 }
 async function stage2Now({ force = false } = {}) {
   try {
-    if (force || Date.now() - paidRanAt >= PAID_EVERY_MS) {
-      paidRanAt = Date.now();
+    if (force || paidRanDay !== todayIL()) {
+      paidRanDay = todayIL();
       // 💸 קודם התשלומים מהדוח (העברות והמחאות; פעם ביום — כבר עודכן היום ← כלום), כדי ש"שולם" יראה גם המחאות
       await SupplierPayments.sync().catch((err) => console.error('[משימון] תשלומים לספקים:', err.message));
       // 📌 סדר העדיפויות (06.12.26): קודם הוראת התשלום (תשלום שנפתח מהלוח ונסגר בפריוריטי — ודאי, ‎to-payment.js‎), אחר כך
@@ -449,6 +451,8 @@ async function stage2Now({ force = false } = {}) {
       // 🧾 תשלומים בלי חשבונית ספק (הוראות קבע, העברות, המחאות) — מהדוח "חשבוניות פתוחות", פעם ביום (‎unbilled.js‎)
       await Unbilled.sync().catch((err) => console.error('[משימון] תשלומים בלי חשבונית:', err.message));
       await Closing.nagRound({ today: todayIL() }).catch((err) => console.error('[משימון] סגירת חשבוניות — תזכורות:', err.message));
+      // ☀️ "שולם" רץ היום — מייל הבוקר יכול לצאת (‎payments-digest.js‎)
+      D.setSetting(PAID_DAY_KEY, todayIL());
     }
     await Notify.unpaid({ today: todayIL() });
   } catch (err) {
@@ -601,11 +605,26 @@ async function load({ force = false } = {}) {
   return cache;
 }
 
-const refreshing = () => Boolean(loading);
+/**
+ * 🧾 "רענון מפריוריטי" קורא מחדש גם את הדוח "חשבוניות פתוחות" (‎unbilled.js‎) — לא רק פעם ביום (17.12.26: הוראת קבע של בזק
+ * שנרשמה בבוקר לא נראתה עד למחרת). ברקע, אחד בכל פעם; עד שמסתיים — "מתעדכן מפריוריטי ברקע…" והמסך מתעדכן לבד.
+ */
+let unbilledRunning = null;
+function refreshUnbilled() {
+  if (!unbilledRunning) {
+    unbilledRunning = Unbilled.sync({ force: true })
+      .then((out) => { for (const r of out.filter((x) => x.error)) console.error(`[משימון] תשלומים בלי חשבונית — ${r.company}:`, r.error); return out; })
+      .catch((err) => { console.error('[משימון] תשלומים בלי חשבונית:', err.message); return []; })
+      .finally(() => { unbilledRunning = null; });
+  }
+  return unbilledRunning;
+}
 
-const _reset = () => { cache = null; loading = null; paidRanAt = 0; };
+const refreshing = () => Boolean(loading || unbilledRunning);
+
+const _reset = () => { cache = null; loading = null; paidRanDay = ''; };
 /** לבדיקות: מחכה לשלב 2 שרץ ברקע (שלא ימשיך לתוך הבדיקה הבאה) */
-const _idle = async () => { await loading?.catch(() => {}); await stage2Running?.catch(() => {}); };
+const _idle = async () => { await loading?.catch(() => {}); await stage2Running?.catch(() => {}); await unbilledRunning?.catch(() => {}); };
 
 /**
  * האם לעובד יש משהו שמחכה לתשלום — לקישור "התשלומים שלי" בתפריט. מהיר (בלי פריוריטי): מהזיכרון, ואם אין — מהמסד.
@@ -809,6 +828,8 @@ async function report(actor, f = {}) {
   let view = VIEWS.includes(f.view) ? f.view : defView;
   // 🔗 סגירת חשבוניות — רק למי שרואה את הלוח המלא (כספים / הנהלת חשבונות, הנהלה, מנהל מערכת)
   const closer = Closing.allowed(actor);
+  // 🧾 רענון של מי שרואה את סגירת החשבוניות — גם "חשבוניות פתוחות" (הוראות קבע, העברות, המחאות בלי חשבונית), ברקע
+  if (f.refresh && closer) void refreshUnbilled();
   const moved = movedMap();
   // 🔗 בלי כפילות (03.12.26): לכספים — תשלום שנפתח מהלוח ונסגר (ואין חשבונית) עובר לסגירת חשבוניות, ויוצא מ"ממתין לתשלום"
   // 🧹 (17.12.26, ישראל: "בלתשלום נמצא רק מה שלא שולם") — מה שזוהה ששולם (לפי סכום ‎guess‎, או נפתח מהלוח ונסגר ‎board‎) יוצא
@@ -1247,6 +1268,6 @@ module.exports = {
   payDay, addRuns, nextRun, bucketOf, todayIL, lateEntryDay, LATE_ENTRY_FROM, fillEntered, fillDetails, nameFromDetails, initiatorNames,
   dueToday, fromReceipt, fromPartial, fromDeal, fromInvoice, readOpenInvoices, dropCovered, inheritFromDocs, fromStage, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx, moneyOf, moneyRows, payText, typeLabel,
   attachOwners, hasMine, viewer, realCompanies, start, reload, stage2, VIEWS, confirmPaid, rejectGuess, movePayDay, MOVED, linkOptions, linkPayment,
-  closeRun, reopenRun, closeInfo, CLOSED,
+  closeRun, reopenRun, closeInfo, CLOSED, refreshUnbilled,
   _reset, _idle
 };

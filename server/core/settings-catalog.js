@@ -194,6 +194,8 @@ const INTERNAL = new Set([
   'payments_run_closed', // 🔒 הרשימה ל-15 נסגרה: איזה 15, מי ומתי, ומה היה בה — מה שמגיע אחר כך עובר ל-15 הבא (payments.js)
   'payments_pay_day_moved', // 📅 שורות בלוח התשלומים שהכספים העבירו ל-15 אחר (מ→אל) — payments.js
   'payments_notify_from', // 💰 מאיזה יום שולחים "שולם" / "לא שולם ב-15" — payments-notify.js
+  'payments_paid_day', // ☀️ באיזה יום רץ "שולם" (הסבב היומי) — payments.js; מייל הבוקר יוצא אחריו
+  'payments_digest_last', // ☀️ באיזה יום יצא מייל הבוקר "תשלומים ששולמו" — payments-digest.js
   'priority_waiting_state', // ✍️ מתי רץ הסבב האחרון של "ממתין לאישורך", ומה נכשל
   'priority_users_cache', // 👥 רשימת משתמשי פריוריטי, ליום — שורדת הפעלה מחדש של השרת (integrations/priority.js, 02.12.26)
   'payment_invoices_seen', // 💰 "שולם": מתי נקראו כל חשבוניות הספק (פעם בשבוע) ומאז רק מה שהוקלד — payments-paid.js, 03.12.26
@@ -246,7 +248,8 @@ const PERSONAL = {
   boardFilters: { ui: false }, boardView: { ui: false }, projectScope: { ui: false }, sidebar: { ui: false }, mobileFilter: { ui: false },
   projectOrder: { ui: false }, trackerProject: { ui: false }, trackerScope: { ui: false }, trackerColumns: { ui: false },
   trackerCollapsed: { ui: false }, homeLayout: { ui: false }, homeProject: { ui: false }, calendarUsers: { ui: false }, calendarDock: { ui: false },
-  whatsNewSeenAt: { ui: false }
+  whatsNewSeenAt: { ui: false },
+  callVoice: { label: '📞 שיחה קולית — מהירות הקול, קול, סגנון וכמה לחכות לסוף משפט (‎voice-host.js‎)', ui: false }
 };
 
 /** הלשוניות של "ההגדרות שלי" */

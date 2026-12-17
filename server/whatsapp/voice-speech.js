@@ -86,8 +86,8 @@ function toSpeech(text, buttons = []) {
   let spoken = plain(text);
   let full = false;
   if (spoken.length > MAX_SPOKEN) {
-    spoken = `${cut(spoken)} את הפרטים המלאים שלחתי לך בוואטסאפ.`;
-    full = true;
+    // ארוך — העיקר בלבד; לא שולחים את המלא לוואטסאפ: הצ'אט מקבל רק מה שבוצע (17.12.26, ישראל: "הבוט לא חייב לשקף את השיחה")
+    spoken = `${cut(spoken)} ויש עוד.`;
   }
   const ask = buttonsLine(spoken, buttons);
   return { text: [spoken, ask].filter(Boolean).join(' ').trim(), full };

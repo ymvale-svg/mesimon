@@ -158,6 +158,7 @@ test('"שולם" לפי סכום (חד-משמעי) — הודעת "שולם" ל�
   const mails = [];
   t.mock.method(Mailer, 'isEnabled', () => true);
   t.mock.method(Mailer, 'send', async (m) => { mails.push(m); return {}; });
+  { const S = require('../../../server/priority/priority-settings'); const cur = S.defaults(); t.mock.method(S, 'defaults', () => ({ ...cur, paidMail: 'instant' })); }   // מייל לכל מסמך (המצב הקודם) — בודקים את נוסח ההודעה
   D.setSetting(Notify.FROM_KEY, '2026-01-01');
   row('a160226:receipt:GR6', { owners: [emp.id] });
   D.run(`UPDATE payment_items SET paid_how = 'guess', paid_at = '2026-11-03', payment_ref = 'BT1', paid_info = '{"kind":"BT","ambiguous":false}' WHERE ref = 'a160226:receipt:GR6'`);

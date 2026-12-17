@@ -464,7 +464,7 @@
   .m-action-today { background: #fbbf24; color: #78350f; }
   .m-action-today.active { background: #f59e0b; }
   .m-action-mic { background: var(--brand); color: #fff; }
-  .m-action-call { background: #16a34a; color: #fff; text-decoration: none; }
+  .m-action-call { background: var(--ok); color: #fff; text-decoration: none; }
   .m-action.icon-only .li { width: 28px; height: 28px; }
   .m-action-wake { flex: 0 0 74px; flex-direction: column; gap: 0; font-size: 11px; background: var(--surface); color: var(--text-soft); border: 1px solid var(--border-strong); }
   .m-action-wake.on { background: #7c3aed; color: #fff; border-color: #7c3aed; }
