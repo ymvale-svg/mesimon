@@ -371,3 +371,23 @@ test('התחברות מחכה לקוד — ספרות לבד מעובד שאינ
   assert.deepEqual(calls, []);
   assert.doesNotMatch(D.get("SELECT result FROM wa_log WHERE user_id = ? ORDER BY id DESC LIMIT 1", emp.id)?.result ?? '', /טלגרם/);
 });
+
+test('🔒 בקשה שפגה — התשובה המאוחרת שלה (בלי ציטוט) לא מגיעה לעובד הבא בתור (אבטחה 16.12.26)', async (t) => {
+  const { wa, tg } = setup(t);
+  const a = person('employee');
+  D.setSetting('instinct_users', [...WaActions.instinctPilot(), a.id]);
+  const b = person('employee');
+  D.setSetting('instinct_users', [...WaActions.instinctPilot(), a.id, b.id]);
+  await say(a.phone, 'אינסטינקט, מתי הטיסה שלי ליפן?');
+  await say(b.phone, 'אינסטינקט, מה הבירה של צרפת?');
+  await settle();
+  assert.equal(tg.sent.length, 1);
+  const first = D.get('SELECT id FROM instinct_requests WHERE user_id = ?', a.id).id;
+  await Instinct._internal.expire(first);
+  await settle();
+  assert.equal(tg.sent.length, 2, 'הבקשה של ב׳ יצאה');
+  const before = toUser(wa, b).length;
+  await tg.reply('הטיסה שלך ליפן יוצאת מחר ב-10:00');
+  await settle();
+  assert.ok(!toUser(wa, b).slice(before).some((c) => /ליפן/.test(JSON.stringify(c.body ?? ''))), 'התשובה של א׳ לא הגיעה ל-ב׳');
+});
