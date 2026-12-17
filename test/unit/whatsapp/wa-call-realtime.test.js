@@ -88,3 +88,26 @@ test('setVoice — מהר יותר ונקבה, נשמר לשיחה הבאה', as
   assert.equal(Call.realtimeSession(again.call).audio.output.voice, 'marin');
   await Call.end(again.call);
 });
+
+test('mayEnd — ניתוק רק כשהעובד נפרד במילים (באג: "הוא ניתק ככה באמצע")', () => {
+  for (const s of ['זהו, תודה', 'ביי', 'סיימתי', 'תודה רבה, יום טוב', 'אפשר לנתק', 'זה הכל']) assert.equal(Call.mayEnd(s), true, s);
+  for (const s of ['', 'קולר מים 20 ליטר', 'אולי רצים לידה', 'כן', 'Culer es ein liter', 'זהות הספק']) assert.equal(Call.mayEnd(s), false, s);
+});
+
+test('botTurn — 🎧 התמלול המדויק קודם לניסוח של המודל (באג: "אמרתי את זה בצורה מאוד ברורה")', async (t) => {
+  Fakes.whatsapp(t);
+  user({ phone: '972504200005' });
+  const { call } = Call.open('0504200005');
+  const lines = await Call.botTurn(call, 'משהו שהמודל שמע לא נכון', 'המשימות שלי');
+  assert.deepEqual(lines, [{ text: 'אין לך משימות פתוחות.', kind: 'bot' }]);
+  assert.ok(call.recent.some((x) => x.who === 'user' && x.text === 'המשימות שלי'));
+  await Call.end(call);
+});
+
+test('end — הסיבה לניתוק נכתבת ביומן', async (t) => {
+  Fakes.whatsapp(t);
+  user({ phone: '972504200006' });
+  const { call } = Call.open('0504200006');
+  await Call.end(call, { reason: 'החיבור ל-OpenAI נפל ולא חזר' });
+  assert.ok(Bot.readLog({}).some((x) => x.action === 'voice_call' && /החיבור ל-OpenAI נפל/.test(x.result ?? '')));
+});

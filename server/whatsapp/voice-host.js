@@ -149,6 +149,8 @@ async function voice({ message, buttons = [], recent = [], address = '' }) {
 // ---------------------------------------------------------------------------
 
 const REALTIME_SKILL = Paths.skill('voice-realtime.md');
+// התמלול (מה שמוצג במסך) — עברית, עם המילים של העבודה (באג 17.12.26: "קולר מים 20 ליטר" ← "Culer es ein liter")
+const TRANSCRIBE_HINT = 'שיחה בעברית בארגון בנייה: דרישת רכש, קבלת סחורה, הזמנה, חשבונית, פריוריטי, פרויקט, מחסן, מק"ט, ספק, קולר מים, צידנית, פטיש, ליטר, אינץ\', מטר, יחידות.';
 const RT_VOICES = { female: 'marin', male: 'cedar' };
 /** כמה מהר לקבוע שהמשפט נגמר — לפי ‎voice.pause‎ (שנייה כברירת מחדל; "תן לי זמן לסיים" — ארוך יותר) */
 const eagerness = (pause = PAUSE) => (pause < 1 ? 'high' : pause < 1.3 ? 'auto' : pause < 2 ? 'medium' : 'low');
@@ -192,7 +194,7 @@ function realtimeSession({ voice: v = {}, recent = [] } = {}) {
     output_modalities: ['audio'],
     audio: {
       input: {
-        transcription: { model: 'gpt-4o-mini-transcribe', language: 'he' },
+        transcription: { model: 'gpt-4o-transcribe', language: 'he', prompt: TRANSCRIBE_HINT },
         noise_reduction: { type: 'near_field' },
         turn_detection: { type: 'semantic_vad', eagerness: eagerness(prefs.pause), create_response: true, interrupt_response: true }
       },
