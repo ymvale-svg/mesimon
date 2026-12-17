@@ -2630,6 +2630,8 @@ function migrate() {
   addColumn('mail_goods_docs', 'linked_ref', "TEXT NOT NULL DEFAULT ''");
   addColumn('mail_goods_docs', 'net', 'REAL');
   addColumn('mail_goods_docs', 'allocation', "TEXT NOT NULL DEFAULT ''");
+  // 🧾 חשבונית מס? (17.12.26) 1 — כן · 0 — לא (חשבון תקופתי / עסקה — לא נפתחת ממנו חשבונית ספק) · NULL — נסרק לפני השדה
+  addColumn('mail_goods_docs', 'tax_invoice', 'INTEGER');
   // 📎 תיבת חשבוניות של משימון פריוריטי (03.12.26): ‎'invoices'‎ — משימון לא רואה אותה (‎Gmail.boxesOf‎); נסרקת רק לחשבוניות
   //    (‎priority/invoice-inbox.js‎). ריק — תיבה נוספת רגילה
   addColumn('mail_accounts', 'purpose', "TEXT NOT NULL DEFAULT ''");

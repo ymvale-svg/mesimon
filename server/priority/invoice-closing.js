@@ -188,7 +188,7 @@ function rows(companies = null, today = todayIL()) {
 
 const INBOX_DAYS = 90;
 /**
- * 📥 צד שמאל של המסך (סעיף 15, 10.12.26): החשבוניות מתיבת האינבויס (‎mail_accounts.purpose = 'invoices'‎) שעוד לא נפתחה מהן חשבונית
+ * 📥 צד שמאל של המסך (סעיף 15, 10.12.26): **חשבוניות המס** (17.12.26 — חשבון תקופתי / עסקה לא מוצג) מתיבת האינבויס (‎mail_accounts.purpose = 'invoices'‎) שעוד לא נפתחה מהן חשבונית
  * ספק — לגרירה לשורה. לכל אחת — הספק לפי הח.פ. (רק בחברות שמותר לראות). ‎[{ id, number, total, net, date, filename, vat, suppliers,
  * file }]‎, החדשה ראשונה. ‎companies‎ — ‎null‎: כולן.
  */
@@ -196,7 +196,7 @@ function inbox(companies = null, now = D.nowIso()) {
   const since = new Date(Date.parse(now) - INBOX_DAYS * 86400000).toISOString();
   return D.all(`SELECT m.id, m.doc_number, m.total, m.net, m.doc_date, m.filename, m.vat, m.created_at FROM mail_goods_docs m
     JOIN mail_accounts a ON a.id = m.box AND a.purpose = ?
-    WHERE m.kind = 'invoice' AND m.linked_ref = '' AND m.created_at >= ? ORDER BY m.created_at DESC LIMIT 200`, Gmail.INVOICES ?? 'invoices', since)
+    WHERE m.kind = 'invoice' AND m.linked_ref = '' AND (m.tax_invoice IS NULL OR m.tax_invoice = 1) AND m.created_at >= ? ORDER BY m.created_at DESC LIMIT 200`, Gmail.INVOICES ?? 'invoices', since)
     .map((m) => ({
       id: m.id, number: m.doc_number, total: m.total, net: m.net, date: m.doc_date, filename: m.filename, vat: m.vat, at: m.created_at,
       suppliers: SupplierIndex.byVat(m.vat).filter((x) => !companies || companies.includes(x.company)),
