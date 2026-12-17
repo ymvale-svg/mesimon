@@ -19,7 +19,7 @@ const WaCalls = require('../integrations').WaCalls;
 const Tts = require('../integrations').Tts;
 const Speech = require('../integrations').Speech;
 const Claude = require('../integrations').Claude;
-const { channel, log } = require('./wa-base');
+const { channel, log, callerOf, ensureCallNotes } = require('./wa-base');
 const WaCall = require('./wa-call');
 const Audio = require('./voice-audio');
 
@@ -70,6 +70,8 @@ function check() {
     line = { conn, key: keyOf(ch) };
     // ה-‎lid‎ של העובדים מראש — כדי שהזיהוי בשיחה הראשונה יהיה מיידי
     void conn.warmLids?.(callers());
+    // התראות "שיחה נכנסת" (בהן המספר של המתקשר) — דולקות ב-Instance
+    void ensureCallNotes().catch(() => {});
   } catch (err) {
     console.error('[משימון] 📞 החיבור לשיחות נכשל:', err.message);
   }
@@ -102,9 +104,11 @@ const phoneOf = (wid) => (/@(c\.us|s\.whatsapp\.net)$/.test(String(wid ?? '')) |
 async function incoming(conn, info) {
   if (current) { await conn.reject().catch(() => {}); return; }
   // וואטסאפ שולח לפעמים מזהה פנימי (‎…@lid‎) במקום מספר — מאנשי הקשר של הבוט (באג 17.12.26: "למה הוואטסאפ לא עונה?")
-  const phone = phoneOf(info?.wid) ?? (/@lid$/.test(String(info?.wid ?? '')) ? await conn.phoneOfLid?.(String(info.wid), callers()).catch(() => null) : null);
+  // ואם לא — מהתראת "שיחה נכנסת" של Green API, שבה המספר (‎callerOf‎; באג 17.12.26: גם ‎checkWhatsapp‎ לא החזיר)
+  const lid = /@lid$/.test(String(info?.wid ?? ''));
+  const phone = phoneOf(info?.wid) ?? (lid ? (await conn.phoneOfLid?.(String(info.wid), callers()).catch(() => null)) ?? (await callerOf(info?.id, { waitMs: timing.callerWait })) : null);
   if (!phone) {
-    log({ channel: 'private', chatId: String(info?.wid ?? ''), who: info?.name || String(info?.wid ?? ''), text: '[📞 שיחה בוואטסאפ]', action: 'voice_call', status: 'denied', result: 'המספר לא ידוע (מזהה LID — לא באנשי הקשר, Green API לא החזיר מספר, ולא של עובד שרשאי להתקשר) — נדחתה' });
+    log({ channel: 'private', chatId: String(info?.wid ?? ''), who: info?.name || String(info?.wid ?? ''), text: '[📞 שיחה בוואטסאפ]', action: 'voice_call', status: 'denied', result: 'המספר לא ידוע (מזהה LID — לא באנשי הקשר, Green API לא החזיר מספר, לא של עובד שרשאי להתקשר, ולא הגיעה התראת "שיחה נכנסת" עם מספר) — נדחתה' });
     await conn.reject().catch(() => {});
     return;
   }
@@ -133,6 +137,8 @@ async function incoming(conn, info) {
  * ‎true‎ — החיוג יצא; ‎false‎ — אין קו (כבוי / אין ספריות / שיחה אחרת / העובד לא ברשימה) — מי שקרא נשאר עם ההודעה.
  */
 const RING_MS = 45000;
+/** כמה מחכים להתראת "שיחה נכנסת" (עם המספר) — היא מגיעה בתור של הבוט, תוך שניות */
+const timing = { callerWait: 12000 };
 async function dialOut(phone, intro) {
   const conn = line?.conn;
   if (!conn?.connected() || current) return false;
@@ -235,4 +241,4 @@ async function finish(cause) {
   await WaCall.end(c.call);
 }
 
-module.exports = { start, stop, check, status, phoneOf, dialOut, _internal: { incoming, finish, work, current: () => current, endpointerOf } };
+module.exports = { start, stop, check, status, phoneOf, dialOut, _internal: { timing, incoming, finish, work, current: () => current, endpointerOf } };

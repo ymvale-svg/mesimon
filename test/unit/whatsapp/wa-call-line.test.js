@@ -9,6 +9,7 @@ const { boot, user: rawUser, D } = require('../../helpers/db');
 const Fakes = require('../../fakes');
 const Bot = require('../../../server/whatsapp/wa-bot');
 const Line = require('../../../server/whatsapp/wa-call-line');
+const Base = require('../../../server/whatsapp/wa-base');
 const WaCalls = require('../../../server/integrations/wa-calls');
 const Tts = require('../../../server/integrations/tts');
 const Speech = require('../../../server/integrations/speech');
@@ -46,6 +47,7 @@ function fakeLine(t, { transcripts = [] } = {}) {
     };
   });
   D.setSetting('wa_calls_enabled', true);
+  Line._internal.timing.callerWait = 300;
   Line.check();
   t.after(() => { Line.stop(); D.setSetting('wa_calls_enabled', false); });
   /** העובד אומר משפט: 600ms דיבור ואז 1.2 שניות שקט (סוף משפט — אחרי שנייה) */
@@ -115,6 +117,18 @@ test('📇 זיהוי LID — מקבל את מספרי מי שרשאי להתק�
   L.env.h.onIncoming({ id: 'c10', wid: '157621122236544@lid', name: '' });
   await waitFor(() => L.ops.length > 0);
   assert.ok(L.env.candidates.includes('972504200061'));
+});
+
+test('📞 LID שלא זוהה — המספר מהתראת "שיחה נכנסת" של Green API (באג 17.12.26)', async (t) => {
+  Fakes.whatsapp(t);
+  user({ phone: '972504200062' });
+  const L = fakeLine(t);
+  Base.noteIncomingCall({ id: 'c11', from: '972504200062@c.us', status: 'offer' });
+  L.env.h.onIncoming({ id: 'c11', wid: '92303897169952@lid', name: '' });
+  await waitFor(() => L.spoken.length >= 1);
+  assert.deepEqual(L.ops.slice(0, 1), [{ op: 'accept' }]);
+  L.env.h.onEnd('hangup');
+  await waitFor(() => !Line._internal.current());
 });
 
 test('מזהה LID שלא נמצא באנשי הקשר — דחייה, ונרשם ביומן', async (t) => {

@@ -160,8 +160,9 @@ async function checkState({ configure = true } = {}) {
     const state = (await WhatsApp.call(ch, 'getStateInstance'))?.stateInstance ?? 'unknown';
     setState(state);
     if (state === 'authorized' && configure) {
-      // הודעות נכנסות, ו-👁 סטטוס של מה שהבוט שלח (נמסרה / נקראה — ‎wa-reads.js‎). בלי ההודעות היוצאות עצמן — הבוט יודע מה כתב
-      await WhatsApp.call(ch, 'setSettings', { http: 'POST', body: { incomingWebhook: 'yes', outgoingWebhook: 'yes', outgoingMessageWebhook: 'no', outgoingAPIMessageWebhook: 'no' } })
+      // הודעות נכנסות, ו-👁 סטטוס של מה שהבוט שלח (נמסרה / נקראה — ‎wa-reads.js‎). בלי ההודעות היוצאות עצמן — הבוט יודע מה כתב.
+      // 📞 "שיחה נכנסת" — המספר של מתקשר שהגיע עם ‎…@lid‎ (‎callerOf‎)
+      await WhatsApp.call(ch, 'setSettings', { http: 'POST', body: { incomingWebhook: 'yes', incomingCallWebhook: 'yes', outgoingWebhook: 'yes', outgoingMessageWebhook: 'no', outgoingAPIMessageWebhook: 'no' } })
         .catch((err) => console.error('[משימון] הגדרת בוט הוואטסאפ נכשלה:', err.message));
     }
     return { state };
@@ -415,6 +416,44 @@ async function candidatesOf(group) {
   return orgUsers().filter((u) => u.phone && members.includes(u.phone));
 }
 
+
+/*
+ * 📞 התראת "שיחה נכנסת" של Green API (‎incomingCall‎, מהתור — ‎receiveOne‎ ב-‎wa-bot.js‎): בה המספר של המתקשר (‎from: '9725…@c.us'‎)
+ * גם כשחיבור השיחות קיבל רק מזהה ‎…@lid‎ (באג 17.12.26 — ‎lid@92303897169952‎ נדחה). ‎wa-call-line‎ מחכה לה (‎callerOf‎).
+ */
+const CALL_NOTE_MS = 90 * 1000;
+const callNotes = [];
+function noteIncomingCall({ id, from, status, at = Date.now() } = {}) {
+  if (status && status !== 'offer') return;
+  const m = String(from ?? '').match(/^(\d{9,16})@(?:c\.us|s\.whatsapp\.net)$/);
+  if (!m) return;
+  callNotes.push({ id: String(id ?? ''), phone: m[1], at, used: false });
+  while (callNotes.length && Date.now() - callNotes[0].at > CALL_NOTE_MS) callNotes.shift();
+}
+/** מדליק ב-Instance את התראות "שיחה נכנסת" אם כבויות (נקרא כשקו השיחות מתחבר). ‎'on' | 'turned-on' | null‎ */
+async function ensureCallNotes() {
+  const ch = channel();
+  if (!ch) return null;
+  const st = await WhatsApp.call(ch, 'getSettings', { http: 'GET' }).catch(() => null);
+  if (!st) return null;
+  if (st.incomingCallWebhook === 'yes') return 'on';
+  const r = await WhatsApp.call(ch, 'setSettings', { http: 'POST', body: { incomingCallWebhook: 'yes' } })
+    .catch((err) => { console.error('[משימון] 📞 הדלקת התראות השיחות נכשלה:', err.message); return null; });
+  if (r) console.log('[משימון] 📞 הודלקו ב-Green API התראות "שיחה נכנסת" — לזיהוי מתקשרים עם מזהה LID');
+  return r ? 'turned-on' : null;
+}
+
+/** המספר של השיחה ‎id‎ (או של השיחה האחרונה שהתקבלה ב-90 השניות האחרונות) — מחכה עד ‎waitMs‎ להתראה. ‎'9725…' | null‎ */
+async function callerOf(id, { waitMs = 12000, step = 250 } = {}) {
+  const until = Date.now() + waitMs;
+  for (;;) {
+    const fresh = callNotes.filter((n) => !n.used && Date.now() - n.at <= CALL_NOTE_MS);
+    const hit = fresh.find((n) => id && n.id === String(id)) ?? fresh.at(-1);
+    if (hit) { hit.used = true; return hit.phone; }
+    if (Date.now() >= until) return null;
+    await new Promise((r) => setTimeout(r, step));
+  }
+}
 
 /** עובד לפי מספר וואטסאפ (‎972…‎) — הטלפון בפרופיל נשמר מנורמל */
 function userByPhone(phone) {
@@ -773,5 +812,5 @@ const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
 const stripInvisible = (text) => String(text ?? '').replace(INVISIBLE, '');
 
 module.exports = {
-  stripInvisible, waFormat, appRoot, withCall, outsideCall, callFor, registerCall, callRunner, BACKLOG_DAYS, isLinked, NOT_LINKED, refreshState, staleIncoming, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, CHAT_SKILL, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, unmarkDone, usableClosure, userByPhone, WALK, workHours
+  noteIncomingCall, callerOf, ensureCallNotes, stripInvisible, waFormat, appRoot, withCall, outsideCall, callFor, registerCall, callRunner, BACKLOG_DAYS, isLinked, NOT_LINKED, refreshState, staleIncoming, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, CHAT_SKILL, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, unmarkDone, usableClosure, userByPhone, WALK, workHours
 };

@@ -88,6 +88,20 @@ test('הבוט מבקש מ-Green API דיווח סטטוס על מה שנשלח 
   const s = calls.find((c) => c.method === 'setSettings');
   assert.equal(s.body.outgoingWebhook, 'yes');
   assert.equal(s.body.incomingWebhook, 'yes');
+  assert.equal(s.body.incomingCallWebhook, 'yes'); // 📞 המספר של מתקשר עם ‎…@lid‎
+});
+
+test('📞 התראת "שיחה נכנסת" מהתור — המספר נשמר לשיחה (callerOf), וההתראה נמחקת', async (t) => {
+  const deleted = [];
+  t.mock.method(WhatsApp, 'call', async (ch, method, opts) => {
+    if (method === 'receiveNotification') return { receiptId: 78, body: { typeWebhook: 'incomingCall', from: '972509998877@c.us', status: 'offer', idMessage: 'CALL1', timestamp: Math.floor(Date.now() / 1000) } };
+    if (method === 'deleteNotification') deleted.push(opts.suffix);
+    return {};
+  });
+  const r = await Bot._internal.receiveOne(WaBase.channel(), 0);
+  assert.equal(r.direct, null);
+  assert.equal(await WaBase.callerOf('CALL1', { waitMs: 0 }), '972509998877');
+  assert.deepEqual(deleted, ['/78']);
 });
 
 test('התראת סטטוס מהתור נקלטת ונמחקת', async (t) => {
