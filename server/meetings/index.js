@@ -19,5 +19,6 @@ module.exports = {
   get CalendarChat() { return require('./calendar-chat'); },
   get TimelessMedia() { return require('./timeless-media'); },
   get TimelessStore() { return require('./timeless-store'); },
+  get MeetingIcs() { return require('./meeting-ics'); },
   get Briefing() { return require('./briefing'); }
 };
