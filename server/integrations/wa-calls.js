@@ -1,0 +1,195 @@
+'use strict';
+/**
+ * 📞 שיחות קוליות בוואטסאפ של הבוט — דרך Green API (‎Calls API‎, בטא), "אפיון — שיחה קולית עם הבוט.md".
+ *
+ * Green API מחבר את המספר של הבוט כמכשיר מקושר — ועכשיו גם עונה לשיחות שלו:
+ *   • איתות (signaling) — WebSocket ‎/waInstance{id}/callsRtc/{token}‎: מצב השיחה (‎state‎: ‎idle‎ / ‎inc-call‎ / ‎on-call‎ …),
+ *     ‎offer‎ / ‎answer‎ / ‎ice-candidate‎ של WebRTC, ו-‎stop‎.
+ *   • פעולות — REST: ‎callsAccept‎, ‎callsReject‎, ‎callsHangUp‎, ‎callsGetIceServers‎.
+ *   • השמע — WebRTC (Opus 48kHz) בין השרת שלנו לשרת המדיה של Green API. בדפדפן הספרייה שלהם עושה את זה
+ *     (‎@green-api/whatsapp-api-calls-client-js‎ — הפרוטוקול כאן הוא שלה, מילה במילה); כאן — ‎werift‎ (WebRTC ב-JS)
+ *     ו-‎opusscript‎ (קידוד Opus), כך שהשרת עצמו הוא "הטלפון".
+ * החוצה יוצא PCM בלבד: ‎onPcm(frame)‎ — 20ms של 48kHz מונו (‎Int16LE‎), ו-‎play(pcm)‎ — באותו פורמט.
+ *
+ * הספריות אופציונליות (כמו ‎teleproto‎): בלעדיהן ‎available() === false‎ והבוט פשוט לא עונה לשיחות.
+ * צריך ש-Calls יהיה פתוח ב-Instance של הבוט ב-Green API (חשבון חדש — פתוח; קיים — דרך התמיכה שלהם).
+ */
+const RATE = 48000;
+const FRAME = 960; // 20ms
+const OPUS_PT = 111;
+
+let lib;
+function load() {
+  if (lib !== undefined) return lib;
+  try {
+    lib = { ...require('werift'), Opus: require('opusscript') };
+  } catch {
+    lib = null;
+  }
+  return lib;
+}
+const available = () => Boolean(load());
+
+const baseOf = (ch) => String(ch.api_url || 'https://api.green-api.com').replace(/\/+$/, '');
+const urlOf = (ch, method) => `${baseOf(ch)}/waInstance${ch.instance_id}/${method}/${ch.api_token}`;
+
+async function rest(ch, method, { http = 'POST' } = {}) {
+  const res = await fetch(urlOf(ch, method), { method: http, signal: AbortSignal.timeout(15000) });
+  if (!res.ok) throw new Error(`${method}: Green API החזיר ${res.status} ${(await res.text().catch(() => '')).slice(0, 200)}`);
+  const text = await res.text();
+  try { return text ? JSON.parse(text) : null; } catch { return null; }
+}
+
+const ACTIVE = new Set(['inc-call', 'out-call', 'on-call']);
+
+/**
+ * חיבור השיחות של הבוט. מתחבר מחדש לבד (500ms ← 10s); קוד 4xxx מהשרת — סירוב קבוע (אין Calls / אסימון שגוי).
+ * @param {{api_url: string, instance_id: string, api_token: string}} ch
+ * @param {{ onIncoming?: (info: {id: string, wid: string, name: string}) => void, onEnd?: (cause: string) => void,
+ *           onState?: (state: object) => void, onRefused?: (reason: string) => void }} handlers
+ */
+function connect(ch, handlers = {}) {
+  const L = load();
+  if (!L) throw new Error('הספריות לשיחות (werift, opusscript) אינן מותקנות');
+  let ws = null;
+  let closed = false;
+  let refused = '';
+  let delay = 500;
+  let state = null;
+  let audio = null;
+
+  const send = (o) => { if (ws?.readyState === 1) ws.send(JSON.stringify(o)); };
+
+  function open() {
+    const sock = new WebSocket(urlOf(ch, 'callsRtc').replace(/^http/, 'ws'));
+    ws = sock;
+    sock.addEventListener('open', () => { delay = 500; });
+    sock.addEventListener('message', (e) => {
+      let m;
+      try { m = JSON.parse(typeof e.data === 'string' ? e.data : Buffer.from(e.data).toString()); } catch { return; }
+      void onMessage(m).catch((err) => console.error('[משימון] 📞 שיחות וואטסאפ — הודעה מהשרת:', err.message));
+    });
+    sock.addEventListener('close', (e) => {
+      if (ws !== sock) return;
+      ws = null;
+      if (state && ACTIVE.has(state.state)) { const was = state; state = null; stopAudio(false); if (was) handlers.onEnd?.('connection-lost'); }
+      if (closed) return;
+      if (e.code >= 4000 && e.code <= 4999) { refused = e.reason || `קוד ${e.code}`; handlers.onRefused?.(refused); return; }
+      setTimeout(() => { if (!closed) open(); }, delay);
+      delay = Math.min(delay * 2, 10000);
+    });
+    sock.addEventListener('error', () => { try { sock.close(); } catch { /* נסגר */ } });
+  }
+
+  async function onMessage(m) {
+    switch (m.type) {
+      case 'state': {
+        const prev = state?.state;
+        state = m.state;
+        handlers.onState?.(state);
+        if (state.state === 'inc-call' && prev !== 'inc-call' && state.info) handlers.onIncoming?.(state.info);
+        else if (prev && ACTIVE.has(prev) && !ACTIVE.has(state.state)) { stopAudio(true); handlers.onEnd?.(state.reason || 'call-ended'); }
+        return;
+      }
+      case 'answer':
+        if (!audio) return;
+        await audio.pc.setRemoteDescription(m.answer);
+        audio.ready = true;
+        for (const c of audio.early.splice(0)) await audio.pc.addIceCandidate(c);
+        audio.resolve?.();
+        return;
+      case 'ice-candidate':
+        if (!audio) return;
+        if (audio.ready) await audio.pc.addIceCandidate(m.candidate);
+        else audio.early.push(m.candidate);
+        return;
+      case 'error':
+        if (audio?.reject) { const r = audio.reject; stopAudio(false); r(new Error(m.message)); return; }
+        console.error('[משימון] 📞 שיחות וואטסאפ — שגיאה מהשרת:', m.message);
+        return;
+      default:
+    }
+  }
+
+  function stopAudio(tell) {
+    if (!audio) return;
+    if (tell) send({ type: 'stop' });
+    const a = audio;
+    audio = null;
+    clearInterval(a.timer);
+    a.queue.length = 0;
+    a.waiters.splice(0).forEach((w) => w());
+    void a.pc.close().catch(() => {});
+  }
+
+  /**
+   * מעלה את השמע (אחרי ‎accept‎ — "קודם איתות, אחר כך שמע"). ‎onPcm(frame)‎ — מה שהמתקשר אומר.
+   * @returns {Promise<{ play: (pcm: Buffer) => Promise<void>, stop: () => void, playing: () => boolean }>}
+   */
+  async function startAudio({ onPcm }) {
+    if (audio) throw new Error('השמע כבר פעיל');
+    const ice = await rest(ch, 'callsGetIceServers', { http: 'GET' }).catch(() => null);
+    const pc = new L.RTCPeerConnection({
+      iceServers: Array.isArray(ice) ? ice : [],
+      codecs: { audio: [new L.RTCRtpCodecParameters({ mimeType: 'audio/opus', clockRate: RATE, channels: 2, payloadType: OPUS_PT })] }
+    });
+    const track = new L.MediaStreamTrack({ kind: 'audio' });
+    const tx = pc.addTransceiver(track, { direction: 'sendrecv' });
+    const dec = new L.Opus(RATE, 1, L.Opus.Application.VOIP);
+    const enc = new L.Opus(RATE, 1, L.Opus.Application.VOIP);
+    const a = { pc, track, ready: false, early: [], queue: [], waiters: [], timer: null, seq: Math.floor(Math.random() * 65535), ts: Math.floor(Math.random() * 2 ** 31), resolve: null, reject: null };
+    audio = a;
+    tx.onTrack.subscribe((t) => t.onReceiveRtp.subscribe((rtp) => {
+      if (!rtp.payload?.length) return;
+      try { onPcm(Buffer.from(dec.decode(rtp.payload))); } catch { /* חבילה פגומה */ }
+    }));
+    pc.onIceCandidate.subscribe((c) => { if (c) send({ type: 'ice-candidate', candidate: c.toJSON() }); });
+    // 20ms בכל פעם: מה שבתור, אחרת שקט (הזרם לא נקטע)
+    const silence = Buffer.alloc(FRAME * 2);
+    a.timer = setInterval(() => {
+      const frame = a.queue.shift() ?? silence;
+      if (!a.queue.length) a.waiters.splice(0).forEach((w) => w());
+      try {
+        const payload = Buffer.from(enc.encode(frame, FRAME));
+        a.track.writeRtp(new L.RtpPacket(new L.RtpHeader({ payloadType: OPUS_PT, sequenceNumber: a.seq = (a.seq + 1) & 0xffff, timestamp: a.ts = (a.ts + FRAME) >>> 0, marker: false }), payload));
+      } catch { /* עוד לא מחובר */ }
+    }, 20);
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await new Promise((resolve, reject) => {
+      a.resolve = resolve; a.reject = reject;
+      send({ type: 'offer', offer: { type: 'offer', sdp: pc.localDescription.sdp } });
+      setTimeout(() => reject(new Error('השמע לא עלה תוך 15 שניות')), 15000);
+    }).finally(() => { a.resolve = null; a.reject = null; });
+    return {
+      /** משמיע ‎pcm‎ (48kHz מונו); מסתיים כשהושמע עד הסוף, או כשנעצר */
+      play(pcm) {
+        if (audio !== a) return Promise.resolve();
+        for (let i = 0; i < pcm.length; i += FRAME * 2) {
+          const f = Buffer.alloc(FRAME * 2);
+          pcm.copy(f, 0, i, Math.min(i + FRAME * 2, pcm.length));
+          a.queue.push(f);
+        }
+        return new Promise((r) => a.waiters.push(r));
+      },
+      /** קוטע את מה שמושמע (המתקשר התחיל לדבר) */
+      stop() { a.queue.length = 0; a.waiters.splice(0).forEach((w) => w()); },
+      playing: () => a.queue.length > 0
+    };
+  }
+
+  open();
+  return {
+    accept: () => rest(ch, 'callsAccept'),
+    reject: () => rest(ch, 'callsReject'),
+    hangUp: () => rest(ch, 'callsHangUp'),
+    startAudio,
+    stopAudio: () => stopAudio(true),
+    state: () => state,
+    refused: () => refused,
+    connected: () => ws?.readyState === 1,
+    close() { closed = true; stopAudio(false); try { ws?.close(); } catch { /* נסגר */ } ws = null; }
+  };
+}
+
+module.exports = { available, connect, RATE, FRAME };

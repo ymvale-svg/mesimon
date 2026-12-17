@@ -17,7 +17,7 @@
  * מי שמחבר את השמע (טלפוניה, דפדפן) קורא ל-‎open‎ ← ‎hear‎ לכל משפט ← ‎end‎, ומקריא את מה ש-‎speak‎ מקבל.
  */
 const WaBot = require('./wa-bot');
-const { withCall, outsideCall, userByPhone, log, sendText, firstName } = require('./wa-base');
+const { withCall, outsideCall, registerCall, userByPhone, log, sendText, firstName } = require('./wa-base');
 const VoiceSpeech = require('./voice-speech');
 const VoiceHost = require('./voice-host');
 const WhatsApp = require('../integrations').Whatsapp;
@@ -53,7 +53,7 @@ function allowed(user) {
  * שיחה חדשה מהמספר ‎phone‎. מספר לא מוכר — ‎{ ok: false, text }‎ (להקריא ולנתק).
  * @returns {{ ok: boolean, text: string, call?: object }}
  */
-function open(phone) {
+function open(phone, { speak = null } = {}) {
   const n = WhatsApp.normalizePhone(phone);
   const user = n ? userByPhone(n) : null;
   if (!user) {
@@ -69,7 +69,11 @@ function open(phone) {
     buttons: [], asked: false, n: 0, turns: 0, done: [], startedAt: Date.now(), ended: false, speak: null,
     recent: [], lastBot: '', hangup: false
   };
+  // ‎speak‎ — לאן נאמר מה שלא בתשובה למשפט (קובץ מהצ׳אט, עבודה ברקע) עד המשפט הראשון
+  call.speak = speak;
   calls.set(call.id, call);
+  // 📎 מה שהעובד שולח בוואטסאפ בזמן השיחה (קובץ, הודעה) — לשיחה
+  call.unregister = registerCall(call.chatId, (msg) => fromChat(call, msg));
   log({ channel: 'private', chatId: call.chatId, userId: user.id, who: user.full_name, text: '[📞 שיחה]', action: 'voice_call', status: 'ok', result: 'השיחה התחילה' });
   const text = `שלום ${firstName(user.full_name)}, כאן הבוט של משימון. במה אפשר לעזור?`;
   remember(call, 'bot', text);
@@ -167,11 +171,34 @@ async function hear(call, said, speak = null) {
   return out;
 }
 
+/**
+ * 📎 קובץ או הודעה שהעובד שלח בוואטסאפ בזמן השיחה — עוברים בבוט כמו תמיד (קבלת סחורה קוראת את המסמך, דרישת רכש מצרפת
+ * נספח, "שלח את זה במייל לדני" לוקח את הקובץ האחרון), והתשובה נאמרת בשיחה. קובץ — קודם "קיבלתי, רגע אני מסתכל".
+ */
+async function fromChat(call, msg) {
+  const out = [];
+  if (call.ended) return out;
+  call.asked = false;
+  const file = Boolean(msg.file || msg.audio);
+  if (msg.file) emit(call, out, `קיבלתי את ${/image/.test(String(msg.file.mime ?? msg.kind ?? '')) || msg.kind === 'imageMessage' ? 'התמונה' : 'הקובץ'}, רגע אני מסתכל…`, 'progress');
+  remember(call, 'user', [msg.file ? `[שלח בוואטסאפ: ${msg.file.name || 'קובץ'}]` : '', msg.text ?? ''].filter(Boolean).join(' '));
+  try {
+    await withCall(sinkOf(call, out), () => WaBot.handleDirect({ ...msg, call: true }));
+  } catch (err) {
+    console.error('[משימון] 📞 הודעה מהצ׳אט בזמן שיחה נכשלה:', err.message);
+    emit(call, out, FAILED, 'reply');
+    return out;
+  }
+  if (!call.asked && !call.hangup && file) emit(call, out, 'מה לעשות עם זה?', 'prompt');
+  return out;
+}
+
 /** סוף השיחה: מה שעוד רץ ברקע — לוואטסאפ; סיכום של מה שבוצע — בוואטסאפ; שורה ביומן */
 async function end(call) {
   if (!call || call.ended) return;
   call.ended = true;
   calls.delete(call.id);
+  call.unregister?.();
   const sec = Math.round((Date.now() - call.startedAt) / 1000);
   log({ channel: 'private', chatId: call.chatId, userId: call.user.id, who: call.user.full_name, text: '[📞 שיחה]', action: 'voice_call', status: 'ok',
     result: `השיחה הסתיימה · ${sec} שנ׳ · ${call.turns} משפטים · ${call.done.length} פעולות` });

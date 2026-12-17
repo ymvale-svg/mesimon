@@ -5,6 +5,7 @@
  * OpenAI (‎OPENAI_API_KEY‎ — אותו מפתח של התמלול): ‎/v1/audio/speech‎, MP3.
  *   המודל: ‎OPENAI_TTS_MODEL‎ (ברירת מחדל ‎gpt-4o-mini-tts‎) · הקול: ‎OPENAI_TTS_VOICE‎ (ברירת מחדל ‎ash‎).
  * בלי מפתח — ‎isEnabled() === false‎, והדפדפן מקריא בעצמו (‎speechSynthesis‎, איכות לפי המכשיר).
+ * ‎speakPcm‎ — PCM גולמי לשיחת וואטסאפ (‎wa-calls.js‎).
  * הטקסט לא נשמר — נשלח להקראה, והשמע חוזר ישר לשיחה.
  */
 const URL = 'https://api.openai.com/v1/audio/speech';
@@ -32,4 +33,19 @@ async function speak(text) {
   return { buf: Buffer.from(await res.arrayBuffer()), mime: 'audio/mpeg' };
 }
 
-module.exports = { isEnabled, speak };
+/** ‎{ pcm, rate }‎ — PCM גולמי (24kHz מונו ‎Int16LE‎) לשיחת וואטסאפ, בלי פענוח MP3 */
+async function speakPcm(text) {
+  if (!isEnabled()) throw new Error('ההקראה אינה מוגדרת (OPENAI_API_KEY)');
+  const input = String(text ?? '').trim().slice(0, MAX_CHARS);
+  if (!input) throw new Error('אין מה להקריא');
+  const res = await fetch(URL, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${key()}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: model(), voice: voice(), input, instructions: INSTRUCTIONS, response_format: 'pcm' }),
+    signal: AbortSignal.timeout(30000)
+  });
+  if (!res.ok) throw new Error(`OpenAI (הקראה) החזיר ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  return { pcm: Buffer.from(await res.arrayBuffer()), rate: 24000 };
+}
+
+module.exports = { isEnabled, speak, speakPcm };

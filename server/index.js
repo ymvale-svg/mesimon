@@ -28,6 +28,7 @@ const Claude = require('./integrations').Claude;
 const LoadMonitor = require('./core').LoadMonitor;
 const AiTasks = require('./tasks').AiTasks;
 const WaBot = require('./whatsapp').WaBot;
+const WaCallLine = require('./whatsapp').WaCallLine;
 const { router } = require('./api').Api;
 const Today = require('./today').Today;
 const GContacts = require('./phonebook').GoogleContacts;
@@ -150,6 +151,8 @@ server.listen(PORT, HOST, () => {
     // 🎥 הצינור היחיד מ-Timeless: סבב כל 5 דקות, והפגישות נשמרות במשימון
     TimelessStore.start();
     WaBot.start();
+    // 📞 שיחות וואטסאפ לבוט (‎wa_calls_enabled‎) — בודק כל 30 שניות
+    WaCallLine.start();
     // משימות כפולות במחלקה — סריקה פעם ביום (פרק 11ב)
     Dupes.start();
     // 📎 פענוח קבצים גדולים מהמייל לפי בקשה — קובץ אחד בכל פעם

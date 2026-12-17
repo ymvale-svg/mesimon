@@ -248,3 +248,42 @@ test('ה-AI נכשל — לא נתקעים: לבוט כמו שזה, והתשוב
   assert.deepEqual(out.map((x) => x.text), ['נשלח.', Call.MORE]);
   await Call.end(call);
 });
+
+// ---------------------------------------------------------------------------
+// 📎 מה שהעובד שולח בוואטסאפ בזמן השיחה — לשיחה
+
+test('הודעה בוואטסאפ בזמן השיחה — התשובה נאמרת בשיחה, לא נכתבת', async (t) => {
+  const wa = Fakes.whatsapp(t);
+  user({ phone: '972504100040' });
+  const spoken = [];
+  const { call } = Call.open('0504100040', { speak: (text) => spoken.push(text) });
+  // מגיעה מהצ׳אט, בניתוב הרגיל של הבוט
+  await Bot._internal.handleDirect({ phone: '972504100040', chatId: '972504100040@c.us', text: 'המשימות שלי', id: 'w-40' });
+  assert.deepEqual(spoken, ['אין לך משימות פתוחות.']);
+  assert.deepEqual(wa.texts(), []);
+  await Call.end(call);
+  // אחרי השיחה — שוב בוואטסאפ
+  await Bot._internal.handleDirect({ phone: '972504100040', chatId: '972504100040@c.us', text: 'המשימות שלי', id: 'w-41' });
+  assert.deepEqual(wa.texts(), ['אין לך משימות פתוחות 🎉']);
+});
+
+test('קובץ בוואטסאפ בזמן השיחה — "קיבלתי, רגע אני מסתכל", ומה שהבוט קרא נאמר', async (t) => {
+  Fakes.whatsapp(t);
+  user({ phone: '972504100041' });
+  const spoken = [];
+  const { call } = Call.open('0504100041', { speak: (text, kind) => spoken.push({ text, kind }) });
+  const seen = [];
+  t.mock.method(Bot, 'handleDirect', async (msg) => {
+    seen.push(msg);
+    await Base.react({ chatId: msg.chatId, id: msg.id }, '🧐');
+    await Base.sendButtons(msg.chatId, '📄 זו קבלה של *אלומיניום הצפון* מ-10/08/2026, 3 שורות. לקלוט כקבלת סחורה?', [BTN.yes, BTN.no]);
+  });
+  const file = { name: 'קבלה.pdf', mime: 'application/pdf', url: 'http://x/1' };
+  await Bot._internal.handleDirect({ phone: '972504100041', chatId: '972504100041@c.us', file, kind: 'documentMessage', id: 'w-42' });
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].call, true);
+  assert.equal(seen[0].file, file);
+  assert.deepEqual(spoken.map((x) => x.text), ['קיבלתי את הקובץ, רגע אני מסתכל…', 'קורא את המסמך…', 'זו קבלה של אלומיניום הצפון מ-10/08/2026, 3 שורות. לקלוט כקבלת סחורה?']);
+  assert.deepEqual(call.buttons, [BTN.yes, BTN.no], '"כן" בקול יענה על השאלה הזו');
+  await Call.end(call);
+});

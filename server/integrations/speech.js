@@ -278,8 +278,9 @@ async function attempt(p, buf, mime) {
  *
  * @returns {Promise<{text: string, used: object|null, attempts: object[], all: Promise<object[]>|null}>}
  */
-async function transcribeDetailed(buf, mime, { compare = false } = {}) {
-  const ready = ordered().filter((p) => p.ready());
+async function transcribeDetailed(buf, mime, { compare = false, order = null } = {}) {
+  // ‎order‎ — סדר אחר לקריאה הזו (📞 בשיחה — קודם המהיר; ivrit.ai על RunPod "מתעורר" לאט)
+  const ready = (order ? [...ordered()].sort((a, b) => rank(order, a.key) - rank(order, b.key)) : ordered()).filter((p) => p.ready());
   if (!ready.length) throw new Error('תמלול הודעות קוליות אינו מוגדר (RUNPOD_API_KEY, OPENAI_API_KEY או GOOGLE_SPEECH_API_KEY)');
   if (compare && ready.length > 1) {
     const running = ready.map((p) => attempt(p, buf, mime));
@@ -301,6 +302,8 @@ async function transcribeDetailed(buf, mime, { compare = false } = {}) {
   if (attempts.every((a) => a.error)) throw new Error(attempts.map((a) => `${a.name}: ${a.error}`).join(' · '));
   return { text: '', used: null, attempts, all: null };
 }
+
+const rank = (order, key) => { const i = order.indexOf(key); return i < 0 ? 99 : i; };
 
 /** תמלול של קובץ שמע. מחזיר טקסט, או מחרוזת ריקה כשלא נשמע דיבור */
 async function transcribe(buf, mime) {
