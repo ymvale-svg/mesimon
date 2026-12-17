@@ -10,6 +10,7 @@
  *   GET  /api/call/tts?text&callId — אותו דבר, בזרם (מתחיל לנגן מהבייטים הראשונים)
  *   POST /api/call/realtime       — 🎙️ ‎{ callId }‎ ← מפתח זמני לשיחה בזמן אמת (OpenAI Realtime) ‎{ secret, model }‎; 204 — השיחה הרגילה
  *   POST /api/call/:id/bot        — 🎙️ הכלי ‎ask_bot‎: ‎{ text, heard }‎ (‎heard‎ — התמלול המדויק, קודם) ← ‎{ lines, hangup }‎ (מה שהבוט כתב, נקי)
+ *   POST /api/call/:id/heard      — 🎓 ‎{ who: user|voice, text }‎ — לתמליל הלימוד (‎voice-review.js‎)
  *   POST /api/call/:id/may-end    — 🎙️ הכלי ‎end_call‎: ‎{ said }‎ ← ‎{ ok }‎ (רק כשהעובד נפרד במילים)
  *   POST /api/call/:id/voice      — 🎙️ הכלי ‎set_voice‎: ‎{ speed, gender, pause, address }‎ ← ‎{ voice }‎
  *
@@ -134,6 +135,14 @@ function register(router) {
       x.call.speak = (text, kind) => x.pending.push({ text, kind, voice: x.call.voice });
       sendJson(res, 200, { lines, hangup: Boolean(x.call.hangup) });
     } finally { release(); }
+  });
+
+  // 🎙️ מה שנאמר בשיחה בזמן אמת (העובד / הקול) — לתמליל הלימוד
+  router.post('/api/call/:id/heard', async (req, res, ctx) => {
+    const x = mine(ctx);
+    const b = await readJson(req);
+    WaCall.heard(x.call, String(b.who ?? ''), String(b.text ?? '').slice(0, 600));
+    sendJson(res, 200, { ok: true });
   });
 
   // 🎙️ ‎end_call‎ — מותר רק כשהעובד נפרד במילים (‎WaCall.mayEnd‎); אחרת ממשיכים

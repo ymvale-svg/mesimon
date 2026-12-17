@@ -418,14 +418,14 @@
       case 'input_audio_buffer.speech_stopped': rt.heardWait = new Promise((res) => { rt.heardDone = res; }); break;
       case 'conversation.item.input_audio_transcription.completed': {
         const said = String(ev.transcript ?? '').trim();
-        if (said) { line(said, 'me'); rt.heard = { text: said, at: Date.now() }; rt.saidLast = said; }
+        if (said) { line(said, 'me'); rt.heard = { text: said, at: Date.now() }; rt.saidLast = said; void post(`/api/call/${state.callId}/heard`, { who: 'user', text: said }).catch(() => {}); }
         rt.heardDone?.(); rt.heardDone = null;
         break;
       }
       case 'response.output_audio_transcript.delta': case 'response.audio_transcript.delta':
         avatar('talking'); status('מדבר…'); rtLine(ev.item_id).textContent += ev.delta || ''; logEl.scrollTop = logEl.scrollHeight; break;
       case 'response.output_audio_transcript.done': case 'response.audio_transcript.done':
-        if (ev.transcript) { rtLine(ev.item_id).textContent = ev.transcript; state.last = ev.transcript; } break;
+        if (ev.transcript) { rtLine(ev.item_id).textContent = ev.transcript; state.last = ev.transcript; void post(`/api/call/${state.callId}/heard`, { who: 'voice', text: ev.transcript }).catch(() => {}); } break;
       case 'response.done': if (!state.ended) { avatar(state.muted ? '' : 'listening'); status(state.muted ? '🔇 מושתק — הבוט ממשיך ולא שומע אותך' : `מקשיב… ${timer()}`); }
         if (state.endAfter) setTimeout(() => void hangUp(String(state.endAfter)), 1500); break;
       case 'response.function_call_arguments.done': await rtTool(ev); break;

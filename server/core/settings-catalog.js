@@ -104,6 +104,8 @@ const FORM = {
   // 🏢 הארגון
   wa_calls_enabled: { tab: 'org', label: "📞 הבוט עונה לשיחות בוואטסאפ (ניסיון)", hint: "מתקשרים למספר של הבוט בוואטסאפ, והוא עונה ומדבר — רק למי שברשימה \"מי יכול להתקשר\". צריך: Calls פתוח ב-Green API של הבוט, ו-OPENAI_API_KEY בשרת (הקראה ותמלול)" },
   voice_call_priority_companies: { tab: 'org', label: "📞 שיחה קולית: חברות בפריוריטי", hint: "בשיחה הבוט מציע וכותב רק לחברות האלה (קודים מופרדים בפסיק). ברירת המחדל: חברת ההדגמה test11. ריק = כמו בוואטסאפ. בוואטסאפ עצמו — אין שינוי" },
+  voice_call_review: { tab: 'org', label: '🎓 שיחה קולית — לומד מאי-הבנות', hint: 'אחרי שיחה שהיו בה חזרות, תיקונים ("לא הבנת") או תקלה — AI עובר עליה: לקח אישי נכנס מיד לשיחה הבאה של העובד, ולקח כללי נפתח כ-PR לסקיל (מיזוג — ידני). יומן — 30 יום' },
+  voice_review_repo: { tab: 'org', label: '🎓 שיחה קולית — מאגר ה-PR של הלקחים', hint: 'owner/repo ב-GitHub. צריך GITHUB_TOKEN בשרת (Contents + Pull requests). בלי — הלקחים נשמרים ביומן בלבד' },
   voice_call_realtime: { tab: 'org', label: '📞 שיחה קולית — בזמן אמת (OpenAI Realtime)', hint: 'שיחה קולחת: המודל שומע ומדבר בקול, והבוט עושה את העבודה. כבוי — השיחה הרגילה (תמלול, בוט, הקראה). צריך OPENAI_API_KEY בשרת' },
   voice_call_users: { tab: 'org', label: "📞 שיחה קולית עם הבוט (ניסיון): מי יכול להתקשר", hint: "המסך /call.html — מדברים עם הבוט, והוא שואל ועושה כמו בוואטסאפ. ריק = מנהל המערכת הראשי בלבד · * = כל העובדים · או רשימת כתובות מייל מופרדות בפסיק" },
   priority_fast_mode: { tab: 'org', label: "⚡ פריוריטי בבוט: קבלת סחורה ודרישת רכש מהירות", hint: "דלוק: כל עובד בוחר בפעם הראשונה מהירה / רגילה (טיוטא אחת לפני הכתיבה, ובלי שאלות באמצע). כבוי — רק התהליך הרגיל" },
@@ -250,6 +252,7 @@ const PERSONAL = {
   projectOrder: { ui: false }, trackerProject: { ui: false }, trackerScope: { ui: false }, trackerColumns: { ui: false },
   trackerCollapsed: { ui: false }, homeLayout: { ui: false }, homeProject: { ui: false }, calendarUsers: { ui: false }, calendarDock: { ui: false },
   whatsNewSeenAt: { ui: false },
+  callLessons: { label: '🎓 שיחה קולית — מה הבוט למד מהשיחות של העובד (‎voice-review.js‎)', ui: false },
   callVoice: { label: '📞 שיחה קולית — מהירות הקול, קול, סגנון וכמה לחכות לסוף משפט (‎voice-host.js‎)', ui: false }
 };
 
