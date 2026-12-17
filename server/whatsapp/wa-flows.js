@@ -1170,6 +1170,9 @@ async function flowReplyAsk({ actor, dry, kind, startReply, state, t }) {
 async function flowEmailPick({ actor, composeTo, dry, kind, out, startEmail, state, t }) {
   if (kind === 'email_pick' && Claude.isEnabled() && WaActions.allowed(actor, 'send_email')) {
     const pick = state.draft;
+    // כפתור הנמען — הכיתוב הוא התשובה
+    const b = (pick.buttons ?? []).findIndex((x) => WaUi.sameLabel(t, x));
+    if (b >= 0 && pick.candidates[b]) return composeTo(pick.candidates[b], pick.request, pick.taskId ?? null);
     if (/^\d{1,2}$/.test(t) && pick.candidates.length) {
       const c = pick.candidates[Number(t) - 1];
       if (!c) return out(`בחרו מספר מ-1 עד ${pick.candidates.length}.`, {}, { action: 'send_email', status: 'unclear', result: 'מספר לא ברשימה' });

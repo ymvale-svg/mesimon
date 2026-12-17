@@ -16,6 +16,7 @@ const Gmail = require('../integrations').Gmail;
 const Speech = require('../integrations').Speech;
 const WaActions = require('./wa-actions');
 const WaQuestions = require('./wa-questions');
+const WaUi = require('./wa-ui');
 
 
 const GROUP_SKILL = Paths.skill('whatsapp-group-to-tasks.md');
@@ -629,14 +630,27 @@ function splitMessage(text, max = 3500) {
 const PICK_SHOWN = 8;
 
 
+/**
+ * עד 3 נמענים — כפתור לכל אחד (יומן 17.12.26: "השיבו במספר" נתקע בשיחה קולית). הכיתוב — השם; שמות זהים — עם החברה / המייל.
+ * יותר מ-3 — ‎[]‎ (רשימה ושם מלא).
+ */
+function pickButtons(candidates) {
+  if (candidates.length < 2 || candidates.length > 3) return [];
+  const names = candidates.map((c) => c.name || c.email || '');
+  const full = new Set(names).size === names.length ? names : candidates.map((c) => [c.name, c.organization || c.email].filter(Boolean).join(' · '));
+  const btns = WaUi.labels(full);
+  return new Set(btns).size === btns.length ? btns : [];
+}
+
 function pickText(name, candidates) {
   const shown = candidates.slice(0, PICK_SHOWN);
+  const buttons = pickButtons(candidates).length > 0;
   return [
     `מצאתי ${candidates.length > PICK_SHOWN ? `${candidates.length}` : shown.length} בשם "${name}". למי מהם?`,
     ...shown.map((c, i) => `${i + 1}. ${c.name}${c.organization ? ` · ${c.organization}` : ''}${c.type === 'user' ? ' · עובד/ת בארגון' : c.email ? ` · ${c.email}` : ''}`),
     candidates.length > PICK_SHOWN ? `ועוד ${candidates.length - PICK_SHOWN} — כתבו שם מלא או את שם החברה.` : null,
     '',
-    'השיבו במספר, או כתבו שם מלא.'
+    buttons ? 'בחרו בכפתור, או כתבו שם מלא.' : 'השיבו במספר, או כתבו שם מלא.'
   ].filter((l) => l !== null).join('\n');
 }
 
@@ -791,5 +805,5 @@ const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
 const stripInvisible = (text) => String(text ?? '').replace(INVISIBLE, '');
 
 module.exports = {
-  stripInvisible, waFormat, appRoot, sendFileTo, withCall, outsideCall, callFor, registerCall, callRunner, BACKLOG_DAYS, isLinked, NOT_LINKED, refreshState, staleIncoming, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, CHAT_SKILL, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, unmarkDone, usableClosure, userByPhone, WALK, workHours
+  stripInvisible, waFormat, appRoot, sendFileTo, withCall, outsideCall, callFor, registerCall, callRunner, BACKLOG_DAYS, isLinked, NOT_LINKED, refreshState, staleIncoming, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, CHAT_SKILL, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickButtons, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, unmarkDone, usableClosure, userByPhone, WALK, workHours
 };
