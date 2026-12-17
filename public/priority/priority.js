@@ -2323,7 +2323,7 @@
             <b>${esc(m.suppliers[0]?.des || (m.vat ? `ח.פ. ${m.vat}` : 'ספק לא מזוהה'))}</b>
             <span class="small">חשבונית <span class="ltr-inline">${esc(m.number || '—')}</span>${m.total ? ` · ₪${shekel(m.total)}` : ''}${m.date ? ` · ${esc(dm(m.date))}` : ''}</span>
             <span class="small ${n ? '' : 'muted'}">${n ? `${n} ${n === 1 ? 'שורה' : 'שורות'} של הספק כאן` : 'אין כאן שורה של הספק'} · <a href="${esc(m.file)}" target="_blank" rel="noopener">צפייה</a></span>
-            ${m.suppliers.length ? `<button type="button" class="btn small pay-inbox-go" title="לפתוח ממנה חשבונית ספק מרכזת בפריוריטי — בלי שיוך לתשלום">${ui('invoice')}<span>חשבונית ספק</span></button>` : ''}</li>`;
+            ${m.suppliers.length ? `<button type="button" class="pay-mail-big pay-inbox-go" title="לפתוח ממנה חשבונית ספק מרכזת בפריוריטי — בלי שיוך לתשלום" aria-label="חשבונית ספק מ-${esc(m.number || 'החשבונית')} — לפתוח בפריוריטי">${ui('invoice')}<span>חשבונית ספק</span></button>` : ''}</li>`;
         }).join('') : '<li class="muted small">אין חשבוניות פתוחות באינבויס.</li>';
         filterInbox();   // מה שהוקלד בזמן הטעינה
       }).catch(() => { if (list) list.innerHTML = '<li class="muted small">האינבויס לא זמין כרגע.</li>'; });
