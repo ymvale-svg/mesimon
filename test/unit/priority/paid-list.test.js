@@ -205,6 +205,22 @@ test('🏦 האסמכתא בבנק (16.12.26): העברה — שורת החוב�
   assert.equal(d.bankLine.ref, '0099400', 'האסמכתא בבנק — גם לעובד (בלי פרטי החשבון של הספק)');
 });
 
+test('🔒 שורת הבנק לעובד שאינו מורשה לתשלומים: רק התאריך והאסמכתא — בלי חשבון החברה, שם הבנק ותיאור השורה (גם באקסל)', async () => {
+  seed();
+  bankLine('2026-12-16', 1180, '0099400', 'העברה לאפקון');
+  const w = PaidList.report(actor(worker), { today: TODAY }).items.find((p) => p.ref === 'BT1');
+  assert.deepEqual(w.bank, { date: '2026-12-16', ref: '0099400' });
+  const d = await PaidList.detail(actor(worker), `${CO()}:BT:BT1`);
+  assert.deepEqual(d.bankLine, { date: '2026-12-16', ref: '0099400' });
+  const e = PaidList.report(actor(exec), { today: TODAY }).items.find((p) => p.ref === 'BT1');
+  assert.deepEqual([e.bank.account, e.bank.details], ['91012742', 'העברה לאפקון'], 'מורשה תשלומים — הכל');
+  const seen = [];
+  const orig = Xlsx.buildBook;
+  Xlsx.buildBook = (sheets) => { seen.push(...sheets); return Buffer.from('x'); };
+  try { PaidList.toXlsx(PaidList.report(actor(worker), { today: TODAY })); } finally { Xlsx.buildBook = orig; }
+  assert.ok(!JSON.stringify(seen).includes('91012742'), 'חשבון החברה לא באקסל של עובד');
+});
+
 test('🔁 הוראות קבע — גם מה שכבר הותאם לחשבונית: ‎syncStanding‎ קורא את כל "הת" מכרטיסי הספקים; אחר כך — 10 ימים אחורה', async (t) => {
   reset();
   const SP = require('../../../server/priority/supplier-payments');
