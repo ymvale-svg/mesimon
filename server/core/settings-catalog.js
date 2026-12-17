@@ -105,6 +105,7 @@ const FORM = {
   wa_calls_enabled: { tab: 'org', label: "📞 הבוט עונה לשיחות בוואטסאפ (ניסיון)", hint: "מתקשרים למספר של הבוט בוואטסאפ, והוא עונה ומדבר — רק למי שברשימה \"מי יכול להתקשר\". צריך: Calls פתוח ב-Green API של הבוט, ו-OPENAI_API_KEY בשרת (הקראה ותמלול)" },
   voice_call_priority_companies: { tab: 'org', label: "📞 שיחה קולית: חברות בפריוריטי", hint: "בשיחה הבוט מציע וכותב רק לחברות האלה (קודים מופרדים בפסיק). ברירת המחדל: חברת ההדגמה test11. ריק = כמו בוואטסאפ. בוואטסאפ עצמו — אין שינוי" },
   voice_call_review: { tab: 'org', label: '🎓 שיחה קולית — לומד מאי-הבנות', hint: 'אחרי שיחה שהיו בה חזרות, תיקונים ("לא הבנת") או תקלה — AI עובר עליה: לקח אישי נכנס מיד לשיחה הבאה של העובד, ולקח כללי נפתח כ-PR לסקיל (מיזוג — ידני). יומן — 30 יום' },
+  bot_fix_repo: { tab: 'org', label: '🛠 תיקונים לבוט — המאגר למיזוג', hint: 'owner/repo ב-GitHub. כשמנהל המערכת מאשר תיקון בבוט — הוא ממוזג מיד, אחרי שהבדיקות בענף עברו. צריך GITHUB_TOKEN בשרת (Contents: כתיבה, Checks: קריאה). בלי — המיזוג בסבב הבא של הסוקר (עד שעה)' },
   voice_review_repo: { tab: 'org', label: '🎓 שיחה קולית — מאגר ה-PR של הלקחים', hint: 'owner/repo ב-GitHub. צריך GITHUB_TOKEN בשרת (Contents + Pull requests). בלי — הלקחים נשמרים ביומן בלבד' },
   voice_call_realtime: { tab: 'org', label: '📞 שיחה קולית — בזמן אמת (OpenAI Realtime)', hint: 'שיחה קולחת: המודל שומע ומדבר בקול, והבוט עושה את העבודה. כבוי — השיחה הרגילה (תמלול, בוט, הקראה). צריך OPENAI_API_KEY בשרת' },
   voice_call_users: { tab: 'org', label: "📞 שיחה קולית עם הבוט (ניסיון): מי יכול להתקשר", hint: "המסך /call.html — מדברים עם הבוט, והוא שואל ועושה כמו בוואטסאפ. ריק = מנהל המערכת הראשי בלבד · * (או המילים כל העובדים) = כל העובדים · או רשימת כתובות מייל מופרדות בפסיק" },
@@ -173,6 +174,7 @@ const HIDDEN = {
 
 /** מצב פנימי של הקוד — לא הגדרה. מפתחות מדויקים */
 const INTERNAL = new Set([
+  'bot_fixes', 'bot_fix_scanned_until', // 🛠 תיקונים אוטומטיים לבוט — מה הוצע, אושר, מוזג; ועד מתי נסרק היומן (‎bot-review.js‎)
   'telegram_session', // ✈️ מפתח ההתחברות של חשבון הטלגרם של הבוט — מוצפן (‎integrations/telegram.js‎)
   'agents_health_last', 'ai_morning_last', 'boot_count', 'dup_scan_last', 'installed_at', 'mail_remind_since',
   'migr_bot_pilot_open', 'migr_memory_always_on', 'migr_memory_conservative', 'org_merge_last', 'org_merge_rounds', 'org_refresh_last',
@@ -196,7 +198,10 @@ const INTERNAL = new Set([
   'payments_not_this',      // ❌ "לא זה" — תשלום שהכספים דחו לשורה בלוח התשלומים, לא יוצע לה שוב — payments-paid.js
   'payments_run_closed', // 🔒 הרשימה ל-15 נסגרה: איזה 15, מי ומתי, ומה היה בה — מה שמגיע אחר כך עובר ל-15 הבא (payments.js)
   'payments_pay_day_moved', // 📅 שורות בלוח התשלומים שהכספים העבירו ל-15 אחר (מ→אל) — payments.js
+  'payments_movers', // 🙋 עובדים שמנהל המחלקה הרשה להם להזיז תשלומים ל-15 אחר (מי הרשה ומתי) — payments.js
   'payments_notify_from', // 💰 מאיזה יום שולחים "שולם" / "לא שולם ב-15" — payments-notify.js
+  'payments_paid_day', // ☀️ באיזה יום רץ "שולם" (הסבב היומי) — payments.js; מייל הבוקר יוצא אחריו
+  'payments_digest_last', // ☀️ באיזה יום יצא מייל הבוקר "תשלומים ששולמו" — payments-digest.js
   'priority_waiting_state', // ✍️ מתי רץ הסבב האחרון של "ממתין לאישורך", ומה נכשל
   'priority_users_cache', // 👥 רשימת משתמשי פריוריטי, ליום — שורדת הפעלה מחדש של השרת (integrations/priority.js, 02.12.26)
   'payment_invoices_seen', // 💰 "שולם": מתי נקראו כל חשבוניות הספק (פעם בשבוע) ומאז רק מה שהוקלד — payments-paid.js, 03.12.26

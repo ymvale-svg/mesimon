@@ -293,3 +293,56 @@ test('אינסטינקט — בלי השורה (כמו קודם)', async (t) => 
   const out = wa.calls.filter((c) => c.body?.chatId === `${Instinct.DEFAULT_PHONE}@c.us`);
   assert.doesNotMatch(out[0].body.message, /לא קשורה לשיחה הקודמת/);
 });
+
+// ---------------------------------------------------------------------------
+// 🔒 אבטחה 16.12.26: ספק בלי ציטוט — בקשה של עובד א' פגה, התור משתחרר והבקשה של עובד ב' יוצאת. התשובה המאוחרת
+// לבקשה של א' (בלי ציטוט) לא נמסרת אוטומטית ל-ב' — עוברת לסיווג; לא שויכה — נחסמת, והמנהלים מקבלים התראה.
+// ---------------------------------------------------------------------------
+
+test('תשובה מאוחרת לבקשה שפגה לא מגיעה לעובד הבא בתור (Meta AI)', async (t) => {
+  const wa = setup(t);
+  const a = person();
+  const b = person();
+  await say(a.phone, 'אינסטינקט, מתי הטיסה שלי ליפן?');
+  await say(b.phone, 'אינסטינקט, מה השעה בניו יורק?');
+  await settle();
+  const first = D.get("SELECT id FROM instinct_requests WHERE user_id = ?", a.id).id;
+  await Instinct._internal.expire(first);
+  await settle();
+  assert.equal(toMeta(wa).length, 2, 'הבקשה של ב׳ יצאה');
+  const before = toUser(wa, b).length;
+  await fromMeta('הטיסה שלך ליפן יוצאת מחר ב-10:00');
+  await settle();
+  // ‏ב׳ גם מנהל מערכת בבדיקה — מקבל רק את ההתראה למנהלים (🤖 ⚠️), לא את התשובה עצמה
+  const got = toUser(wa, b).slice(before).map((c) => c.body?.message ?? '');
+  assert.ok(!got.some((m) => /ליפן/.test(m) && !m.startsWith('🤖')), 'התשובה של א׳ לא הגיעה ל-ב׳');
+  assert.ok(got.some((m) => m.startsWith('🤖') && /פג זמנה/.test(m)), 'המנהלים קיבלו התראה');
+});
+
+test('תשובה מאוחרת שה-AI שייך לבקשה שפגה — לעובד שביקש; התשובה של ב׳ — ל-ב׳', async (t) => {
+  const wa = setup(t);
+  const a = person();
+  const b = person();
+  await say(a.phone, 'אינסטינקט, מתי הטיסה שלי ליפן?');
+  await say(b.phone, 'אינסטינקט, מה השעה בניו יורק?');
+  await settle();
+  const first = D.get("SELECT id FROM instinct_requests WHERE user_id = ?", a.id).id;
+  const second = D.get("SELECT id FROM instinct_requests WHERE user_id = ?", b.id).id;
+  await Instinct._internal.expire(first);
+  await settle();
+  Fakes.claude(t, (opts) => {
+    const msg = String(opts.content?.[0]?.text ?? '').split('ההודעה מהעוזר')[1] ?? '';
+    if (/ליפן/.test(msg)) return { request_id: first, asks_for_info: false, reason: 'הטיסה' };
+    if (/ניו יורק/.test(msg)) return { request_id: second, asks_for_info: false, reason: 'השעה' };
+    return { intent: 'instinct', request: '', ready: true, reply: '' };
+  });
+  await fromMeta('הטיסה שלך ליפן יוצאת מחר ב-10:00');
+  await settle();
+  await fromMeta('בניו יורק עכשיו 17:00');
+  await settle();
+  const msgs = (u) => toUser(wa, u).map((c) => c.body?.message ?? '');
+  assert.ok(msgs(a).some((m) => /ליפן/.test(m)), 'א׳ קיבל את התשובה שלו');
+  assert.ok(!msgs(b).some((m) => /ליפן/.test(m)), 'ב׳ לא קיבל את התשובה של א׳');
+  assert.ok(msgs(b).some((m) => /ניו יורק עכשיו/.test(m)), 'ב׳ קיבל את התשובה שלו');
+  assert.ok(!msgs(a).some((m) => /ניו יורק עכשיו/.test(m)));
+});

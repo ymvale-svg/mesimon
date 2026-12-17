@@ -70,11 +70,74 @@ test('שני קבצים ← "לקלוט כקבלת סחורה?" ← "לייצר 
   assert.match(out[0].body.caption, /קובץ אחד ללא כפיליות/);
 });
 
-test('אחרי ההצעה — "לא" לקבלת סחורה: הקבצים לא יוצאים לשום מקום', async (t) => {
+test('אחרי ההצעה — "לא" לקבלת סחורה: הקבצים לא יוצאים לשום מקום (אבל נשארים לבקשה שאחריה)', async (t) => {
   const { wa, u } = setup(t);
   await say(u.phone, '', PDF('c.pdf'));
   await say(u.phone, 'לא ❌');
   await settle();
   assert.equal(toInstinct(wa).length, 0);
+  assert.equal(Instinct.peekFile(u.id)?.url, 'https://x/c.pdf');
+});
+
+// סקירה 17.12.26: PDF מועבר ← "לקלוט כקבלת סחורה?" ← "לא" ← "פרק לי את המחירון הזה לאקסל". הבוט ענה "לא צורף קובץ"
+test('"לא" לקבלת סחורה ← "פרק לי את המחירון הזה לאקסל" — הקובץ יוצא עם הבקשה (אחרי אישור)', async (t) => {
+  const { wa, u } = setup(t);
+  await say(u.phone, '', { ...PDF('אשל כולל.pdf'), forwarded: true });   // הכיתוב = שם הקובץ ← ריק (‎receiveOne‎)
+  assert.match(wa.texts().join('\n'), /קבלת סחורה/);
+  await say(u.phone, 'לא ❌');
+  wa.clear();
+  await say(u.phone, 'פרק לי את המחירון הזה לאקסל עם עמודות מק"ט יחידת מידה ומחיר');
+  await settle();
+  assert.doesNotMatch(wa.texts().join('\n'), /צרף/, 'הקובץ לא אבד');
+  if (!toInstinct(wa).length) {
+    assert.match(wa.texts().join('\n'), /לשלוח את הקובץ לאינסטינקט/);
+    await say(u.phone, 'כן');
+    await settle();
+  }
+  const out = toInstinct(wa).filter((c) => c.method === 'sendFileByUrl');
+  assert.deepEqual(out.map((c) => c.body.urlFile), ['https://x/אשל כולל.pdf']);
+  assert.match(out[0].body.caption, /מחירון/);
+});
+
+test('ציטוט של קובץ ששלחו קודם, עם הוראה — הקובץ יוצא עם ההוראה', async (t) => {
+  const { wa, u } = setup(t);
+  await say(u.phone, '', { ...PDF('d.pdf'), id: 'file-d' });
+  await say(u.phone, 'לא ❌');
+  Instinct._internal.reset();   // עבר זמן — הקובץ כבר לא "ממתין"
+  wa.clear();
+  await say(u.phone, 'תפרק אותו לאקסל\n(בתגובה ל: "d.pdf")', { replyTo: { id: 'file-d', button: false } });
+  await settle();
+  const out = toInstinct(wa).filter((c) => c.method === 'sendFileByUrl');
+  assert.deepEqual(out.map((c) => c.body.urlFile), ['https://x/d.pdf']);
+  assert.match(out[0].body.caption, /לאקסל/);
+});
+
+test('ציטוט של קובץ עם "." — הבוט שואל מה לעשות, והתשובה יוצאת עם הקובץ (לא "הקובץ לא הגיע")', async (t) => {
+  const { wa, u } = setup(t);
+  await say(u.phone, '', { ...PDF('e.pdf'), id: 'file-e' });
+  await say(u.phone, 'לא ❌');
+  Instinct._internal.reset();
+  wa.clear();
+  await say(u.phone, '.\n(בתגובה ל: "e.pdf")', { replyTo: { id: 'file-e', button: false } });
+  assert.match(wa.texts().join('\n'), /קיבלתי את הקובץ 📎 מה לעשות איתו/);
+  assert.equal(toInstinct(wa).length, 0, 'עוד לא יצא');
+  await say(u.phone, 'פרק לאקסל עם מחירים');
+  await settle();
+  const out = toInstinct(wa).filter((c) => c.method === 'sendFileByUrl');
+  assert.deepEqual(out.map((c) => c.body.urlFile), ['https://x/e.pdf']);
+});
+
+test('ציטוט של הודעה שאינה קובץ — לא מביא קובץ', async (t) => {
+  const { wa, u } = setup(t);
+  await say(u.phone, '.\n(בתגובה ל: "משהו")', { replyTo: { id: 'not-a-file', button: false } });
+  await settle();
+  assert.equal(toInstinct(wa).length, 0);
   assert.equal(Instinct.peekFile(u.id), null);
+});
+
+// יומן 16.12.26: אלבום של שתי תמונות — "כתבו לי בטקסט 🙏" על הודעת האלבום, ואז ההצעה על התמונות
+test('אלבום — אין "כתבו לי בטקסט" על הודעת הפתיחה (התמונות מגיעות בנפרד)', async (t) => {
+  const { wa, u } = setup(t);
+  await say(u.phone, '', { kind: 'albumMessage' });
+  assert.doesNotMatch(wa.texts().join('\n'), /כתבו לי בטקסט/);
 });

@@ -165,6 +165,24 @@ test('"דרישת מלט 10 שקים" / "בוקר טוב, אני רוצה לעש
   assert.match(r.text, /מה צריך\?/);
 });
 
+test('"אני רוצה להתחיל דרישת רכש אחרת" — פותחת דרישה ריקה, ולא "לא הבנתי" (יומן 16.12.26)', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  Prefs.remember(u.id, { company: 'test11', project: { code: 'PR1', des: 'אלעד 49 צפון' }, warehouse: 'W1' });
+  Prefs.set(u.id, 'test11', 'demandCode', '01');
+  priority(t);
+  const edits = [];
+  H.claude(t, { edit: (input) => { edits.push(input); return { action: 'none', adds: [], updates: [], removes: [], question: 'לא הבנתי — מה תרצה להתחיל אחרת?' }; } });
+  const { say } = H.chat(t, u);
+  for (const text of ['אני רוצה להתחיל דרישת רכש אחרת', 'תפתח לי עוד דרישת רכש חדשה בבקשה']) {
+    const r = await say(text);
+    assert.doesNotMatch(r.text, /לא הבנתי/, text);
+    assert.match(r.text, /מה צריך\?/, text);
+    await say(BTN.cancel);
+  }
+  assert.equal(edits.length, 0, 'מילות הפתיחה לא נשלחו כפריטים');
+});
+
 test('🗣 משפט אחד: "דרישת רכש בחברת אשל הירדן, פרויקט נהריה, 10 שקי מלט" — ה-AI מפרק, ושום דבר לא נשאל שוב (17.12.26)', async (t) => {
   H.companies(t, 'test11');
   const u = H.worker();
@@ -747,6 +765,9 @@ test('מק"טים לבנייה: כל הפריטים לא בקטלוג — רק "
   H.assertButtons(r.buttons, ['לחכות לרכש ⏳', BTN.cancel]);
   r = await say('לחכות לרכש ⏳');
   assert.match(r.text, /הדרישה נשמרה ומחכה לרכש/);
+  // הבחירה נשמרת גם כשהדרישה מחכה לרכש — בדרישה הבאה לא נשאל שוב על החברה והפרויקט (יומן 17.12.26)
+  assert.equal(Prefs.lastCompany(u.id), 'test11');
+  assert.equal(Prefs.of(u.id, 'test11')?.project?.code, 'PR1');
 });
 
 test('מק"טים לבנייה — זיהוי: רק מק"ט חדש (שלא היה בבקשה), פעיל ובשם דומה', async (t) => {

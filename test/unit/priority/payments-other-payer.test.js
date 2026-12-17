@@ -54,6 +54,7 @@ test('🏢 הוראת תשלום ברבץ, העברה מאשל אחרי המסמ
   const mails = [];
   t.mock.method(Mailer, 'isEnabled', () => true);
   t.mock.method(Mailer, 'send', async (m) => { mails.push(m); return {}; });
+  { const S = require('../../../server/priority/priority-settings'); const cur = S.defaults(); t.mock.method(S, 'defaults', () => ({ ...cur, paidMail: 'instant' })); }   // מייל לכל מסמך (המצב הקודם) — בודקים את נוסח ההודעה
   D.setSetting(Notify.FROM_KEY, '2026-01-01');
   assert.equal(await Notify.paid(r.newlyPaid), 1);
   assert.match(mails[0].text, /BT26000500 \(מחשבון אשל הירדן — להחזיר לאשל\)/);
@@ -137,16 +138,18 @@ test('🔗 "שיוך לתשלום" מציע גם את התשלומים של אש
   assert.deepEqual(Payments.linkOptions(act(fin), `${OTHER}:receipt:GR9`).fromPayer, [], 'נתפס');
 });
 
-test('💰 הסכומים בראש הלוח (09.12.26): מה שזוהה ששולם (ירוק) — בממתין, אבל לא ב"לתשלום ב-15", לא ב"הכל" ולא בסה"כ; בנפרד ב-‎paidOut‎', async (t) => {
+test('🧹 מה שזוהה ששולם (ירוק, 17.12.26 — היה בממתין מ-09.12.26): לא בממתין, לא במועדים ולא בסה"כ; בחיפוש ("הכל") — "שולם"', async (t) => {
   reset(t);
   row(`${OTHER}:receipt:GR20`, { data: { amount: 1000 } });
   row(`${OTHER}:receipt:GR21`, { data: { amount: 5900 } });
   D.run(`UPDATE payment_items SET paid_how = 'guess', paid_at = '2026-11-20', payment_ref = 'BT9', paid_info = '{"kind":"BT","ambiguous":false}' WHERE ref = '${OTHER}:receipt:GR21'`);
   const r = await Payments.report(act(user({ role: 'admin' })), { today: '2026-12-02', bucket: '' });
-  assert.deepEqual(r.items.map((i) => i.docno).sort(), ['GR20', 'GR21'], 'שתיהן בממתין');
+  assert.deepEqual(r.items.map((i) => i.docno), ['GR20'], 'ישראל: "בלתשלום נמצא רק מה שלא שולם"');
   assert.deepEqual([r.byBucket['2026-12-15'].count, r.byBucket['2026-12-15'].ils], [1, 1000]);
   assert.deepEqual([r.totals.all.count, r.totals.all.ils], [1, 1000]);
-  assert.deepEqual([r.paidOut.count, r.paidOut.ils], [1, 5900]);
+  assert.equal(r.paidOut.count, 0);
+  const s = await Payments.report(act(user({ role: 'admin' })), { today: '2026-12-02', view: 'all', supplier: 'GR21' });
+  assert.deepEqual(s.items.map((i) => [i.docno, i.stage]), [['GR21', 'paid']], 'החיפוש האחד מוצא אותה — "שולם"');
   await Payments._idle();   // הרענון ברקע — לא ממשיך לתוך הבדיקה הבאה
 });
 

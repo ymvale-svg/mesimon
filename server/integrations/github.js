@@ -48,4 +48,24 @@ async function proposeFileChange({ repo, path, edit, title, body, message, day =
   return { url: pr.html_url, branch };
 }
 
-module.exports = { isEnabled, proposeFileChange };
+/**
+ * 🛠 מצב הבדיקות (Checks) על ראש הענף: ‎'success'‎ · ‎'pending'‎ (עוד רצות / עוד לא התחילו) · ‎'failure'‎ · ‎null‎ — אין ענף כזה.
+ */
+async function branchChecks(repo, branch) {
+  if (!isEnabled(repo)) throw new Error('GitHub אינו מוגדר (GITHUB_TOKEN)');
+  const r = await gh('GET', `/repos/${repo}/commits/${encodeURIComponent(branch)}/check-runs?per_page=100`);
+  if (!r) return null;
+  const runs = r.check_runs ?? [];
+  if (!runs.length || runs.some((x) => x.status !== 'completed')) return 'pending';
+  return runs.every((x) => ['success', 'skipped', 'neutral'].includes(x.conclusion)) ? 'success' : 'failure';
+}
+
+/** 🛠 ממזג ענף ל-‎base‎ (ברירת מחדל ‎main‎) — ה-sha של המיזוג (ריק — כבר בפנים). התנגשות / אין ענף — שגיאה */
+async function mergeBranch(repo, head, { base = 'main', message = '' } = {}) {
+  if (!isEnabled(repo)) throw new Error('GitHub אינו מוגדר (GITHUB_TOKEN)');
+  const r = await gh('POST', `/repos/${repo}/merges`, { base, head, ...(message ? { commit_message: message } : {}) });
+  if (r === null) throw new Error(`GitHub: אין ענף ${head}`);
+  return String(r.sha ?? '');
+}
+
+module.exports = { isEnabled, proposeFileChange, branchChecks, mergeBranch };

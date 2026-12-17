@@ -8,6 +8,7 @@ const Paths = require('../core').Paths;
 const D = require('../core').Db;
 const Claude = require('../integrations').Claude;
 const WhatsApp = require('../integrations').Whatsapp;
+const FileLinks = require('./wa-file-links');
 const Secrets = require('../core').Secrets;
 const Auth = require('../core').Auth;
 const Workdays = require('../core').Workdays;
@@ -15,6 +16,7 @@ const Gmail = require('../integrations').Gmail;
 const Speech = require('../integrations').Speech;
 const WaActions = require('./wa-actions');
 const WaQuestions = require('./wa-questions');
+const WaUi = require('./wa-ui');
 
 
 const GROUP_SKILL = Paths.skill('whatsapp-group-to-tasks.md');
@@ -667,14 +669,27 @@ function splitMessage(text, max = 3500) {
 const PICK_SHOWN = 8;
 
 
+/**
+ * עד 3 נמענים — כפתור לכל אחד (יומן 17.12.26: "השיבו במספר" נתקע בשיחה קולית). הכיתוב — השם; שמות זהים — עם החברה / המייל.
+ * יותר מ-3 — ‎[]‎ (רשימה ושם מלא).
+ */
+function pickButtons(candidates) {
+  if (candidates.length < 2 || candidates.length > 3) return [];
+  const names = candidates.map((c) => c.name || c.email || '');
+  const full = new Set(names).size === names.length ? names : candidates.map((c) => [c.name, c.organization || c.email].filter(Boolean).join(' · '));
+  const btns = WaUi.labels(full);
+  return new Set(btns).size === btns.length ? btns : [];
+}
+
 function pickText(name, candidates) {
   const shown = candidates.slice(0, PICK_SHOWN);
+  const buttons = pickButtons(candidates).length > 0;
   return [
     `מצאתי ${candidates.length > PICK_SHOWN ? `${candidates.length}` : shown.length} בשם "${name}". למי מהם?`,
     ...shown.map((c, i) => `${i + 1}. ${c.name}${c.organization ? ` · ${c.organization}` : ''}${c.type === 'user' ? ' · עובד/ת בארגון' : c.email ? ` · ${c.email}` : ''}`),
     candidates.length > PICK_SHOWN ? `ועוד ${candidates.length - PICK_SHOWN} — כתבו שם מלא או את שם החברה.` : null,
     '',
-    'השיבו במספר, או כתבו שם מלא.'
+    buttons ? 'בחרו בכפתור, או כתבו שם מלא.' : 'השיבו במספר, או כתבו שם מלא.'
   ].filter((l) => l !== null).join('\n');
 }
 
@@ -760,6 +775,23 @@ function emailText(p) {
 
 const appRoot = () => String(D.getSetting('public_url', '') || process.env.PUBLIC_URL || '').trim().replace(/\/+$/, '');
 
+/**
+ * 📄 שליחת קובץ לעובד: קודם בקישור זמני מהשרת שלנו (‎sendFileByUrl‎ — ההעלאה לשרת ה-media של Green API נתקעת מאז 9.12,
+ * ‎wa-file-links.js‎), ואם זה נכשל או שאין כתובת ציבורית — בהעלאה, כמו קודם.
+ */
+async function sendFileTo(ch, chatId, file) {
+  const root = appRoot();
+  if (root && /^https:\/\//.test(root) && file?.buf) {
+    try {
+      const token = FileLinks.put(file);
+      return await WhatsApp.call(ch, 'sendFileByUrl', { http: 'POST', body: { chatId, urlFile: FileLinks.urlOf(root, token, file.fileName), fileName: file.fileName || 'file', ...(file.caption ? { caption: file.caption } : {}) } });
+    } catch (err) {
+      console.error('[משימון] שליחת קובץ בקישור נכשלה — מנסה בהעלאה:', err.message);
+    }
+  }
+  return WhatsApp.sendFile(ch, chatId, file);
+}
+
 const taskLink = (id) => {
   const root = appRoot();
   return root ? `${root}/?task=${id}` : null;
@@ -812,5 +844,5 @@ const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
 const stripInvisible = (text) => String(text ?? '').replace(INVISIBLE, '');
 
 module.exports = {
-  noteIncomingCall, callerOf, ensureCallNotes, stripInvisible, waFormat, appRoot, withCall, outsideCall, callFor, registerCall, callRunner, BACKLOG_DAYS, isLinked, NOT_LINKED, refreshState, staleIncoming, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, CHAT_SKILL, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, unmarkDone, usableClosure, userByPhone, WALK, workHours
+  noteIncomingCall, callerOf, ensureCallNotes, stripInvisible, waFormat, appRoot, sendFileTo, withCall, outsideCall, callFor, registerCall, callRunner, BACKLOG_DAYS, isLinked, NOT_LINKED, refreshState, staleIncoming, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, CHAT_SKILL, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickButtons, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, unmarkDone, usableClosure, userByPhone, WALK, workHours
 };

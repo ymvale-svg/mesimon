@@ -1035,7 +1035,7 @@ CREATE INDEX IF NOT EXISTS idx_payment_items_stage ON payment_items(org_id, stag
 
 /*
  * 🧾 יומן הפעולות הכספיות בלוח התשלומים (‎priority/finance-audit.js‎, #376): מי, מתי, איזו חברה, מה (‎action‎:
- * payment-draft · mark-paid · unmark-paid · supplier-invoice · export-xlsx · close-run · reopen-run), השורה / המסמך, הסכום, הספק (קוד) וחשבון הבנק — ממוסך
+ * payment-draft · mark-paid · unmark-paid · supplier-invoice · export-xlsx · close-run · reopen-run · supplier-bank · move-pay-day · move-grant), השורה / המסמך, הסכום, הספק (קוד) וחשבון הבנק — ממוסך
  * (4 הספרות האחרונות בלבד). ‎status‎: ok, או ‎error:<קוד>‎ כשהפעולה נכשלה. רק מוסיפים — לא עורכים ולא מוחקים (נאכף ב-DB).
  * ‎user_id‎ בלי מפתח זר — מחיקת משתמש לא נוגעת ביומן (השם נשמר ב-‎user_name‎).
  */
@@ -2304,6 +2304,7 @@ const DEFAULT_SETTINGS = {
   wa_calls_enabled: false,                 // 📞 הבוט עונה לשיחות וואטסאפ (Green API Calls, ניסיון) — כבוי עד שמפעילים
   voice_call_priority_companies: 'test11', // 📞 בשיחה קולית — פריוריטי רק בחברת ההדגמה (17.12.26)
   voice_call_review: true,                // 🎓 שיחה קולית: לומד מאי-הבנות — לקחים אישיים מיד, כלליים ב-PR (17.12.26)
+  bot_fix_repo: 'ymvale-svg/mesimon', // 🛠 תיקונים לבוט: "כן" בבוט ← מיזוג מיד (צריך GITHUB_TOKEN בשרת)
   voice_review_repo: 'ymvale-svg/mesimon', // 🎓 המאגר ל-PR של הלקחים (צריך GITHUB_TOKEN בשרת)
   voice_call_realtime: true,              // 🎙️ שיחה קולית בזמן אמת (OpenAI Realtime, 17.12.26) — כבוי: השיחה הרגילה
   voice_call_users: '',                    // 📞 שיחה קולית עם הבוט (ניסיון, 17.12.26) — ריק = מנהל המערכת הראשי בלבד
@@ -2653,6 +2654,8 @@ function migrate() {
   addColumn('mail_goods_docs', 'linked_ref', "TEXT NOT NULL DEFAULT ''");
   addColumn('mail_goods_docs', 'net', 'REAL');
   addColumn('mail_goods_docs', 'allocation', "TEXT NOT NULL DEFAULT ''");
+  // 🧾 חשבונית מס? (17.12.26) 1 — כן · 0 — לא (חשבון תקופתי / עסקה — לא נפתחת ממנו חשבונית ספק) · NULL — נסרק לפני השדה
+  addColumn('mail_goods_docs', 'tax_invoice', 'INTEGER');
   // 📎 תיבת חשבוניות של משימון פריוריטי (03.12.26): ‎'invoices'‎ — משימון לא רואה אותה (‎Gmail.boxesOf‎); נסרקת רק לחשבוניות
   //    (‎priority/invoice-inbox.js‎). ריק — תיבה נוספת רגילה
   addColumn('mail_accounts', 'purpose', "TEXT NOT NULL DEFAULT ''");

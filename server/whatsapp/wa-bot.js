@@ -82,7 +82,7 @@ const Briefing = require('../meetings').Briefing;
 const Calendar = require('../meetings').Calendar;
 const Meetings = require('../meetings').Meetings;
 const Instinct = require('./instinct');
-const { noteIncomingCall, stripInvisible, appRoot, callFor, callRunner, isLinked, refreshState, staleIncoming, buttonReplyText, candidatesOf, chains, channel, checkState: checkStateRaw, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, HISTORY_TURNS, hooks, inHours, isConfigured, localDate, log, mailAlertUsers, markDone, unmarkDone, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, userByPhone, WALK, workHours } = require('./wa-base');
+const { noteIncomingCall, stripInvisible, appRoot, sendFileTo, callFor, callRunner, isLinked, refreshState, staleIncoming, buttonReplyText, candidatesOf, chains, channel, checkState: checkStateRaw, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, HISTORY_TURNS, hooks, inHours, isConfigured, localDate, log, mailAlertUsers, markDone, unmarkDone, onDirect, orgUsers, parseJson, PICK_SHOWN, pickButtons, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, userByPhone, WALK, workHours } = require('./wa-base');
 const { analyzeGroup, bindGroup, listGroups, notifyAdmins, processGroup, processGroups, prune, recipientOf, sanitizeGroup } = require('./wa-groups');
 const { batchDraft, batchText, CANCEL, FORWARD_MAX, LIST_SHOWN, PLAIN_FEATURES, PLAIN_GREETING, PLAIN_HELP, PLAIN_INSIGHTS, PLAIN_LIST, PLAIN_TODAY, RANGES, READ_ALOUD, READ_ALOUD_DOWN, YES, actionOf, addForward, chatOf, checkDraft, clearForwards, draftText, emptyChat, featuresText, findContactCards, formatList, forwardsOf, helpText, localDay, readAloudAllowed, readAloudFile, readAloudText, saveChat, shortDate, sourceOf, understand, unknownReplied, withForwards } = require('./wa-private');
 const { askUser, deliver, flushOutbox, messageUser, messageUserNow, notifyAssignment, sendFilesToUser } = require('./wa-tasks');
@@ -90,13 +90,33 @@ const { answerLike, busyFor, meetCoordRun, meetCoordTick, pushToUser, questionTt
 const { businessCommand, closeAlerted, closureDecision, confirmPending, contactOf, createFromDraft, draftEmail, findRecipients, splitNames, mailActionAlerts, mailAlertFor, mailAlerts, parseThreadAdd, resolveCc, solveText, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON } = require('./wa-mail');
 const { MENU, MENU_FREE_HINT, MENU_MORE, PLAIN_AGENTS, agentsText, cut, dayItems, isMenuButton, menuButtonOf, menuButtons, menuOptions, menuPick, menuText, moreMenuGroups, pairsOf, parseClosureCommand, parseSuggestionCommand, recordingReply, todayMessage, walkAction, walkButtons, walkText } = require('./wa-menu');
 const { flowReply, logoIntent, meetingAudioAllowed, meetingAudioTurn, meetingFollowups, processMeetingAudio, receiveMeetingAudio, timelessAudioTick, TRANSLATE } = require('./wa-meeting');
-const { CAL_WISH, itemList, taskWithCalendar, flowOnTaskCalendar, DRAFT_ONLY, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowPriorityTopic, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowTelegramSetup, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowIntentPurchase, flowPdList, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowCallMe, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels } = require('./wa-flows');
+const { CAL_WISH, itemList, taskWithCalendar, flowOnTaskCalendar, DRAFT_ONLY, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowPriorityTopic, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowTelegramSetup, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowIntentPurchase, flowPdList, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowCallMe, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnBotFix, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqQuantity, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels } = require('./wa-flows');
 
 const RECENT_FILE_MS = 15 * 60 * 1000;
 // הכפתור הוא בדיוק הבקשה ש-flowBoqFile מבין
 const BOQ_FILE_BTN = 'בדיקת כתב כמויות 📐';
 
 function rememberFile(userId, file) { recentFiles.set(userId, { file, at: Date.now() }); }
+
+/*
+ * 📎 קבצים לפי ההודעה שבה נשלחו — לציטוט: עובד ענה בציטוט על PDF ששלח ("." / "תפרק אותו לאקסל"), והבוט ענה "הקובץ עדיין
+ * לא הגיע אליי" (סקירה 17.12.26). ציטוט מביא רק את שם הקובץ, לא את הקובץ — אז זוכרים אותו כאן.
+ */
+const FILE_MSGS_MS = 60 * 60 * 1000;
+const FILE_MSGS_MAX = 10;
+const fileMsgs = new Map(); // userId → [{ id, file, at }]
+function rememberFileMsg(userId, id, file) {
+  if (!id || !file?.url) return;
+  const list = (fileMsgs.get(userId) ?? []).filter((x) => x.id !== id && Date.now() - x.at < FILE_MSGS_MS);
+  fileMsgs.set(userId, [...list, { id: String(id), file, at: Date.now() }].slice(-FILE_MSGS_MAX));
+}
+function quotedFileOf(userId, id) {
+  const hit = id ? (fileMsgs.get(userId) ?? []).find((x) => x.id === String(id)) : null;
+  return hit && Date.now() - hit.at < FILE_MSGS_MS ? hit.file : null;
+}
+// הטקסט בלי שורת הציטוט ‎(בתגובה ל: "…")‎ — ריק או סימן בלבד: אין הוראה
+const QUOTE_LINE = /\n?\(בתגובה ל: "[\s\S]*"\)\s*$/;
+const bareQuote = (text) => /^[\p{P}\p{S}\s]*$/u.test(String(text ?? '').replace(QUOTE_LINE, ''));
 
 function takeRecentFile(userId) {
   const r = recentFiles.get(userId);
@@ -475,6 +495,7 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
   { const r = await flowFormFillRequest({ actor, dry, out, t }); if (r !== NEXT) return r; }
   // 🛒 פנייה לספקים להצעת מחיר — הבקשה, השאלות, האישור, ואחרי הסיכום
   { const c = { actor, dry, keep, out, state, t }; const r = await flowOnRfq(c); if (r !== NEXT) return r; state = c.state; }
+  { const r = await flowRfqQuantity({ actor, dry, out, state, t }); if (r !== NEXT) return r; }
   { const r = await flowRfqSummary({ actor, out, t }); if (r !== NEXT) return r; }
   { const r = await flowRfqRequest({ actor, dry, out, state, t }); if (r !== NEXT) return r; }
   { const r = await flowRfqFollowup({ actor, dry, out, t }); if (r !== NEXT) return r; }
@@ -572,6 +593,7 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
   // 🎥 אחרי פגישה מוקלטת: "תפתח אותן" (במילים) על המשימות, ו"כן" / "לא" על שליחת הסיכום
   { const c = { actor, dry, keep, out, state, t }; const r = await flowOnMeetingTasks(c); if (r !== NEXT) return r; state = c.state; }
   { const c = { actor, dry, keep, out, state, t }; const r = await flowOnPlainMail(c); if (r !== NEXT) return r; state = c.state; }
+  { const c = { actor, dry, keep, out, state, t }; const r = await flowOnBotFix(c); if (r !== NEXT) return r; state = c.state; }
   // 📎 "לשלוח את הקובץ לאינסטינקט?" — כן / לא
   { const c = { actor, dry, keep, out, state, t, user }; const r = await flowOnInstinctFile(c); if (r !== NEXT) return r; state = c.state; }
   // 🎥 אחרי פגישה מוקלטת: "סיכום הפגישה", "משימות מהפגישה", "הקלטת הפגישה"
@@ -818,8 +840,9 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
       return ask(`לא מצאתי את "${[name, org].filter(Boolean).join(' · ')}" ${where}.${why ? `\n⚠️ ${why}` : ''}\nכתבו שם אחר, או את כתובת המייל.`, 'הנמען לא נמצא');
     }
     if (candidates.length > 1) {
-      return out(pickText(name || org, candidates), { draft: { kind: 'email_pick', name: name || org, request, candidates: candidates.slice(0, PICK_SHOWN), taskId } },
-        { action: 'send_email', status: 'unclear', result: `${candidates.length} נמענים אפשריים ל"${name || org}"` });
+      const buttons = pickButtons(candidates);
+      return out(pickText(name || org, candidates), { draft: { kind: 'email_pick', name: name || org, request, candidates: candidates.slice(0, PICK_SHOWN), buttons, taskId } },
+        { action: 'send_email', status: 'unclear', result: `${candidates.length} נמענים אפשריים ל"${name || org}"`, ...(buttons.length ? { buttons } : {}) });
     }
     return composeTo(candidates[0], request, taskId);
   };
@@ -1359,6 +1382,7 @@ async function handleDirectAs(msg) {
   // 🤖 קובץ באמצע שיחה עם אינסטינקט ("צרף את התמונה כאן") — אליו, עם ההקשר; לא "לקלוט כקבלת סחורה?" (באג 15.11.26).
   // "קבלת סחורה" בכיתוב — קבלת סחורה, כרגיל; אבל שאלה ("איך מוסיפים שורה בקבלת סחורה?") — לאינסטינקט (סקירה 14.12.26)
   // באמצע קבלת סחורה / דרישת רכש (נספחים, צילום רשימה) — הקובץ שלהן
+  if (msg.file) rememberFileMsg(user.id, msg.id, msg.file);
   if (msg.file && !msg.forwarded && Instinct.allowed(actor) && !GoodsReceipt.opens(text) && !GoodsReceipt.active(user.id, true)
     && !PurchaseDemand.active(user.id, true) && Instinct.inConversation(user.id)) {
     const question = Instinct.openQuestion(user.id);
@@ -1571,7 +1595,8 @@ async function handleDirectAs(msg) {
     grPassed = Boolean(r.pass);
     grNotice = r.note ?? '';
     // 📎 הצעת קבלת סחורה על קבצים ירדה, וההודעה היא בקשה אחרת ("לאחד אותם לקובץ אחד") — הקבצים זמינים לה (סקירה 7.12.26)
-    if (grPassed && r.offerFiles?.length && Instinct.allowed(actor)) for (const f of r.offerFiles) Instinct.offerFile(user.id, f);
+    // וגם אחרי "לא" להצעה — הקבצים לבקשה שאחריה ("פרק לי את המחירון לאקסל", סקירה 17.12.26)
+    if (r.offerFiles?.length && Instinct.allowed(actor)) for (const f of r.offerFiles) Instinct.offerFile(user.id, f);
     if (!grPassed) {
       await notice;
       // קובץ (ה-PDF לבדיקה) — לפני הטקסט, כדי שהשאלה "מאשר?" תהיה ההודעה האחרונה
@@ -1614,6 +1639,19 @@ async function handleDirectAs(msg) {
   // 🤖 קובץ — זמין לבקשה הכללית שאיתו או אחריו ("תמיר לי את זה ל-PDF")
   const instinctOn = Instinct.allowed(actor);
   if (instinctOn && msg.file && !msg.forwarded) Instinct.offerFile(user.id, msg.file);
+  // 📎 ציטוט של קובץ ששלחו קודם — הקובץ חוזר, והבקשה שבציטוט היא ההוראה עליו (העובד הצביע עליו — זה האישור).
+  // ציטוט בלי הוראה (".") — שואלים מה לעשות, והתשובה יוצאת עם הקובץ
+  const quotedFile = instinctOn && !msg.file && !msg.button && msg.replyTo?.id ? quotedFileOf(user.id, msg.replyTo.id) : null;
+  if (quotedFile) {
+    Instinct.offerFile(user.id, quotedFile, { asked: true });
+    if (bareQuote(text)) {
+      const ask = 'קיבלתי את הקובץ 📎 מה לעשות איתו?';
+      log({ ...base, text, action: 'instinct', status: 'unclear', result: `ציטוט של קובץ (${quotedFile.name || 'קובץ'}) בלי הוראה — נשאל מה לעשות`, reply: ask });
+      await notice;
+      await sendText(msg.chatId, ask);
+      return;
+    }
+  }
   if (!text && msg.file && instinctOn) {
     log({ ...base, text: `[📎 ${msg.file.name || msg.kind || 'קובץ'}]`, action: 'instinct', status: 'unclear', result: 'קובץ בלי הוראה — נשאל מה לעשות' });
     await sendText(msg.chatId, 'קיבלתי את הקובץ 📎 מה לעשות איתו?');
@@ -1630,6 +1668,11 @@ async function handleDirectAs(msg) {
     }
     log({ ...base, text: `[${msg.kind || 'קובץ'}]`, action: 'goods_receipt', status: 'denied', result: why });
     await sendText(msg.chatId, 'קיבלתי את הקובץ, אבל קבלת סחורה עוד לא פתוחה לך בבוט. אם צריך — פנו למנהל המערכת. בינתיים כתבו לי בטקסט 🙏');
+    return;
+  }
+  if (!text && msg.kind === 'albumMessage') {
+    // 🖼 אלבום — רק הודעת פתיחה; התמונות עצמן מגיעות מיד אחריה, כל אחת לבד (יומן 16.12.26: "כתבו לי בטקסט" לפני ההצעה על התמונות)
+    log({ ...base, text: '[albumMessage]', action: 'other', status: 'ok', result: 'אלבום — התמונות מגיעות בנפרד' });
     return;
   }
   if (!text) {
@@ -2045,7 +2088,7 @@ async function sendFiles(chatId, files, { user = null, base = {}, action = '', f
     callFor(chatId)?.file(f);
     try {
       const ch = channel();
-      if (ch) await WhatsApp.sendFile(ch, chatId, f);
+      if (ch) await sendFileTo(ch, chatId, f);
     } catch (err) {
       console.error('[משימון] שליחת קובץ מהבוט נכשלה:', err.message);
       log({ ...base, text: `[📄 ${f.fileName}]`, action, status: 'error', result: err.message });

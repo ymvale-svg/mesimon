@@ -344,6 +344,24 @@ function register(router) {
     const cos = Access.paymentCompanies(actor, Settings.companies().filter((c) => !c.test).map((c) => c.code));
     sendJson(res, 200, { items: Closing.inbox(cos) });
   });
+  // 🧾 מהאינבויס, בלי שורה (17.12.26): חשבונית ספק מרכזת מחשבונית מס — בלי שיוך לתשלום. ‎GET‎ — החלון; ‎POST‎ — טיוטא בפריוריטי
+  const inboxErr = (res, err) => {
+    if (!(err instanceof ToInvoice.ToInvoiceError)) throw err;
+    sendJson(res, err.status ?? 400, { error: err.message, link: err.link ?? null, ivnum: err.ivnum ?? null, need: err.need ?? null, suppliers: err.suppliers ?? null, duplicate: err.duplicate ?? null });
+  };
+  router.get('/api/priority/payments/closing/inbox/:id/invoice', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const sp = parseUrl(req).searchParams;
+    try { sendJson(res, 200, await ToInvoice.mailOptions(actor, ctx.params.id, { company: sp.get('company') || '', supname: sp.get('supname') || '' })); } catch (err) { inboxErr(res, err); }
+  });
+  router.post('/api/priority/payments/closing/inbox/:id/invoice', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, await ToInvoice.createFromMail(actor, ctx.params.id, { company: b?.company, supname: b?.supname, booknum: b?.booknum, date: b?.date, details: b?.details,
+        account: b?.account, allocation: b?.allocation, force: Boolean(b?.force), net: b?.net, part: b?.part, project: b?.project }));
+    } catch (err) { inboxErr(res, err); }
+  });
   router.get('/api/priority/payments/closing/inbox/:id/file', async (req, res, ctx) => {
     const actor = userOnly(ctx);
     if (!ToInvoice.allowed(actor)) throw forbidden('רק מחלקת כספים ומנהל המערכת');
@@ -383,6 +401,17 @@ function register(router) {
     const b = await readJson(req);
     try {
       sendJson(res, 200, await Payments.movePayDay(actor, b?.ref, b?.to));
+    } catch (err) {
+      if (!err.status) throw err;
+      sendJson(res, err.status, { error: err.message });
+    }
+  });
+  // 🙋 מנהל מחלקה מרשה לעובד במחלקה להזיז תשלומים: ‎{ userId, on }‎
+  router.post('/api/priority/payments/movers', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, Payments.setMover(actor, b?.userId, Boolean(b?.on)));
     } catch (err) {
       if (!err.status) throw err;
       sendJson(res, err.status, { error: err.message });

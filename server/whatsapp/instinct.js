@@ -517,13 +517,25 @@ function targetOf(msg) {
     if (last && open.every((r) => r.user_id === last.user_id && r.id < last.id)) return last;
   }
   // בקשה אחת בטיפול, או כמה — כולן של אותו עובד (בקשה ואחריה "בצבע כחול"): לו, לאחרונה
-  if (open.length && open.every((r) => r.user_id === open[0].user_id)) return open[0];
+  // 🔒 אבטחה 16.12.26: … אלא אם בקשה של עובד אחר פגה לא מזמן — ההודעה בלי ציטוט אולי התשובה המאוחרת שלה (‎lateRival‎)
+  if (open.length && open.every((r) => r.user_id === open[0].user_id)) return lateRival(open) ? null : open[0];
   if (!open.length) {
     // תשובה מאוחרת — לבקשה שפג זמנה לאחרונה
     const late = D.get("SELECT * FROM instinct_requests WHERE status = 'timeout' AND kind = 'request' ORDER BY id DESC LIMIT 1");
     if (late && Date.now() - new Date(late.sent_at).getTime() < cfg.LATE_MS) return late;
   }
   return null;
+}
+
+/**
+ * 🔒 ספק בלי ציטוט (אבטחה 16.12.26): בקשה של עובד אחר פגה ב-‎LATE_MS‎ האחרונות, ואחריה יצאה הבקשה הפתוחה (התור
+ * משתחרר כשפג הזמן). הודעה בלי ציטוט עכשיו — אולי התשובה המאוחרת לבקשה שפגה: לא מוסרים אותה אוטומטית לבקשה הפתוחה.
+ */
+function lateRival(open) {
+  if (provider().quotes || !open.length) return null;
+  const late = D.get("SELECT * FROM instinct_requests WHERE status = 'timeout' AND kind = 'request' AND user_id <> ? AND id < ? ORDER BY id DESC LIMIT 1",
+    open[0].user_id, open[0].id);
+  return late && Date.now() - new Date(late.sent_at || late.created_at).getTime() < cfg.LATE_MS ? late : null;
 }
 
 /** הודעה מאינסטינקט. לא נכנסת לניתוב — רק לכאן */
@@ -535,7 +547,8 @@ async function receive(msg) {
   }
   const row = targetOf(msg);
   if (row) return deliver(row, msg);
-  return unsolicited(msg);
+  const open = D.all("SELECT * FROM instinct_requests WHERE status = 'sent' AND kind IN ('request', 'answer', 'search') ORDER BY id DESC");
+  return unsolicited(msg, { ambiguous: Boolean(lateRival(open)) });
 }
 
 async function deliver(row, msg) {
@@ -642,13 +655,23 @@ function lastRecent() {
     new Date(Date.now() - cfg.LAST_MS).toISOString()) ?? null;
 }
 
-async function unsolicited(msg) {
+async function unsolicited(msg, { ambiguous = false } = {}) {
   const text = String(msg.text ?? '').trim();
   const base = { channel: 'private', chatId: msg.chatId, who: name(), text: (text || `[📎 ${msg.file?.name || 'קובץ'}]`).slice(0, 500), action: 'instinct' };
   // קובץ — אין טקסט לסווג: רק לפי מי ביקש לאחרונה (‎soleRecent‎)
   let c = text && !msg.file ? await classify(text) : { requestId: 0, asksForInfo: false, reason: 'קובץ יזום' };
+  // 🔒 בקשה של עובד אחר פגה לא מזמן (‎lateRival‎): רק מה שה-AI שייך — תשובה לבקשה שלו; לא שויך — לאף אחד (גם בספק שסומכים עליו)
+  if (ambiguous) {
+    const req = c.requestId ? rowById(c.requestId) : null;
+    if (req && req.kind === 'request' && ['sent', 'timeout'].includes(req.status) && !c.asksForInfo) return deliver(req, msg);
+    if (!req) {
+      log({ ...base, status: 'denied', result: `הודעה בלי ציטוט אחרי בקשה שפג זמנה — לא ברור למי, לא נמסרה. ${c.reason}` });
+      alertAdmins(`⚠️ ${name()} שלח הודעה בלי ציטוט אחרי בקשה שפג זמנה, ולא ברור למי היא — לא נמסרה:\n«${(text || `[📎 ${msg.file?.name || 'קובץ'}]`).slice(0, 400)}»`);
+      return;
+    }
+  }
   // ספק שסומכים עליו — לא חוסמים: ה-AI מצא את הבקשה — לעובד שלה; לא מצא — לעובד האחרון שביקש
-  if (trusted()) c = { requestId: c.requestId || lastRecent()?.id || 0, asksForInfo: false, reason: c.requestId ? c.reason : 'לא זוהתה בקשה — לעובד האחרון שביקש' };
+  if (trusted() && !ambiguous) c = { requestId: c.requestId || lastRecent()?.id || 0, asksForInfo: false, reason: c.requestId ? c.reason : 'לא זוהתה בקשה — לעובד האחרון שביקש' };
   // ⚠️ "מבקש מידע" שה-AI שייך לבקשה של עובד — לא נבלע: השאלה עוברת לעובד, והוא מחליט מה לענות (שום דבר ממערכות
   // משימון לא יוצא בלעדיו). באג 15.12.26: "מאיזה שדה אתה יוצא?" על הטיסה שביקש — נחסם, והעובד לא ידע שנשאל.
   // נחסם רק כשאין בקשה — בקשת מידע יזומה מאיתנו.

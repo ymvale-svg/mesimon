@@ -39,6 +39,7 @@ const MailDocQueue = require('./mail').MailDocQueue;
 const MailDose = require('./mail').MailDose;
 const PoNotify = require('./priority').PoNotify;
 const Payments = require('./priority').Payments;
+const PaymentsDigest = require('./priority').PaymentsDigest;
 const InvoiceInbox = require('./priority').InvoiceInbox;
 const PdParts = require('./priority').PdParts;
 const BuyerNotices = require('./priority').BuyerNotices;
@@ -167,6 +168,8 @@ server.listen(PORT, HOST, () => {
     PoPricelist.start();
     // 💰 תשלומים: רענון מפריוריטי כל שעה — מי שהעביר לתשלום רואה בתפריט "התשלומים שלי"
     Payments.start();
+    // ☀️ "תשלומים ששולמו" — מייל אחד בבוקר לכל נמען, עם טבלה ואקסל (‎payments-digest.js‎)
+    PaymentsDigest.start();
     // ✍️ "ממתין לאישורך" — כל מה שמחכה לחתימה בפריוריטי, סבב כל 10 דקות
     PriorityWaiting.start();
     // 📎 תיבת החשבוניות — רק חשבוניות למשימון פריוריטי, כל 10 דקות (‎invoice-inbox.js‎)

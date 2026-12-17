@@ -2963,7 +2963,7 @@ async function handle({ user, text = '', file = null, reaction = false, allow = 
   }
   if (released) restarted = [released, restarted].filter(Boolean).join('\n');
   return { replies: restarted ? [restarted, ...out.replies] : out.replies, files: out.files ?? [], status: out.status ?? 'ok', result: out.result ?? `שלב ${(out.s ?? s)?.step ?? 'סיום'}`, docno: s.docno ?? null,
-    buttons: out.s === null ? [] : buttonsFor(out.s ?? s) };
+    buttons: out.s === null ? [] : buttonsFor(out.s ?? s), ...(out.offerFiles?.length ? { offerFiles: out.offerFiles } : {}) };
 }
 
 /** השלבים שאחרי אישור הכותרת ולפני הטיוטא — תנאי תשלום ("תעשה שוטף", "שוטף 60") עדיין מתעדכנים בהם */
@@ -3343,7 +3343,9 @@ async function stepCore(user, s, t, file, allow = { gr: true, pd: false }) {
         s.step = 'doc';
         return s.files.length > 1 ? sortBatch(user, s) : onMainDoc(user, s, s.files[0]);
       }
-      if (/^(לא|אל|ממש לא|no)([\s,.!]|$)/i.test(t)) return { s: null, replies: ['בסדר, לא נקלט. 👍'], status: 'ok', result: 'הצעה נדחתה' };
+      // "לא" — לא קבלת סחורה, אבל הקבצים נשארים לבקשה שאחריה ("פרק לי את המחירון לאקסל", סקירה 17.12.26: הבוט ענה
+      // "לא צורף קובץ"). הם לא יוצאים לשום מקום בלי שאלה (‎flowInstinct‎)
+      if (/^(לא|אל|ממש לא|no)([\s,.!]|$)/i.test(t)) return { s: null, replies: ['בסדר, לא נקלט. 👍'], status: 'ok', result: 'הצעה נדחתה', offerFiles: s.files.map((f) => f.src).filter(Boolean) };
       // לא ענה על ההצעה — ההודעה לבוט הרגיל, וההצעה יורדת. הקבצים — לבקשה שבהודעה ("לאחד אותם לקובץ אחד", סקירה 7.12.26)
       return { s: null, pass: true, replies: [], status: 'ok', result: 'הצעה ירדה — הודעה אחרת', offerFiles: s.files.map((f) => f.src).filter(Boolean) };
     }

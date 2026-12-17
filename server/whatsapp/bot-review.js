@@ -24,6 +24,7 @@ const D = require('../core').Db;
 const Auth = require('../core').Auth;
 const Mailer = require('../integrations').Mailer;
 const Gmail = require('../integrations').Gmail;
+const GitHub = require('../integrations').GitHub;
 const Mime = require('../core').Mime;
 const MailThread = require('../mail').MailThread;
 const { pushToUser } = require('./wa-proactive');
@@ -605,7 +606,160 @@ function markReplyProposed(refs) {
   }
 }
 
+/*
+ * 🛠 תיקון אוטומטי של שיחות שנתקעו (17.12.26): הסוקר (משימה מתוזמנת) מוצא שיחה שנתקעה, מכין תיקון בענף ובודק אותו, ושולח
+ * כאן את הבעיה והתיקון למנהל המערכת בבוט — כפתורי *כן* / *לא* (‎bot_fix‎, ‎flowOnBotFix‎). "כן" — מאושר, והסוקר בסבב הבא
+ * ממזג ומפרסם; "לא" — נדחה, והסוקר לא מציע אותו שוב. הכל ב-‎bot_fixes‎ (מצב פנימי).
+ */
+const FIX_KEY = 'bot_fixes';
+const FIX_SCAN_KEY = 'bot_fix_scanned_until';
+const FIXES_MAX = 100;
+const FIX_STATES = ['pending', 'approved', 'rejected', 'merged', 'failed'];
+const fixList = () => { const v = D.getSetting(FIX_KEY, []); return Array.isArray(v) ? v : []; };
+
+function fixApprovers(userId) {
+  if (userId) {
+    const u = D.get("SELECT id FROM users WHERE id = ? AND status = 'active' AND role IN ('superadmin','admin') AND phone <> ''", Number(userId));
+    if (!u) throw badRequest('המאשר חייב להיות מנהל מערכת פעיל עם טלפון');
+    return [u.id];
+  }
+  return D.all("SELECT id FROM users WHERE status = 'active' AND role = 'superadmin' AND phone <> '' ORDER BY id").map((r) => r.id);
+}
+
+function fixText(f) {
+  return [
+    `🛠 *תיקון לבוט #${f.id} — לאישור*`,
+    `*${f.title}*`,
+    '',
+    `❗ *הבעיה:* ${f.problem}`,
+    f.example ? `💬 *בשיחה:* ${f.example}` : null,
+    '',
+    `🔧 *התיקון:* ${f.fix}`,
+    f.tests ? `🧪 ${f.tests}` : null,
+    f.url ? `🔗 ${f.url}` : null,
+    '',
+    'למזג ולפרסם? *כן* 👍 · *לא* 👎'
+  ].filter((l) => l !== null).join('\n');
+}
+
+async function proposeFix(body) {
+  const title = clean(body.title, 120);
+  const problem = mask(clean(body.problem, 800));
+  const fix = clean(body.fix, 800);
+  const branch = clean(body.branch, 120);
+  if (!title || !problem || !fix) throw badRequest('חסרים כותרת, בעיה או תיקון');
+  if (!/^claude\/[\w./-]+$/.test(branch)) throw badRequest('ענף לא תקין (claude/…)');
+  const approvers = fixApprovers(body.userId);
+  if (!approvers.length) throw badRequest('אין מנהל מערכת עם טלפון לאישור');
+  const list = fixList();
+  const id = list.reduce((m, f) => Math.max(m, Number(f.id) || 0), 0) + 1;
+  const f = { id, title, problem, example: mask(clean(body.example, 400)), fix, tests: clean(body.tests, 200), branch,
+    url: /^https:\/\/github\.com\//.test(String(body.url ?? '')) ? clean(body.url, 300) : '', status: 'pending', at: D.nowIso(), sentTo: [] };
+  for (const userId of approvers) {
+    const sent = await pushToUser(userId, { text: fixText(f), buttons: [WaUi.BTN.yes, WaUi.BTN.no], draft: { kind: 'bot_fix', id } }, 'bot_fix', { requested: true });
+    if (sent) f.sentTo.push(userId);
+  }
+  D.setSetting(FIX_KEY, [...list, f].slice(-FIXES_MAX));
+  return { id, sent: f.sentTo.length };
+}
+
+/** החלטה על תיקון — מהבוט ("כן" / "לא") או מהסוקר (מוזג / נכשל) */
+function setBotFix(id, status, { note = '', by = null } = {}) {
+  if (!FIX_STATES.includes(status)) throw badRequest('מצב לא מוכר');
+  const list = fixList();
+  const f = list.find((x) => Number(x.id) === Number(id));
+  if (!f) throw badRequest('אין תיקון כזה');
+  if (status === 'merged' || status === 'failed') Object.assign(f, { status, note: clean(note, 500), doneAt: D.nowIso() });
+  else Object.assign(f, { status, decidedBy: by?.name ?? '', approvedById: status === 'approved' ? by?.id ?? null : null, decidedAt: D.nowIso() });
+  D.setSetting(FIX_KEY, list);
+  return f;
+}
+
+/** מוזג / נכשל — נרשם, ומי שאישר מקבל הודעה בבוט */
+async function finishFix(id, status, note = '') {
+  const f = setBotFix(id, status, { note });
+  const text = f.status === 'merged'
+    ? `✅ *תיקון #${f.id} מוזג* — ${f.title}.\nיעלה לאוויר אחרי שהבדיקות יעברו (כמה דקות).`
+    : `⚠️ *תיקון #${f.id} לא מוזג* — ${f.title}.${f.note ? `\n${f.note}` : ''}`;
+  for (const userId of f.approvedById ? [f.approvedById] : f.sentTo ?? []) await pushToUser(userId, { text }, 'bot_fix', { requested: true });
+  return f;
+}
+
+/*
+ * 🛠 מיזוג מיד עם האישור (17.12.26, ישראל: "המיזוג לא קורה לבד"): "כן" בבוט ← מחכים שהבדיקות בענף יעברו ← ממזגים ל-main
+ * דרך GitHub (‎GITHUB_TOKEN‎, המאגר ב-‎bot_fix_repo‎). הפרסום — כרגיל, אחרי שהבדיקות על main עוברות.
+ * בלי טוקן, בהתנגשות או כשהבדיקות לא הסתיימו בזמן — נשאר "מאושר", והסוקר ממזג בסבב הבא.
+ */
+const FIX_REPO_KEY = 'bot_fix_repo';
+const MERGE_WAIT_MS = 60 * 1000;
+const MERGE_TRIES = 30;
+const fixRepo = () => String(D.getSetting(FIX_REPO_KEY, '') ?? '').trim();
+const canAutoMerge = () => GitHub.isEnabled(fixRepo());
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref?.(); });
+
+/** ‎'merged'‎ · ‎'failed'‎ · ‎'off'‎ (אין GitHub) · ‎'done'‎ (כבר לא מאושר) · ‎'later'‎ (לסוקר) */
+async function autoMerge(id, { wait = sleep } = {}) {
+  const repo = fixRepo();
+  if (!GitHub.isEnabled(repo)) return 'off';
+  try {
+    for (let i = 0; i < MERGE_TRIES; i++) {
+      const f = botFix(id);
+      if (f?.status !== 'approved') return 'done';
+      const checks = await GitHub.branchChecks(repo, f.branch);
+      if (checks === 'success') {
+        const sha = await GitHub.mergeBranch(repo, f.branch, { message: `מיזוג תיקון לבוט #${f.id}: ${f.title}` });
+        await finishFix(f.id, 'merged', sha.slice(0, 8));
+        return 'merged';
+      }
+      if (checks === null || checks === 'failure') {
+        await finishFix(f.id, 'failed', checks === null ? 'הענף לא נמצא ב-GitHub.' : 'הבדיקות בענף נכשלו — לא מוזג.');
+        return 'failed';
+      }
+      await wait(MERGE_WAIT_MS);
+    }
+  } catch (err) {
+    console.error(`[משימון] תיקון לבוט #${id}: המיזוג האוטומטי נכשל — נשאר לסוקר:`, err.message);
+  }
+  return 'later';
+}
+
+function botFix(id) { return fixList().find((x) => Number(x.id) === Number(id)) ?? null; }
+
+function listBotFixes(status = '') {
+  const list = fixList();
+  return { fixes: status ? list.filter((f) => f.status === status) : list, scannedUntil: String(D.getSetting(FIX_SCAN_KEY, '') ?? '') };
+}
+
 function register(router) {
+  router.post('/api/integrations/bot-review/fix', async (req, res) => {
+    authenticate(req);
+    sendJson(res, 200, await proposeFix(await readJson(req)));
+  });
+
+  router.get('/api/integrations/bot-review/fixes', async (req, res) => {
+    authenticate(req);
+    sendJson(res, 200, listBotFixes(new URL(req.url, 'http://local').searchParams.get('status') ?? ''));
+  });
+
+  router.post('/api/integrations/bot-review/fix-status', async (req, res) => {
+    authenticate(req);
+    const body = await readJson(req);
+    // הסוקר רק מדווח מה עשה עם תיקון מאושר — לא מאשר בעצמו
+    if (!['merged', 'failed'].includes(String(body.status))) throw badRequest('הסוקר מסמן רק merged / failed');
+    if (botFix(body.id)?.status !== 'approved') throw badRequest('התיקון לא מאושר');
+    // מי שאישר — יודע שזה בדרך לאוויר (או למה לא)
+    sendJson(res, 200, await finishFix(body.id, String(body.status), body.note));
+  });
+
+  router.post('/api/integrations/bot-review/fix-scan', async (req, res) => {
+    authenticate(req);
+    const until = String((await readJson(req)).until ?? '');
+    if (Number.isNaN(Date.parse(until))) throw badRequest('until — תאריך ISO');
+    D.setSetting(FIX_SCAN_KEY, until);
+    sendJson(res, 200, { scannedUntil: until });
+  });
+
+
   router.post('/api/integrations/bot-review/mail-for-approval', async (req, res) => {
     authenticate(req);
     sendJson(res, 200, await mailForApproval(await readJson(req)));
@@ -634,4 +788,4 @@ function register(router) {
   });
 }
 
-module.exports = { register, mask, exportSince, flowSignal, sendReport, listReviews, setFixStatus, retryInvite, feedback, isConfigured, readAloudUsage, mailFeedback, mailForApproval };
+module.exports = { register, proposeFix, setBotFix, botFix, autoMerge, canAutoMerge, listBotFixes, mask, exportSince, flowSignal, sendReport, listReviews, setFixStatus, retryInvite, feedback, isConfigured, readAloudUsage, mailFeedback, mailForApproval };

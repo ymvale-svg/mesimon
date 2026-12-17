@@ -160,6 +160,7 @@ test('שולם לפי הוראת העברה: מי שיזם (ומנהל המחל�
   const mails = [];
   t.mock.method(Mailer, 'isEnabled', () => true);
   t.mock.method(Mailer, 'send', async (m) => { mails.push(m); });
+  { const S = require('../../../server/priority/priority-settings'); const cur = S.defaults(); t.mock.method(S, 'defaults', () => ({ ...cur, paidMail: 'instant' })); }   // מייל לכל מסמך (המצב הקודם) — בודקים את נוסח ההודעה
   Fakes.priority(t, { payInvoices: async () => [], payLedger: async () => [] });
   const r = await Paid.resolvePaid(['raba', 'a160226'], { today: TODAY, pool });
   D.setSetting(Notify.FROM_KEY, '2026-01-01');

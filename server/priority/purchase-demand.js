@@ -139,6 +139,13 @@ const ASK = new RegExp(String.raw`^\P{L}*(?:(?:בוקר טוב|ערב טוב|צ�
 const isTrigger = (text) => { const t = String(text ?? ''); return TRIGGER.test(t) || ASK.test(t); };
 /** הבקשה בלי מילות הפתיחה: "דרישת מלט 10 שקים" ← "מלט 10 שקים" */
 const afterTrigger = (t) => (ASK.test(t) ? t.replace(ASK, '') : t.replace(TRIGGER, ''));
+/*
+ * מילות פתיחה סביב "דרישת רכש" — לא פריטים ("אני רוצה להתחיל דרישת רכש אחרת" נקרא כפריט, והבוט ענה "לא הבנתי", יומן 16.12.26).
+ * כשאין מלבדן כלום — הדרישה נפתחת ריקה
+ */
+const OPEN_FILLER = new Set(['אני', 'אנחנו', 'רוצה', 'רוצים', 'צריך', 'צריכה', 'צריכים', 'בוא', 'בואו', 'נפתח', 'נתחיל', 'להתחיל', 'לפתוח', 'לעשות',
+  'להוציא', 'תפתח', 'תפתחי', 'תתחיל', 'תתחילי', 'פתח', 'התחל', 'תעשה', 'תוציא', 'עוד', 'אחת', 'חדשה', 'אחרת', 'נוספת', 'בבקשה', 'לי', 'את', 'ה', 'עכשיו', 'שוב']);
+const fillerOnly = (text) => String(text ?? '').replace(/[.,!?:;\-–]/g, ' ').split(/\s+/).filter(Boolean).every((w) => OPEN_FILLER.has(w));
 /** פותח דרישה ("דרישת רכש"); וגם החזרה לבדיקה ("החזר לבדיקה PD…") ותשובה של פותח הדרישה (לתקן / הכל נכון) */
 // שאלה על דרישות קיימות ("מה הדרישות הפתוחות?") או בקשה אחרת — לא פותחת דרישה חדשה (‎opens-guard.js‎)
 // וגם תשובה ל"המק"טים נבנו — לבנות את הדרישה מחדש?" (‎pd-parts.js‎)
@@ -1056,6 +1063,8 @@ async function sendMissing(user, s, mode) {
 async function waitForParts(user, s) {
   const err = await sendMissing(user, s, 'wait');
   if (err) return err;
+  // הבחירה נשמרת גם כשעוד לא נכתב דבר בפריוריטי — בדרישה הבאה לא שואלים שוב חברה ופרויקט (יומן 17.12.26)
+  Prefs.remember(user.id, { company: s.company, project: s.project, warehouse: s.warehouse });
   const w = missing(s).length;
   return { s: null, replies: [[`📨 אצל *${s.sentTo}* (רכש), בבוט ובמייל: ${w === 1 ? 'מק"ט אחד' : `${w} מק"טים`} לבנייה בהקדם.`,
     `⏳ *הדרישה נשמרה ומחכה לרכש* — ${s.items.length} ${s.items.length === 1 ? 'פריט' : 'פריטים'}. עוד לא נכתב דבר בפריוריטי.`,
@@ -2542,11 +2551,12 @@ async function handle({ user, text = '', file = null, reaction = false, voice = 
       return { ...r, replies: [[...heard, FastMode.chosenText('pd', sw), '', r.replies?.[0] ?? ''].join('\n').trim(), ...(r.replies ?? []).slice(1)] };
     }
     const fastDrive = (o) => (o?.s?.fast ? pdFastDrive(user, o.s, o) : o);
-    let rest = afterTrigger(t).replace(/^[\s:\-–,]+/, '').trim();
+    const tail = fillerOnly(afterTrigger(t)) ? '' : afterTrigger(t);
+    let rest = tail.replace(/^[\s:\-–,]+/, '').trim();
     const said = file ? null : await opening(user, rest);
     const pre = [...heard];
     if (said?.companySaid) pre.push(`ℹ️ החברה "${said.companySaid}" לא פתוחה לך לדרישות מהבוט — ממשיכים בחברה הרגילה.`, '');
-    const out = await start(user, pre, said ? [said.project, said.area].filter(Boolean).join(' ') : afterTrigger(t), { company: said?.company });
+    const out = await start(user, pre, said ? [said.project, said.area].filter(Boolean).join(' ') : tail, { company: said?.company });
     if (out.s) save(user.id, out.s);
     // תמונה או רשימה כבר בהודעה הראשונה ("דרישת רכש: 10 שקי מלט…")
     if (said) rest = said.items;

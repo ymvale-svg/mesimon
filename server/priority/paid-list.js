@@ -16,6 +16,7 @@
  *     (מנהל "ביצוע" — כל האתרים, מנהל אתר — רק שלו); מנהל מחלקה — מה שהמחלקה יזמה; עובד — מה שיזם. תשלום בלי מסמך משויך — רק
  *     הנהלה וכספים (אין דרך לדעת של מי הוא).
  *   • **פרטי ההעברה** (חשבון הבנק של הספק, הוראת ההעברה החתומה) — רק למי שמורשה לתשלומים (‎ToPayment.allowed‎).
+ *     גם מהשורה בדף הבנק — חשבון החברה, שם הבנק והתיאור: לשאר רק התאריך והאסמכתא (‎bankFor‎).
  *
  * קריאה בלבד — מהמסד; הנתונים נקראים פעם ביום עם הרענון של הלוח.
  */
@@ -154,6 +155,9 @@ function matches(p, q) {
 
 const sum = (xs) => ({ count: xs.length, ils: round2(xs.reduce((s, p) => s + p.gross, 0)) });
 
+/** שורת הבנק לפי ההרשאה: מורשה לתשלומים — הכל; אחר — רק מתי יצא מהבנק והאסמכתא (בלי חשבון החברה ותיאור השורה) */
+const bankFor = (b, full) => (!b || full ? b : { date: b.date, ref: b.ref });
+
 /**
  * "שולם": ‎f‎ — ‎{ month: 'YYYY-MM' | 'all', q, company, project, initiator, kind, today }‎. חיפוש (‎q‎) — על כל החודשים.
  * ‎{ month, months: [{ month, count, ils }], items, groups: [{ month, count, ils }], totals, facets, bank }‎
@@ -181,9 +185,10 @@ function report(actor, f = {}) {
   const items = filtered.filter((p) => (month === 'all' || p.month === month) && matches(p, q))
     .sort((a, b) => b.date.localeCompare(a.date) || a.supplier.name.localeCompare(b.supplier.name, 'he') || a.ref.localeCompare(b.ref));
   const groups = uniq(items.map((p) => p.month)).map((m) => ({ month: m, ...sum(items.filter((p) => p.month === m)) }));
+  const full = ToPayment.allowed(actor);
   return {
-    month, defaultMonth: dflt, q, months, groups, totals: sum(items), facets, bank: ToPayment.allowed(actor),
-    items: items.map(({ _docs, ...p }) => p)
+    month, defaultMonth: dflt, q, months, groups, totals: sum(items), facets, bank: full,
+    items: items.map(({ _docs, ...p }) => ({ ...p, bank: bankFor(p.bank, full) }))
   };
 }
 
@@ -201,7 +206,7 @@ async function detail(actor, key) {
   const p = visibleTo(actor, allPayments()).find((x) => x.key === key);
   if (!p) return null;
   const out = { key: p.key, kind: p.kind, kindLabel: p.kindLabel, ref: p.ref, date: p.date, checkNo: p.checkNo, cleared: p.cleared, clearedOn: p.clearedOn,
-    supplier: p.supplier, companyName: p.companyName, gross: p.gross, wtax: p.wtax, net: p.net, bankLine: p.bank, bank: null, bankFrom: '', letter: null, canBank: ToPayment.allowed(actor) };
+    supplier: p.supplier, companyName: p.companyName, gross: p.gross, wtax: p.wtax, net: p.net, bankLine: bankFor(p.bank, ToPayment.allowed(actor)), bank: null, bankFrom: '', letter: null, canBank: ToPayment.allowed(actor) };
   if (p.kind !== 'BT' || !ToPayment.allowed(actor)) return out;
   // הוראת ההעברה (החתומה האחרונה) של אחד המסמכים ששולמו בתשלום הזה
   const refs = p._docs.map((d) => d.ref);
@@ -257,4 +262,4 @@ function toXlsx(r) {
   ]);
 }
 
-module.exports = { report, tile, detail, toXlsx, howText, monthLabel, beforeVatOf, KIND_LABEL };
+module.exports = { report, tile, detail, toXlsx, howText, monthLabel, beforeVatOf, allPayments, KIND_LABEL };

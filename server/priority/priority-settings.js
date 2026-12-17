@@ -49,6 +49,9 @@ const DEFAULTS = Object.freeze({
   // 💰 "שולם" — מי עוד מקבל הודעה על תשלום ממחלקה (‎payments.js‎, הוחלט 24.11.26): ‎{ [מזהה מחלקה]: [מזהי משתמשים] }‎.
   // למשל המזכירות מקבלת את כל ה"שולם" של מחלקת התכנון. בלי זה — מי שיזם ומנהל המחלקה שלו
   paidCc: {},
+  // ☀️ "שולם" במייל (17.12.26): ‎'digest'‎ — מייל אחד בבוקר לכל נמען, עם טבלה ואקסל (‎payments-digest.js‎); ‎'instant'‎ — מייל לכל
+  // מסמך ברגע שזוהה (כמו קודם). ההתראה במשימון — בשניהם, אחת לכל תשלום
+  paidMail: 'digest',
   // 📊 מכסת הטרנזקציות החודשית של פריוריטי (מתאפסת ב-1 בחודש) — לגרף ולהתראה (‎priority-usage.js‎). הערכים — מהחוזה עם
   // פריוריטי; ברירת המחדל לפי נובמבר 2026 (נחסם אחרי ~2.2M קריאות). ‎alertPct‎ — מאיזה אחוז מתריעים למנהלי המערכת
   // 💰 רשימת התשלומים מהדוחות של פריוריטי (Web SDK, לא נספר במכסה) — ומה-API רק מסמך שחדש או השתנה (‎payments-reports.js‎)
@@ -274,6 +277,10 @@ function save(input, { org = DEFAULT_ORG, by = null } = {}) {
       const e = str(b.defaults.buyerEmail, 120);
       if (e && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new Error(`כתובת מייל לא תקינה למנהלת הרכש: "${e}"`);
       defs.buyerEmail = e;
+    }
+    if ('paidMail' in b.defaults) {
+      if (!['digest', 'instant'].includes(b.defaults.paidMail)) throw new Error('"שולם" במייל — מייל בוקר מרוכז או מייל לכל תשלום');
+      defs.paidMail = b.defaults.paidMail;
     }
     if ('paidCc' in b.defaults) {
       const out = {};

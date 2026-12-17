@@ -27,6 +27,7 @@ module.exports = {
   get PaymentsPaid() { return require('./payments-paid'); },
   get PaidList() { return require('./paid-list'); },
   get PaymentsNotify() { return require('./payments-notify'); },
+  get PaymentsDigest() { return require('./payments-digest'); },
   get FinanceAudit() { return require('./finance-audit'); },
   get InvoiceClosing() { return require('./invoice-closing'); },
   get PriorityApprovals() { return require('./priority-approvals'); },

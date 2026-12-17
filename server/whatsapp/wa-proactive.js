@@ -13,7 +13,7 @@ const MailActions = require('../mail').MailActions;
 const Rfq = require('../priority').Rfq;
 const PurchaseDemand = require('../priority').PurchaseDemand;
 const MeetCoord = require('../meetings').MeetingCoord;
-const { channel, currentMsg, doneEmoji, firstName, hooks, inHours, isConfigured, localDate, log, mailAlertUsers, orgUsers, react, sendButtons, sendText, splitMessage, workHours } = require('./wa-base');
+const { channel, sendFileTo, currentMsg, doneEmoji, firstName, hooks, inHours, isConfigured, localDate, log, mailAlertUsers, orgUsers, react, sendButtons, sendText, splitMessage, workHours } = require('./wa-base');
 const { CANCEL, LIST_SHOWN, RANGES, chatOf, formatList, saveChat } = require('./wa-private');
 const { rememberBot } = require('./wa-tasks');
 const Instinct = require('./instinct');
@@ -154,7 +154,7 @@ async function pushToUser(userId, { text, files = [], buttons = [], draft = null
   const st = chatOf(userId);
   const busy = busyFor(userId) && chatOf(userId).draft?.kind !== draft?.kind;
   try {
-    for (const f of files) await WhatsApp.sendFile(ch, chatId, f);
+    for (const f of files) await sendFileTo(ch, chatId, f);
     const parts = splitMessage(text);
     for (let i = 0; i < parts.length; i++) {
       if (i === parts.length - 1 && buttons.length && !busy) await sendButtons(chatId, parts[i], buttons, { owner: 'chat', draft, awaiting: Boolean(draft) });
