@@ -765,6 +765,9 @@ test('מק"טים לבנייה: כל הפריטים לא בקטלוג — רק "
   H.assertButtons(r.buttons, ['לחכות לרכש ⏳', BTN.cancel]);
   r = await say('לחכות לרכש ⏳');
   assert.match(r.text, /הדרישה נשמרה ומחכה לרכש/);
+  // הבחירה נשמרת גם כשהדרישה מחכה לרכש — בדרישה הבאה לא נשאל שוב על החברה והפרויקט (יומן 17.12.26)
+  assert.equal(Prefs.lastCompany(u.id), 'test11');
+  assert.equal(Prefs.of(u.id, 'test11')?.project?.code, 'PR1');
 });
 
 test('מק"טים לבנייה — זיהוי: רק מק"ט חדש (שלא היה בבקשה), פעיל ובשם דומה', async (t) => {
