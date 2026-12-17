@@ -633,7 +633,9 @@ function hasMine(userId) {
   const id = Number(userId);
   if (!id) return false;
   // מנהל מחלקה — גם מה שהעובדים שלו העבירו
-  const ids = [id, ...Access.teamOf(id)];
+  // 🙋 עובד שהמנהל הרשה לו להזיז תשלומים — כל המחלקה של המנהל
+  const boss = delegatedBy({ type: 'user', id });
+  const ids = [id, ...Access.teamOf(id), ...(boss ? [boss.id, ...Access.teamOf(boss.id)] : [])];
   // 🏗️ מנהל פרויקט — גם מה שבפרויקטים שלו (03.12.26)
   const proj = Projects.of(id);
   if (cache) return cache.items.some((i) => i.owners?.some((o) => ids.includes(o)) || proj.has(i.company, i.project?.code, i.project?.name));
@@ -808,7 +810,9 @@ function fromStage(view, today, openIvs = new Set(), openDocs = new Set()) {
  */
 function viewer(actor) {
   const all = Access.can(actor, 'payments');
-  const team = all ? new Set() : Access.teamOf(actor.id);   // מנהל מחלקה — מה שהעובדים שלו יזמו
+  // מנהל מחלקה — מה שהעובדים שלו יזמו. 🙋 עובד שהמנהל הרשה לו להזיז תשלומים (17.12.26) — כל המחלקה של המנהל, כמו המנהל
+  const boss = all ? null : delegatedBy(actor);
+  const team = all ? new Set() : new Set([...Access.teamOf(actor.id), ...(boss ? [...Access.teamOf(boss.id), boss.id] : [])]);
   const mine = mineOf(actor);
   // 🏗️ מנהל פרויקט — כל השורות של הפרויקטים שלו, גם כשמישהו אחר יזם (03.12.26)
   const proj = Projects.of(actor.id);
@@ -850,7 +854,7 @@ async function report(actor, f = {}) {
       const mv = moved[it.ref];
       const x0 = mv && it.payDay !== mv.to ? { ...it, movedFrom: it.payDay, payDay: mv.to } : it;
       // מי העביר ומתי — לכולם ("הועבר מ-… · רבקה · 03.12")
-      const x = mv && x0.movedFrom ? { ...x0, moved: { from: x0.movedFrom, by: nameOf(mv.by), at: String(mv.at ?? '').slice(0, 10) } } : x0;
+      const x = mv && x0.movedFrom ? { ...x0, moved: { from: x0.movedFrom, by: nameOf(mv.by), at: String(mv.at ?? '').slice(0, 10), ...(mv.mgr ? { mgr: true } : {}) } } : x0;
       return { ...x, bucket: bucketOf(x.payDay, run), mine: mine.is(x), inProject: proj.has(x.company, x.project?.code, x.project?.name),
         initiatorName: x.initiatorName || x.initiator };
     });
@@ -905,6 +909,10 @@ async function report(actor, f = {}) {
     toPayment: ToPayment.allowed(actor) && view === 'pending' ? { kinds: ToPayment.KINDS, made: ToPayment.paymentsFor(shown.map((i) => i.ref)) } : null,
     // ✅ "שולם" ביד / להחזיר — לכספים ולמנהל המערכת; 📅 להעביר שורה ל-15 אחר — גם
     canConfirm: ToInvoice.allowed(actor),
+    // 👔 מנהל מחלקה — להזיז תשלום של המחלקה שלו, כל עוד הרשימה ל-15 הקרוב פתוחה (‎movePayDay‎): ‎'all'‎ / ‎'dept'‎ / ‎''‎
+    canMove: moveRight(actor, f.today ?? todayIL()),
+    // 🙋 למנהל מחלקה — מי מהעובדים שלו מורשה להזיז תשלומים (‎setMover‎)
+    movers: view === 'pending' ? movers(actor) : null,
     // 🔒 סגירת הרשימה ל-15 — המצב (לכולם, בלי מי סגר למי שלא כספים) והכפתור (רק לכספים)
     runClose: (() => { const c = closeInfo(f.today ?? todayIL(), data.items); return c && !ToInvoice.allowed(actor) ? { run: c.run } : c; })(),
     // 🔗 סגירת חשבוניות — ההגדרות של התזכורת לספקים (פעילה, מאיזו תיבה, מאיזה יום, כל כמה ימים)
@@ -971,24 +979,82 @@ function rejectGuess(actor, ref) {
 }
 
 /**
- * 📅 להעביר שורה ל-15 אחר — רק לכספים (ישיבה 03.12.26): "שוטף + 45" מחושב מתאריך הקבלה, ולפעמים התשלום שייך ל-15 הקודם (או
+ * 📅 להעביר שורה ל-15 אחר — כספים (ישיבה 03.12.26): "שוטף + 45" מחושב מתאריך הקבלה, ולפעמים התשלום שייך ל-15 הקודם (או
  * שנכנס בטעות ל-15 הבא). ‎to‎ — ‎YYYY-MM-15‎; ריק — חזרה למועד המחושב. נשמר (‎payments_pay_day_moved‎) וגובר על החישוב בכל רענון,
  * גם ל"לא שולם ב-15".
+ * 👔 מנהל מחלקה (17.12.26, ישראל): לדחות או להקדים (מה-15 הקרוב והלאה) שורה שהוא רואה (שלו ושל העובדים שלו), כל עוד הרשימה
+ * ל-15 הקרוב לא נסגרה על ידי הכספים — אלא אם מחלקת הכספים כבר קבעה לשורה מועד במשימון (אז רק הכספים). נרשם ביומן הפעולות הכספיות.
  */
 const MOVED = 'payments_pay_day_moved';
 const movedMap = () => D.getSetting(MOVED, {}) ?? {};
-async function movePayDay(actor, ref, to = '') {
+/** מנהל מחלקה — רשום כמנהל של מחלקה כלשהי (מסך המחלקות) */
+const managesDept = (actor) => Boolean(actor?.type === 'user' && D.get('SELECT 1 FROM departments WHERE manager_user_id = ? LIMIT 1', Number(actor.id) || 0));
+/** הרשימה ל-15 הקרוב עוד פתוחה (הכספים לא סגרו אותה) */
+const runOpen = (today = todayIL()) => activeClose(today)?.run !== nextRun(today);
+/**
+ * 🙋 עובד שמנהל המחלקה הרשה לו להזיז תשלומים (17.12.26, ישראל): ‎payments_movers‎ — ‎{ [userId]: { by, at } }‎. ההרשאה בתוקף רק כל עוד
+ * מי שנתן אותה עדיין מנהל את המחלקה של העובד. העובד רואה ומזיז את כל התשלומים של המחלקה של המנהל (‎viewer‎), באותם כללים של המנהל.
+ */
+const MOVERS = 'payments_movers';
+const moversMap = () => D.getSetting(MOVERS, {}) ?? {};
+const asUser = (id) => ({ type: 'user', id: Number(id) });
+/** המנהל שהרשה לעובד להזיז (כ-‎actor‎), או ‎null‎ */
+function delegatedBy(actor) {
+  if (actor?.type !== 'user') return null;
+  const g = moversMap()[actor.id];
+  if (!g?.by || !managesDept(asUser(g.by)) || !Access.teamOf(g.by).has(Number(actor.id))) return null;
+  return asUser(g.by);
+}
+/** למנהל מחלקה — העובדים במחלקות שלו, ומי מהם מורשה להזיז: ‎{ team: [{ id, name, on }] }‎; לא מנהל — ‎null‎ */
+function movers(actor) {
+  if (!managesDept(actor)) return null;
+  const all = moversMap();
+  const ids = [...Access.teamOf(actor.id)];
+  const team = ids.length ? D.all(`SELECT id, full_name FROM users WHERE id IN (${ids.map(() => '?').join(',')}) AND COALESCE(status, 'active') <> 'inactive'`, ...ids) : [];
+  return { team: team.map((u) => ({ id: u.id, name: u.full_name, on: Boolean(all[u.id]) && Boolean(delegatedBy(asUser(u.id))) }))
+    .sort((a, b) => String(a.name).localeCompare(String(b.name), 'he')) };
+}
+/** מנהל מחלקה מרשה / מבטל לעובד במחלקה שלו להזיז תשלומים */
+function setMover(actor, userId, on) {
   const fail = (m, status) => { const e = new Error(m); e.status = status; throw e; };
-  if (!ToInvoice.allowed(actor)) fail('רק מחלקת כספים / הנהלת החשבונות ומנהל המערכת', 403);
+  if (!managesDept(actor)) fail('רק מנהל מחלקה', 403);
+  const id = Number(userId) || 0;
+  if (!Access.teamOf(actor.id).has(id)) fail('העובד לא במחלקה שלך', 403);
+  const all = moversMap();
+  if (on) all[id] = { by: Number(actor.id), at: D.nowIso() };
+  else delete all[id];
+  D.setSetting(MOVERS, all);
+  FinanceAudit.record({ actor, action: 'move-grant', ref: String(id), doc: on ? 'on' : 'off' });
+  console.log(`[משימון] תשלומים: מנהל ${actor.id} ${on ? 'הרשה' : 'ביטל'} לעובד ${id} להזיז תשלומים`);
+  return { id, on: Boolean(on) };
+}
+/** מי יכול להזיז: ‎'all'‎ — כספים ומנהל מערכת; ‎'dept'‎ — מנהל מחלקה ומי שהרשה לו, רק כשהרשימה פתוחה ולא במועד שקבעו הכספים; ‎''‎ — אף אחד */
+function moveRight(actor, today = todayIL()) {
+  if (ToInvoice.allowed(actor)) return 'all';
+  return (managesDept(actor) || delegatedBy(actor)) && runOpen(today) ? 'dept' : '';
+}
+async function movePayDay(actor, ref, to = '', { today = todayIL() } = {}) {
+  const fail = (m, status) => { const e = new Error(m); e.status = status; throw e; };
+  const finance = ToInvoice.allowed(actor);
+  const boss = finance ? null : managesDept(actor) ? actor : delegatedBy(actor);   // 🙋 עובד שהמנהל הרשה — בשם המנהל
+  const manager = Boolean(boss);
+  if (!finance && !manager) fail('רק מחלקת כספים / הנהלת החשבונות, מנהל המערכת, מנהלי מחלקות ומי שמנהל המחלקה הרשה לו', 403);
+  if (manager && !runOpen(today)) fail('הרשימה ל-15 נסגרה על ידי הכספים — להזזת תשלום יש לפנות למחלקת הכספים', 403);
   const row = D.get('SELECT ref, stage, pay_day, data FROM payment_items WHERE org_id = ? AND ref = ?', ORG, String(ref ?? ''));
   if (!row) fail('השורה לא נמצאה — לרענן את הלוח', 404);
+  const it = { ...json(row.data, {}), ref: row.ref };
+  if (manager && (!viewer(actor).sees(it) || !viewer(boss).sees(it))) fail('אפשר להזיז רק תשלומים של המחלקה שלך', 403);
   if (row.stage !== 'open') fail('השורה כבר לא ממתינה לתשלום — לרענן את הלוח', 409);
   const target = String(to ?? '').trim();
   if (target && !/^\d{4}-(0[1-9]|1[0-2])-15$/.test(target)) fail('מועד לא תקין — רק ה-15 בחודש', 400);
   const all = movedMap();
   const calc = all[row.ref]?.from ?? (json(row.data, {}).payDay || row.pay_day);
+  if (manager) {
+    if (all[row.ref] && !all[row.ref].mgr) fail('את המועד קבעה מחלקת הכספים — לשינוי יש לפנות אליה', 403);
+    if (target && target < nextRun(today)) fail('אפשר להזיז רק ל-15 הקרוב או אחריו', 400);
+  }
   if (!target || target === calc) delete all[row.ref];
-  else all[row.ref] = { to: target, from: calc, by: actor.id, at: D.nowIso() };
+  else all[row.ref] = { to: target, from: calc, by: actor.id, at: D.nowIso(), ...(manager ? { mgr: true } : {}) };
   D.setSetting(MOVED, all);
   const day = all[row.ref]?.to ?? calc;
   const data = { ...json(row.data, {}), payDay: day };
@@ -996,7 +1062,8 @@ async function movePayDay(actor, ref, to = '') {
   if (all[row.ref]) { data.movedFrom = calc; delete data.deferredFrom; delete data.closedRun; } else delete data.movedFrom;
   D.run('UPDATE payment_items SET pay_day = ?, data = ? WHERE ref = ?', day, JSON.stringify(data), row.ref);
   if (cache) cache.items = cache.items.map((it) => (it.ref === row.ref ? { ...it, payDay: day, movedFrom: all[row.ref] ? calc : undefined, deferredFrom: all[row.ref] ? undefined : it.deferredFrom, closedRun: all[row.ref] ? undefined : it.closedRun } : it));
-  console.log(`[משימון] תשלומים: ${row.ref} הועבר ל-${day} (משתמש ${actor.id})`);
+  if (manager) FinanceAudit.record({ actor, action: 'move-pay-day', company: data.company ?? '', ref: row.ref, doc: data.docno ?? '', amount: data.amount ?? null, supplier: data.supplier?.code ?? '' });
+  console.log(`[משימון] תשלומים: ${row.ref} הועבר ל-${day} (${manager ? 'מנהל מחלקה, ' : ''}משתמש ${actor.id})`);
   return { ref: row.ref, payDay: day, movedFrom: all[row.ref] ? calc : '' };
 }
 
@@ -1267,7 +1334,7 @@ module.exports = {
   TYPES, STAGES, SOURCES, RESOLVERS,
   payDay, addRuns, nextRun, bucketOf, todayIL, lateEntryDay, LATE_ENTRY_FROM, fillEntered, fillDetails, nameFromDetails, initiatorNames,
   dueToday, fromReceipt, fromPartial, fromDeal, fromInvoice, readOpenInvoices, dropCovered, inheritFromDocs, fromStage, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx, moneyOf, moneyRows, payText, typeLabel,
-  attachOwners, hasMine, viewer, realCompanies, start, reload, stage2, VIEWS, confirmPaid, rejectGuess, movePayDay, MOVED, linkOptions, linkPayment,
+  attachOwners, hasMine, viewer, realCompanies, start, reload, stage2, VIEWS, confirmPaid, rejectGuess, movePayDay, MOVED, MOVERS, movers, setMover, linkOptions, linkPayment,
   closeRun, reopenRun, closeInfo, CLOSED, refreshUnbilled,
   _reset, _idle
 };
