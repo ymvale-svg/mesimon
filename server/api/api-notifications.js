@@ -7,8 +7,9 @@
  */
 const D = require('../core').Db;
 const { sendJson, readJson } = require('../core').HttpKit;
+const { canSeeTask } = require('./api-shared');
 
-function register(router, { canSeeTask }) {
+function register(router) {
   // ---------------------------------------------------------------------------
   // התראות
   // ---------------------------------------------------------------------------

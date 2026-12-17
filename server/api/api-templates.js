@@ -8,8 +8,9 @@
 const { forbidden, readJson, badRequest, sendJson } = require('../core').HttpKit;
 const D = require('../core').Db;
 const P = require('../core').Permissions;
+const { isVendor, requireFullPerm, shapeTemplate, templateOr404, visibleTemplates } = require('./api-shared');
 
-function register(router, { isVendor, requireFullPerm, shapeTemplate, templateOr404, visibleTemplates }) {
+function register(router) {
   // --- מסננים שמורים ותבניות ---
 
   router.post('/api/saved-filters', async (req, res, ctx) => {

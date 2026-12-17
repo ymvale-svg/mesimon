@@ -56,3 +56,17 @@ test('הנתיבים שפוצלו עדיין נמצאים בנתב הכולל', 
     for (const [method, path] of expected) assert.ok(has(router, method, path), `${method} ${path}`);
   }
 });
+
+// שלב 3 (17.12.26): העזרים המשותפים ב-api-shared.js — קובץ בלי נתיבים, שכל קובץ api-*.js מייבא ממנו ישירות
+test('api-shared — אותם עזרים שהשרת מייצא, ובלי רישום נתיבים', () => {
+  const Shared = Api.ApiShared;
+  assert.equal(Api.Api.shapeTask, Shared.shapeTask);
+  assert.equal(Api.Api.canSeeTask, Shared.canSeeTask);
+  assert.equal(Api.Api.PRIORITIES, Shared.PRIORITIES);
+  for (const name of ['getTaskOr404', 'assertVisible', 'mayOnTask', 'actorRef', 'isVendor', 'requirePerm', 'departmentName']) {
+    assert.equal(typeof Shared[name], 'function', name);
+  }
+  const src = require('node:fs').readFileSync(require.resolve('../../../server/api/api-shared.js'), 'utf8');
+  assert.doesNotMatch(src, /router\.(get|post|put|patch|delete)\(/);
+  assert.doesNotMatch(src, /require\('\.\/api(-[\w-]+)?'\)/, 'api-shared לא מייבא קבצי נתיבים — אחרת יש מעגל');
+});

@@ -10,8 +10,9 @@ const D = require('../core').Db;
 const Cls = require('../core').Classification;
 const Rules = require('../tasks').RulesEngine;
 const P = require('../core').Permissions;
+const { actorRef, hexColor, isVendor, requirePerm, visibleTemplates } = require('./api-shared');
 
-function register(router, { actorRef, assertMayEditProject, hexColor, isVendor, listProjectsFor, requirePerm, visibleProjectIds, visibleTemplates }) {
+function register(router, { assertMayEditProject, listProjectsFor, visibleProjectIds }) {
   // פרויקטים
   // ---------------------------------------------------------------------------
 

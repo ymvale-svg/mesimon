@@ -10,8 +10,9 @@ const { notFound, readJson, badRequest, sendJson, forbidden, parseUrl } = requir
 const crypto = require('node:crypto');
 const Rules = require('../tasks').RulesEngine;
 const Xlsx = require('../core').XlsxWrite;
+const { DEFAULT_STATUS_LIST, DEPT_IN, STATUS_PALETTE, canSeeTask, columnMeta, columnsOf, deptsParam, hexColor, isVendor, requireFullPerm, shapeTask, statusList } = require('./api-shared');
 
-function register(router, { DEFAULT_STATUS_LIST, DEPT_IN, STATUS_PALETTE, canSeeTask, columnMeta, columnsOf, deptsParam, hexColor, isVendor, ownedProjectIds, requireFullPerm, shapeTask, statusList }) {
+function register(router, { ownedProjectIds }) {
   // --- עמודות מותאמות אישית לבורד ---
 
   router.post('/api/boards/:id/columns', async (req, res, ctx) => {

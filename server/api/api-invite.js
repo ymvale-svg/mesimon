@@ -10,8 +10,9 @@ const { sendJson, readJson, badRequest } = require('../core').HttpKit;
 const D = require('../core').Db;
 const Auth = require('../core').Auth;
 const P = require('../core').Permissions;
+const { isVendor } = require('./api-shared');
 
-function register(router, { isVendor, publicActor }) {
+function register(router, { publicActor }) {
   // מימוש הזמנה — פתוח ללא התחברות, מוגן באמצעות האסימון שבקישור
   // ---------------------------------------------------------------------------
 

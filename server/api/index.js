@@ -24,6 +24,7 @@ module.exports = {
   get ApiPriority() { return require('./api-priority'); },
   get ApiProjectImages() { return require('./api-project-images'); },
   get ApiProjects() { return require('./api-projects'); },
+  get ApiShared() { return require('./api-shared'); },
   get ApiSearch() { return require('./api-search'); },
   get ApiTemplates() { return require('./api-templates'); },
   get ApiToday() { return require('./api-today'); },
