@@ -40,6 +40,13 @@ test('מי יכול להתקשר — ריק = מנהל המערכת הראשי �
   assert.equal(Call.allowed(boss), false);
   D.setSetting('voice_call_users', '*');
   assert.equal(Call.allowed(emp), true);
+  // באג: "כל העובדים" נכתב במילים (כמו בהסבר) — ונחסמו כולם
+  for (const words of ['כל העובדים', 'כולם', ' כל העובדים ']) {
+    D.setSetting('voice_call_users', words);
+    assert.equal(Call.allowed(emp), true, words);
+    assert.equal(Call.allowed(boss), true, words);
+  }
+  D.setSetting('voice_call_users', '*');
 });
 
 test('פתיחה — ברכה בשם, והשיחה פעילה', (t) => {

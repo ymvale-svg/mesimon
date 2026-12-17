@@ -59,7 +59,8 @@ function allowed(user) {
   const u = user?.id ? D.get("SELECT role, email FROM users WHERE id = ? AND status = 'active'", user.id) : null;
   if (!u || u.role === 'vendor') return false;
   const rule = String(D.getSetting('voice_call_users', '') ?? '').trim();
-  if (rule === '*') return true;
+  // "כל העובדים" / "כולם" — כמו ‎*‎ (באג 17.12.26: נכתב במילים, כמו בהסבר, ונחסמו כולם — גם מי שכתב)
+  if (rule === '*' || /^(?:כל העובדים|כולם|הכל|הכול|all)$/i.test(rule)) return true;
   if (!rule) return u.role === 'superadmin';
   return rule.split(/[\s,;]+/).map((x) => x.toLowerCase()).filter(Boolean).includes(String(u.email ?? '').toLowerCase());
 }
