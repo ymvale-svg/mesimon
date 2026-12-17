@@ -43,7 +43,7 @@ function fakeLine(t, { transcripts = [] } = {}) {
       warmLids: async (candidates) => { env.warmed = candidates; },
       reject: async () => ops.push({ op: 'reject' }),
       hangUp: async () => ops.push({ op: 'hangUp' }),
-      startAudio: async ({ onPcm }) => { env.onPcm = onPcm; return { play: async (pcm) => { played.push(pcm.length); }, stop: () => ops.push({ op: 'stop' }), playing: () => false }; },
+      startAudio: async ({ onPcm }) => { env.onPcm = onPcm; return { play: async (pcm) => { played.push(pcm.length); }, stop: () => ops.push({ op: 'stop' }), playing: () => false, stats: () => env.stats ?? null }; },
       connected: () => true, refused: () => '', close: () => ops.push({ op: 'close' }), state: () => null
     };
   });
@@ -291,4 +291,18 @@ test('📞 שיחה בתור שלא יצאה (הקו נסגר / עבר הזמן)
   await waitFor(() => wa.calls.some((c) => c.body?.chatId === '972504200060@c.us' && /לא הצלחתי להתקשר ל\*אלכס אופמן\*/.test(c.body.message ?? '')));
   assert.equal(Line._internal.queue.length, 0);
   void L;
+});
+
+test('🩺 סיכום השיחה ביומן — כמה השרת נתקע, כמה חיכה לקול, כמה חבילות אבדו (ישראל: "הקו קטוע")', async (t) => {
+  Fakes.whatsapp(t);
+  user({ phone: '972504200080' });
+  const L = fakeLine(t);
+  L.env.stats = { loopP99: 12, loopMax: 180, underruns: 3, skipped: 0, lostIn: 4 };
+  L.env.h.onIncoming({ id: 's1', wid: '972504200080@c.us', name: '' });
+  await waitFor(() => Boolean(Line._internal.current()?.audio));
+  L.env.h.onEnd('hangup');
+  await waitFor(() => !Line._internal.current());
+  const row = Bot.readLog({}).find((r) => r.action === 'voice_call' && /נותקה/.test(r.result ?? '') && /180ms/.test(r.result ?? ''));
+  assert.ok(row, 'יש סיכום');
+  assert.match(row.result, /השרת נתקע עד 180ms \(p99 12ms\) · חיכה לקול מהמודל 3 פעמים · 4 חבילות מהעובד אבדו/);
 });

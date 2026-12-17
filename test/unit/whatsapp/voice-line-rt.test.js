@@ -71,6 +71,25 @@ test('מדברים על הקול — שותק מיד', async (t) => {
   assert.equal(env.stops, 1);
 });
 
+test('נקטע — מה שעוד מגיע מהתשובה שנקטעה לא מושמע (קטעי מילים); התשובה הבאה — כן', async (t) => {
+  const { c, env } = fakeModel(t);
+  await Rt.start(c, 'שלום');
+  const pcm = Buffer.alloc(1920).toString('base64');
+  env.emit({ type: 'response.created', response: { id: 'r1' } });
+  env.emit({ type: 'response.output_audio.delta', response_id: 'r1', delta: pcm });
+  await env.wait();
+  const n = env.played.length;
+  env.emit({ type: 'input_audio_buffer.speech_started' });
+  env.emit({ type: 'response.output_audio.delta', response_id: 'r1', delta: pcm });
+  env.emit({ type: 'response.done', response: { id: 'r1' } });
+  await env.wait();
+  assert.equal(env.played.length, n, 'מהתשובה שנקטעה — כלום');
+  env.emit({ type: 'response.created', response: { id: 'r2' } });
+  env.emit({ type: 'response.output_audio.delta', response_id: 'r2', delta: pcm });
+  await env.wait();
+  assert.equal(env.played.length, n + 1);
+});
+
 test('ask_bot — לבוט התמלול המדויק; התשובה חוזרת לכלי, והמודל ממשיך לדבר', async (t) => {
   const { c, env } = fakeModel(t);
   const asked = [];

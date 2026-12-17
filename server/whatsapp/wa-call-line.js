@@ -329,6 +329,22 @@ function drained(c) {
   return new Promise((r) => { (c.drainedWaiters ??= []).push(r); });
 }
 
+/**
+ * 🩺 איכות השמע בשיחה — לסיכום ביומן (ישראל, 17.12.26: "הקו קטוע, הוא לא ברור"): כמה השרת נתקע, כמה פעמים חיכינו לקול
+ * מהמודל, כמה חבילות אבדו בדרך אלינו. ריק כשאין נתונים.
+ */
+function audioNote(c) {
+  let s = null;
+  try { s = c.audio?.stats?.(); } catch { s = null; }
+  if (!s) return '';
+  const parts = [];
+  if (s.loopMax !== null) parts.push(`השרת נתקע עד ${s.loopMax}ms (p99 ${s.loopP99}ms)`);
+  if (s.underruns) parts.push(`חיכה לקול מהמודל ${s.underruns} פעמים`);
+  if (s.skipped) parts.push(`דילג ${s.skipped * 20}ms`);
+  if (s.lostIn) parts.push(`${s.lostIn} חבילות מהעובד אבדו`);
+  return parts.length ? ` · 🩺 ${parts.join(' · ')}` : '';
+}
+
 async function finish(cause) {
   const c = current;
   if (!c || c.ended) return;
@@ -337,7 +353,7 @@ async function finish(cause) {
   Rt.stop(c);
   c.speech.length = 0;
   c.heard.length = 0;
-  log({ channel: 'private', chatId: c.call.chatId, userId: c.call.user.id, who: c.call.user.full_name, text: '[📞 שיחה בוואטסאפ]', action: 'voice_call', status: 'ok', result: `נותקה (${cause})` });
+  log({ channel: 'private', chatId: c.call.chatId, userId: c.call.user.id, who: c.call.user.full_name, text: '[📞 שיחה בוואטסאפ]', action: 'voice_call', status: 'ok', result: `נותקה (${cause})${audioNote(c)}` });
   await WaCall.end(c.call);
   // 📞 שיחות יוצאות שחיכו לקו — הבאה בתור (רגע אחרי, שוואטסאפ יסגור את הקודמת)
   if (queue.length) { const t = setTimeout(() => void next().catch((err) => console.error('[משימון] 📞 התור:', err.message)), timing.next); t.unref?.(); }

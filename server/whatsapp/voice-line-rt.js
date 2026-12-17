@@ -161,10 +161,12 @@ function background(c, text) {
 async function onEvent(c, rt, ev) {
   if (c.rt !== rt || c.ended) return;
   switch (ev.type) {
-    case 'response.created': rt.active = true; rt.creating = false; break;
+    case 'response.created': rt.active = true; rt.creating = false; rt.respId = ev.response?.id ?? null; rt.cut = null; break;
     // מדברים על הקול — שותק מיד (המודל מבטל את התשובה בעצמו)
     case 'input_audio_buffer.speech_started':
       c.audio?.stop(); rt.up.flush();
+      // מה שעוד בדרך מהתשובה שנקטעה — לא מושמע (אחרת קטעי מילים אחרי שהעובד התחיל לדבר)
+      rt.cut = rt.respId ?? true;
       // משפט חדש — התמלול של הקודם (אם הגיע באיחור) כבר לא "מה שהעובד אמר עכשיו"
       rt.heard = null;
       break;
@@ -177,17 +179,18 @@ async function onEvent(c, rt, ev) {
     }
     case 'conversation.item.input_audio_transcription.failed': rt.heardDone?.(); rt.heardDone = null; break;
     case 'response.output_audio.delta': case 'response.audio.delta':
+      if (cutOff(rt, ev)) break;
       if (ev.delta) { rt.spokeAt = Date.now(); void c.audio?.play(rt.up.push(Buffer.from(ev.delta, 'base64')), { partial: true }); }
       break;
     case 'response.output_audio.done': case 'response.audio.done':
-      flushAudio(c, rt);
+      if (!cutOff(rt, ev)) flushAudio(c, rt);
       break;
     case 'response.output_audio_transcript.done': case 'response.audio_transcript.done':
       if (ev.transcript) WaCall.heard(c.call, 'voice', ev.transcript);
       break;
     case 'response.done':
       rt.active = false; rt.creating = false;
-      flushAudio(c, rt);
+      if (!cutOff(rt, { response_id: ev.response?.id })) flushAudio(c, rt);
       if (rt.endAfter) {
         // הפרידה נאמרת עד הסוף, ואז מנתקים
         const reason = rt.endAfter;
@@ -208,6 +211,9 @@ async function onEvent(c, rt, ev) {
     default:
   }
 }
+
+/** החתיכה הזו מהתשובה שהעובד קטע (‎speech_started‎) — עד התשובה הבאה */
+const cutOff = (rt, ev) => Boolean(rt.cut) && (rt.cut === true || !ev.response_id || ev.response_id === rt.cut);
 
 function flushAudio(c, rt) {
   const tail = rt.up.flush();

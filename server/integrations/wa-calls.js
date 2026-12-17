@@ -17,6 +17,15 @@
 const RATE = 48000;
 const FRAME = 960; // 20ms
 const OPUS_PT = 111;
+const { monitorEventLoopDelay } = require('node:perf_hooks');
+
+/** 5ms ראשונים של החבילה, דועכים לשקט — במקום חיתוך באמצע גל */
+function fadeOut(frame) {
+  const n = Math.min(240, frame.length >> 1);
+  const out = Buffer.alloc(frame.length);
+  for (let i = 0; i < n; i++) out.writeInt16LE(Math.round(frame.readInt16LE(i * 2) * (1 - i / n)), i * 2);
+  return out;
+}
 
 let lib;
 function load() {
@@ -44,19 +53,48 @@ async function rest(ch, method, { http = 'POST', body = null, query = '' } = {})
 }
 
 /**
- * כמה חבילות של 20ms לשלוח עכשיו, כדי שהשמע ילך בקצב השעון. נתקע יותר מ-200ms (השרת היה עסוק) — לא שולחים פרץ, ממשיכים
- * מעכשיו (פרץ היה נזרק אצל המקבל, ונשמע כקטיעה).
+ * כמה חבילות של 20ms לשלוח עכשיו (בדיקה 17.12.26, ישראל: "הקו קטוע, הוא לא ברור"):
+ *   • ‎real‎ — מהתור: עד ‎lead‎ חבילות לפני השעון. המודל שולח את הקול מהר מהזמן האמיתי, אז שולחים קצת מראש — תקיעה קצרה
+ *     של השרת (מסד הנתונים, סריקת מייל) לא מגיעה לטלפון כחור באמצע מילה; אצל המקבל זה רק עיכוב קבוע וקטן.
+ *   • ‎silence‎ — שקט, רק עד השעון (לא מראש: תשובה חדשה לא מחכה מאחורי שקט שכבר נשלח).
+ *   • ‎skip‎ — השרת נתקע יותר מ-‎maxLate‎ חבילות: לא שולחים פרץ, ממשיכים מעכשיו, וחותמת הזמן של ‎RTP‎ קופצת קדימה באותו
+ *     פער (אחרת כל השיחה נשארת מאחורי השעון).
  */
-function pacer(ms = 20, maxBurst = 10) {
+function pacer({ ms = 20, lead = 4, maxLate = 20 } = {}) {
   let t0 = null;
   let sent = 0;
-  return (now) => {
+  return (now, available = 0) => {
     if (t0 === null) { t0 = now; sent = 0; }
     const due = Math.floor((now - t0) / ms) + 1;
-    let n = due - sent;
-    if (n > maxBurst) { sent = due - 1; n = 1; }
-    if (n > 0) sent += n;
-    return Math.max(0, n);
+    let skip = 0;
+    if (due - sent > maxLate) { skip = due - sent - 1; sent = due - 1; }
+    const real = Math.max(0, Math.min(available, due + lead - sent));
+    const silence = Math.max(0, due - sent - real);
+    sent += real + silence;
+    return { real, silence, skip };
+  };
+}
+
+/**
+ * מאגר קטן לפני ההשמעה: זרם שמתחיל (או שהתרוקן באמצע — חתיכה מהמודל איחרה) מחכה ל-‎prebuffer‎ חבילות לפני שמתחיל,
+ * במקום להשמיע חבילה-שקט-חבילה ("חותך מילה מילה"). בסוף הזרם (‎end‎) — מה שיש, בלי לחכות.
+ */
+function jitter({ prebuffer = 3 } = {}) {
+  let waiting = true;
+  let ended = true;
+  let underruns = 0;
+  return {
+    /** כמה חבילות מותר לקחת מהתור עכשיו */
+    available(queued) {
+      if (waiting && (queued >= prebuffer || ended)) waiting = false;
+      return waiting ? 0 : queued;
+    },
+    /** אחרי הלקיחה: התור התרוקן באמצע זרם — מחכים שוב */
+    after(queued) { if (!queued && !ended && !waiting) { waiting = true; underruns++; } },
+    streaming() { ended = false; },
+    end() { ended = true; },
+    reset() { waiting = true; ended = true; },
+    underruns: () => underruns
   };
 }
 
@@ -226,6 +264,7 @@ function connect(ch, handlers = {}) {
     const a = audio;
     audio = null;
     clearInterval(a.timer);
+    try { a.loop?.disable(); } catch { /* */ }
     a.queue.length = 0;
     a.waiters.splice(0).forEach((w) => w());
     void a.pc.close().catch(() => {});
@@ -240,32 +279,53 @@ function connect(ch, handlers = {}) {
     const ice = await rest(ch, 'callsGetIceServers', { http: 'GET' }).catch(() => null);
     const pc = new L.RTCPeerConnection({
       iceServers: Array.isArray(ice) ? ice : [],
-      codecs: { audio: [new L.RTCRtpCodecParameters({ mimeType: 'audio/opus', clockRate: RATE, channels: 2, payloadType: OPUS_PT })] }
+      codecs: { audio: [new L.RTCRtpCodecParameters({ mimeType: 'audio/opus', clockRate: RATE, channels: 2, payloadType: OPUS_PT, parameters: 'minptime=10;useinbandfec=1' })] }
     });
     const track = new L.MediaStreamTrack({ kind: 'audio' });
     const tx = pc.addTransceiver(track, { direction: 'sendrecv' });
     const dec = new L.Opus(RATE, 1, L.Opus.Application.VOIP);
     const enc = new L.Opus(RATE, 1, L.Opus.Application.VOIP);
-    const a = { pc, track, framer: framer(), ready: false, early: [], queue: [], waiters: [], timer: null, seq: Math.floor(Math.random() * 65535), ts: Math.floor(Math.random() * 2 ** 31), resolve: null, reject: null };
+    /*
+     * המקור (המודל) ב-24kHz — אין בו כלום מעל 12kHz: רוחב פס עד 12kHz (‎SWB‎) ו-32kbps, בלי "הדים" של ההמרה ל-48kHz
+     * שנשמעים צורמים ב-ש / ס; ‎FEC‎ — חבילה שאבדה בדרך משוחזרת מהבאה. (בדיקה 17.12.26: "לא ברור")
+     */
+    try { enc.encoderCTL(4004, 1104); enc.setBitrate(32000); enc.encoderCTL(4012, 1); enc.encoderCTL(4014, 5); enc.encoderCTL(4024, 3001); } catch { /* גרסה בלי ‎CTL‎ */ }
+    const a = { pc, track, framer: framer(), jitter: jitter(), ready: false, early: [], queue: [], waiters: [], timer: null, seq: Math.floor(Math.random() * 65535), ts: Math.floor(Math.random() * 2 ** 31), resolve: null, reject: null, lastIn: null, lostIn: 0, skipped: 0, loop: null };
     audio = a;
+    // 🩺 כמה השרת נתקע בזמן השיחה — לסיכום השיחה ביומן (אם הקו קטוע, שנדע אם זה השרת)
+    try { a.loop = monitorEventLoopDelay({ resolution: 10 }); a.loop.enable(); } catch { a.loop = null; }
+    const silence = Buffer.alloc(FRAME * 2);
     tx.onTrack.subscribe((t) => t.onReceiveRtp.subscribe((rtp) => {
       if (!rtp.payload?.length) return;
+      // חבילות שאבדו בדרך (עד 5) — שקט במקומן, שהזמן של המשפט יישאר רציף; חבילה ישנה / כפולה — לא
+      const seq = rtp.header?.sequenceNumber;
+      if (Number.isInteger(seq) && a.lastIn !== null) {
+        const gap = (seq - a.lastIn - 1 + 0x10000) & 0xffff;
+        if (gap >= 0x8000 || seq === a.lastIn) return;
+        if (gap > 0) { a.lostIn += gap; if (gap <= 5) for (let i = 0; i < gap; i++) { try { onPcm(silence); } catch { /* */ } } }
+      }
+      if (Number.isInteger(seq)) a.lastIn = seq;
       try { onPcm(Buffer.from(dec.decode(rtp.payload))); } catch { /* חבילה פגומה */ }
     }));
     pc.onIceCandidate.subscribe((c) => { if (c) send({ type: 'ice-candidate', candidate: c.toJSON() }); });
-    // 20ms של שמע לכל 20ms של שעון: מה שבתור, אחרת שקט (הזרם לא נקטע). לפי השעון ולא לפי הטיימר — ‎setInterval‎ ב-Node
-    // מאחר, וכל איחור היה חור בשמע (באג 17.12.26, ישראל: "חותך מילה מילה")
-    const silence = Buffer.alloc(FRAME * 2);
+    // 20ms של שמע לכל 20ms של שעון (‎pacer‎ — עם מעט מראש, ‎jitter‎ — מאגר קטן). רק כשהחיבור למעלה: לפני זה ‎werift‎
+    // זורק את החבילות בשקט, ותחילת הברכה הייתה נעלמת
     const pace = pacer();
+    const writeFrame = (frame, marker) => {
+      try {
+        const payload = Buffer.from(enc.encode(frame, FRAME));
+        a.track.writeRtp(new L.RtpPacket(new L.RtpHeader({ payloadType: OPUS_PT, sequenceNumber: a.seq = (a.seq + 1) & 0xffff, timestamp: a.ts = (a.ts + FRAME) >>> 0, marker }), payload));
+      } catch { /* עוד לא מחובר */ }
+    };
     a.timer = setInterval(() => {
-      for (let n = pace(Date.now()); n > 0; n--) {
-        const frame = a.queue.shift() ?? silence;
-        if (!a.queue.length) a.waiters.splice(0).forEach((w) => w());
-        try {
-          const payload = Buffer.from(enc.encode(frame, FRAME));
-          a.track.writeRtp(new L.RtpPacket(new L.RtpHeader({ payloadType: OPUS_PT, sequenceNumber: a.seq = (a.seq + 1) & 0xffff, timestamp: a.ts = (a.ts + FRAME) >>> 0, marker: false }), payload));
-        } catch { /* עוד לא מחובר */ }
-      }
+      if (pc.connectionState && pc.connectionState !== 'connected') return;
+      const { real, silence: quiet, skip } = pace(Date.now(), a.jitter.available(a.queue.length));
+      if (skip) { a.ts = (a.ts + skip * FRAME) >>> 0; a.skipped += skip; }
+      let marker = Boolean(skip);
+      for (let i = 0; i < real; i++) { writeFrame(a.queue.shift(), marker); marker = false; }
+      for (let i = 0; i < quiet; i++) { writeFrame(silence, marker); marker = false; }
+      a.jitter.after(a.queue.length);
+      if (!a.queue.length) a.waiters.splice(0).forEach((w) => w());
     }, 10);
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
@@ -283,14 +343,27 @@ function connect(ch, handlers = {}) {
       play(pcm, { partial = false } = {}) {
         if (audio !== a) return Promise.resolve();
         for (const f of a.framer.push(pcm)) a.queue.push(f);
-        if (!partial) for (const f of a.framer.flush()) a.queue.push(f);
+        if (partial) a.jitter.streaming();
+        else { for (const f of a.framer.flush()) a.queue.push(f); a.jitter.end(); }
+        if (!a.queue.length && !partial) return Promise.resolve();
         return new Promise((r) => a.waiters.push(r));
       },
       /** סוף הזרם — השארית (מרופדת בשקט עד 20ms) */
-      flush() { if (audio === a) for (const f of a.framer.flush()) a.queue.push(f); },
-      /** קוטע את מה שמושמע (המתקשר התחיל לדבר) */
-      stop() { a.queue.length = 0; a.framer.flush(); a.waiters.splice(0).forEach((w) => w()); },
-      playing: () => a.queue.length > 0
+      flush() { if (audio === a) { for (const f of a.framer.flush()) a.queue.push(f); a.jitter.end(); } },
+      /** קוטע את מה שמושמע (המתקשר התחיל לדבר) — עם ירידה רכה של 5ms, לא חיתוך באמצע גל (נקישה) */
+      stop() {
+        const last = a.queue[0];
+        a.queue.length = 0; a.framer.flush(); a.jitter.reset();
+        if (last) a.queue.push(fadeOut(last));
+        a.waiters.splice(0).forEach((w) => w());
+      },
+      playing: () => a.queue.length > 0,
+      /** 🩺 לסיכום השיחה: כמה השרת נתקע (‎ms‎), כמה פעמים חיכינו לקול מהמודל, כמה חבילות אבדו בדרך אלינו */
+      stats: () => ({
+        loopP99: a.loop ? Math.round(a.loop.percentile(99) / 1e6) : null,
+        loopMax: a.loop ? Math.round(a.loop.max / 1e6) : null,
+        underruns: a.jitter.underruns(), skipped: a.skipped, lostIn: a.lostIn
+      })
     };
   }
 
@@ -313,4 +386,4 @@ function connect(ch, handlers = {}) {
   };
 }
 
-module.exports = { available, connect, resetLidCache, pacer, framer, RATE, FRAME };
+module.exports = { available, connect, resetLidCache, pacer, framer, jitter, fadeOut, RATE, FRAME };

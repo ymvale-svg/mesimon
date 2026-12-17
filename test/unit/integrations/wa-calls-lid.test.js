@@ -77,14 +77,45 @@ test('warmLids — ממלא מראש, והזיהוי אחר כך בלי לבדו
   assert.equal(calls.filter((c, i) => i >= before && /@c\.us$/.test(c.body?.chatId ?? '')).length, 0);
 });
 
-test('pacer — חבילות לפי השעון: טיימר שמאחר משלים, תקיעה ארוכה לא שולחת פרץ', () => {
-  const pace = WaCalls.pacer(20, 10);
-  assert.equal(pace(1000), 1);
-  assert.equal(pace(1010), 0);
-  assert.equal(pace(1025), 1);
-  assert.equal(pace(1070), 2);   // הטיימר איחר — משלימים
-  assert.equal(pace(2000), 1);   // תקיעה של שנייה — לא פרץ של 46
-  assert.equal(pace(2020), 1);
+test('pacer — לפי השעון; קול מהתור — עד 4 חבילות מראש, שקט — רק עד השעון; תקיעה ארוכה — בלי פרץ, וחותמת הזמן קופצת', () => {
+  const pace = WaCalls.pacer();
+  assert.deepEqual(pace(1000, 0), { real: 0, silence: 1, skip: 0 });
+  assert.deepEqual(pace(1010, 0), { real: 0, silence: 0, skip: 0 });
+  // יש קול בתור — שולחים מראש (עד 4 לפני השעון), שתקיעה קצרה לא תהיה חור אצל המקבל
+  assert.deepEqual(pace(1025, 10), { real: 5, silence: 0, skip: 0 });
+  assert.deepEqual(pace(1030, 5), { real: 0, silence: 0, skip: 0 }, 'כבר 4 לפני השעון');
+  // השרת נתקע 100ms — הקול כבר אצל המקבל; ממשיכים בלי פער
+  assert.deepEqual(pace(1130, 5), { real: 5, silence: 0, skip: 0 });
+  // תקיעה של שנייה — לא פרץ: ממשיכים מעכשיו, והפער (בחבילות) עובר לחותמת הזמן
+  const r = pace(2200, 0);
+  assert.equal(r.real + r.silence, 1);
+  assert.ok(r.skip > 40);
+  assert.deepEqual(pace(2220, 0), { real: 0, silence: 1, skip: 0 });
+});
+
+test('jitter — זרם שמתחיל מחכה ל-3 חבילות; התרוקן באמצע — מחכה שוב (ונספר); בסוף הזרם — מה שיש', () => {
+  const j = WaCalls.jitter();
+  j.streaming();
+  assert.equal(j.available(1), 0);
+  assert.equal(j.available(2), 0);
+  assert.equal(j.available(3), 3);
+  j.after(0);
+  assert.equal(j.underruns(), 1);
+  assert.equal(j.available(1), 0, 'התרוקן באמצע — מחכה שוב');
+  j.end();
+  assert.equal(j.available(1), 1, 'סוף הזרם — לא מחכים');
+  j.after(0);
+  assert.equal(j.underruns(), 1, 'בסוף הזרם — זה לא חוסר');
+});
+
+test('fadeOut — 5ms דועכים לשקט, בלי נקישה', () => {
+  const f = Buffer.alloc(WaCalls.FRAME * 2);
+  for (let i = 0; i < WaCalls.FRAME; i++) f.writeInt16LE(10000, i * 2);
+  const o = WaCalls.fadeOut(f);
+  assert.equal(o.readInt16LE(0), 10000);
+  assert.ok(o.readInt16LE(220 * 2) < 1000);
+  assert.equal(o.readInt16LE(240 * 2), 0);
+  assert.equal(o.readInt16LE((WaCalls.FRAME - 1) * 2), 0);
 });
 
 test('framer — חבילות של 20ms בדיוק; חתיכה קטנה מחכה לבאה ולא מרופדת בשקט; flush — השארית', () => {
