@@ -144,6 +144,81 @@ async function command(userId, text, { about = '' } = {}) {
   return { text: `⏰ אזכיר לך ב*${when(p.at)}*: ${p.text}\n_"התזכורות שלי" — הרשימה._`, result: `תזכורת ${when(p.at)}: ${p.text}`.slice(0, 300), fromAbout: Boolean(about) && p.text === String(about).trim().slice(0, 300) };
 }
 
+// ---------------------------------------------------------------------------
+// ✏️ תיקון מועד מיד אחרי שנרשמה תזכורת (סקירה 17.12.26): "לא תזכיר היום" נרשם כתזכורת חדשה בשם הזה.
+// עכשיו — תיקון קצר (רק מילות מועד / ביטול) בתוך 10 דקות משנה או מבטל את התזכורת האחרונה, בלי AI.
+// ---------------------------------------------------------------------------
+
+const FIX_WINDOW_MS = 10 * 60 * 1000;
+const FIX_CANCEL = /^(?:לא\s*,?\s*)?(?:תבטל|בטל|לבטל|תבטלי|מחק|תמחק|אל\s+תזכיר|לא\s+צריך|עזוב)(?:\s+(?:את\s+)?(?:זה|אותה|התזכורת))?[.!]*$/;
+// מילים שמותר שיהיו בתיקון. מילה אחרת — זו תזכורת חדשה ("תזכיר לי היום להתקשר לאבי")
+const FIX_WORDS = new Set(['לא', 'כן', 'תזכיר', 'תזכירי', 'תזכור', 'תזכרי', 'להזכיר', 'לי', 'אותי', 'את', 'זה', 'רק', 'אלא', 'עדיף', 'דווקא',
+  'היום', 'מחר', 'בעוד', 'עוד', 'שעה', 'שעתיים', 'דקות', 'שעות', 'חצי', 'בשעה', 'ב', 'אז', 'בבקשה']);
+const tokens = (n) => n.replace(/[,.!?]/g, ' ').split(/\s+/).filter(Boolean);
+const isTimeToken = (w) => /^(?:ב-?|ל-?)?\d{1,2}(?::\d{2})?$/.test(w) || /^\d+$/.test(w);
+
+/** משפט שכולו תיקון מועד / ביטול — בלי נושא חדש */
+function isCorrection(text) {
+  const n = WaUi.normalize(text);
+  if (!n || n.length > 40) return false;
+  if (FIX_CANCEL.test(n)) return true;
+  const ws = tokens(n);
+  if (!ws.length || ws.length > 6) return false;
+  if (!ws.every((w) => FIX_WORDS.has(w) || isTimeToken(w))) return false;
+  // חייב משהו על המועד: היום / מחר / בעוד / שעה
+  return /(?:^|\s)(?:היום|מחר|בעוד)(?:\s|$)/.test(n) || ws.some((w) => isTimeToken(w) && /\d/.test(w));
+}
+
+const ceilQuarter = (ms) => Math.ceil(ms / (15 * 60000)) * 15 * 60000;
+
+/** המועד החדש לפי התיקון, ביחס לתזכורת ‎r‎. ‎null‎ — לא הובן */
+function fixedTime(n, r) {
+  const now = Date.now();
+  const hm = n.match(/(?:^|\s)(?:בשעה\s+|ב-?|ל-?)?(\d{1,2})(?::(\d{2}))?(?=\s|$)/);
+  const hasHour = hm && (/:/.test(hm[0]) || /(?:בשעה|ב-?|ל-?)\s*\d/.test(hm[0])) && Number(hm[1]) <= 23;
+  const notToday = /לא\s+(?:תזכיר\s+)?היום/.test(n) && !/לא\s+תזכיר\s+היום/.test(n);
+  const today = /(?:^|\s)היום(?:\s|$)/.test(n) && !notToday;
+  const tomorrow = /(?:^|\s)מחר(?:\s|$)/.test(n) && !/לא\s+(?:תזכיר\s+)?מחר/.test(n);
+  const notTomorrow = /לא\s+(?:תזכיר\s+)?מחר/.test(n);
+  const inM = n.match(/בעוד\s+(?:(\d+)\s+)?(שעה|שעתיים|שעות|דקות|חצי\s+שעה)/);
+  if (inM) {
+    const k = Number(inM[1] || 1);
+    const ms = /חצי/.test(inM[2]) ? 30 * 60000 : inM[2] === 'שעתיים' ? 2 * HOUR : inM[2] === 'דקות' ? k * 60000 : k * HOUR;
+    return now + ms;
+  }
+  const day = tomorrow ? W.addDays(W.todayIL(), 1) : (today || notTomorrow) ? W.todayIL() : null;
+  if (hasHour) {
+    const d = day ?? new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date(r.due_at));
+    let at = W.ilWallToUtc(d, Number(hm[1]), Number(hm[2] || 0)).getTime();
+    if (at <= now && !day) at = W.ilWallToUtc(W.addDays(d, 1), Number(hm[1]), Number(hm[2] || 0)).getTime();
+    return at;
+  }
+  // "היום" בלי שעה — בעוד כשעה (לרבע השעה הקרוב)
+  if (day === W.todayIL()) return ceilQuarter(now + HOUR);
+  if (tomorrow) {
+    const [hh, mm] = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(r.due_at)).split(':').map(Number);
+    return W.ilWallToUtc(day, hh, mm).getTime();
+  }
+  return null;
+}
+
+/** תיקון לתזכורת שנרשמה עכשיו: ‎{ text, result }‎, או ‎null‎ — לא תיקון / אין תזכורת טרייה */
+function correct(userId, text) {
+  if (!isCorrection(text)) return null;
+  const r = D.get("SELECT * FROM reminders WHERE user_id = ? AND status = 'active' AND source = 'bot' ORDER BY created_at DESC, id DESC LIMIT 1", userId);
+  if (!r || Date.now() - new Date(r.created_at).getTime() > FIX_WINDOW_MS) return null;
+  const n = WaUi.normalize(text);
+  if (FIX_CANCEL.test(n)) {
+    D.run("UPDATE reminders SET status = 'cancelled', done_at = ? WHERE id = ?", D.nowIso(), r.id);
+    return { text: `🗑️ ביטלתי: ${r.text}`, result: `בוטלה: ${r.text}`.slice(0, 300) };
+  }
+  const at = fixedTime(n, r);
+  if (!at) return null;
+  const iso = new Date(Math.max(at, Date.now() + 60000)).toISOString();
+  D.run('UPDATE reminders SET due_at = ? WHERE id = ?', iso, r.id);
+  return { text: `⏰ בסדר — אזכיר לך ב*${when(iso)}*: ${r.text}`, result: `תזכורת עודכנה ל${when(iso)}: ${r.text}`.slice(0, 300) };
+}
+
 /** תזכורות שהגיע זמנן — נשלחות ב-‎push‎ (עם כפתורים וטיוטה) */
 async function tick(push) {
   for (const r of D.all("SELECT * FROM reminders WHERE status = 'active' AND due_at <= ? ORDER BY due_at LIMIT 50", D.nowIso())) {
@@ -221,4 +296,4 @@ function onLocation(userId, { lat, lng, live = false }) {
   return { text: head + tail, log, result: `מיקום · ${where}${n ? ` · ${n} תזכורות` : ''}` };
 }
 
-module.exports = { isRequest, command, tick, answer, onLocation, BTN, _internal: { parse, active } };
+module.exports = { isRequest, isCorrection, correct, command, tick, answer, onLocation, BTN, _internal: { parse, active } };
