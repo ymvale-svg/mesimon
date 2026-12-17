@@ -1,13 +1,14 @@
 'use strict';
 /**
  * 🧾 יומן הפעולות הכספיות בלוח התשלומים (#376): פתיחת טיוטת תשלום (העברה / המחאה), "שולם" ביד והחזרה לממתין, חשבונית ספק,
+ * שינוי חשבון בנק בכרטיס ספק (‎transfer-letter.js‎),
  * וייצוא הלוח לאקסל — שורה בטבלה ‎finance_audit‎ על כל פעולה, גם כשנכשלה (‎status = error:<קוד>‎).
  * בלי פרטי חשבון בנק מלאים: החשבון — 4 הספרות האחרונות בלבד; הספק — הקוד. רק מנהלי מערכת רואים (‎/api/priority/finance-log‎).
  */
 const D = require('../core').Db;
 
 const ORG = 1;
-const ACTIONS = Object.freeze(['payment-draft', 'mark-paid', 'unmark-paid', 'supplier-invoice', 'export-xlsx', 'close-run', 'reopen-run']);
+const ACTIONS = Object.freeze(['payment-draft', 'mark-paid', 'unmark-paid', 'supplier-invoice', 'export-xlsx', 'close-run', 'reopen-run', 'supplier-bank']);
 
 /** מיסוך חשבון: רק 4 התווים האחרונים ("…2742"); קצר מזה — כולו מוסתר */
 const mask = (v) => { const s = String(v ?? '').trim(); return !s ? '' : s.length > 4 ? `…${s.slice(-4)}` : '…'; };

@@ -1194,7 +1194,7 @@
         <td class="num" data-label="תאריך תשלום">${dm(p.date)}</td>
         <td class="num" data-label="סכום לפני מע״מ">${money(p.beforeVat)}</td>
         <td class="num" data-label="סכום אחרי מע״מ">${money(p.gross)}${p.wtax ? `<div class="muted small">ניכוי ₪${shekel(p.wtax)}</div>` : ''}</td>
-        <td data-label="איך שולם">${how(p)}<div class="muted small">${p.checkNo ? `צ'ק <span class="ltr-inline">${esc(p.checkNo)}</span> · ` : ''}<span class="ltr-inline">${esc(p.ref)}</span></div>${p.bank ? `<div class="muted small" title="השורה בדף הבנק: ${esc(p.bank.details)}">${ui('building')} בבנק ${dm(p.bank.date)}${p.bank.ref ? ` · <span class="ltr-inline">${esc(p.bank.ref)}</span>` : ''}</div>` : ''}</td></tr>`;
+        <td data-label="איך שולם">${how(p)}<div class="muted small">${p.checkNo ? `צ'ק <span class="ltr-inline">${esc(p.checkNo)}</span> · ` : ''}<span class="ltr-inline">${esc(p.ref)}</span></div>${p.bank ? `<div class="muted small"${p.bank.details ? ` title="השורה בדף הבנק: ${esc(p.bank.details)}"` : ''}>${ui('building')} בבנק ${dm(p.bank.date)}${p.bank.ref ? ` · <span class="ltr-inline">${esc(p.bank.ref)}</span>` : ''}</div>` : ''}</td></tr>`;
     const body = pd.groups.map((g) => `<tr class="paid-mh"><th scope="rowgroup" colspan="7">${esc(monthName(g.month))} · ${pays(g.count)} · ₪${shekel(g.ils)}</th></tr>${pd.items.filter((p) => p.month === g.month).map(row).join('')}`).join('');
     const f = pd.facets;
     // 🔎 בלי שדה חיפוש משלו (17.12.26) — החיפוש האחד בראש המסך מחפש גם בתשלומים, בכל החודשים (‎bare‎ — רק הטבלה, בתוצאות החיפוש)
@@ -1222,7 +1222,7 @@
     const line = (k, v) => (v ? `<div class="paid-dl"><span class="muted">${k}</span><b>${v}</b></div>` : '');
     // 🏦 הצד שלנו — השורה בדף הבנק (האסמכתא בבנק); הצד של הספק — החשבון שאליו (מהוראת ההעברה, ובלעדיה מכרטיס הספק)
     const bl = d.bankLine;
-    const ours = bl ? `<div class="pay-pop-sub">${ui('building')} יצא מהבנק</div>${line('תאריך בבנק', dm(bl.date))}${line('אסמכתא בבנק', bl.ref ? `<span class="ltr-inline">${esc(bl.ref)}</span>` : '—')}${line('מחשבון', `${esc(bl.bankName)} <span class="ltr-inline">${esc(bl.account)}</span>`)}${line('בדף הבנק', esc(bl.details))}` : '';
+    const ours = bl ? `<div class="pay-pop-sub">${ui('building')} יצא מהבנק</div>${line('תאריך בבנק', dm(bl.date))}${line('אסמכתא בבנק', bl.ref ? `<span class="ltr-inline">${esc(bl.ref)}</span>` : '—')}${bl.account ? line('מחשבון', `${esc(bl.bankName)} <span class="ltr-inline">${esc(bl.account)}</span>`) : ''}${line('בדף הבנק', esc(bl.details))}` : '';
     const bank = d.bank ? `<div class="pay-pop-sub">${ui('transfer')} לחשבון הספק</div>${line('בנק', `${esc(d.bank.bank)}${d.bank.bankName ? ` · ${esc(d.bank.bankName)}` : ''}`)}${line('סניף', `<span class="ltr-inline">${esc(d.bank.branch)}</span>`)}${line('חשבון', `<span class="ltr-inline">${esc(d.bank.account)}</span>`)}${line('IBAN', d.bank.iban ? `<span class="ltr-inline">${esc(d.bank.iban)}</span>` : '')}` : '';
     const html = `<div class="pay-pop-h">${ui(d.kind === 'CH' ? 'cheque' : 'transfer')} ${esc(d.kindLabel)} · ${esc(d.supplier.name)}</div>
       ${line('אסמכתא בפריוריטי', `<span class="ltr-inline">${esc(d.ref)}</span>`)}${line('תאריך', dm(d.date))}${line('סכום', `₪${shekel(d.gross)}`)}${d.wtax ? line('ניכוי במקור', `₪${shekel(d.wtax)}`) : ''}
@@ -2496,7 +2496,7 @@
   }
 
   // 🧾 יומן הפעולות הכספיות (#376) — מנהלי מערכת
-  const FIN_ACTIONS = { 'payment-draft': 'טיוטת תשלום', 'mark-paid': 'סומן "שולם"', 'unmark-paid': 'הוחזר לממתין', 'supplier-invoice': 'חשבונית ספק', 'export-xlsx': 'ייצוא לאקסל', 'close-run': 'סגירת הרשימה ל-15', 'reopen-run': 'פתיחת הרשימה ל-15' };
+  const FIN_ACTIONS = { 'payment-draft': 'טיוטת תשלום', 'mark-paid': 'סומן "שולם"', 'unmark-paid': 'הוחזר לממתין', 'supplier-invoice': 'חשבונית ספק', 'export-xlsx': 'ייצוא לאקסל', 'close-run': 'סגירת הרשימה ל-15', 'reopen-run': 'פתיחת הרשימה ל-15', 'supplier-bank': 'חשבון בנק בכרטיס ספק' };
   async function financeLogPanel(box) {
     let r;
     try { r = await api('GET', '/api/priority/finance-log'); } catch (e) { box.innerHTML = `<p class="note warn">${ui('alert')} ${esc(e.message)}</p>`; return; }

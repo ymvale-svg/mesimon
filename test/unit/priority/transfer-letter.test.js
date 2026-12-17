@@ -208,6 +208,39 @@ test('✏️ saveSupplierBank (16.12.26) — לכרטיס הספק רק בחבר
   await assert.rejects(() => L.saveSupplierBank(actor(admin), { ref: 'raba:receipt:GR1', bank: '12', branch: '600', account: '999114' }), (e) => e.status === 409);
 });
 
+test('🧾 saveSupplierBank — שינוי חשבון בנק בכרטיס הספק נרשם ביומן הפעולות הכספיות (גם כשנכשל), החשבון ממוסך', async (t) => {
+  D.run('DELETE FROM payment_items');
+  const from = D.get('SELECT COALESCE(MAX(id), 0) AS m FROM finance_audit').m;   // היומן לא ניתן למחיקה
+  row('test11:receipt:GR1', { company: 'test11' });
+  const { PriorityReports: Reports, Priority } = require('../../../server/integrations');
+  t.mock.method(Priority, 'allowed', () => ['test11']);
+  t.mock.method(Reports, 'saveSupplierBank', async () => ({ added: false, updated: true }));
+  t.mock.method(Reports, 'available', () => true);
+  t.mock.method(Reports, 'supplierCard', async () => ({ wtax: 0, banks: [{ bank: '12', branch: '600', account: '999114', main: true }] }));
+  const last = () => D.get('SELECT * FROM finance_audit ORDER BY id DESC LIMIT 1');
+  await L.saveSupplierBank(actor(admin), { ref: 'test11:receipt:GR1', bank: '12', branch: '600', account: '999114' });
+  let a = last();
+  assert.equal(a.action, 'supplier-bank');
+  assert.equal(a.company, 'test11');
+  assert.equal(a.supplier, '601308');
+  assert.equal(a.account, '…9114', 'רק 4 הספרות האחרונות');
+  assert.equal(a.status, 'ok');
+  assert.match(a.doc, /עודכן/);
+  // ניסיון של מי שלא מורשה — נרשם כשגיאה
+  await assert.rejects(() => L.saveSupplierBank(actor(plain), { ref: 'test11:receipt:GR1', bank: '12', branch: '600', account: '999115' }), (e) => e.status === 403);
+  a = last();
+  assert.equal(a.action, 'supplier-bank');
+  assert.equal(a.status, 'error:403');
+  assert.equal(a.account, '…9115');
+  // תקלה מפריוריטי — נרשמת כשגיאה
+  t.mock.method(Reports, 'saveSupplierBank', async () => { throw new Error('אינו עומד בבדיקה חוקיות'); });
+  await assert.rejects(() => L.saveSupplierBank(actor(admin), { ref: 'test11:receipt:GR1', bank: '12', branch: '600', account: '999111' }), (e) => e.status === 502);
+  a = last();
+  assert.equal(a.status, 'error:502');
+  assert.equal(a.supplier, '601308');
+  assert.ok(!JSON.stringify(D.all('SELECT * FROM finance_audit WHERE id > ?', from)).includes('999111'), 'החשבון המלא לא נשמר ביומן');
+});
+
 test('missingBanks — ספקים בלוח בלי חשבון בנק בכרטיס (או שלא נקרא), הרבים ראשונים', () => {
   D.setSetting(SupplierCards.KEY, { 'raba:1': { banks: [{ bank: '12', branch: '1', account: '2', main: true }] }, 'raba:2': { banks: [] } });
   const it = (sup, amount) => ({ company: 'raba', supplier: { code: sup, name: `ספק ${sup}` }, amount });
