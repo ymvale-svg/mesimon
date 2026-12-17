@@ -16,6 +16,7 @@
 const D = require('../core').Db;
 const Gmail = require('../integrations').Gmail;
 const Mime = require('../core').Mime;
+const Ports = require('../core').Ports;
 
 const DAY = 24 * 60 * 60 * 1000;
 const KEEP_DAYS = 7;
@@ -65,7 +66,8 @@ function announcement(userId, id) {
   const row = D.get("SELECT * FROM mail_reply_watch WHERE id = ? AND user_id = ? AND status = 'answered'", Number(id), userId);
   if (!row) return null;
   const who = row.reply_from || row.to_name || row.to_email;
-  return `${who} ענה על המייל${row.subject ? ` "${cleanSubject(row.subject)}"` : ''}. ${row.reply_text ? `הוא כתב: ${oneLine(row.reply_text, 900)}` : 'בלי טקסט בגוף המייל.'} רוצה לענות לו?`;
+  const said = row.reply_text ? `הוא כתב: ${oneLine(row.reply_text, 900).replace(/([^.!?…])$/, '$1.')}` : 'בלי טקסט בגוף המייל.';
+  return `${who} ענה על המייל${row.subject ? ` "${cleanSubject(row.subject)}"` : ''}. ${said} רוצה לענות לו?`;
 }
 
 /** התשובה הראשונה שהגיעה אחרי המייל שיצא — או ‎null‎ */
@@ -101,10 +103,15 @@ async function tick(io) {
       const hit = firstReply(await Gmail.threadMeta(who, row.thread_id), row.sent_at);
       if (!hit) continue;
       const mail = Mime.parse((await Gmail.raw(who, hit.id)).raw);
-      const call = row.callback ? `\n\n📞 ביקשת שאתקשר — לשיחה, ואקריא לך את התשובה:\n${callUrl(row.id)}` : '';
+      const call = row.callback ? `\n\n📞 ביקשת שאתקשר — מתקשר עכשיו בוואטסאפ. לא נוח לענות? לשיחה מכאן, ואקריא לך את התשובה:\n${callUrl(row.id)}` : '';
       if (await io.push(row.user_id, { text: `${message(row, mail)}${call}` }) === false) continue;
       D.run("UPDATE mail_reply_watch SET status = 'answered', reply_from = ?, reply_text = ? WHERE id = ?",
         mail.from?.name || mail.from?.address || '', oneLine(mail.newText || mail.text, 2000), row.id);
+      // 📞 ביקשו שאתקשר — שיחת וואטסאפ יוצאת שמתחילה בהקראת התשובה (הקו כבוי / תפוס — נשארת ההודעה עם הקישור)
+      if (row.callback && Ports.has('voiceLine')) {
+        const phone = D.get('SELECT phone FROM users WHERE id = ?', row.user_id)?.phone;
+        if (phone) await Promise.resolve(Ports.get('voiceLine').dialOut(phone, announcement(row.user_id, row.id))).catch((err) => console.error('[משימון] 📞 חיוג על תשובה למייל נכשל:', err.message));
+      }
     } catch (err) {
       console.error('[משימון] מעקב תשובה למייל נכשל:', err.message);
     }
