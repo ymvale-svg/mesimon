@@ -94,7 +94,8 @@ function start() {
 function stop() {
   clearInterval(timer); timer = null;
   offNote?.(); offNote = null;
-  queue.length = 0;
+  // הקו נסגר — מי שחיכה בתור יודע
+  for (const item of queue.splice(0)) void dropped(item, 'קו השיחות נסגר');
   if (line) { line.conn.close(); line = null; }
 }
 
@@ -167,13 +168,15 @@ async function begin(c, text) {
 const RING_MS = 45000;
 /** כמה מחכים להתראת "שיחה נכנסת" (עם המספר) — היא מגיעה בתור של הבוט, תוך שניות */
 const timing = { callerWait: 12000, next: 3000 };
-async function dialOut(phone, intro) {
+async function dialOut(phone, intro, { requesterId = null, about = '' } = {}) {
   const conn = line?.conn;
   if (!conn?.connected()) return false;
+  // מי שמקבל את השיחה — עובד פעיל עם טלפון (לא צריך להיות ברשימת "מי יכול להתקשר": הבוט מתקשר אליו)
+  if (!userByPhone(String(phone ?? ''))) return false;
   // הקו תפוס — לתור; מתקשרים כשהוא מתפנה
-  if (current) { enqueue(String(phone), intro); return 'queued'; }
+  if (current) { enqueue(String(phone), intro, { requesterId, about }); return 'queued'; }
   let c = null;
-  const r = WaCall.open(phone, { speak: (text) => c && say(c, text) });
+  const r = WaCall.open(phone, { speak: (text) => c && say(c, text), outgoing: true });
   if (!r.ok) return false;
   if (intro) WaCall.intro(r.call, intro);
   c = { call: r.call, conn, audio: null, speech: [], speaking: false, heard: [], working: false, ended: false, outgoing: true };
@@ -222,22 +225,30 @@ async function busy(phone) {
 /** שיחות יוצאות שמחכות לקו — אחת אחרי השנייה. אחת לכל עובד (האחרונה גוברת); אחרי 30 דקות — כבר לא רלוונטי */
 const QUEUE_MS = 30 * 60 * 1000;
 const queue = [];
-function enqueue(phone, intro) {
+function enqueue(phone, intro, { requesterId = null, about = '' } = {}) {
   const i = queue.findIndex((x) => x.phone === phone);
   if (i >= 0) queue.splice(i, 1);
-  queue.push({ phone, intro, at: Date.now() });
+  queue.push({ phone, intro, requesterId, about, at: Date.now() });
   log({ channel: 'private', chatId: `${phone}@c.us`, text: '[📞 שיחה יוצאת]', action: 'voice_call', status: 'ok', result: `הקו תפוס — בתור (${queue.length})` });
 }
-/** הקו התפנה — השיחה הבאה בתור */
+/** הקו התפנה — השיחה הבאה בתור. שיחה שפג תוקפה / שלא יצאה — מי שביקש אותה יודע (ולא נעלמת בשקט) */
 async function next() {
   while (queue.length && !current) {
     const item = queue.shift();
-    if (Date.now() - item.at > QUEUE_MS) continue;
-    if (await dialOut(item.phone, item.intro)) return;
+    const expired = Date.now() - item.at > QUEUE_MS;
+    if (!expired && await dialOut(item.phone, item.intro, { requesterId: item.requesterId, about: item.about })) return;
+    await dropped(item, expired ? 'עברו יותר מ-30 דקות והקו לא התפנה' : 'החיוג לא יצא');
   }
 }
+async function dropped(item, why) {
+  log({ channel: 'private', chatId: `${item.phone}@c.us`, text: '[📞 שיחה יוצאת]', action: 'voice_call', status: 'error', result: `ירדה מהתור: ${why}` });
+  const who = item.requesterId ? D.get("SELECT phone FROM users WHERE id = ? AND status = 'active'", item.requesterId) : null;
+  if (!who?.phone || who.phone === item.phone) return;
+  await sendText(`${who.phone}@c.us`, `📞 לא הצלחתי להתקשר${item.about ? ` ל*${item.about}*` : ''} — ${why}. אפשר לבקש שוב, או שאשלח הודעה לחזור אליך.`).catch(() => null);
+}
 
-
+// ---------------------------------------------------------------------------
+// מה שהעובד אומר
 
 /** זיהוי המשפטים — נוצר עם השיחה, לפני שהשמע עולה (‎onPcm‎ מגיע מיד) */
 function endpointerOf(c) {

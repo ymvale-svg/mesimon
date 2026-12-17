@@ -354,11 +354,14 @@
    */
   function rtRespond(response = null) {
     if (rt.active || rt.creating) { rt.pending.push(response); return; }
+    // הערוץ עוד לא פתוח (פתיחה / חיבור מחדש) — מחכה בתור, בלי "בתהליך": אחרת אף ‎response.done‎ לא משחרר אותו
+    if (!rtOpen()) { rt.pending.push(response); return; }
     rt.creating = true; rt.lastCreate = response;
     rtSend(response ? { type: 'response.create', response } : { type: 'response.create' });
   }
-  function rtNext() { if (!rt.active && !rt.creating && rt.pending.length) rtRespond(rt.pending.shift()); }
-  const rtSend = (o) => { if (rt.dc?.readyState === 'open') rt.dc.send(JSON.stringify(o)); };
+  function rtNext() { if (!rt.active && !rt.creating && rt.pending.length && rtOpen()) rtRespond(rt.pending.shift()); }
+  const rtOpen = () => rt.dc?.readyState === 'open';
+  const rtSend = (o) => { if (!rtOpen()) return false; rt.dc.send(JSON.stringify(o)); return true; };
   async function startRealtime(r) {
     if (!window.RTCPeerConnection || !navigator.mediaDevices?.getUserMedia) return false;
     let res;
@@ -373,7 +376,7 @@
       pc.addTrack(mic.getTracks()[0], mic);
       const dc = pc.createDataChannel('oai-events');
       dc.onmessage = (e) => { try { void onRt(JSON.parse(e.data)); } catch {} };
-      dc.onopen = () => rtRespond({ instructions: `אמור בדיוק, בטבעיות: "${r.text}"` });
+      dc.onopen = () => { rt.pending.unshift({ instructions: `אמור בדיוק, בטבעיות: "${r.text}"` }); rtNext(); };
       pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed' && !state.ended && rt.pc === pc) void reconnect(r); };
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
@@ -447,6 +450,7 @@
     }
   }
   async function rtTool(ev) {
+    const dc = rt.dc;
     let args = {}; try { args = JSON.parse(ev.arguments || '{}'); } catch {}
     let output = { ok: true };
     try {
@@ -488,8 +492,9 @@
         if (ok) { state.endAfter = 'העובד נפרד'; } else output = { ok: false, note: 'העובד לא נפרד — ממשיכים בשיחה כרגיל, בלי להזכיר את זה' };
       }
     } catch (err) { output = { error: 'תקלה זמנית — אפשר לנסות שוב' }; }
+    // התחבר מחדש באמצע (קול אחר / ניתוק) — הקריאה הייתה בחיבור הקודם, אין למי לענות
+    if (!rt.pc || rt.dc !== dc) return;
     rtSend({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: ev.call_id, output: JSON.stringify(output) } });
-    if (!rt.pc) return;   // התחבר מחדש באמצע (קול אחר) — אין למי לענות
     if (!(ev.name === 'end_call' && state.endAfter)) rtRespond();
   }
   /** הודעה מהבוט שהגיעה ברקע (קובץ מהוואטסאפ, עבודה שהסתיימה) — המודל אומר אותה */

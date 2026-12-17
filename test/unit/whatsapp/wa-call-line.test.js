@@ -235,15 +235,33 @@ test('📵 הקו תפוס — מי שמתקשר נדחה ומקבל הודעה 
   void wa;
 });
 
-test('📞 שיחה יוצאת — העובד לא ברשימה / הקו כבוי: לא מחייג (נשארת ההודעה עם הקישור)', async (t) => {
+test('📞 שיחה יוצאת לעובד ("תתקשרי לאלכס") — גם כשהוא לא ברשימת "מי יכול להתקשר"; מספר שאינו של עובד / הקו כבוי — לא מחייג', async (t) => {
   Fakes.whatsapp(t);
   user({ phone: '972504200051' });
   D.setSetting('voice_call_users', 'someone@else.co');
   t.after(() => D.setSetting('voice_call_users', '*'));
   const L = fakeLine(t);
-  assert.equal(await Line.dialOut('972504200051', 'שלום'), false);
+  assert.equal(await Line.dialOut('972504200059', 'שלום'), false, 'לא עובד במשימון');
   assert.equal(L.ops.filter((o) => o.op === 'dial').length, 0);
+  assert.equal(await Line.dialOut('972504200051', 'שלום'), true, 'עובד — מחייגים, גם בלי הרשאה להתקשר לבוט');
+  assert.deepEqual(L.ops.filter((o) => o.op === 'dial'), [{ op: 'dial', chatId: '972504200051@c.us' }]);
+  L.env.h.onEnd('no-answer');
+  await waitFor(() => !Line._internal.current());
   Line.stop();
   D.setSetting('voice_call_users', '*');
   assert.equal(await Line.dialOut('972504200051', 'שלום'), false, 'אין קו');
+});
+
+test('📞 שיחה בתור שלא יצאה (הקו נסגר / עבר הזמן) — מי שביקש מקבל הודעה, לא נעלמת בשקט', async (t) => {
+  const wa = Fakes.whatsapp(t);
+  const asker = user({ full_name: 'משה ביקש', phone: '972504200060' });
+  user({ phone: '972504200061' });
+  user({ phone: '972504200062' });
+  const L = fakeLine(t);
+  assert.equal(await Line.dialOut('972504200061', 'ראשונה'), true);
+  assert.equal(await Line.dialOut('972504200062', 'שנייה', { requesterId: asker.id, about: 'אלכס אופמן' }), 'queued');
+  Line.stop();
+  await waitFor(() => wa.calls.some((c) => c.body?.chatId === '972504200060@c.us' && /לא הצלחתי להתקשר ל\*אלכס אופמן\*/.test(c.body.message ?? '')));
+  assert.equal(Line._internal.queue.length, 0);
+  void L;
 });

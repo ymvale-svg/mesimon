@@ -163,7 +163,11 @@ async function onEvent(c, rt, ev) {
   switch (ev.type) {
     case 'response.created': rt.active = true; rt.creating = false; break;
     // מדברים על הקול — שותק מיד (המודל מבטל את התשובה בעצמו)
-    case 'input_audio_buffer.speech_started': c.audio?.stop(); rt.up.flush(); break;
+    case 'input_audio_buffer.speech_started':
+      c.audio?.stop(); rt.up.flush();
+      // משפט חדש — התמלול של הקודם (אם הגיע באיחור) כבר לא "מה שהעובד אמר עכשיו"
+      rt.heard = null;
+      break;
     case 'input_audio_buffer.speech_stopped': rt.heardWait = new Promise((r) => { rt.heardDone = r; }); break;
     case 'conversation.item.input_audio_transcription.completed': {
       const said = String(ev.transcript ?? '').trim();
@@ -238,32 +242,36 @@ async function tool(c, rt, ev) {
   let output = { ok: true };
   try {
     if (ev.name === 'ask_bot') {
-      // בקשה קודמת עוד בעבודה — לא שולחים שתיים במקביל
-      if (rt.toolBusy) {
-        output = { note: 'עדיין עובדת על הבקשה הקודמת — לומר "רגע, אני עוד על זה" ולחכות' };
-      } else {
-        rt.toolBusy = true;
-        const cancel = fillers(c, rt);
+      /*
+       * בקשה נוספת בזמן שהקודמת עוד בעבודה — לא הולכת לאיבוד: נכנסת אחריה, עם התמלול שלה (ביקורת 17.12.26: "תתקשרי
+       * לאלכס" באמצע בדיקה ארוכה — נענה "רגע" ונעלם).
+       */
+      await Promise.race([rt.heardWait, new Promise((r) => setTimeout(r, HEARD_WAIT_MS))]);
+      const heard = rt.heard && Date.now() - rt.heard.at < 20000 ? rt.heard.text : '';
+      rt.heard = null;
+      const prev = rt.toolChain ?? Promise.resolve();
+      let release;
+      rt.toolChain = new Promise((r) => { release = r; });
+      await prev;
+      if (c.rt !== rt || c.ended) { release(); return; }
+      rt.toolBusy = true;
+      const cancel = fillers(c, rt);
+      try {
+        // מה שהבוט אומר בתור — חוזר לכלי בלבד (אחרת המודל אומר אותו פעמיים)
+        c.call.speak = null;
+        let lines;
         try {
-          // 🎧 לבוט — מה שהעובד אמר בתמלול המדויק (מחכים לו קצת), לא הניסוח של המודל
-          await Promise.race([rt.heardWait, new Promise((r) => setTimeout(r, HEARD_WAIT_MS))]);
-          const heard = rt.heard && Date.now() - rt.heard.at < 20000 ? rt.heard.text : '';
-          rt.heard = null;
-          // מה שהבוט אומר בתור — חוזר לכלי בלבד (אחרת המודל אומר אותו פעמיים)
-          c.call.speak = null;
-          let lines;
-          try {
-            lines = await Claude.forUser(c.call.user.id, () => WaCall.botTurn(c.call, String(args.text ?? '').slice(0, 2000), heard));
-          } finally {
-            c.call.speak = (t) => background(c, t);
-          }
-          const of = (done) => lines.filter((l) => (l.kind === 'done') === done).map((l) => l.text).filter(Boolean);
-          output = { say: of(false).join('\n') || '(הבוט לא ענה כלום)', options: [...lines].reverse().find((l) => l.options?.length)?.options ?? [], done: of(true) };
-          if (!output.done.length) output.note = 'שום דבר עוד לא בוצע — לא לומר "נשלח" / "נכתב"';
+          lines = await Claude.forUser(c.call.user.id, () => WaCall.botTurn(c.call, String(args.text ?? '').slice(0, 2000), heard));
         } finally {
-          cancel();
-          rt.toolBusy = false;
+          c.call.speak = (t) => background(c, t);
         }
+        const of = (done) => lines.filter((l) => (l.kind === 'done') === done).map((l) => l.text).filter(Boolean);
+        output = { say: of(false).join('\n') || '(הבוט לא ענה כלום)', options: [...lines].reverse().find((l) => l.options?.length)?.options ?? [], done: of(true) };
+        if (!output.done.length) output.note = 'שום דבר עוד לא בוצע — לא לומר "נשלח" / "נכתב"';
+      } finally {
+        cancel();
+        rt.toolBusy = false;
+        release();
       }
     } else if (ev.name === 'set_voice') {
       const voice = WaCall.setVoice(c.call, { speed: pick(args, 'speed', ['slower', 'faster', 'normal']), gender: pick(args, 'gender', ['female', 'male']), pause: pick(args, 'pause', ['longer', 'shorter', 'normal']), address: pick(args, 'address', ['female', 'male']) });

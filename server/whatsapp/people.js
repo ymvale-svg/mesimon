@@ -4,7 +4,7 @@
  *
  * התמלול כותב שמות פרטיים איך שהוא שומע: "אופמן" / "הופמן" / "עופמן" / "אופמאן". לכן ההשוואה היא על "שלד" של המילה —
  * בלי אותיות שהן כמעט תנועה (א ה ע ו י), אותיות סופיות כרגילות, וצמדים שנשמעים אותו דבר (כ ח ק · ת ט · ס ש · ב ו·ו),
- * ועוד אות אחת שונה מותרת (מרחק עריכה 1) בשם של 4 אותיות ומעלה. רק עובדים פעילים, לא ספקים (‎orgUsers‎).
+ * ועוד אות אחת שונה מותרת (מרחק עריכה 1) כשהשלד 3 אותיות ומעלה. רק עובדים פעילים, לא ספקים (‎orgUsers‎).
  */
 const { orgUsers } = require('./wa-base');
 
@@ -38,12 +38,16 @@ function lev(a, b) {
 
 const words = (s) => String(s ?? '').replace(/[^\p{L}\p{N}\s'"׳״-]/gu, ' ').split(/\s+/).filter(Boolean);
 
-/** כמה מילה מהבקשה מתאימה למילה מהשם: 2 — בדיוק / אותו שלד; 1 — שלד עם אות אחת שונה; 0 — לא */
+/**
+ * כמה מילה מהבקשה מתאימה למילה מהשם: 3 — בדיוק; 2 — אותו שלד (באורך 2 לפחות: "תייב" = "טייב", "רן" = "רון");
+ * 1 — שלד עם אות אחת שונה (באורך 3 לפחות); 0 — לא. שמות קצרים ("שי", "יוסי", "אסי") — השלד שלהם אות אחת, אז רק בדיוק
+ * (ביקורת 17.12.26: "שי" חייג ליוסי).
+ */
 function wordScore(q, name) {
-  if (q === name) return 2;
+  if (q === name) return 3;
   const a = skeleton(q), b = skeleton(name);
   if (!a || !b) return 0;
-  if (a === b) return 2;
+  if (a === b && a.length >= 2) return 2;
   return Math.min(a.length, b.length) >= 3 && lev(a, b) <= 1 ? 1 : 0;
 }
 
@@ -61,6 +65,7 @@ function find(name, { exclude = null, users = null } = {}) {
     if (!parts.length) continue;
     const used = new Set();
     let score = 0;
+    let weakest = 3;
     let all = true;
     for (const w of q) {
       let best = 0, at = -1;
@@ -68,13 +73,15 @@ function find(name, { exclude = null, users = null } = {}) {
       if (!best) { all = false; break; }
       used.add(at);
       score += best;
+      weakest = Math.min(weakest, best);
     }
-    if (all) scored.push({ ...u, score });
+    if (all) scored.push({ ...u, score, sure: weakest >= 2 });
   }
   scored.sort((a, b) => b.score - a.score || String(a.full_name).localeCompare(String(b.full_name), 'he'));
-  // מי שמתאים בדיוק — לפני מי שמתאים בערך: "אלכס אופמן" לא מחזיר גם את "אלכס הופמן" כשיש אופמן מדויק
+  // רק הדרגה הגבוהה: "אלכס אופמן" לא מחזיר גם את "אלכס הופמן" כשיש אופמן מדויק. ‎sure‎ — כל מילה בדיוק או באותו
+  // שלד ("הופמן" = "אופמן"); אות שונה באחת המילים — מאשרים לפני שמחייגים
   const top = scored[0]?.score;
-  return top === q.length * 2 ? scored.filter((u) => u.score === top) : scored;
+  return scored.filter((u) => u.score === top);
 }
 
 /** כמו ‎find‎, בכמה ניסוחים של אותו שם (התמלול המדויק, והניסוח של המודל) — הראשון שמצא */

@@ -35,6 +35,14 @@ test('people — השם כמו שהתמלול שמע: "הופמן" / "עופמן
   assert.deepEqual(names(People.find('אלכס אופמן עכשיו', { users: STAFF.slice(0, 4) })), ['אלכס אופמן'], 'מילים שאינן שם');
   assert.deepEqual(names(People.find('alex ofman', { users: STAFF })), ['Alex Ofman']);
   assert.deepEqual(names(People.find('אלכס', { users: STAFF, exclude: 1 })), ['אלכס כהן'], 'לא מי שביקש');
+  // שמות קצרים — השלד אות אחת, אז רק בדיוק (ביקורת: "שי" חייג ליוסי)
+  const SHORT = [{ id: 11, full_name: 'יוסי לוי' }, { id: 12, full_name: 'שי מזרחי' }, { id: 13, full_name: 'רון גל' }];
+  assert.deepEqual(names(People.find('שי', { users: SHORT })), ['שי מזרחי']);
+  assert.deepEqual(names(People.find('יוסי', { users: SHORT })), ['יוסי לוי']);
+  assert.deepEqual(names(People.find('רן', { users: SHORT })), ['רון גל'], 'בלי אותיות תנועה');
+  assert.deepEqual(names(People.find('אלכס', { users: [{ id: 1, full_name: 'אלכס כהן' }, { id: 2, full_name: 'אלכז לוי' }] })), ['אלכס כהן'], 'מדויק לפני קרוב');
+  assert.equal(People.find('אלכס הופמן', { users: STAFF.slice(0, 1) })[0].sure, true, 'אותו שלד — בטוח');
+  assert.equal(People.find('אלכז', { users: STAFF.slice(1, 2) })[0].sure, false, 'אות שונה — לאשר');
 });
 
 test('parseCallPerson — מה נחשב בקשה להתקשר לעובד, ומה לא', () => {
@@ -43,7 +51,14 @@ test('parseCallPerson — מה נחשב בקשה להתקשר לעובד, ומה
   assert.deepEqual(P('תחייג לאלכס ותגיד לו שהפגישה נדחתה'), { name: 'אלכס', message: 'הפגישה נדחתה' });
   assert.deepEqual(P('אפשר להתקשר לרונית?'), { name: 'רונית', message: '' });
   assert.deepEqual(P('אני צריך לדבר עם יצחק טייב'), { name: 'יצחק טייב', message: '' });
-  assert.deepEqual(P('תשיגי לי את רונית'), null, '"לי" — זה העובד עצמו');
+  assert.deepEqual(P('תשיגי לי את רונית'), { name: 'רונית', message: '' }, '"לי את…" — מישהו אחר');
+  assert.deepEqual(P('תתקשר לי לאלכס'), { name: 'אלכס', message: '' });
+  assert.deepEqual(P('טוב, אז תתקשרי לאלכס עכשיו'), { name: 'אלכס', message: '' }, 'פתיחה ומילים שאינן שם');
+  assert.deepEqual(P('התקשר לרונית בבקשה'), { name: 'רונית', message: '' }, 'ציווי רשמי');
+  assert.deepEqual(P('חייגי לאלכס ותגידי לו'), { name: 'אלכס', message: '' });
+  assert.equal(P('תתקשרי אליו'), null, 'כינוי — לא שם');
+  assert.equal(P('תתקשרי לה ותגידי שאני בדרך'), null);
+  assert.equal(P('תתקשרי לי עכשיו'), null);
   assert.equal(P('תתקשרי אליי כשאיציק עונה'), null, 'זה "תתקשר אליי כש…" (‎flowCallMe‎)');
   assert.equal(P('תתקשר לי'), null);
   assert.equal(P('תתקשר לדני מחר בבוקר'), null, 'עם זמן — תזכורת / משימה');
@@ -101,4 +116,10 @@ test('בוט: כמה בשם — "למי מהם?" עם השמות המלאים; �
   assert.match(await say('תתקשרי לבני'), /למי מהם\?/);
   assert.match(await say('ביטול'), /לא עשיתי כלום/);
   assert.match(await say('תתקשרי לזלמן שניאורסון'), /לא מצאתי עובד בשם \*זלמן שניאורסון\*/);
+  // השם קרוב רק באות אחת — שואלים לפני שמחייגים
+  user({ full_name: 'מנחם גרין', phone: '972504700024' });
+  assert.match(await say('תתקשרי למנחם גרינר'), /^📞 להתקשר ל\*מנחם גרין\*\?$/);
+  assert.deepEqual(dialed, ['972504700023'], 'עוד לא חייג');
+  assert.match(await say('כן'), /החיוג ל\*מנחם\* יצא/);
+  assert.deepEqual(dialed, ['972504700023', '972504700024']);
 });

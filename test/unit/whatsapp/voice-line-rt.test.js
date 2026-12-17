@@ -147,7 +147,7 @@ test('🤫 בוט שעובד לאט — "רגע, אני בודקת…" בקול 
   env.emit({ type: 'response.done' });
   env.emit({ type: 'response.function_call_arguments.done', name: 'ask_bot', call_id: 'k9', arguments: JSON.stringify({ text: 'מה יש לי היום' }) });
   t.mock.timers.tick(1000);   // ההמתנה לתמלול
-  await Promise.resolve(); await Promise.resolve();
+  for (let i = 0; i < 6; i++) await Promise.resolve();   // ועוד התור של הכלים
   const before = ofType(env, 'response.create').length;
   t.mock.timers.tick(Rt.FILLER_AT[0]);
   const filler = ofType(env, 'response.create').slice(before);

@@ -69,14 +69,15 @@ function allowed(user) {
  * שיחה חדשה מהמספר ‎phone‎. מספר לא מוכר — ‎{ ok: false, text }‎ (להקריא ולנתק).
  * @returns {{ ok: boolean, text: string, call?: object }}
  */
-function open(phone, { speak = null } = {}) {
+function open(phone, { speak = null, outgoing = false } = {}) {
   const n = WhatsApp.normalizePhone(phone);
   const user = n ? userByPhone(n) : null;
   if (!user) {
     log({ channel: 'private', chatId: n ? `${n}@c.us` : '', who: String(phone ?? ''), text: '[📞 שיחה]', action: 'voice_call', status: 'denied', result: 'מספר לא מוכר' });
     return { ok: false, text: NOT_REGISTERED };
   }
-  if (!allowed(user)) {
+  // 📞 שיחה יוצאת (‎outgoing‎ — הבוט מתקשר, למשל "תתקשרי לאלכס") — מי שמקבל אותה לא צריך להיות ברשימת "מי יכול להתקשר"
+  if (!outgoing && !allowed(user)) {
     log({ channel: 'private', chatId: `${n}@c.us`, userId: user.id, who: user.full_name, text: '[📞 שיחה]', action: 'voice_call', status: 'denied', result: 'לא ברשימת "מי יכול להתקשר" (voice_call_users)' });
     return { ok: false, text: NOT_OPEN };
   }

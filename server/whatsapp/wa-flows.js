@@ -943,12 +943,17 @@ async function flowCallMe({ actor, dry, out, t }) {
  * ביקש ומה למסור. אין קו — הודעה לחזור / המספר (בכפתורים). השם — לפי "שלד" (‎people.js‎: "הופמן" = "אופמן"), בתמלול
  * ובניסוח של המודל (‎alt‎), רק עובדים פעילים; כמה בשם הזה — "למי מהם?" בכפתורים עם השמות המלאים.
  */
-const CALL_VERB = '(?:תתקשר|תתקשרי|תצלצל|תצלצלי|תחייג|תחייגי|תשיג|תשיגי|תוציא\\s+שיחה|תוציאי\\s+שיחה)';
-const CALL_PERSON = new RegExp(`^(?:(?:אפשר|תוכל|תוכלי)\\s+(?:בבקשה\\s+)?(?:להתקשר|לצלצל|לחייג|להשיג)|(?:בבקשה\\s+)?${CALL_VERB})\\s+(?:בבקשה\\s+)?(?:(?:אל|עם)\\s+|ל-?)(.+)$`);
-const TALK_TO = /^(?:אני\s+)?(?:צריך|צריכה|רוצה)\s+(?:לדבר|לשוחח)\s+(?:עכשיו\s+)?עם\s+(.+)$/;
-const TO_ME = new RegExp(`^${CALL_VERB}\\s+(?:לי|אליי|אלי|אותי)(?:\\s|$)`);
-const RELAY = /\s+ו(?:תגיד|תגידי|תאמר|תאמרי|תמסור|תמסרי|תעביר|תעבירי|תבקש|תבקשי|תשאל|תשאלי|תספר|תספרי)\s+(?:לו|לה)?\s*/;
+const CALL_VERB = '(?:תתקשר|תתקשרי|התקשר|התקשרי|תצלצל|תצלצלי|צלצל|צלצלי|תחייג|תחייגי|חייג|חייגי|תשיג|תשיגי|השג|השיגי|תוציא\\s+שיחה|תוציאי\\s+שיחה)';
+/** פתיחות שאינן חלק מהבקשה ("טוב, אז תתקשרי…", "יאללה תשיגי…") */
+const LEAD = '(?:(?:טוב|אוקיי|אוקי|יאללה|אז|רגע|תשמעי|תשמע|בבקשה|עכשיו|את|אתה)[,\\s]+)*';
+const CALL_PERSON = new RegExp(`^${LEAD}(?:(?:אפשר|תוכל|תוכלי)\\s+(?:בבקשה\\s+)?(?:להתקשר|לצלצל|לחייג|להשיג)|${CALL_VERB})(?:\\s+(?:בבקשה|עכשיו|מיד))*\\s+(?:לי\\s+)?(?:(?:אל|עם|את)\\s+|ל-?)(.+)$`);
+const TALK_TO = new RegExp(`^${LEAD}(?:אני\\s+)?(?:צריך|צריכה|רוצה)\\s+(?:לדבר|לשוחח)\\s+(?:עכשיו\\s+)?עם\\s+(.+)$`);
+/** "תתקשרי אליי" / "תתקשרי לי" (ואחריהם כלום, או רק זמן) — אליו, לא לעובד אחר */
+const TO_ME = new RegExp(`^${LEAD}${CALL_VERB}\\s+(?:אליי|אלי|אותי|לי)(?:\\s+(?:בבקשה|עכשיו|מיד|מחר|אחר\\s+כך|בעוד.*|בשעה.*))?$`);
+const RELAY = /\s+ו(?:תגיד|תגידי|תאמר|תאמרי|תמסור|תמסרי|תעביר|תעבירי|תבקש|תבקשי|תשאל|תשאלי|תספר|תספרי)(?:\s+(?:לו|לה))?(?:\s+|$)/;
 const WHEN = /(?:^|\s)(?:מחר|בעוד|בשעה|אחרי|לפני|כש|ב-?\d|ביום|בבוקר|בערב|בצהריים)/;
+/** "תתקשרי אליו" / "לו" (אחרי ה-ל: "ו") — לא שם; לא יודעים למי (‎NEXT‎ — אולי זרימה אחרת יודעת) */
+const PRONOUN = /^(?:ו|ה|הם|לו|לה|אליו|אליה|אותו|אותה|להם|אליהם|אותם|הוא|היא|זה|ההוא)$/;
 const CALL_PERSON_BTN = Object.freeze({ call: 'להתקשר 📞', message: 'הודעה לחזור אליך 💬', number: 'המספר בצ׳אט 📒' });
 
 /** "תתקשרי לאלכס ותגידי לו שהפגישה נדחתה" ← ‎{ name: 'אלכס', message: 'הפגישה נדחתה' }‎; לא בקשה כזו — ‎null‎ */
@@ -957,11 +962,12 @@ function parseCallPerson(text) {
   if (TO_ME.test(t) || CALL_ME.test(t)) return null;
   const m = t.match(CALL_PERSON) ?? t.match(TALK_TO);
   if (!m) return null;
-  const [name, ...rest] = m[1].split(RELAY);
+  const [raw, ...rest] = m[1].split(RELAY);
   const message = rest.join(' ').replace(/^ש(?=\S)/, '').trim();
-  // מתי ("מחר", "בעוד שעה") — זו תזכורת / משימה, לא עכשיו
-  if (!name.trim() || WHEN.test(` ${name}`)) return null;
-  return { name: name.trim(), message };
+  const name = raw.replace(/(?:\s+(?:עכשיו|בבקשה|מיד|דחוף))+$/, '').trim();
+  // מתי ("מחר", "בעוד שעה") — זו תזכורת / משימה, לא עכשיו; "אליו" — לא שם
+  if (!name || WHEN.test(` ${name}`) || PRONOUN.test(name)) return null;
+  return { name, message };
 }
 
 /** לשון לפי מה שהעובד ביקש בשיחה (‎callVoice.address‎); לא ידוע — זכר */
@@ -990,7 +996,10 @@ async function flowCallPerson({ actor, dry, out, t }) {
 /** עובד אחד — מתקשרים אליו מיד, למספר שלו במשימון (ישראל, 17.12.26: "אמור להיות שהבוט יתקשר לאלכס, למספר שלו") */
 async function callPersonAsk(actor, target, message, out, meta, dry) {
   if (!target.phone) return out(`ל*${target.full_name}* אין טלפון במשימון, אז אין לי איך להשיג ${byGender(target.id, 'אותו', 'אותה')}.`, { draft: null, awaiting: false }, meta('unclear', `${target.full_name} — בלי טלפון`));
-  return callPersonDo({ actor, dry, out, meta, target, d: { kind: 'call_person', targetId: target.id, message }, how: 'call' });
+  const d = { kind: 'call_person', targetId: target.id, message };
+  // השם קרוב רק באות אחת ("אלכסי" ל"אלכס") — שואלים לפני שמחייגים למישהו אחר
+  if (target.sure === false) return out(`📞 להתקשר ל*${target.full_name}*?`, { draft: { ...d, step: 'how' }, awaiting: true }, { ...meta('ok', `${target.full_name} — לאשר`), buttons: [CALL_PERSON_BTN.call, WaUi.BTN.cancel] });
+  return callPersonDo({ actor, dry, out, meta, target, d, how: 'call' });
 }
 
 /** התשובה לשאלה של ‎flowCallPerson‎ ("למי מהם?" / "להתקשר, הודעה או המספר?"). בלי השאלה — ‎NEXT‎ */
@@ -1026,7 +1035,7 @@ async function callPersonDo({ actor, dry, out, meta, target, d, how }) {
   const you = byGender(target.id, 'שתחזור', 'שתחזרי');
   if (how === 'call') {
     const intro = `שלום ${first}, כאן הבוט של משימון. ${me.full_name} ${asked} ${you} ${back}${d.message ? `, ו${asked} למסור: ${d.message}` : ''}.`;
-    const r = dry || !Ports.has('voiceLine') ? false : await Promise.resolve(Ports.get('voiceLine').dialOut(target.phone, intro)).catch(() => false);
+    const r = dry || !Ports.has('voiceLine') ? false : await Promise.resolve(Ports.get('voiceLine').dialOut(target.phone, intro, { requesterId: actor.id, about: target.full_name })).catch(() => false);
     if (r === 'queued') return out(`📞 אתקשר ל*${first}* ברגע שהקו יתפנה${onCallNow(actor.id) ? ' — מיד אחרי השיחה שלנו' : ''}.`, { draft: null, awaiting: false }, meta('ok', `${target.full_name} — בתור לשיחה`));
     if (r) return out(`📞 החיוג ל*${first}* יצא.`, { draft: null, awaiting: false }, meta('ok', `${target.full_name} — חיוג`));
     // אין קו (כבוי / לא ענה לבקשה / העובד לא ברשימת השיחות) — הודעה במקום
