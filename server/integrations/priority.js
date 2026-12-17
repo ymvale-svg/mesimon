@@ -1638,7 +1638,9 @@ async function lastExpenseAccount(company, supname) {
     // ‎part‎ / ‎project‎ — הפריט והפרויקט של שורה בלי תעודה (חשבונית שירות — הוראת קבע; ‎unbilled.js‎). בשורה כזו פריוריטי מחייבת
     // פרויקט (‎BUD_DOCNO‎ — בכל 86 שורות השירות ב-a160226, 10–12.26, רק הוא; בלי תת פרק)
     const free = (iv.PINVOICEITEMS_SUBFORM ?? []).find((x) => x.PARTNAME && !x.DOCNO);
-    if (l) return { acc: l.ACCNAME, des: l.ACCDES ?? '', from: iv.IVNUM, part: free?.PARTNAME ?? '', project: free?.BUD_DOCNO ?? '', projectDes: free?.BUD_PROJDES ?? '' };
+    // 📥 אין שורה כזו (רק תעודות שנמשכו) — הפרויקט מכל שורה (17.12.26, test11: בלי פרויקט פריוריטי סירבה לשורה — "יש לקשר פרויקט")
+    const proj = free?.BUD_DOCNO ? free : (iv.PINVOICEITEMS_SUBFORM ?? []).find((x) => x.BUD_DOCNO);
+    if (l) return { acc: l.ACCNAME, des: l.ACCDES ?? '', from: iv.IVNUM, part: free?.PARTNAME ?? '', project: proj?.BUD_DOCNO ?? '', projectDes: proj?.BUD_PROJDES ?? '' };
   }
   const iv = ivs.find((x) => x.FNCNUM);
   if (!iv) return null;
