@@ -90,7 +90,7 @@ const { answerLike, busyFor, meetCoordRun, meetCoordTick, pushToUser, questionTt
 const { businessCommand, closeAlerted, closureDecision, confirmPending, contactOf, createFromDraft, draftEmail, findRecipients, splitNames, mailActionAlerts, mailAlertFor, mailAlerts, parseThreadAdd, resolveCc, solveText, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON } = require('./wa-mail');
 const { MENU, MENU_FREE_HINT, MENU_MORE, PLAIN_AGENTS, agentsText, cut, dayItems, isMenuButton, menuButtonOf, menuButtons, menuOptions, menuPick, menuText, moreMenuGroups, pairsOf, parseClosureCommand, parseSuggestionCommand, recordingReply, todayMessage, walkAction, walkButtons, walkText } = require('./wa-menu');
 const { flowReply, logoIntent, meetingAudioAllowed, meetingAudioTurn, meetingFollowups, processMeetingAudio, receiveMeetingAudio, timelessAudioTick, TRANSLATE } = require('./wa-meeting');
-const { CAL_WISH, itemList, taskWithCalendar, flowOnTaskCalendar, DRAFT_ONLY, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowPriorityTopic, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowTelegramSetup, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowIntentPurchase, flowPdList, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowCallMe, flowCallPerson, flowOnCallPerson, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnBotFix, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqQuantity, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels } = require('./wa-flows');
+const { CAL_WISH, itemList, taskWithCalendar, flowOnTaskCalendar, DRAFT_ONLY, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowPriorityTopic, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowTelegramSetup, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowIntentPurchase, flowPdList, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowCallMe, flowCallPerson, flowOnCallPerson, isCallPersonRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnBotFix, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqQuantity, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels } = require('./wa-flows');
 
 const RECENT_FILE_MS = 15 * 60 * 1000;
 // הכפתור הוא בדיוק הבקשה ש-flowBoqFile מבין
@@ -459,6 +459,8 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
    * טיוטה (תשובה למייל, משימה, פנייה לפי ההצעה) — הטיוטה קודם, ו"הבא" ממשיך ברשימה. "הבא" לא נבלע כשזרימה
    * אחרת מחכה לתשובה (קבלת סחורה וכו') — רק מטיוטה שנפתחה מהמעבר.
    */
+  // 📞 "תתקשרי לאלכס" — לפני כל מה שמחכה (טיוטת מייל וכו'), שלא ייבלע כתיקון לטיוטה (ישראל, 17.12.26)
+  { const m = currentMsg.get(actor.id); if (isCallPersonRequest(t, m?.alt, { call: Boolean(m?.call), actor })) { const r = await flowCallPerson({ actor, dry, out, t }); if (r !== NEXT) return r; } }
   { const r = await flowWalk({ actor, dry, out, startReply, state, t, user }); if (r !== NEXT) return r; }
   // 📬 "מיילים לענות" — מייל אחרי מייל, תמיד עם הצעת תשובה
   { const r = await flowMailWalk({ actor, dry, out, state, t }); if (r !== NEXT) return r; }
@@ -1265,7 +1267,7 @@ async function handleDirectAs(msg) {
   if (!actor) return;
   const base = { channel: 'private', chatId: msg.chatId, userId: user.id, who: user.full_name, text: msg.text, forwarded: msg.forwarded };
   // ‎alt‎ — 🎙️ בשיחה בזמן אמת: הניסוח השני של אותו משפט (התמלול / המודל), לשמות שנשמעו אחרת (‎people.js‎)
-  const ref = { chatId: msg.chatId, id: msg.id, ...(msg.alt ? { alt: String(msg.alt) } : {}) };
+  const ref = { chatId: msg.chatId, id: msg.id, ...(msg.alt ? { alt: String(msg.alt) } : {}), ...(msg.call ? { call: true } : {}) };
   /*
    * 📍 מיקום — מיקום 📍 או שיתוף בזמן אמת. הגעה לנקודת ציון מוציאה את התזכורות שחיכו לה (הסבב שולח אותן תוך שניות).
    * לפני "העובד כתב": עדכוני מיקום מגיעים כל כמה שניות, והם לא שיחה. על העדכונים — לא עונים (‎text: null‎)
@@ -1488,6 +1490,8 @@ async function handleDirectAs(msg) {
   }
   // ⚙️ פקודות של הבוט ("תפסיק לכתוב לי טיפים", העדכון היומי, התזכורות מהמייל) — לפני דרישה שמחכה, כדי שלא ייבלעו
   // בתיאור של פריט (סקירה 14.12.26: "✏️ … תפסיק לכתוב לי טיפים"). לחיצה על כפתור של הדרישה — לדרישה
+  // 📞 "תתקשרי לאלכס" באמצע דרישת רכש / קבלת סחורה — לשיחה, לא לתוך הזרימה
+  if (!forceChat && !forceFlow && !msg.file && text && isCallPersonRequest(text, msg.alt, { call: Boolean(msg.call), actor })) forceChat = true;
   if (!forceChat && !forceFlow && !msg.file && text && pdAllowed && (PurchaseDemand.active(user.id, late) || PurchaseDemand.opens(text, user.id))) {
     const cmd = botCommand(user.id, text);
     if (cmd) {

@@ -497,6 +497,14 @@ function localDate(date = new Date()) {
   return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}`, weekday: p.weekday };
 }
 
+/**
+ * ברכה לפי השעה (ישראל, 17.12.26): 01:00–12:00 "בוקר טוב", 12:00–17:00 "צהריים טובים", 17:00–01:00 "ערב טוב".
+ */
+function timeGreeting(date = new Date()) {
+  const h = Number(localDate(date).time.slice(0, 2));
+  return h >= 1 && h < 12 ? 'בוקר טוב' : h >= 12 && h < 17 ? 'צהריים טובים' : 'ערב טוב';
+}
+
 
 
 // ---------------------------------------------------------------------------
@@ -849,5 +857,5 @@ const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
 const stripInvisible = (text) => String(text ?? '').replace(INVISIBLE, '');
 
 module.exports = {
-  noteIncomingCall, onCallNote, callerOf, ensureCallNotes, stripInvisible, waFormat, appRoot, sendFileTo, withCall, outsideCall, callFor, registerCall, callRunner, BACKLOG_DAYS, isLinked, NOT_LINKED, refreshState, staleIncoming, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, CHAT_SKILL, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickButtons, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, unmarkDone, usableClosure, userByPhone, WALK, workHours
+  timeGreeting, noteIncomingCall, onCallNote, callerOf, ensureCallNotes, stripInvisible, waFormat, appRoot, sendFileTo, withCall, outsideCall, callFor, registerCall, callRunner, BACKLOG_DAYS, isLinked, NOT_LINKED, refreshState, staleIncoming, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, CHAT_SKILL, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickButtons, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, unmarkDone, usableClosure, userByPhone, WALK, workHours
 };

@@ -44,7 +44,7 @@ const MailInsights = require('../mail').MailInsights;
 const Range = require('../mail').InsightWindow;
 const Instinct = require('./instinct');
 const People = require('./people');
-const { appRoot, currentMsg, outsideCall, sendText, incoming, doneEmoji, emailText, enqueueAs, firstName, hooks, localDate, log, react, reactNow, recentFiles, signatureFields, taskLink, WALK, MSG_BREAK } = require('./wa-base');
+const { appRoot, currentMsg, outsideCall, timeGreeting, sendText, incoming, doneEmoji, emailText, enqueueAs, firstName, hooks, localDate, log, react, reactNow, recentFiles, signatureFields, taskLink, WALK, MSG_BREAK } = require('./wa-base');
 const { actionOf, CANCEL, checkDraft, draftText, featuresText, helpText, localDay, PLAIN_FEATURES, PLAIN_GREETING, PLAIN_HELP, PLAIN_INSIGHTS, PLAIN_LIST, PLAIN_TODAY, READ_ALOUD, shortDate, YES } = require('./wa-private');
 const { messageUserNow } = require('./wa-tasks');
 const { meetCoordRun, pushToUser, rfqHandoff, rfqPrepare, rfqSend } = require('./wa-proactive');
@@ -946,7 +946,17 @@ async function flowCallMe({ actor, dry, out, t }) {
 const CALL_VERB = '(?:תתקשר|תתקשרי|התקשר|התקשרי|תצלצל|תצלצלי|צלצל|צלצלי|תחייג|תחייגי|חייג|חייגי|תשיג|תשיגי|השג|השיגי|תוציא\\s+שיחה|תוציאי\\s+שיחה)';
 /** פתיחות שאינן חלק מהבקשה ("טוב, אז תתקשרי…", "יאללה תשיגי…") */
 const LEAD = '(?:(?:טוב|אוקיי|אוקי|יאללה|אז|רגע|תשמעי|תשמע|בבקשה|עכשיו|את|אתה)[,\\s]+)*';
-const CALL_PERSON = new RegExp(`^${LEAD}(?:(?:אפשר|תוכל|תוכלי)\\s+(?:בבקשה\\s+)?(?:להתקשר|לצלצל|לחייג|להשיג)|${CALL_VERB})(?:\\s+(?:בבקשה|עכשיו|מיד))*\\s+(?:לי\\s+)?(?:(?:אל|עם|את)\\s+|ל-?)(.+)$`);
+/** ציווי ("תתקשרי", "תרימי טלפון", "תצרי קשר") — בקשה ברורה */
+const CALL_IMP = `(?:${CALL_VERB}|תרים|תרימי|הרם|הרימי)(?:\\s+טלפון)?|(?:תעשה|תעשי|עשה|עשי)\\s+שיחה|(?:תצור|תצרי|תיצור|תיצרי|צור|צרי)\\s+קשר|call|phone|ring`;
+/** שם פועל ("להתקשר") — בקשה כשלפניו "אפשר" / "את יכולה" / "תוכלי" */
+const CALL_INF = 'להתקשר|לחייג|לצלצל|להשיג|ליצור\\s+קשר|לעשות\\s+שיחה|להרים\\s+טלפון|להוציא\\s+שיחה';
+const CALL_REQ = '(?:אפשר|תוכל|תוכלי|אתה\\s+יכול|את\\s+יכולה|יכול|יכולה|תהיה\\s+מוכן|תהיי\\s+מוכנה)';
+const CALL_WANT = '(?:(?:אני\\s+)?(?:רוצה|צריך|צריכה|מבקש|מבקשת)\\s+ש)';
+const CALL_MID = '(?:\\s+(?:בבקשה|עכשיו|מיד|בשבילי|לי|טלפון|שיחה))*\\s+';
+const CALL_TARGET = '(?:(?:אל|עם|את)\\s+|ל-?)(.+)';
+const CALL_PERSON = new RegExp(`^${LEAD}(?:${CALL_REQ}(?:\\s+(?:בבקשה|בשבילי))*\\s+(?:${CALL_INF})|${CALL_WANT}?(?:${CALL_IMP}))${CALL_MID}${CALL_TARGET}$`, 'i');
+/** בלי בקשה מפורשת ("להתקשר לאלכס", "שיחה עם אלכס", "צריך להתקשר לאלכס") — רק אם זה עובד; בצ'אט — שואלים קודם */
+const CALL_LOOSE = new RegExp(`^${LEAD}(?:(?:אני\\s+)?(?:צריך|צריכה|רוצה)\\s+)?(?:${CALL_INF}|התקשרות|שיחת\\s+טלפון|שיחה|טלפון)${CALL_MID}${CALL_TARGET}$`);
 const TALK_TO = new RegExp(`^${LEAD}(?:אני\\s+)?(?:צריך|צריכה|רוצה)\\s+(?:לדבר|לשוחח)\\s+(?:עכשיו\\s+)?עם\\s+(.+)$`);
 /** "תתקשרי אליי" / "תתקשרי לי" (ואחריהם כלום, או רק זמן) — אליו, לא לעובד אחר */
 const TO_ME = new RegExp(`^${LEAD}${CALL_VERB}\\s+(?:אליי|אלי|אותי|לי)(?:\\s+(?:בבקשה|עכשיו|מיד|מחר|אחר\\s+כך|בעוד.*|בשעה.*))?$`);
@@ -960,14 +970,38 @@ const CALL_PERSON_BTN = Object.freeze({ call: 'להתקשר 📞', message: 'ה�
 function parseCallPerson(text) {
   const t = String(text ?? '').trim().replace(/[.!?]+$/, '');
   if (TO_ME.test(t) || CALL_ME.test(t)) return null;
-  const m = t.match(CALL_PERSON) ?? t.match(TALK_TO);
+  const strict = t.match(CALL_PERSON) ?? t.match(TALK_TO);
+  const m = strict ?? t.match(CALL_LOOSE);
   if (!m) return null;
   const [raw, ...rest] = m[1].split(RELAY);
   const message = rest.join(' ').replace(/^ש(?=\S)/, '').trim();
-  const name = raw.replace(/(?:\s+(?:עכשיו|בבקשה|מיד|דחוף))+$/, '').trim();
+  // השם עד הפסיק / ההסבר ("אלכס אופמן, הוא מהעובדים של החברה")
+  const name = raw.split(/\s*[,;:(]\s*|\s+(?:הוא|היא|שהוא|שהיא|כי|שזה|מה|לגבי|בקשר|על)\s+/)[0]
+    .replace(/(?:\s+(?:עכשיו|בבקשה|מיד|דחוף))+$/, '').trim();
   // מתי ("מחר", "בעוד שעה") — זו תזכורת / משימה, לא עכשיו; "אליו" — לא שם
-  if (!name || WHEN.test(` ${name}`) || PRONOUN.test(name)) return null;
-  return { name, message };
+  if (!name || WHEN.test(` ${raw}`) || PRONOUN.test(name)) return null;
+  return { name, message, loose: !strict };
+}
+
+/**
+ * בקשה מפורשת להתקשר לעובד שקיים ("תתקשרי לאלכס", "את יכולה להתקשר לאלכס") — גוברת על כל מה שמחכה (טיוטת מייל, דרישת
+ * רכש, קבלת סחורה): ישראל, 17.12.26: "ביקשתי שיתקשר, והוא שולח לי הצעה למייל". בשיחה קולית — גם בשם פועל.
+ */
+function isCallPersonRequest(text, alt = '', { call = false, actor = null } = {}) {
+  if (!actor || (Ports.has('voiceCall') && !Ports.get('voiceCall').allowed(actor))) return false;
+  const exclude = actor.id;
+  const reqs = [parseCallPerson(text), parseCallPerson(alt)].filter((r) => r && (call || !r.loose));
+  if (!reqs.length) return false;
+  const names = reqs.map((r) => r.name);
+  return People.findAny(names, { exclude }).length > 0 || People.findAny(names.flatMap(nameSpans).filter((n) => n.split(/\s+/).some((w) => w.length >= 3)), { exclude }).length > 0;
+}
+
+/** השם, וגם בלי מילים שלפניו / אחריו ("העובד אלכס אופמן", "אלכס אופמן מהמחסן") — הארוך קודם */
+function nameSpans(name) {
+  const w = String(name ?? '').split(/\s+/).filter(Boolean);
+  const out = [];
+  for (let len = w.length; len >= 1; len--) for (let i = 0; i + len <= w.length; i++) out.push(w.slice(i, i + len).join(' '));
+  return out.slice(0, 12);
 }
 
 /** לשון לפי מה שהעובד ביקש בשיחה (‎callVoice.address‎); לא ידוע — זכר */
@@ -977,20 +1011,29 @@ const onCallNow = (userId) => Ports.has('voiceCall') && (Ports.get('voiceCall').
 const localPhone = (p) => String(p ?? '').replace(/^972/, '0');
 
 async function flowCallPerson({ actor, dry, out, t }) {
-  const req = parseCallPerson(t);
+  const said = parseCallPerson(t);
+  const alt = parseCallPerson(currentMsg.get(actor.id)?.alt ?? '');
+  const req = said ?? alt;
   if (!req) return NEXT;
   if (Ports.has('voiceCall') && !Ports.get('voiceCall').allowed(actor)) return NEXT;
   const meta = (status, result) => ({ action: 'call_person', status, result });
-  const alt = parseCallPerson(currentMsg.get(actor.id)?.alt ?? '');
-  const found = People.findAny([req.name, alt?.name].filter(Boolean), { exclude: actor.id });
+  const names = [req.name, alt?.name].filter(Boolean);
+  let found = People.findAny(names, { exclude: actor.id });
+  // "העובד אלכס אופמן" / "אלכס אופמן מהמחסן" — חלק מהמילים הוא השם
+  if (!found.length) found = People.findAny(names.flatMap(nameSpans).filter((n) => n.split(/\s+/).some((w) => w.length >= 3)), { exclude: actor.id });
   const message = req.message || alt?.message || '';
+  // בלי בקשה מפורשת ("שיחה עם הספק") ולא עובד — לא שלי
+  const loose = (said?.loose ?? true) && (alt?.loose ?? true);
+  if (!found.length && loose) return NEXT;
   if (!found.length) return out(`👥 לא מצאתי עובד בשם *${req.name}*. אפשר את השם המלא?`, {}, meta('unclear', `לא נמצא: ${req.name}`));
   if (found.length > 1) {
     const options = found.slice(0, 3).map((u) => ({ id: u.id, name: u.full_name }));
     const more = found.length > 3 ? `\n(יש עוד ${found.length - 3} — אפשר להגיד את שם המשפחה)` : '';
     return out(`👥 למי מהם?${more}`, { draft: { kind: 'call_person', step: 'who', options, message }, awaiting: true }, { ...meta('ok', `כמה בשם ${req.name}`), buttons: WaUi.labels(options.map((o) => o.name)) });
   }
-  return callPersonAsk(actor, found[0], message, out, meta, dry);
+  // "להתקשר לאלכס" בצ'אט — אולי כותרת למשימה: שואלים. בשיחה קולית — זו בקשה (המודל מנסח בשם פועל)
+  const target = loose && !currentMsg.get(actor.id)?.call ? { ...found[0], sure: false } : found[0];
+  return callPersonAsk(actor, target, message, out, meta, dry);
 }
 
 /** עובד אחד — מתקשרים אליו מיד, למספר שלו במשימון (ישראל, 17.12.26: "אמור להיות שהבוט יתקשר לאלכס, למספר שלו") */
@@ -1444,7 +1487,7 @@ async function flowGreeting({ actor, firstToday, t, todayReply, u, user }) {
   const smallTalk = !u.reply || GREETING.test(t.trim());
   if (u.intent === 'menu' || (u.intent === 'other' && firstToday && smallTalk)) {
     if (WaActions.allowed(actor, 'today') || menuOptions(actor).length) {
-      const hello = firstToday ? `${localDate().time < '12:00' ? 'בוקר טוב' : 'שלום'} ${firstName(user.full_name)} 👋` : '';
+      const hello = firstToday ? `${timeGreeting()} ${firstName(user.full_name)} 👋` : '';
       return todayReply({ prefix: u.intent === 'other' && u.reply ? u.reply : hello, firstOfDay: firstToday });
     }
   }
@@ -1784,6 +1827,7 @@ const switchCancels = () => Boolean(D.getSetting('wa_topic_switch_cancels', true
 const DRAFT_ONLY = /(?:(?:בלי|לא\s+משנה|אין\s+לי\s+(?:את\s+)?|עזוב(?:\s+את)?)\s*ה?(?:כתובת|מייל|נמען)|רק\s+ת?(?:נסח|כתוב)|ת?נסח\s+(?:לי\s+)?(?:רק\s+)?(?:את\s+)?ה?(?:מלל|טקסט|נוסח))/;
 
 module.exports = {
+  isCallPersonRequest,
   flowCallPerson, flowOnCallPerson, parseCallPerson, CALL_PERSON_BTN,
   flowCallMe,
   CAL_WISH, taskWithCalendar, flowOnTaskCalendar, itemList,

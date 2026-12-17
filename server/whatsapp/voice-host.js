@@ -183,12 +183,12 @@ const REALTIME_TOOLS = [
  * ההגדרות לשיחה בזמן אמת של העובד: ההנחיות (הסקיל + פנייה + שיחה קודמת), הקול והמהירות שלו, זיהוי סוף משפט וכלים.
  * טהור (קורא רק את קובץ הסקיל) — לבדיקות.
  */
-function realtimeSession({ voice: v = {}, recent = [], lessons = [] } = {}) {
+function realtimeSession({ voice: v = {}, recent = [], lessons = [], greeting = '' } = {}) {
   const prefs = applyVoice(v);
   const earlier = recent.filter((x) => x.who !== 'note');
   const instructions = [
     fs.readFileSync(REALTIME_SKILL, 'utf8'),
-    `\n## עכשיו\n\n${addressLine(prefs.address)}\nהקול שלך: ${prefs.gender === 'female' ? 'קול אישה — על עצמך בלשון נקבה' : 'קול גבר — על עצמך בלשון זכר'}${prefs.style ? `\nסגנון שהעובד ביקש: ${prefs.style}` : ''}`,
+    `\n## עכשיו\n\n${addressLine(prefs.address)}\nהקול שלך: ${prefs.gender === 'female' ? 'קול אישה — על עצמך בלשון נקבה' : 'קול גבר — על עצמך בלשון זכר'}${prefs.style ? `\nסגנון שהעובד ביקש: ${prefs.style}` : ''}${greeting ? `\nהברכה לפי השעה עכשיו: "${greeting}" — רק היא, לא ברכה של שעה אחרת (גם כשהעובד מברך אחרת)` : ''}`,
     lessons.length ? `\n## מה למדתי מהשיחות הקודמות עם העובד הזה\n\n${lessons.map((l) => `- ${l}`).join('\n')}` : '',
     earlier.length ? `\n## שיחה קודמת\n\n${transcript(recent)}` : ''
   ].join('\n');

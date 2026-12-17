@@ -66,7 +66,7 @@ test('🎙️ שיחה בזמן אמת — בלי מפתח בשרת: 204 (השי
   // קישור "ביקשת שאתקשר" למייל שלא קיים / לא שלו — השיחה הרגילה
   const other = await srv.api('POST', '/api/call/start', { cookie, body: { about: 'reply-999' } });
   assert.equal(other.status, 200, other.text);
-  assert.equal(other.json.text, 'שלום, במה אפשר לעזור היום?');
+  assert.match(other.json.text, /^(?:בוקר טוב|צהריים טובים|ערב טוב), במה אפשר לעזור היום\?$/);
   const start = await srv.api('POST', '/api/call/start', { cookie, body: {} });
   assert.equal(start.status, 200, start.text);
   const { callId } = start.json;

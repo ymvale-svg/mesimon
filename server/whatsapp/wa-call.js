@@ -17,7 +17,7 @@
  * מי שמחבר את השמע (טלפוניה, דפדפן) קורא ל-‎open‎ ← ‎hear‎ לכל משפט ← ‎end‎, ומקריא את מה ש-‎speak‎ מקבל.
  */
 const WaBot = require('./wa-bot');
-const { withCall, registerCall, userByPhone, log, sendText } = require('./wa-base');
+const { withCall, registerCall, userByPhone, log, sendText, timeGreeting } = require('./wa-base');
 const VoiceSpeech = require('./voice-speech');
 const VoiceHost = require('./voice-host');
 const VoiceReview = require('./voice-review');
@@ -102,7 +102,8 @@ function open(phone, { speak = null, outgoing = false } = {}) {
   const prev = lastCalls.get(user.id);
   lastCalls.delete(user.id);
   // תמיד אותה פתיחה קצרה; השיחה הקודמת — רק בהקשר: "לגבי מה שדיברנו קודם" ← "על המייל או על דרישת הרכש?" (17.12.26)
-  const text = 'שלום, במה אפשר לעזור היום?';
+  // הברכה לפי השעה (ישראל, 17.12.26: בערב - ערב טוב)
+  const text = `${timeGreeting()}, במה אפשר לעזור היום?`;
   if (prev && Date.now() - prev.at < RESUME_MS) {
     const min = Math.max(1, Math.round((Date.now() - prev.at) / 60000));
     call.recent = [{ who: 'note', text: `— שיחה קודמת, לפני ${min} דקות —` }, ...prev.recent.filter((x) => x.who !== 'note'), { who: 'note', text: '— השיחה עכשיו —' }];
@@ -255,7 +256,7 @@ async function fromChat(call, msg) {
 // ---------------------------------------------------------------------------
 
 /** ההגדרות לשיחה: ההנחיות, הקול והקצב של העובד, והשיחה הקודמת (‎VoiceHost.realtimeSession‎) */
-const realtimeSession = (call) => VoiceHost.realtimeSession({ voice: call.voice, recent: call.recent, lessons: VoiceReview.lessonsOf(call.user.id) });
+const realtimeSession = (call) => VoiceHost.realtimeSession({ voice: call.voice, recent: call.recent, lessons: VoiceReview.lessonsOf(call.user.id), greeting: timeGreeting() });
 
 /** 📞 שיחה שנפתחת בהודעה (תשובה למייל שביקשו שאתקשר עליה) — הקול אומר אותה, והיא בהקשר של השיחה */
 function intro(call, text) {

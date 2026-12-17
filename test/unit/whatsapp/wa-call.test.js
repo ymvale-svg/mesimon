@@ -54,7 +54,7 @@ test('פתיחה — ברכה בשם, והשיחה פעילה', (t) => {
   user({ phone: '972504100001' });
   const r = Call.open('050-4100001');
   assert.equal(r.ok, true);
-  assert.equal(r.text, 'שלום, במה אפשר לעזור היום?');
+  assert.match(r.text, /^(?:בוקר טוב|צהריים טובים|ערב טוב), במה אפשר לעזור היום\?$/);
   assert.ok(Call.active().includes(r.call));
   return Call.end(r.call);
 });
@@ -422,7 +422,7 @@ test('🔁 ניתוק וחזרה — אותה פתיחה; השיחה הקודמ�
   await Call.end(call);
   const r = Call.open('0504100065');
   call = r.call;
-  assert.equal(r.text, 'שלום, במה אפשר לעזור היום?');
+  assert.match(r.text, /^(?:בוקר טוב|צהריים טובים|ערב טוב), במה אפשר לעזור היום\?$/);
   const ai = Fakes.claude(t, () => ({ route: 'host', text: '', reply: 'על המייל או על דרישת הרכש?', end: false, voice: { speed: '', gender: '', style: '', pause: '', address: '' } }));
   const out = await Call.hear(call, 'לגבי מה שדיברנו קודם');
   assert.equal(out[0].text, 'על המייל או על דרישת הרכש?');

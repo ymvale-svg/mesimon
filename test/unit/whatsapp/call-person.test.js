@@ -11,6 +11,9 @@ const Ports = require('../../../server/core/ports');
 const People = require('../../../server/whatsapp/people');
 const Flows = require('../../../server/whatsapp/wa-flows');
 const Bot = require('../../../server/whatsapp/wa-bot');
+const WaCall = require('../../../server/whatsapp/wa-call');
+const Base = require('../../../server/whatsapp/wa-base');
+const Private = require('../../../server/whatsapp/wa-private');
 
 boot();
 Bot.save({ apiUrl: 'http://localhost:9', instanceId: '1', apiToken: 'tok', phone: '0509999999' });
@@ -46,7 +49,7 @@ test('people — השם כמו שהתמלול שמע: "הופמן" / "עופמן
 });
 
 test('parseCallPerson — מה נחשב בקשה להתקשר לעובד, ומה לא', () => {
-  const P = Flows.parseCallPerson;
+  const P = (x) => { const r = Flows.parseCallPerson(x); if (!r) return r; const { loose, ...rest } = r; void loose; return rest; };
   assert.deepEqual(P('תתקשרי לאלכס אופמן'), { name: 'אלכס אופמן', message: '' });
   assert.deepEqual(P('תחייג לאלכס ותגיד לו שהפגישה נדחתה'), { name: 'אלכס', message: 'הפגישה נדחתה' });
   assert.deepEqual(P('אפשר להתקשר לרונית?'), { name: 'רונית', message: '' });
@@ -62,7 +65,10 @@ test('parseCallPerson — מה נחשב בקשה להתקשר לעובד, ומה
   assert.equal(P('תתקשרי אליי כשאיציק עונה'), null, 'זה "תתקשר אליי כש…" (‎flowCallMe‎)');
   assert.equal(P('תתקשר לי'), null);
   assert.equal(P('תתקשר לדני מחר בבוקר'), null, 'עם זמן — תזכורת / משימה');
-  assert.equal(P('להתקשר לדני'), null, 'בלי "אפשר" — זו כותרת למשימה');
+  assert.equal(Flows.parseCallPerson('להתקשר לדני').loose, true, 'בלי בקשה — אולי כותרת למשימה (בצ\'אט שואלים)');
+  assert.equal(Flows.parseCallPerson('תתקשרי לדני').loose, false);
+  assert.equal(P('משימה: להתקשר לדני'), null);
+  assert.equal(P('סיכום שיחה עם דני'), null);
 });
 
 test('בוט: "תתקשרי לאלכס הופמן" — מחייג מיד לאלכס אופמן, למספר שלו במשימון, בלי שאלה ובלי הצעה למייל', async (t) => {
@@ -122,4 +128,58 @@ test('בוט: כמה בשם — "למי מהם?" עם השמות המלאים; �
   assert.deepEqual(dialed, ['972504700023'], 'עוד לא חייג');
   assert.match(await say('כן'), /החיוג ל\*מנחם\* יצא/);
   assert.deepEqual(dialed, ['972504700023', '972504700024']);
+});
+
+test('בוט: "תתקשרי לאלכס" בכל ניסוח — מחייג (באג 17.12.26: "ביקשתי שיתקשר, והוא שולח לי הצעה למייל")', async (t) => {
+  Fakes.whatsapp(t);
+  const me = user({ full_name: 'נועם ברק', phone: '972504700031' });
+  user({ full_name: 'אלכס אופמנוב', phone: '972504700032' });
+  const dialed = [];
+  t.after(Ports.provide('voiceLine', { dialOut: async (phone) => { dialed.push(phone); return true; } }));
+  let n = 0;
+  for (const text of ['אני רוצה שתתקשרי לאלכס אופמנוב', 'אתה יכול להתקשר לאלכס אופמנוב?', 'את יכולה להתקשר לאלכס אופמנוב', 'תעשי שיחה עם אלכס אופמנוב', 'תרימי טלפון לאלכס אופמנוב', 'תתקשר לעובד אלכס אופמנוב', 'תתקשרי לאלכס אופמנוב, הוא מהעובדים של החברה', 'תוכלי להתקשר בשבילי לאלכס אופמנוב', 'תצרי קשר עם אלכס אופמנוב']) {
+    const before = dialed.length;
+    await Bot.handleDirect({ phone: me.phone, chatId: `${me.phone}@c.us`, id: `v-${++n}`, text, kind: 'textMessage' });
+    assert.equal(dialed.length, before + 1, text);
+  }
+  // "להתקשר לאלכס" בצ'אט — אולי כותרת למשימה: שואלים קודם
+  const wa = Fakes.whatsapp(t);
+  await Bot.handleDirect({ phone: me.phone, chatId: `${me.phone}@c.us`, id: `v-${++n}`, text: 'להתקשר לאלכס אופמנוב', kind: 'textMessage' });
+  assert.match(wa.texts().at(-1), /^📞 להתקשר ל\*אלכס אופמנוב\*\?$/);
+});
+
+test('בוט: "תתקשרי לאלכס" כשמחכה טיוטת תשובה למייל — מחייג, לא מתקן את המייל', async (t) => {
+  const wa = Fakes.whatsapp(t);
+  const me = user({ full_name: 'אורי דגן', phone: '972504700041' });
+  user({ full_name: 'אלכס זילבר', phone: '972504700042' });
+  const dialed = [];
+  t.after(Ports.provide('voiceLine', { dialOut: async (phone) => { dialed.push(phone); return true; } }));
+  Private.saveChat(me.id, { draft: { kind: 'mail_reply', reply: { to: 'a@b.co', toName: 'אלכס', subject: 'הצעה', body: 'שלום' }, offeredAt: D.nowIso() }, awaiting: true, history: [], lastList: [] });
+  await Bot.handleDirect({ phone: me.phone, chatId: `${me.phone}@c.us`, id: 'mail-1', text: 'תתקשרי לאלכס זילבר', kind: 'textMessage' });
+  assert.deepEqual(dialed, ['972504700042']);
+  assert.match(wa.texts().at(-1), /החיוג ל\*אלכס\* יצא/);
+});
+
+test('בשיחה קולית: המודל מנסח "להתקשר לאלכס" (בלי התמלול) — מחייג מיד, בלי לשאול', async (t) => {
+  Fakes.whatsapp(t);
+  const me = user({ full_name: 'גיל רון', phone: '972504700051' });
+  user({ full_name: 'אלכס ברנע', phone: '972504700052' });
+  const dialed = [];
+  t.after(Ports.provide('voiceLine', { dialOut: async (phone) => { dialed.push(phone); return true; } }));
+  const r = WaCall.open(me.phone, { speak: () => {} });
+  const lines = await WaCall.botTurn(r.call, 'להתקשר לאלכס ברנע', '');
+  await WaCall.end(r.call);
+  assert.deepEqual(dialed, ['972504700052']);
+  assert.match(lines.map((l) => l.text).join(' '), /החיוג לאלכס יצא/);
+});
+
+test('ברכה לפי השעה: 01–12 בוקר טוב · 12–17 צהריים טובים · 17–01 ערב טוב', () => {
+  const at = (h) => Base.timeGreeting(new Date(`2026-12-17T${String(h).padStart(2, '0')}:30:00+02:00`));
+  assert.equal(at(0), 'ערב טוב');
+  assert.equal(at(1), 'בוקר טוב');
+  assert.equal(at(11), 'בוקר טוב');
+  assert.equal(at(12), 'צהריים טובים');
+  assert.equal(at(16), 'צהריים טובים');
+  assert.equal(at(17), 'ערב טוב');
+  assert.equal(at(22), 'ערב טוב');
 });

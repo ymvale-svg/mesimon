@@ -75,7 +75,7 @@ test('שיחה נכנסת מעובד: עונה, אומר שלום, מקשיב �
   L.env.h.onIncoming({ id: 'c1', wid: '972504200001@c.us', name: 'דני' });
   await waitFor(() => L.spoken.length >= 1);
   assert.deepEqual(L.ops.slice(0, 1), [{ op: 'accept' }]);
-  assert.equal(L.spoken[0], 'שלום, במה אפשר לעזור היום?');
+  assert.match(L.spoken[0], /^(?:בוקר טוב|צהריים טובים|ערב טוב), במה אפשר לעזור היום\?$/);
   L.env.talk();
   await waitFor(() => L.spoken.length >= 3);
   const tr = L.ops.find((o) => o.op === 'transcribe');
@@ -106,7 +106,7 @@ test('📇 מתקשר עם מזהה LID שנמצא באנשי הקשר — עו�
   L.env.h.onIncoming({ id: 'c9', wid: '1062110180299@lid', name: '' });
   await waitFor(() => L.spoken.length >= 1);
   assert.deepEqual(L.ops.slice(0, 1), [{ op: 'accept' }]);
-  assert.equal(L.spoken[0], 'שלום, במה אפשר לעזור היום?');
+  assert.match(L.spoken[0], /^(?:בוקר טוב|צהריים טובים|ערב טוב), במה אפשר לעזור היום\?$/);
   L.env.h.onEnd('hangup');
   await waitFor(() => !Line._internal.current());
 });
@@ -142,7 +142,7 @@ test('🎙️ בזמן אמת כשאפשר — הפתיחה למודל, השמע
   const L = fakeLine(t);
   L.env.h.onIncoming({ id: 'c12', wid: '972504200063@c.us', name: '' });
   await waitFor(() => started.length === 1);
-  assert.equal(started[0], 'שלום, במה אפשר לעזור היום?');
+  assert.match(started[0], /^(?:בוקר טוב|צהריים טובים|ערב טוב), במה אפשר לעזור היום\?$/);
   L.env.talk();
   assert.ok(fed.length > 0);
   assert.equal(L.spoken.length, 0);
