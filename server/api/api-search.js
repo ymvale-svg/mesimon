@@ -8,8 +8,9 @@
 const { parseUrl, sendJson } = require('../core').HttpKit;
 const D = require('../core').Db;
 const Cls = require('../core').Classification;
+const { canSeeTask, extraAssigneesOf, isVendor, shapeTask } = require('./api-shared');
 
-function register(router, { canSeeTask, extraAssigneesOf, isVendor, ownedProjectIds, shapeTask, visibleProjectIds }) {
+function register(router, { ownedProjectIds, visibleProjectIds }) {
   // --- חיפוש גלובלי (כולל ארכיון) ---
 
   /**

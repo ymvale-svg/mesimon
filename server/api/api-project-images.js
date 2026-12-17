@@ -12,8 +12,9 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const fs = require('node:fs');
 const P = require('../core').Permissions;
+const { DEPT_IN, deptsParam, isVendor, requirePerm } = require('./api-shared');
 
-function register(router, { DEPT_IN, assertMayEditProject, deptsParam, isPreviewable, isVendor, listProjectsFor, requirePerm, shapeDepartment, sortedDepartments, visibleProjectIds }) {
+function register(router, { assertMayEditProject, isPreviewable, listProjectsFor, shapeDepartment, sortedDepartments, visibleProjectIds }) {
   // ---------------------------------------------------------------------------
   // תמונות של פרויקט — לוגו וגלריית הדמיות
   // ---------------------------------------------------------------------------

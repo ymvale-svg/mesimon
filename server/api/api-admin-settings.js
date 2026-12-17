@@ -22,8 +22,9 @@ const Rules = require('../tasks').RulesEngine;
 const P = require('../core').Permissions;
 const AiTasks = require('../tasks').AiTasks;
 const path = require('node:path');
+const { actorRef, requireFullPerm } = require('./api-shared');
 
-function register(router, { actorRef, requireFullPerm }) {
+function register(router) {
   // ---------------------------------------------------------------------------
   // הגדרות ומנוע כללים — מנהל מערכת בלבד
   // ---------------------------------------------------------------------------

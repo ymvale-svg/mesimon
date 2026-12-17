@@ -10,8 +10,9 @@ const D = require('../core').Db;
 const crypto = require('node:crypto');
 const Invites = require('../core').Invites;
 const Google = require('../integrations').GoogleAuth;
+const { requirePerm } = require('./api-shared');
 
-function register(router, { requirePerm }) {
+function register(router) {
   // ---------------------------------------------------------------------------
   // ניהול ספקים
   // ---------------------------------------------------------------------------

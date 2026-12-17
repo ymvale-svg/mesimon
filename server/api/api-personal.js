@@ -8,8 +8,9 @@
 const { sendJson, forbidden, readJson, badRequest } = require('../core').HttpKit;
 const Push = require('../integrations').Push;
 const D = require('../core').Db;
+const { isVendor } = require('./api-shared');
 
-function register(router, { isVendor }) {
+function register(router) {
   // --- הרשמה להתראות דחיפה ---
 
   /*

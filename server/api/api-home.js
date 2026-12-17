@@ -9,8 +9,9 @@ const D = require('../core').Db;
 const P = require('../core').Permissions;
 const Cls = require('../core').Classification;
 const { sendJson } = require('../core').HttpKit;
+const { EXTRA_ASSIGNEE_SQL, canSeeTask, isVendor, shapeTask } = require('./api-shared');
 
-function register(router, { EXTRA_ASSIGNEE_SQL, canSeeTask, isVendor, shapeTask }) {
+function register(router) {
   // דף הבית
   // ---------------------------------------------------------------------------
 
