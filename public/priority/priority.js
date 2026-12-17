@@ -2462,7 +2462,14 @@
 
 
       <section class="panel" data-set="paid">
-        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('users')}</span>תשלומים — מי עוד מקבל "שולם"</h2><p>כשתשלום יוצא, מקבלים מייל: מי שהעביר לתשלום ומנהל המחלקה שלו. כאן — מי עוד מקבל, לפי המחלקה של מי שהעביר. למשל: המזכירות מקבלת את כל ה"שולם" של מחלקת התכנון.</p></div>
+        <div class="panel-h"><h2 class="sec-h"><span class="sec-ic">${ui('users')}</span>תשלומים — מי עוד מקבל "שולם"</h2><p>כשתשלום יוצא, מקבלים הודעה: מי שהעביר לתשלום, מנהל המחלקה שלו ומנהלי הפרויקט (לפי "פרויקטים ומנהלים"). כאן — מי עוד מקבל, לפי המחלקה של מי שהעביר. למשל: המזכירות מקבלת את כל ה"שולם" של מחלקת התכנון.</p></div>
+        <div class="grid-form">
+          <label for="paid-mail">"שולם" במייל<select id="paid-mail">
+            <option value="digest"${(s.defaults.paidMail ?? 'digest') === 'digest' ? ' selected' : ''}>מייל אחד בבוקר — טבלה ואקסל של מה ששולם</option>
+            <option value="instant"${s.defaults.paidMail === 'instant' ? ' selected' : ''}>מייל לכל תשלום, ברגע שזוהה</option>
+          </select></label>
+        </div>
+        <p class="muted">ההתראה במשימון יוצאת בכל מקרה — אחת לכל תשלום.</p>
         <ul class="plain" id="cc-list"></ul>
         <div class="grid-form">
           <label for="cc-dept">מחלקה<select id="cc-dept">${(s.departments ?? []).map((d) => `<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select></label>
@@ -2708,7 +2715,7 @@
         $('#confirm').innerHTML = `<span class="dirty">פותחים כתיבה לחברה אמיתית: ${esc(opened.join(', '))}. ללחוץ שוב על "שמירה" כדי לאשר.</span>`;
         confirmed = true; return;
       }
-      const body = { connection: { host: $('#c-host').value, ini: $('#c-ini').value, user: $('#c-user').value }, companies, defaults: { buyerUserId: Number($('#b-user').value) || null, paidCc,
+      const body = { connection: { host: $('#c-host').value, ini: $('#c-ini').value, user: $('#c-user').value }, companies, defaults: { buyerUserId: Number($('#b-user').value) || null, paidCc, paidMail: $('#paid-mail').value,
         invoiceNag: { enabled: $('#n-on').checked, mailbox: $('#n-box').value, senderUserId: Number($('#n-user').value) || null, day: Number($('#n-day').value), everyDays: Number($('#n-every').value), maxTimes: Number($('#n-max').value) },
         readQuota: $('#q-read').value, writeQuota: $('#q-write').value, alertPct: Number($('#q-pct').value),
         payCode: $('#d-pay').value, warehouse: $('#d-wh').value, chapter: $('#d-chap').value, topic: $('#d-topic').value, pdType: $('#d-pd').value,

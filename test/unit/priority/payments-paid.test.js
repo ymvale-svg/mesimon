@@ -153,7 +153,7 @@ test('"הכל" (15.12.26, חשבון חלקי 7 של קידוחי מג\'ד): מ�
 });
 
 // ---------------------------------------------------------------- הודעות
-test('"שולם": למי שהעביר, למנהל המחלקה שלו ולמי שבהגדרה למחלקה; פעם אחת; לא על תשלום מלפני ההפעלה', async (t) => {
+test('"שולם" (מייל לכל מסמך — ‎paidMail = instant‎): למי שהעביר, למנהל המחלקה שלו ולמי שבהגדרה למחלקה; פעם אחת; לא על תשלום מלפני ההפעלה', async (t) => {
   D.run('DELETE FROM payment_items');
   const now = new Date().toISOString();
   D.run('INSERT OR IGNORE INTO departments (name, created_at) VALUES (?, ?)', 'תכנון-בדיקה', now);
@@ -164,7 +164,7 @@ test('"שולם": למי שהעביר, למנהל המחלקה שלו ולמי �
   const secretary = user({ role: 'employee' });
   const stranger = user({ role: 'employee' });
   const cur = Settings.defaults();
-  t.mock.method(Settings, 'defaults', () => ({ ...cur, paidCc: { [dept]: [secretary.id] } }));
+  t.mock.method(Settings, 'defaults', () => ({ ...cur, paidCc: { [dept]: [secretary.id] }, paidMail: 'instant' }));
   const mails = [];
   t.mock.method(Mailer, 'isEnabled', () => true);
   t.mock.method(Mailer, 'send', async (m) => { mails.push(m); return {}; });
