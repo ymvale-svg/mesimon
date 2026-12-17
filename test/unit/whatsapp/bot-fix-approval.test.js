@@ -76,3 +76,46 @@ test('🔐 רק מנהל מערכת מאשר: עובד שענה "כן" על תי
   assert.match(r.reply, /רק מנהל מערכת/);
   assert.equal(Review.botFix(1).status, 'pending');
 });
+
+// 🛠 מיזוג מיד עם האישור (17.12.26, "המיזוג לא קורה לבד") — GitHub מזויף
+const GitHub = require('../../../server/integrations/github');
+
+test('"כן" עם GitHub מוגדר — ממזג מיד אחרי שהבדיקות בענף עברו, והמאשר מקבל "מוזג"', async (t) => {
+  const { admin, calls, actor } = setup(t);
+  D.setSetting('bot_fix_repo', 'acme/repo');
+  t.mock.method(GitHub, 'isEnabled', () => true);
+  const states = ['pending', 'success'];
+  const merged = [];
+  t.mock.method(GitHub, 'branchChecks', async () => states.shift());
+  t.mock.method(GitHub, 'mergeBranch', async (repo, head) => { merged.push([repo, head]); return 'abcdef1234567'; });
+  const autoMerge = Review.autoMerge;
+  const started = [];
+  t.mock.method(Review, 'autoMerge', async (id) => { started.push(id); });  // ברקע בבוט — כאן רק נרשם, וקוראים ישירות
+  await Review.proposeFix(FIX);
+  const r = await Bot._internal.converse(admin, actor, 'כן ✅', Bot._internal.chatOf(admin.id));
+  assert.match(r.reply, /ממזג עכשיו/);
+  assert.deepEqual(started, [1], 'האישור מפעיל את המיזוג');
+  calls.length = 0;
+  assert.equal(await autoMerge(1, { wait: async () => {} }), 'merged');
+  assert.deepEqual(merged, [['acme/repo', 'claude/autofix-1']]);
+  assert.equal(Review.botFix(1).status, 'merged');
+  assert.equal(Review.botFix(1).note, 'abcdef12');
+  assert.ok(calls.some((c) => /תיקון #1 מוזג/.test(JSON.stringify(c.body))));
+});
+
+test('מיזוג מיד: בדיקות שנכשלו — "לא מוזג"; התנגשות — נשאר מאושר לסוקר; בלי GitHub — כלום', async (t) => {
+  setup(t);
+  D.setSetting('bot_fix_repo', 'acme/repo');
+  await Review.proposeFix(FIX);
+  Review.setBotFix(1, 'approved', { by: { id: 1, name: 'א' } });
+  assert.equal(await Review.autoMerge(1), 'off', 'בלי GITHUB_TOKEN');
+  t.mock.method(GitHub, 'isEnabled', () => true);
+  t.mock.method(GitHub, 'branchChecks', async () => 'success');
+  t.mock.method(GitHub, 'mergeBranch', async () => { throw new Error('GitHub POST /repos/acme/repo/merges החזיר 409: conflict'); });
+  assert.equal(await Review.autoMerge(1, { wait: async () => {} }), 'later');
+  assert.equal(Review.botFix(1).status, 'approved');
+  GitHub.branchChecks.mock.mockImplementation(async () => 'failure');
+  assert.equal(await Review.autoMerge(1, { wait: async () => {} }), 'failed');
+  assert.equal(Review.botFix(1).status, 'failed');
+  assert.equal(await Review.autoMerge(1), 'done', 'כבר לא מאושר');
+});

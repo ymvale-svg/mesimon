@@ -2304,6 +2304,7 @@ const DEFAULT_SETTINGS = {
   wa_calls_enabled: false,                 // 📞 הבוט עונה לשיחות וואטסאפ (Green API Calls, ניסיון) — כבוי עד שמפעילים
   voice_call_priority_companies: 'test11', // 📞 בשיחה קולית — פריוריטי רק בחברת ההדגמה (17.12.26)
   voice_call_review: true,                // 🎓 שיחה קולית: לומד מאי-הבנות — לקחים אישיים מיד, כלליים ב-PR (17.12.26)
+  bot_fix_repo: 'ymvale-svg/mesimon', // 🛠 תיקונים לבוט: "כן" בבוט ← מיזוג מיד (צריך GITHUB_TOKEN בשרת)
   voice_review_repo: 'ymvale-svg/mesimon', // 🎓 המאגר ל-PR של הלקחים (צריך GITHUB_TOKEN בשרת)
   voice_call_realtime: true,              // 🎙️ שיחה קולית בזמן אמת (OpenAI Realtime, 17.12.26) — כבוי: השיחה הרגילה
   voice_call_users: '',                    // 📞 שיחה קולית עם הבוט (ניסיון, 17.12.26) — ריק = מנהל המערכת הראשי בלבד

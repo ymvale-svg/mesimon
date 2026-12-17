@@ -24,6 +24,7 @@ const D = require('../core').Db;
 const Auth = require('../core').Auth;
 const Mailer = require('../integrations').Mailer;
 const Gmail = require('../integrations').Gmail;
+const GitHub = require('../integrations').GitHub;
 const Mime = require('../core').Mime;
 const MailThread = require('../mail').MailThread;
 const { pushToUser } = require('./wa-proactive');
@@ -674,6 +675,54 @@ function setBotFix(id, status, { note = '', by = null } = {}) {
   return f;
 }
 
+/** מוזג / נכשל — נרשם, ומי שאישר מקבל הודעה בבוט */
+async function finishFix(id, status, note = '') {
+  const f = setBotFix(id, status, { note });
+  const text = f.status === 'merged'
+    ? `✅ *תיקון #${f.id} מוזג* — ${f.title}.\nיעלה לאוויר אחרי שהבדיקות יעברו (כמה דקות).`
+    : `⚠️ *תיקון #${f.id} לא מוזג* — ${f.title}.${f.note ? `\n${f.note}` : ''}`;
+  for (const userId of f.approvedById ? [f.approvedById] : f.sentTo ?? []) await pushToUser(userId, { text }, 'bot_fix', { requested: true });
+  return f;
+}
+
+/*
+ * 🛠 מיזוג מיד עם האישור (17.12.26, ישראל: "המיזוג לא קורה לבד"): "כן" בבוט ← מחכים שהבדיקות בענף יעברו ← ממזגים ל-main
+ * דרך GitHub (‎GITHUB_TOKEN‎, המאגר ב-‎bot_fix_repo‎). הפרסום — כרגיל, אחרי שהבדיקות על main עוברות.
+ * בלי טוקן, בהתנגשות או כשהבדיקות לא הסתיימו בזמן — נשאר "מאושר", והסוקר ממזג בסבב הבא.
+ */
+const FIX_REPO_KEY = 'bot_fix_repo';
+const MERGE_WAIT_MS = 60 * 1000;
+const MERGE_TRIES = 30;
+const fixRepo = () => String(D.getSetting(FIX_REPO_KEY, '') ?? '').trim();
+const canAutoMerge = () => GitHub.isEnabled(fixRepo());
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref?.(); });
+
+/** ‎'merged'‎ · ‎'failed'‎ · ‎'off'‎ (אין GitHub) · ‎'done'‎ (כבר לא מאושר) · ‎'later'‎ (לסוקר) */
+async function autoMerge(id, { wait = sleep } = {}) {
+  const repo = fixRepo();
+  if (!GitHub.isEnabled(repo)) return 'off';
+  try {
+    for (let i = 0; i < MERGE_TRIES; i++) {
+      const f = botFix(id);
+      if (f?.status !== 'approved') return 'done';
+      const checks = await GitHub.branchChecks(repo, f.branch);
+      if (checks === 'success') {
+        const sha = await GitHub.mergeBranch(repo, f.branch, { message: `מיזוג תיקון לבוט #${f.id}: ${f.title}` });
+        await finishFix(f.id, 'merged', sha.slice(0, 8));
+        return 'merged';
+      }
+      if (checks === null || checks === 'failure') {
+        await finishFix(f.id, 'failed', checks === null ? 'הענף לא נמצא ב-GitHub.' : 'הבדיקות בענף נכשלו — לא מוזג.');
+        return 'failed';
+      }
+      await wait(MERGE_WAIT_MS);
+    }
+  } catch (err) {
+    console.error(`[משימון] תיקון לבוט #${id}: המיזוג האוטומטי נכשל — נשאר לסוקר:`, err.message);
+  }
+  return 'later';
+}
+
 function botFix(id) { return fixList().find((x) => Number(x.id) === Number(id)) ?? null; }
 
 function listBotFixes(status = '') {
@@ -698,13 +747,8 @@ function register(router) {
     // הסוקר רק מדווח מה עשה עם תיקון מאושר — לא מאשר בעצמו
     if (!['merged', 'failed'].includes(String(body.status))) throw badRequest('הסוקר מסמן רק merged / failed');
     if (botFix(body.id)?.status !== 'approved') throw badRequest('התיקון לא מאושר');
-    const f = setBotFix(body.id, String(body.status), { note: body.note });
     // מי שאישר — יודע שזה בדרך לאוויר (או למה לא)
-    const text = f.status === 'merged'
-      ? `✅ *תיקון #${f.id} מוזג* — ${f.title}.\nיעלה לאוויר אחרי שהבדיקות יעברו (כמה דקות).`
-      : `⚠️ *תיקון #${f.id} לא מוזג* — ${f.title}.${f.note ? `\n${f.note}` : ''}`;
-    for (const userId of f.approvedById ? [f.approvedById] : f.sentTo ?? []) await pushToUser(userId, { text }, 'bot_fix', { requested: true });
-    sendJson(res, 200, f);
+    sendJson(res, 200, await finishFix(body.id, String(body.status), body.note));
   });
 
   router.post('/api/integrations/bot-review/fix-scan', async (req, res) => {
@@ -744,4 +788,4 @@ function register(router) {
   });
 }
 
-module.exports = { register, proposeFix, setBotFix, botFix, listBotFixes, mask, exportSince, flowSignal, sendReport, listReviews, setFixStatus, retryInvite, feedback, isConfigured, readAloudUsage, mailFeedback, mailForApproval };
+module.exports = { register, proposeFix, setBotFix, botFix, autoMerge, canAutoMerge, listBotFixes, mask, exportSince, flowSignal, sendReport, listReviews, setFixStatus, retryInvite, feedback, isConfigured, readAloudUsage, mailFeedback, mailForApproval };

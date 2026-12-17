@@ -730,8 +730,15 @@ async function flowOnBotFix(ctx) {
       if (actor.type !== 'user' || !['superadmin', 'admin'].includes(actor.role)) {
         return out('רק מנהל מערכת מאשר תיקונים.', { draft: null }, { action: 'bot_fix', status: 'denied', result: `תיקון #${id}: לא מנהל` });
       }
-      if (!dry) BotReview.setBotFix(id, yes ? 'approved' : 'rejected', { by: { id: actor.id, name: actor.name ?? '' } });
-      return out(yes ? `👍 תיקון #${id} אושר — אמזג ואפרסם בסבב הבא (עד שעה), ואעדכן כאן.` : `👍 תיקון #${id} נדחה — לא יוצע שוב.`,
+      const now = yes && BotReview.canAutoMerge();
+      if (!dry) {
+        BotReview.setBotFix(id, yes ? 'approved' : 'rejected', { by: { id: actor.id, name: actor.name ?? '' } });
+        // מיזוג מיד, ברקע: מחכה שהבדיקות בענף יעברו (כמה דקות), ומודיע כאן כשמוזג
+        if (now) BotReview.autoMerge(id).catch((err) => console.error('[משימון] תיקון לבוט:', err.message));
+      }
+      return out(!yes ? `👍 תיקון #${id} נדחה — לא יוצע שוב.`
+        : now ? `👍 תיקון #${id} אושר — ממזג עכשיו, ברגע שהבדיקות בענף עוברות (כמה דקות), ואעדכן כאן.`
+          : `👍 תיקון #${id} אושר — אמזג ואפרסם בסבב הבא (עד שעה), ואעדכן כאן.`,
         { draft: null }, { action: 'bot_fix', status: 'ok', result: `תיקון #${id} ${yes ? 'אושר' : 'נדחה'}: ${f.title}`.slice(0, 300) });
     }
     keep.draft = null;
