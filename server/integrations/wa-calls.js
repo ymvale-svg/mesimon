@@ -46,12 +46,24 @@ async function rest(ch, method, { http = 'POST', body = null, query = '' } = {})
 const ACTIVE = new Set(['inc-call', 'out-call', 'on-call']);
 
 /*
- * 📇 מתקשר עם מזהה פנימי של וואטסאפ (‎…@lid‎) במקום מספר — המספר מאנשי הקשר של הבוט (‎getContacts‎: ‎id‎ = ‎9725…@c.us‎,
- * ‎newChatId‎ = ה-‎lid‎ שלו). תיעוד Green API, ‎callsRtc‎ ← ‎info.wid‎. ‎'9725…' | null‎. מטמון — 10 דקות.
+ * 📇 מתקשר עם מזהה פנימי של וואטסאפ (‎…@lid‎) במקום מספר — שלוש דרכים, לפי הסדר (תיעוד Green API: ‎callsRtc‎ ← ‎info.wid‎,
+ * ‎faq/lid-important-differences‎, ‎CheckWhatsapp‎):
+ *  1. אנשי הקשר של הבוט (‎getContacts‎: ‎id‎ = ‎9725…@c.us‎, ‎newChatId‎ = ה-‎lid‎ שלו) — מטמון 10 דקות.
+ *  2. ‎checkWhatsapp { chatId: '…@lid' }‎ ← ‎phoneNumber‎ (‎"[9725…@c.us]"‎; ריק כשהמספר מוסתר בהגדרות הפרטיות).
+ *  3. ‎candidates‎ — מספרי העובדים: ‎checkWhatsapp { chatId: '9725…@c.us' }‎ ← ‎chatId‎ = ה-‎lid‎ שלהם (באג 17.12.26:
+ *     ‎lid@157621122236544‎ לא היה באנשי הקשר, והשיחה נדחתה). מטמון — יום.
+ * ‎'9725…' | null‎.
  */
 const LID_TTL = 10 * 60 * 1000;
+const CHECK_TTL = 24 * 60 * 60 * 1000;
 let lidCache = { at: 0, key: '', map: new Map() };
-async function phoneOfLid(ch, wid) {
+/** ‎lid → { phone, at }‎ (‎phone‎ ‎null‎ — נבדק ולא נמצא) · ‎phone → { lid, at }‎ */
+const lidChecked = new Map();
+const phoneChecked = new Map();
+const fresh = (e) => e && Date.now() - e.at < CHECK_TTL;
+const digitsOf = (v) => { const m = String(v ?? '').match(/(\d{9,16})@(?:c\.us|s\.whatsapp\.net)/) ?? String(v ?? '').match(/^\[?(\d{9,16})\]?$/); return m ? m[1] : null; };
+
+async function fromContacts(ch, wid) {
   const key = `${ch.api_url}|${ch.instance_id}`;
   if (lidCache.key !== key || Date.now() - lidCache.at > LID_TTL || !lidCache.map.has(wid)) {
     const list = await rest(ch, 'getContacts', { http: 'GET', query: '?group=false' }).catch(() => null);
@@ -63,6 +75,42 @@ async function phoneOfLid(ch, wid) {
   }
   return lidCache.map.get(wid) ?? null;
 }
+
+async function fromCheck(ch, wid) {
+  const hit = lidChecked.get(wid);
+  if (fresh(hit)) return hit.phone;
+  const r = await rest(ch, 'checkWhatsapp', { body: { chatId: wid } }).catch(() => null);
+  if (!r) return null; // תקלה — לא שומרים, ננסה בפעם הבאה
+  const phone = digitsOf(r.phoneNumber);
+  lidChecked.set(wid, { phone, at: Date.now() });
+  return phone;
+}
+
+/** ה-‎lid‎ של כל מספר ב-‎candidates‎ (חמישה במקביל) — מי שה-‎lid‎ שלו ‎wid‎ */
+async function fromCandidates(ch, wid, candidates) {
+  const todo = [...new Set((candidates ?? []).map((p) => String(p ?? '').replace(/\D/g, '')).filter((p) => p.length >= 9))];
+  const known = () => todo.find((p) => phoneChecked.get(p)?.lid === wid) ?? null;
+  const found = known();
+  if (found) return found;
+  const queue = todo.filter((p) => !fresh(phoneChecked.get(p)));
+  await Promise.all(Array.from({ length: Math.min(5, queue.length) }, async () => {
+    for (let p = queue.shift(); p; p = queue.shift()) {
+      const r = await rest(ch, 'checkWhatsapp', { body: { chatId: `${p}@c.us` } }).catch(() => null);
+      if (r) phoneChecked.set(p, { lid: /@lid$/.test(String(r.chatId ?? '')) ? String(r.chatId) : null, at: Date.now() });
+    }
+  }));
+  return known();
+}
+
+async function phoneOfLid(ch, wid, candidates = []) {
+  return (await fromContacts(ch, wid)) ?? (await fromCheck(ch, wid)) ?? (await fromCandidates(ch, wid, candidates));
+}
+
+/** מילוי מראש של ה-‎lid‎ של העובדים (בחיבור), כדי שהזיהוי בשיחה עצמה יהיה מיידי */
+const warmLids = (ch, candidates) => fromCandidates(ch, '\u0000', candidates).then(() => undefined, () => undefined);
+
+/** לבדיקות */
+function resetLidCache() { lidCache = { at: 0, key: '', map: new Map() }; lidChecked.clear(); phoneChecked.clear(); }
 
 /**
  * חיבור השיחות של הבוט. מתחבר מחדש לבד (500ms ← 10s); קוד 4xxx מהשרת — סירוב קבוע (אין Calls / אסימון שגוי).
@@ -204,7 +252,8 @@ function connect(ch, handlers = {}) {
   return {
     accept: () => rest(ch, 'callsAccept'),
     /** 📇 מספר הטלפון של מזהה ‎…@lid‎ (אנשי הקשר של הבוט) — או ‎null‎ */
-    phoneOfLid: (wid) => phoneOfLid(ch, wid),
+    phoneOfLid: (wid, candidates) => phoneOfLid(ch, wid, candidates),
+    warmLids: (candidates) => warmLids(ch, candidates),
     /** 📞 שיחה יוצאת (‎callsDial‎): ‎chatId‎ — ‎9725…@c.us‎. ‎{ callId }‎; אחריו ‎startAudio‎ (ה-offer — רק אחרי שהחיוג התקבל) */
     dial: (chatId) => rest(ch, 'callsDial', { body: { chatId } }),
     reject: () => rest(ch, 'callsReject'),
@@ -218,4 +267,4 @@ function connect(ch, handlers = {}) {
   };
 }
 
-module.exports = { available, connect, RATE, FRAME };
+module.exports = { available, connect, resetLidCache, RATE, FRAME };

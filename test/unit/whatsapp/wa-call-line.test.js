@@ -37,7 +37,8 @@ function fakeLine(t, { transcripts = [] } = {}) {
     return {
       accept: async () => ops.push({ op: 'accept' }),
       dial: async (chatId) => { ops.push({ op: 'dial', chatId }); return { callId: 'out1' }; },
-      phoneOfLid: async (wid) => (env.lids ?? {})[wid] ?? null,
+      phoneOfLid: async (wid, candidates) => { env.candidates = candidates; return (env.lids ?? {})[wid] ?? null; },
+      warmLids: async (candidates) => { env.warmed = candidates; },
       reject: async () => ops.push({ op: 'reject' }),
       hangUp: async () => ops.push({ op: 'hangUp' }),
       startAudio: async ({ onPcm }) => { env.onPcm = onPcm; return { play: async (pcm) => { played.push(pcm.length); }, stop: () => ops.push({ op: 'stop' }), playing: () => false }; },
@@ -104,6 +105,16 @@ test('📇 מתקשר עם מזהה LID שנמצא באנשי הקשר — עו�
   assert.equal(L.spoken[0], 'שלום, במה אפשר לעזור היום?');
   L.env.h.onEnd('hangup');
   await waitFor(() => !Line._internal.current());
+});
+
+test('📇 זיהוי LID — מקבל את מספרי מי שרשאי להתקשר, וממלא אותם מראש בחיבור', async (t) => {
+  Fakes.whatsapp(t);
+  user({ phone: '972504200061' });
+  const L = fakeLine(t);
+  assert.ok(L.env.warmed.includes('972504200061'));
+  L.env.h.onIncoming({ id: 'c10', wid: '157621122236544@lid', name: '' });
+  await waitFor(() => L.ops.length > 0);
+  assert.ok(L.env.candidates.includes('972504200061'));
 });
 
 test('מזהה LID שלא נמצא באנשי הקשר — דחייה, ונרשם ביומן', async (t) => {

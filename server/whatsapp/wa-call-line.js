@@ -68,6 +68,8 @@ function check() {
       }
     });
     line = { conn, key: keyOf(ch) };
+    // ה-‎lid‎ של העובדים מראש — כדי שהזיהוי בשיחה הראשונה יהיה מיידי
+    void conn.warmLids?.(callers());
   } catch (err) {
     console.error('[משימון] 📞 החיבור לשיחות נכשל:', err.message);
   }
@@ -88,15 +90,21 @@ function stop() {
   if (line) { line.conn.close(); line = null; }
 }
 
+/** מספרי הטלפון של מי שרשאי להתקשר — לזיהוי מתקשר שמגיע עם מזהה ‎…@lid‎ (‎WaCalls.phoneOfLid‎) */
+function callers() {
+  return D.all("SELECT id, phone FROM users WHERE status = 'active' AND role <> 'vendor' AND phone IS NOT NULL AND phone <> ''")
+    .filter((u) => WaCall.allowed(u)).map((u) => u.phone);
+}
+
 /** מספר הטלפון מהמזהה של וואטסאפ (‎972…@c.us‎ / ‎@s.whatsapp.net‎). LID (‎…@lid‎) — אין מספר */
 const phoneOf = (wid) => (/@(c\.us|s\.whatsapp\.net)$/.test(String(wid ?? '')) || /^\d+$/.test(String(wid ?? '')) ? String(wid).replace(/@.*$/, '') : null);
 
 async function incoming(conn, info) {
   if (current) { await conn.reject().catch(() => {}); return; }
   // וואטסאפ שולח לפעמים מזהה פנימי (‎…@lid‎) במקום מספר — מאנשי הקשר של הבוט (באג 17.12.26: "למה הוואטסאפ לא עונה?")
-  const phone = phoneOf(info?.wid) ?? (/@lid$/.test(String(info?.wid ?? '')) ? await conn.phoneOfLid?.(String(info.wid)).catch(() => null) : null);
+  const phone = phoneOf(info?.wid) ?? (/@lid$/.test(String(info?.wid ?? '')) ? await conn.phoneOfLid?.(String(info.wid), callers()).catch(() => null) : null);
   if (!phone) {
-    log({ channel: 'private', chatId: String(info?.wid ?? ''), who: info?.name || String(info?.wid ?? ''), text: '[📞 שיחה בוואטסאפ]', action: 'voice_call', status: 'denied', result: 'המספר לא ידוע (מזהה LID שלא נמצא באנשי הקשר של הבוט) — נדחתה' });
+    log({ channel: 'private', chatId: String(info?.wid ?? ''), who: info?.name || String(info?.wid ?? ''), text: '[📞 שיחה בוואטסאפ]', action: 'voice_call', status: 'denied', result: 'המספר לא ידוע (מזהה LID — לא באנשי הקשר, Green API לא החזיר מספר, ולא של עובד שרשאי להתקשר) — נדחתה' });
     await conn.reject().catch(() => {});
     return;
   }
