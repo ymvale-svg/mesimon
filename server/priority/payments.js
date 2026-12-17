@@ -601,11 +601,26 @@ async function load({ force = false } = {}) {
   return cache;
 }
 
-const refreshing = () => Boolean(loading);
+/**
+ * 🧾 "רענון מפריוריטי" קורא מחדש גם את הדוח "חשבוניות פתוחות" (‎unbilled.js‎) — לא רק פעם ביום (17.12.26: הוראת קבע של בזק
+ * שנרשמה בבוקר לא נראתה עד למחרת). ברקע, אחד בכל פעם; עד שמסתיים — "מתעדכן מפריוריטי ברקע…" והמסך מתעדכן לבד.
+ */
+let unbilledRunning = null;
+function refreshUnbilled() {
+  if (!unbilledRunning) {
+    unbilledRunning = Unbilled.sync({ force: true })
+      .then((out) => { for (const r of out.filter((x) => x.error)) console.error(`[משימון] תשלומים בלי חשבונית — ${r.company}:`, r.error); return out; })
+      .catch((err) => { console.error('[משימון] תשלומים בלי חשבונית:', err.message); return []; })
+      .finally(() => { unbilledRunning = null; });
+  }
+  return unbilledRunning;
+}
+
+const refreshing = () => Boolean(loading || unbilledRunning);
 
 const _reset = () => { cache = null; loading = null; paidRanAt = 0; };
 /** לבדיקות: מחכה לשלב 2 שרץ ברקע (שלא ימשיך לתוך הבדיקה הבאה) */
-const _idle = async () => { await loading?.catch(() => {}); await stage2Running?.catch(() => {}); };
+const _idle = async () => { await loading?.catch(() => {}); await stage2Running?.catch(() => {}); await unbilledRunning?.catch(() => {}); };
 
 /**
  * האם לעובד יש משהו שמחכה לתשלום — לקישור "התשלומים שלי" בתפריט. מהיר (בלי פריוריטי): מהזיכרון, ואם אין — מהמסד.
@@ -798,6 +813,8 @@ async function report(actor, f = {}) {
   let view = VIEWS.includes(f.view) ? f.view : defView;
   // 🔗 סגירת חשבוניות — רק למי שרואה את הלוח המלא (כספים / הנהלת חשבונות, הנהלה, מנהל מערכת)
   const closer = Closing.allowed(actor);
+  // 🧾 רענון של מי שרואה את סגירת החשבוניות — גם "חשבוניות פתוחות" (הוראות קבע, העברות, המחאות בלי חשבונית), ברקע
+  if (f.refresh && closer) void refreshUnbilled();
   const moved = movedMap();
   // 🔗 בלי כפילות (03.12.26): לכספים — תשלום שנפתח מהלוח ונסגר (ואין חשבונית) עובר לסגירת חשבוניות, ויוצא מ"ממתין לתשלום"
   const pending = () => withGuess(data.items).filter((it) => !closer || it.paidHow !== 'board' || (it.invoices ?? []).length);
@@ -1230,6 +1247,6 @@ module.exports = {
   payDay, addRuns, nextRun, bucketOf, todayIL, lateEntryDay, LATE_ENTRY_FROM, fillEntered, fillDetails, nameFromDetails, initiatorNames,
   dueToday, fromReceipt, fromPartial, fromDeal, fromInvoice, readOpenInvoices, dropCovered, inheritFromDocs, fromStage, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx, moneyOf, moneyRows, payText, typeLabel,
   attachOwners, hasMine, viewer, realCompanies, start, reload, stage2, VIEWS, confirmPaid, rejectGuess, movePayDay, MOVED, linkOptions, linkPayment,
-  closeRun, reopenRun, closeInfo, CLOSED,
+  closeRun, reopenRun, closeInfo, CLOSED, refreshUnbilled,
   _reset, _idle
 };
