@@ -689,12 +689,22 @@ const clean = (v) => String(v ?? '').trim();
  */
 const projectKey = (it) => (clean(it.project?.code) ? `${it.company}:${clean(it.project.code)}` : clean(it.project?.name) ? `~${clean(it.project.name)}` : '');
 /** הסינון של המסך (גם לייצוא) — כל מה שאינו מועד; המועד — בנפרד, כדי לספור לכל מועד */
+/**
+ * 🔎 החיפוש האחד (17.12.26): ספק (שם או מספר), מספר מסמך, חשבונית ספק, מספר תשלום, או סכום (עד ₪1). כמה מילים — כולן.
+ */
+function matchQ(it, q) {
+  const amt = Number(q.replace(/[₪,\s]/g, ''));
+  if (/^[\d.,₪\s]+$/.test(q) && amt >= 10 && [it.amount, it.beforeVat].some((v) => v !== undefined && v !== null && v !== '' && Math.abs(Number(v) - amt) <= 1)) return true;
+  const hay = [it.supplier?.name, it.supplier?.code, it.docno, it.paymentRef, ...(it.invoices ?? [])].filter(Boolean).join(' ').toLowerCase();
+  return q.split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
+}
+
 function filterItems(items, f = {}) {
   const sup = clean(f.supplier).toLowerCase();
   return items.filter((it) => (!f.type || it.type === f.type)
     && (!f.company || it.company === f.company)
     && (!f.project || projectKey(it) === f.project || it.project?.code === f.project)   // קוד לבד — קישור ישן
-    && (!sup || it.supplier.name.toLowerCase().includes(sup) || it.supplier.code.toLowerCase() === sup)
+    && (!sup || matchQ(it, sup))
     && (!f.mine || it.mine));
 }
 
@@ -794,13 +804,18 @@ async function report(actor, f = {}) {
   const data = await load({ force: Boolean(f.refresh) });
   const run = nextRun(f.today);
   // ברירת המחדל: כספים (מי שעובד מהלוח — חשבונית ספק, "שולם", תשלום) — ממתין לתשלום; כל השאר — הכל
-  const defView = ToInvoice.allowed(actor) ? 'pending' : 'all';
+  // 🧭 (17.12.26, ארגון מחדש) — "ממתין לתשלום" לכולם. "הכל" כבר לא לשונית: הוא התוצאות של החיפוש האחד (‎supplier‎)
+  const defView = 'pending';
   let view = VIEWS.includes(f.view) ? f.view : defView;
   // 🔗 סגירת חשבוניות — רק למי שרואה את הלוח המלא (כספים / הנהלת חשבונות, הנהלה, מנהל מערכת)
   const closer = Closing.allowed(actor);
   const moved = movedMap();
   // 🔗 בלי כפילות (03.12.26): לכספים — תשלום שנפתח מהלוח ונסגר (ואין חשבונית) עובר לסגירת חשבוניות, ויוצא מ"ממתין לתשלום"
-  const pending = () => withGuess(data.items).filter((it) => !closer || it.paidHow !== 'board' || (it.invoices ?? []).length);
+  // 🧹 (17.12.26, ישראל: "בלתשלום נמצא רק מה שלא שולם") — מה שזוהה ששולם (לפי סכום ‎guess‎, או נפתח מהלוח ונסגר ‎board‎) יוצא
+  //   מ"ממתין לתשלום" ומהמועדים. הוא בהתאמות ספקים (לכספים — לאשר / לשייך) ובחיפוש, עם "שולם". הצעה ("שולם?") — נשארת: לא ודאי
+  const paidish = (it) => (it.paidHow === 'guess' && !it.paySuggest) || it.paidHow === 'board';
+  const pendingAll = () => withGuess(data.items);
+  const pending = () => pendingAll().filter((it) => !paidish(it));
   const openGi = data.items.filter((i) => i.type === 'invoice');
   const openIvs = new Set(openGi.map((i) => `${i.company}:${i.docno}`));
   const openDocs = new Set(openGi.flatMap((i) => (i.docs ?? []).map((d) => `${i.company}:${d}`)));
@@ -823,7 +838,9 @@ async function report(actor, f = {}) {
   // כמה בכל תצוגה — לכפתורים "ממתין לתשלום / בחשבונית / שולם"
   const views = closer ? VIEWS : VIEWS.filter((v) => v !== 'closing');
   const byStage = Object.fromEntries(views.filter((v) => v !== 'all').map((v) => [v, visible(base(v))]));
-  const byView = { ...byStage, all: ALL_STAGES.flatMap((s) => byStage[s]) };
+  // 🔎 "הכל" — התוצאות של החיפוש האחד (17.12.26): כל השלבים, וגם מה שזוהה ששולם ועוד בלי חשבונית — כ"שולם"
+  const paidOpen = visible(pendingAll().filter(paidish).map((it) => ({ ...it, stage: 'paid' })));
+  const byView = { ...byStage, all: [...byStage.pending, ...byStage.invoiced, ...paidOpen, ...byStage.paid] };
   const viewCounts = Object.fromEntries(views.map((v) => [v, filterItems(byView[v], f).length]));
   if (!views.includes(view)) view = defView;
   let items = byView[view];

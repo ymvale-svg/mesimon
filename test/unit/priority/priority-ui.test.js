@@ -101,10 +101,9 @@ test('כפתור שהוא קישור (ייצוא לאקסל) נראה ככפתו
 test('תשלומים בטלפון: הטבלה הופכת לכרטיסים, והאריחים בשתי עמודות', () => {
   assert.match(js, /<table class="t pay-t"><thead>/);
   for (const l of ['ישולם ב-', 'סוג', 'ספק', 'סכום', 'פרויקט', 'יוזם']) assert.match(js, new RegExp(`data-label="${l}"`));
-  // 💰 שלב 2: ממתין לתשלום · בחשבונית — והעמודה הראשונה מתחלפת לפי התצוגה. הלשונית "שולם" בוטלה (16.12.26) — אריח
-  assert.match(js, /pending: 'ממתין לתשלום', \.\.\./);
+  // 🧭 הלשוניות (17.12.26): ממתין לתשלום · שולם · התאמות ספקים · מוכנות להעברה — בלי "בחשבונית" (16.12.26) ובלי "הכל"
+  assert.match(js, /pending: 'ממתין לתשלום', paid: 'שולם', \.\.\./);
   assert.doesNotMatch(js, /pending: 'ממתין לתשלום', invoiced: 'בחשבונית'/, 'בלי הלשונית "בחשבונית" (16.12.26)');
-  assert.doesNotMatch(js, /pending: 'ממתין לתשלום', invoiced: 'בחשבונית', paid: 'שולם'/, 'בלי הלשונית "שולם"');
   assert.match(js, /נראה ששולם/);
   const mob = css.slice(css.indexOf('/* האריחים: טרם שולם'));
   assert.match(mob, /\.pay-kpis \{ grid-template-columns: 1fr 1fr; \}/);
@@ -134,29 +133,37 @@ test('תשלומים: כל שורה — שולם (ירוק, עם התאריך) �
   assert.match(mob, /\.pay-t tr\.pay-unpaid \{ box-shadow: inset -3px 0 0 var\(--bad\)/);
 });
 
-test('תשלומים — אמצעי התשלום במגש: הכל · שולם · המחאה · העברה (בלי "לא שולם" — יש "טרם שולם" באריח), ואייקון לאמצעי התשלום (03.12.26)', () => {
+test('🧭 תשלומים — ארגון מחדש (17.12.26, ישראל: "מלא לשוניות… לא פרקטי"): ארבע לשוניות, חיפוש אחד בהכל, בלי הפס הכל · שולם · המחאה · העברה', () => {
   const pay = js.slice(js.indexOf('async function payments('), js.indexOf('// ---------------------------------------------------------------- 📊'));
-  assert.match(pay, /<div class="seg pay-st" role="radiogroup" aria-label="אמצעי התשלום">/);
-  for (const [k, l] of [['all', 'הכל'], ['paid', 'שולם'], ['CH', 'המחאה'], ['BT', 'העברה']]) assert.match(pay, new RegExp(`stBtn\\('${k}', '${l}'`));
-  assert.doesNotMatch(pay, /stBtn\('unpaid'/);
-  // אמצעי התשלום — מהדוח, ובלעדיו לפי הקידומת של מספר התשלום
+  // הלשוניות — אותן בכל המסך (גם ב"מוכנות להעברה"); "סגירת חשבוניות" → "התאמות ספקים"; "הכל" — לא לשונית
+  assert.match(js, /const payLabels = \(r\) => \(\{ pending: 'ממתין לתשלום', paid: 'שולם', \.\.\.\(r\?\.viewCounts && 'closing' in r\.viewCounts \? \{ closing: 'התאמות ספקים' \}/);
+  assert.match(js, /transfers: 'מוכנות להעברה'/);
+  assert.doesNotMatch(js, /all: 'הכל', pending:/, '"הכל" — לא לשונית');
+  assert.doesNotMatch(js, /closing: 'סגירת חשבוניות'/);
+  assert.match(js, /const views = payTabs\('transfers'\)/, 'אותן לשוניות ב"מוכנות להעברה"');
+  assert.match(js, /if \(k === 'paid'\) Object\.assign\(payFilter, \{ view: 'pending', bucket: 'paid' \}\)/, '"שולם" — לשונית');
+  // הפס השני (אמצעי התשלום) — בוטל
+  assert.doesNotMatch(pay, /class="seg pay-st"|stBtn|payState/);
+  assert.match(pay, /const shown = r\.items;/);
+  // 🔎 החיפוש האחד: שדה אחד, בכל השלבים ("הכל" בשרת) וגם בתשלומים שיצאו לספק; שדה "ספק" נפרד — אין
+  assert.match(pay, /<input data-q type="search"/);
+  assert.match(pay, /if \(searching\) \{ q\.set\('view', 'all'\); q\.delete\('bucket'\); \}/);
+  assert.match(pay, /\/api\/priority\/payments\/paid\?\$\{new URLSearchParams\(\{ q: payFilter\.supplier\.trim\(\) \}\)\}/);
+  assert.match(pay, /\$\{searching \? paidBoard\(pd, company, opt, true\) : ''\}/);
+  assert.doesNotMatch(pay, /data-f="supplier"/);
+  // אמצעי התשלום בשורה — נשאר (אייקון ומילה)
   assert.match(pay, /const kindOf = \(i\) => i\.payKind \|\| \(\/\^CH\/i\.test\(i\.paymentRef\) \? 'CH' : \/\^BT\/i\.test\(i\.paymentRef\) \? 'BT' : ''\)/);
-  assert.match(pay, /\$\{ui\('cheque'\)\}המחאה/);
-  assert.match(pay, /\$\{ui\('transfer'\)\}העברה/);
-  assert.match(pay, /ללא מע״מ/, 'שולם בלי מע"מ — מסומן');
-  assert.match(pay, /const shown = r\.items\.filter\(/);
+  assert.match(pay, /ללא מע״מ/);
   assert.match(pay, /shown\.map\(\(i\) => `<tr class=/);
-  // מגש (Segmented Control): גלולה מורמת לנבחר, מונה קטן, ניווט בחצים
-  assert.match(pay, /role="radio" class="seg-o/);
-  assert.match(pay, /aria-checked="\$\{on\}" tabindex="\$\{on \? 0 : -1\}"/);
+  assert.match(js, /role="radio" class="seg-o pay-v"/);
   assert.match(css, /\.seg-o\[aria-checked="true"\] \{[^}]*box-shadow/);
-  assert.match(css, /\.seg-n \{/);
+  assert.match(css, /\.pay-q input \{/);
 });
 
 test('תשלומים — שלושה אריחים: טרם שולם · לתשלום ב-15 (כפתור אחד — כל לחיצה עליו ה-15 הבא, בלי חצים) · הכל; "חסר תנאי תשלום" — פס אזהרה לכספים בלבד (03.12.26)', () => {
   const pay = js.slice(js.indexOf('async function payments('), js.indexOf('// ---------------------------------------------------------------- 📊'));
   assert.match(pay, /class="kpi" data-b="unpaid"/);
-  assert.match(pay, /טרם שולם/);
+  assert.match(pay, /kpiBody\('unpaid', 'bad', 'עבר המועד'\)/, '17.12.26 — היה "טרם שולם"');
   assert.match(pay, /לתשלום ב-/);
   assert.match(pay, /class="kpi" data-b=""/);
   // לחיצה על ה-15 הנבחר — ה-15 הבא, ובסוף חוזר לראשון
@@ -447,32 +454,22 @@ test('🔒 סגירת הרשימה — באג (16.12.26, בדפדפן): המנע
   assert.match(js, /main\.querySelector\('\.pay-closed'\)\?\.addEventListener\('click'/);
 });
 
-test('✅ "שולם" (16.12.26): אריח רביעי במקום הלשונית — חודש אחורה בלחיצה, חיפוש על כל החודשים, העמודות שביקש ישראל, אקסל', () => {
+test('✅ "שולם" — לשונית (17.12.26; 16.12.26 — אריח רביעי): העמודות שביקש ישראל, חודש וסינון, אקסל; החיפוש — האחד בראש המסך', () => {
   const pay = js.slice(js.indexOf('async function payments('), js.indexOf('// ---------------------------------------------------------------- 📊'));
   const board = js.slice(js.indexOf('function paidBoard('), js.indexOf('async function payments('));
-  // האריח: בממתין לתשלום, ליד "הכל"; נבחר — לחיצה עוברת לחודש הקודם (ובסוף חוזרת)
-  assert.match(pay, /class="kpi kpi-paid" data-paid="1"/);
-  assert.match(pay, /pMonths\[\(pi \+ 1\) % pMonths\.length\]/);
+  assert.doesNotMatch(pay, /kpi-paid/, 'בלי האריח');
   assert.match(pay, /\/api\/priority\/payments\/paid\?\$\{paidQ\(\)\}/);
-  // קישור ישן ‎?view=paid‎ — לאריח
   assert.match(js, /if \(urlView === 'paid'\) Object\.assign\(payFilter, \{ view: 'pending', bucket: 'paid' \}\)/);
-  // העמודות — בסדר שביקש: ספק (הימנית), פרויקט, יוזם, תאריך תשלום, לפני מע"מ, אחרי מע"מ, איך שולם; כותרת לכל חודש
   const cols = ['ספק', 'פרויקט', 'יוזם', 'תאריך תשלום', 'סכום לפני מע״מ', 'סכום אחרי מע״מ', 'איך שולם'];
   const head = board.slice(board.indexOf('<table class="t pay-t paid-t">'));
   let at = -1;
   for (const c of cols) { const i = head.indexOf(`<th scope="col">${c}</th>`); assert.ok(i > at, c); at = i; }
   assert.match(board, /class="paid-mh"/);
-  // אין מסמך — "—"
   assert.match(board, /'<span class="muted">—<\/span>'/);
-  // המחאה: ירוקה — נפרעה, אדומה — טרם נפרעה; העברה — כפתור לפרטים (חשבון הבנק והאסמכתא)
   assert.match(board, /p\.cleared === true \? 'p-ok' : p\.cleared === false \? 'p-bad'/);
   assert.match(board, /title="העברה — חשבון הבנק והאסמכתא"/);
   assert.match(js, /\/api\/priority\/payments\/paid\/detail\?key=/);
-  assert.match(js, /אסמכתא בפריוריטי/);
-  // חיפוש על כל החודשים, וסינון לפי פרויקט ויוזם
-  assert.match(board, /חיפוש — בכל החודשים<input data-p="q" type="search"/);
+  assert.doesNotMatch(board, /data-p="q"/, 'בלי שדה חיפוש משלו — החיפוש האחד');
   for (const f of ['month', 'project', 'initiator']) assert.match(board, new RegExp(`<select data-p="${f}">`));
-  // אקסל — מה שמוצג
   assert.match(pay, /\/api\/priority\/payments\/paid\?\$\{paidQ\(\)\}&format=xlsx/);
-  assert.match(css, /\.pay-kpis\.has-paid \{ grid-template-columns: 1fr 1\.35fr 1fr 1fr; \}/);
 });

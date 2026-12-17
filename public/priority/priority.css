@@ -401,6 +401,12 @@ ul.plain { list-style: none; padding: 0; margin: 0; display: flex; flex-directio
 /* 🎯 תשלומים — שקעים ואריחים (03.12.26). בהשראת "Segmented Control" (affectUI) ו-"KPI Stat Card" מ-21st.dev:
    מגש אפור עם גלולה לבנה מורמת, מונה קטן; אריחים בכרטיס אחד — נקודת צבע, סכום גדול שנספר, הנבחר מורם */
 .pay-bar { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; justify-content: space-between; }
+/* 🔎 החיפוש האחד (17.12.26) — שדה אחד ליד הלשוניות, בכל המסך */
+.pay-q { position: relative; flex: 1 1 320px; max-width: 480px; display: flex; align-items: center; }
+.pay-q .ico { position: absolute; inset-inline-start: 11px; width: 16px; height: 16px; color: var(--mute); pointer-events: none; }
+.pay-q input { width: 100%; min-height: 38px; padding-block: 6px; padding-inline: 34px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: inherit; font: inherit; }
+.pay-q input:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; border-color: var(--brand); }
+.pay-q-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 12px; background: color-mix(in oklab, var(--text) 6%, var(--surface)); max-width: 100%; flex-wrap: wrap; }
 .seg::-webkit-scrollbar { display: none; }
 .seg-o { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 32px; padding: 0 12px; border: 0; border-radius: 9px; background: none; font: inherit; font-size: 13.5px; font-weight: 500; color: var(--soft); cursor: pointer; white-space: nowrap; transition: color .2s, background-color .2s, box-shadow .2s; }
@@ -517,7 +523,7 @@ table.t.pay-t td.pay-inv { white-space: nowrap; width: 1%; }
   .paid-f .paid-q { grid-column: 1 / -1; }
   .paid-t tr.paid-mh, .paid-t tr.paid-mh th { display: block; width: 100%; }
   .kpi-v { font-size: 19px; }
-  .pay-bar .seg { width: 100%; }
+  .pay-bar .seg, .pay-q { width: 100%; max-width: none; }
   .pay-bar .seg-o { flex: 1 0 auto; justify-content: center; padding: 0 8px; gap: 5px; }
   .pay-head .row-actions { width: 100%; }
   .pay-head .row-actions .btn { flex: 1; }

@@ -639,3 +639,18 @@ test('נקלט באיחור — רק מסמכים שנראו לראשונה מי
   // 23:30 ב-15 שעון ישראל (21:30 UTC) — עוד ה-15
   assert.equal(Payments.lateEntryDay('receipt', '2026-12-15', '2026-12-15T21:30:00.000Z'), '2026-12-15');
 });
+
+test('🔎 החיפוש האחד (17.12.26): ספק (שם / מספר), מסמך, חשבונית ספק, מספר תשלום או סכום (עד ₪1); כמה מילים — כולן', () => {
+  const it = (docno, extra = {}) => ({ docno, supplier: { name: 'אבי מלול בע"מ', code: '619035' }, amount: 11210, beforeVat: 9500, invoices: [], ...extra });
+  const items = [it('GR1'), it('PC2', { supplier: { name: 'חסון', code: '7001' }, amount: 89, beforeVat: 75.43, invoices: ['GI26000007'], paymentRef: 'BT26000248' })];
+  const q = (s) => Payments.filterItems(items, { supplier: s }).map((i) => i.docno);
+  assert.deepEqual(q('מלול'), ['GR1']);
+  assert.deepEqual(q('619035'), ['GR1']);
+  assert.deepEqual(q('gr1'), ['GR1'], 'מספר מסמך, בלי תלות באותיות גדולות');
+  assert.deepEqual(q('GI26000007'), ['PC2'], 'חשבונית ספק');
+  assert.deepEqual(q('BT26000248'), ['PC2'], 'מספר תשלום');
+  assert.deepEqual(q('11,210'), ['GR1'], 'סכום אחרי מע"מ');
+  assert.deepEqual(q('9500.5'), ['GR1'], 'סכום לפני מע"מ, עד ₪1');
+  assert.deepEqual(q('אבי מלול'), ['GR1'], 'כמה מילים — כולן');
+  assert.deepEqual(q('אבי חסון'), []);
+});

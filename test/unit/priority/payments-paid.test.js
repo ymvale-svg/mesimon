@@ -139,8 +139,8 @@ test('"הכל" (15.12.26, חשבון חלקי 7 של קידוחי מג\'ד): מ�
     PROJDOCNO: 'PR1', PROJDES: 'פרויקט', TOTPRICE: 5000, CODE: 'ש"ח', MED_PAYCODE: '04', USERLOGIN: 'GiladK', OWNERLOGIN: 'GiladK' };
   Fakes.priority(t, { payReceipts: async () => [], payPartials: async (c) => (c === 'a160226' ? [pc8] : []), payDeals: async () => [], priorityUsers: async () => [] });
 
-  const r = await Payments.report(actor(pm), { today: TODAY, refresh: true });   // שורות במסד — בלי רענון הלוח נפתח מהן
-  assert.equal(r.view, 'all', 'מנהל פרויקט — ברירת המחדל "הכל"');
+  assert.equal((await Payments.report(actor(pm), { today: TODAY, refresh: true })).view, 'pending', 'ברירת המחדל — "ממתין לתשלום" לכולם (17.12.26)');
+  const r = await Payments.report(actor(pm), { today: TODAY, view: 'all' });   // "הכל" — התוצאות של החיפוש האחד
   assert.deepEqual(r.items.map((i) => [i.docno, i.stage]), [['PC8', 'pending'], ['PC7', 'invoiced'], ['PC6', 'paid']]);
   assert.deepEqual([r.viewCounts.all, r.viewCounts.pending, r.viewCounts.invoiced, r.viewCounts.paid], [3, 1, 1, 1]);
   assert.equal(r.toPayment, null, 'בלי פעולות של כספים');
