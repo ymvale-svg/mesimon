@@ -6,7 +6,7 @@
  * בסוף כל שיחה: ‎signals‎ מחפש סימני אי-הבנה בתמליל (תיקון / "לא הבנת", חזרה על אותו משפט, תקלה, ניתוק). יש — ה-AI
  * (‎server/ai/skills/voice-review.md‎) עובר על השיחה:
  *   • לקח אישי — נשמר לעובד (‎callLessons‎) ונכנס מיד להנחיות של השיחה הבאה שלו (‎realtimeSession‎);
- *   • לקח כללי — PR לסקיל של הקול (‎voice-realtime.md‎, סעיף "לקחים משיחות"), PR אחד ליום; המיזוג — של אדם.
+ *   • לקח כללי — PR לסקיל של הקול (‎whatsapp-chat.md‎, סעיף "לקחים משיחות"), PR אחד ליום; המיזוג — של אדם.
  * היומן (‎voice_call_reviews‎) — 30 יום.
  */
 const fs = require('node:fs');
@@ -16,7 +16,7 @@ const Claude = require('../integrations').Claude;
 const GitHub = require('../integrations').GitHub;
 
 const SKILL = Paths.skill('voice-review.md');
-const TARGET = 'server/ai/skills/voice-realtime.md';
+const TARGET = 'server/ai/skills/whatsapp-chat.md';
 const SECTION = '## לקחים משיחות';
 const KEEP_DAYS = 30;
 const MAX_PERSONAL = 12;

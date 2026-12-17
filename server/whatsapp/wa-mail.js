@@ -13,6 +13,7 @@ const Mailer = require('../integrations').Mailer;
 const AiTasks = require('../tasks').AiTasks;
 const GContacts = require('../phonebook').GoogleContacts;
 const WaActions = require('./wa-actions');
+const MailFiles = require('../mail').MailFiles;
 const MailInsights = require('../mail').MailInsights;
 const Whatsapp = require('../integrations').Whatsapp;
 const MailThread = require('../mail').MailThread;
@@ -996,6 +997,9 @@ async function mailActionAlerts() {
  */
 async function sendPlainMail(actor, d, { dry = false } = {}) {
   if (dry) return `(בדיקה) הייתי שולח ל${d.to?.name ?? ''}.`;
+  if (d.attachments?.length && (!P.may(actor, 'create_task') || !WaActions.allowed(actor, 'send_email') || !WaActions.allowed(actor, 'mail_ask'))) {
+    throw new Error('שליחת קובץ מהמייל אינה זמינה לך.');
+  }
   const rt = d.replyThread ?? null;
   const who = Gmail.handle(actor.id, rt?.box ?? 0);
   const sender = Gmail.connectionOf(who);
@@ -1006,7 +1010,8 @@ async function sendPlainMail(actor, d, { dry = false } = {}) {
   const body = await Gmail.signed(who, { text: d.body, html });
   const built = Mailer.buildMessage({
     from: sender.email, fromName: owner?.full_name, to: d.to.email, toName: d.to.name, subject: d.subject,
-    inReplyTo: rt?.inReplyTo || undefined, references: rt?.references ?? [], text: body.text, html: body.html
+    inReplyTo: rt?.inReplyTo || undefined, references: rt?.references ?? [], text: body.text, html: body.html,
+    attachments: await Promise.all((d.attachments ?? []).map((file) => MailFiles.download(file)))
   });
   await Gmail.send(who, built.raw, { threadId: rt?.threadId ?? null });
   return `📧 נשלח ל${d.to.name}${rt ? ' — בהמשך לשרשור' : ''}.`;

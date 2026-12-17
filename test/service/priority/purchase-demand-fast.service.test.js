@@ -10,6 +10,7 @@ const H = require('./helpers');
 const FastMode = require('../../../server/priority/fast-mode');
 const Settings = require('../../../server/priority/priority-settings');
 const Mailer = require('../../../server/integrations/mailer');
+const Call = require('../../../server/whatsapp/wa-call');
 const { BTN } = require('../../../server/whatsapp/wa-ui');
 const { D } = require('../../helpers/db');
 
@@ -47,6 +48,7 @@ function priority(t) {
 
 function ai(t) {
   return H.claude(t, {
+    null: () => ({ answer: 'בטון מוכן לתקרה, דרגת חוזק ב-30.' }),
     edit: () => ({ action: 'add', adds: [{ description: 'שק מלט', qty: 10, unit: 'שק', note: '' }, { description: 'בטון', qty: 5, unit: 'קוב', note: 'לתקרה' }], updates: [], removes: [], question: '' }),
     match: (input) => ({
       results: input.items.map((it) => (it.description === 'בטון'
@@ -138,7 +140,16 @@ test('⚡ פריטים בלי מק"ט: "להמשיך בלי הפריטים" — 
   const { say } = H.chat(t, u);
   await toItemsFast(say);
 
-  await say('10 שקי מלט, 5 קוב בטון לתקרה');
+  const { call } = Call.open(u.phone, { outgoing: true });
+  t.after(() => Call.end(call));
+  const work = { id: '1', label: 'שם מקצועי לבטון', kind: 'research', userId: u.id, chatId: call.chatId };
+  const result = await Call.workTurn(call, work, 'חפש ברשת שם מקצועי לבטון לתקרה');
+  assert.match(result.text, /דרגת חוזק ב-30/);
+  assert.equal(pr.writes.length, 0);
+  const resumed = await Call.botTurn(call, 'דרישת רכש', 'טוב, בוא נחזור לדרישת רכש שהתחלנו');
+  assert.match(resumed.map((line) => line.text).join(' '), /ממשיכים בדרישת הרכש|מה צריך/);
+  await Call.botTurn(call, '10 שקי מלט, 5 קוב בטון לתקרה');
+  await Call.end(call);
   let r = await say('שלח לבנייה לרכש 🆕');
   assert.match(r.text, /טיוטא לבדיקה/);
   assert.match(r.text, /ישנם פריטים בלי מק"ט — נא לבחור/);

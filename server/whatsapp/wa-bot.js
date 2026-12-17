@@ -46,6 +46,7 @@ const Speech = require('../integrations').Speech;
 const Keyboard = require('./keyboard-layout');
 const WaActions = require('./wa-actions');
 const MailInsights = require('../mail').MailInsights;
+const MailFiles = require('../mail').MailFiles;
 const VoiceRouter = require('./voice-router');
 const MailThread = require('../mail').MailThread;
 const MailPush = require('../mail').MailPush;
@@ -84,7 +85,7 @@ const Meetings = require('../meetings').Meetings;
 const Instinct = require('./instinct');
 const { noteIncomingCall, stripInvisible, appRoot, sendFileTo, callFor, callRunner, isLinked, refreshState, staleIncoming, buttonReplyText, candidatesOf, chains, channel, checkState: checkStateRaw, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, HISTORY_TURNS, hooks, inHours, isConfigured, localDate, log, mailAlertUsers, markDone, unmarkDone, onDirect, orgUsers, parseJson, PICK_SHOWN, pickButtons, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, userByPhone, WALK, workHours } = require('./wa-base');
 const { analyzeGroup, bindGroup, listGroups, notifyAdmins, processGroup, processGroups, prune, recipientOf, sanitizeGroup } = require('./wa-groups');
-const { batchDraft, batchText, CANCEL, FORWARD_MAX, LIST_SHOWN, PLAIN_FEATURES, PLAIN_GREETING, PLAIN_HELP, PLAIN_INSIGHTS, PLAIN_LIST, PLAIN_TODAY, RANGES, READ_ALOUD, READ_ALOUD_DOWN, YES, actionOf, addForward, chatOf, checkDraft, clearForwards, draftText, emptyChat, featuresText, findContactCards, formatList, forwardsOf, helpText, localDay, readAloudAllowed, readAloudFile, readAloudText, saveChat, shortDate, sourceOf, understand, unknownReplied, withForwards } = require('./wa-private');
+const { batchDraft, batchText, CANCEL, FORWARD_MAX, LIST_SHOWN, PLAIN_FEATURES, PLAIN_GREETING, PLAIN_HELP, PLAIN_INSIGHTS, PLAIN_LIST, PLAIN_TODAY, RANGES, READ_ALOUD, READ_ALOUD_DOWN, YES, actionOf, addForward, chatOf, checkDraft, clearForwards, draftText, emptyChat, featuresText, findContactCards, formatList, forwardsOf, helpText, localDay, readAloudAllowed, readAloudFile, readAloudText, saveChat, shortDate, sourceOf, understand, unknownReplied, withForwards, withVoiceWork, voiceWorkFor } = require('./wa-private');
 const { askUser, deliver, flushOutbox, messageUser, messageUserNow, notifyAssignment, sendFilesToUser } = require('./wa-tasks');
 const { answerLike, busyFor, meetCoordRun, meetCoordTick, pushToUser, questionTtlMin, releaseQuestion, replyWatchTick, rfqPrepare, rfqSend, rfqTick, sendSummaries, staleQuestion, userLastAt } = require('./wa-proactive');
 const { businessCommand, closeAlerted, closureDecision, confirmPending, contactOf, createFromDraft, draftEmail, findRecipients, splitNames, mailActionAlerts, mailAlertFor, mailAlerts, parseThreadAdd, resolveCc, solveText, suggestionDecision, suggestionFeedback, threadAddText, VIA_EMAIL, VIA_MESIMON } = require('./wa-mail');
@@ -422,6 +423,14 @@ async function converse(user, actor, text, state, { dry = false } = {}) {
   const sameDraft = (next) => Boolean(dropped && (dropped.kind ?? 'task') === 'task' && next?.draft && (next.draft.kind ?? 'task') === 'task'
     && String(next.draft.title ?? '').trim() && String(next.draft.title).trim() === String(dropped.title ?? '').trim());
   const out = (reply, next, meta) => ({ reply: notice && !sameDraft(next) ? `${notice}\n\n${reply}` : reply, next: { ...keep, ...next }, ...meta });
+
+  const work = voiceWorkFor(actor.id);
+  if (work?.kind === 'quotes') {
+    if (!WaActions.allowed(actor, 'rfq')) return out('פנייה לספקים אינה זמינה עבורך.', {}, { action: 'rfq', status: 'denied' });
+    const ctx = { actor, dry, keep, out, state, t, voiceWork: work };
+    const r = state.draft ? await flowOnRfq(ctx) : await flowRfqRequest(ctx);
+    return r === NEXT ? out('איזו הצעת מחיר לחפש? אפשר לומר את שם הפריט ומכמה ספקים לבקש הצעה.', { draft: null }, { action: 'rfq', status: 'unclear' }) : r;
+  }
 
   const replyText = (r) => [
     `${r.suggested ? '💡 *הצעת תשובה' : '↩️ *תשובה'} ל${r.toName || r.to}*${r.box && r.from ? ` · מהתיבה ${r.from}` : ''}`,
@@ -1238,6 +1247,104 @@ let buttonShapeLogged = false;
 /** 🔒 המסמך שהכפתורים של קבלת סחורה / דרישת רכש שואלים עליו — כפתור של מסמך אחר לא עונה כאן (#171) */
 const docDraft = (doc, company = null) => (doc ? (company ? { doc, company } : { doc }) : null);
 const quietLocationLog = new Map(); // ‎userId‎ → מתי נרשם עדכון מיקום שקט אחרון
+
+function voiceRecipient(actor, recipient) {
+  const names = findRecipients(actor, recipient).map(contactOf).filter((c) => c.email);
+  const exact = names.filter((c) => WaUi.normalize(c.name) === WaUi.normalize(recipient) || c.email.toLowerCase() === recipient.toLowerCase());
+  return exact.length ? exact : names;
+}
+
+function voiceRecipientQuestion(matches) {
+  return matches.length ? 'יש כמה נמענים מתאימים. אפשר לבקש שוב עם שם מלא או כתובת מייל.' : 'לא מצאתי את הנמען. אפשר לבקש שוב עם שם מלא או כתובת מייל.';
+}
+
+async function voiceMail(actor, work, text) {
+  if (!P.may(actor, 'create_task') || !WaActions.allowed(actor, 'send_email')) return { text: 'שליחת מייל אינה זמינה לך.' };
+  if (work.attachment) return voiceAttachment(actor, work, text);
+  if (!Gmail.canSend(actor.id)) return { text: 'כדי לשלוח מייל צריך לחבר Gmail בהרשאת שליחה.' };
+  const previous = work.state?.draft;
+  if (!previous) {
+    const matches = voiceRecipient(actor, work.recipient);
+    if (matches.length !== 1) return { text: voiceRecipientQuestion(matches) };
+    const draft = await draftEmail(actor, matches[0], text, { channel: 'email' });
+    return { text: emailText(draft), draft, buttons: [WaUi.BTN.yes, WaUi.BTN.no] };
+  }
+  if (WaUi.NO.test(text) || CANCEL.test(text)) return { text: 'בסדר, המייל לא נשלח.' };
+  if (WaUi.YES.test(text)) {
+    const r = await confirmPending(actor, previous, false);
+    return { text: r.reply, draft: r.keep ? previous : null, status: r.status, result: r.result };
+  }
+  const out = (reply, next, meta) => ({ text: reply, draft: next.draft, buttons: [WaUi.BTN.yes, WaUi.BTN.no], ...meta });
+  const edit = await flowEmailEdit({ actor, kind: 'email', out, state: work.state, t: text });
+  return edit === NEXT ? { text: 'המייל עדיין מחכה לאישור.', draft: previous } : edit;
+}
+
+async function voiceAttachment(actor, work, text) {
+  const { recipient, sender, day, filename } = work.attachment;
+  if (!WaActions.allowed(actor, 'mail_ask')) {
+    return { text: 'שליחת קובץ מהמייל אינה זמינה לך.' };
+  }
+  if (!Gmail.canSend(actor.id)) return { text: 'כדי לשלוח מייל צריך לחבר Gmail בהרשאת שליחה.' };
+  const previous = work.state?.draft;
+  if (previous?.kind === 'plain_mail') {
+    const out = (reply, next, meta) => ({ text: reply, draft: next.draft, buttons: next.draft ? [WaUi.BTN.yes, WaUi.BTN.no] : [], ...meta });
+    const r = await flowOnPlainMail({ actor, out, keep: {}, state: work.state, t: text });
+    if (r !== NEXT) return r;
+    return { text: 'אפשר לאשר את הטיוטה או לבטל ולבקש מייל חדש עם השינוי.', draft: previous };
+  }
+
+  const matches = voiceRecipient(actor, recipient);
+  if (matches.length !== 1) return { text: voiceRecipientQuestion(matches) };
+
+  const found = previous?.kind === 'voice_attachment_choice' ? previous.files
+    : await MailFiles.fromSender(actor.id, { sender, day: localDay(day === 'yesterday' ? -1 : 0), filename });
+  if (!found.length) return { text: `לא מצאתי קובץ מתאים מהמייל של ${sender}. אפשר לציין את שם הקובץ או לבדוק את שם השולח.` };
+  const options = found.map((f) => f.filename);
+  const selected = previous?.kind === 'voice_attachment_choice'
+    ? previous.files.find((f) => WaUi.normalize(f.filename) === WaUi.normalize(text)) : null;
+  const picked = selected ?? (found.length === 1 ? found[0] : null);
+  if (!picked) return { text: `מצאתי כמה קבצים מ${sender}. איזה מהם לצרף? ${options.join(', ')}`, buttons: options.slice(0, 3),
+    draft: { kind: 'voice_attachment_choice', files: found } };
+  const toContact = matches[0];
+  const draft = { kind: 'plain_mail', to: { name: toContact.name, email: toContact.email },
+    subject: picked.subject ? `העברת קובץ: ${picked.subject}` : picked.filename, body: 'שלום, מצורף הקובץ.', attachments: [picked] };
+  return { text: `מייל ל${toContact.name}, לכתובת ${toContact.email}, עם הקובץ ${picked.filename}. לשלוח?`, buttons: [WaUi.BTN.yes, WaUi.BTN.no], draft };
+}
+
+/** עבודה קולית עם טיוטה והיסטוריה משלה. זרימות פריוריטי נשארות ב-handleDirect. */
+async function voiceWorkTurn(user, work, text) {
+  const actor = Auth.loadActor('user', user.id);
+  if (!actor) return { text: 'החשבון אינו פעיל.' };
+  if (work.kind === 'mail') {
+    const result = await voiceMail(actor, work, text);
+    work.state ??= { ...emptyChat };
+    work.state = { ...work.state, draft: result.draft ?? null, awaiting: Boolean(result.draft) };
+    log({ channel: 'private', chatId: work.chatId, userId: user.id, who: user.full_name, text: `🎙 ${text}`, action: 'send_email', status: result.status ?? 'ok', result: result.result, reply: result.text });
+    return result;
+  }
+  if (work.kind === 'research') {
+    if (!WaActions.allowed(actor, 'purchase_demand') && !WaActions.allowed(actor, 'rfq')) {
+      return { text: 'חיפוש פריטי רכש אינו זמין עבורך.' };
+    }
+    const r = await Claude.json({
+      feature: 'priority.rfq', live: true,
+      system: 'חפש ברשת שמות מקצועיים, מפרטים או מחירים פומביים של פריטי רכש בישראל, לפי הבקשה. החזר עד הכמות שביקש העובד ורק על הדגם שהתבקש. ציין ספק, מחיר ומקור לכל מחיר. החזר תוצאות קצרות בעברית עם קישורים. אין לזהות מק״ט פנימי ואין לשנות כלום. אם לא זוהה פריט, בקש פרט ממוקד.',
+      content: [{ type: 'text', text: Instinct.redact(text) }],
+      serverTools: [Claude.WEB_SEARCH(3)],
+      schema: { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'], additionalProperties: false }
+    });
+    return { text: String(r.answer ?? '').trim() || 'לא מצאתי התאמה מספיק טובה.' };
+  }
+  work.state ??= { ...emptyChat, greetedOn: localDay(0) };
+  return withVoiceWork(work, async () => {
+    const r = await withFollowUps(await turn(user, actor, text, work.state));
+    const history = [...work.state.history, { role: 'user', text: text.slice(0, 500) }, { role: 'bot', text: r.reply.slice(0, 900) }].slice(-HISTORY_TURNS);
+    work.state = { ...r.next, history };
+    if (r.files?.length) await sendFiles(work.chatId, r.files, { user, action: r.action });
+    log({ channel: 'private', chatId: work.chatId, userId: user.id, who: user.full_name, text: `🎙 ${text}`, action: r.action, status: r.status, result: r.result, reply: r.reply });
+    return { text: r.reply, buttons: r.buttons, draft: isPending(r.next) ? r.next.draft : null };
+  });
+}
 
 /** הודעה פרטית לבוט — קריאות ל-AI בטיפול בה נרשמות לעובד ששלח (💰 ‎ai-usage.js‎) */
 function handleDirect(msg) {
@@ -2293,7 +2400,7 @@ module.exports = {
   listGroups, bindGroup, userByPhone, markDone, unmarkDone, readLog, todayStats, simulate, simulateGroup, inHours, workHours,
   // לשליחה ממודולים אחרים — התראה לפני פגישה (‎meetings.js‎), עם רישום ביומן הבוט
   // 📞 שיחה קולית (‎wa-call.js‎) — אותו ניתוב בדיוק
-  handleDirect,
+  handleDirect, voiceWorkTurn,
   sendText, sendButtons, log, notifyAssignment, assistant, deliver, sendFilesToUser, mailAlertUsers, handOver,
   _internal: {
     sendFiles,

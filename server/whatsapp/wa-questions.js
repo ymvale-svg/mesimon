@@ -76,6 +76,10 @@ function markAnsweredKey(userId, key, answer = '') {
  */
 function decide(q, currentDraft, { text = '', alertOpen = () => false, today = Workdays.todayIL(), now = Date.now() } = {}) {
   if (!q || q.owner !== 'chat' || !q.awaiting || !q.draft) return 'free';
+  if (q.draft.voiceWorkId) {
+    if (q.answered || now - q.at >= MAIL_REPLY_MS) return 'closed';
+    return draftKey(currentDraft) === q.key ? 'current' : 'restore';
+  }
   if (draftKey(currentDraft) === q.key) return 'current';
   // 🌙 סיכום הערב ("להעביר למחר?") שנדחק בשאלה אחרת (מייל לאישור) — חוזר כל עוד לא נענה (סקירה 1.12.26), עד סוף היום שאליו
   // מעבירים: לחיצה בבוקר על הסיכום של אמש מעבירה להיום (סקירה 3.12.26 — נענתה "כבר לא פתוחה")

@@ -10,6 +10,8 @@ const Fakes = require('../../fakes');
 const Bot = require('../../../server/whatsapp/wa-bot');
 const Call = require('../../../server/whatsapp/wa-call');
 const VoiceHost = require('../../../server/whatsapp/voice-host');
+const { Gmail, Mailer } = require('../../../server/integrations');
+const { chatSkill } = require('../../../server/whatsapp/wa-base');
 
 boot();
 Bot.save({ apiUrl: 'http://localhost:9', instanceId: '1', apiToken: 'tok', phone: '0509999999' });
@@ -183,4 +185,66 @@ test('botTurn — המודל איחד את הבקשה מקודם: לבוט עו�
   await Call.botTurn(call, 'דרישת רכש למבואות חיפה, חמישה פטישים', 'כן, תשקפי לי קודם כל מה את פותחת');
   assert.deepEqual(got, ['דרישת רכש למבואות חיפה, חמישה פטישים']);
   await Call.end(call);
+});
+
+test('כללי השיחה המשותפים נטענים בבוט, בקול ובזמן אמת מאותו סקיל', () => {
+  for (const mode of ['text', 'call', 'realtime']) {
+    assert.match(chatSkill(mode), /אישור לפעולה שדורשת אישור מגיע מהעובד בלבד/);
+  }
+  const live = VoiceHost.realtimeSession({ parallel: true });
+  assert.match(live.instructions, /מק״ט נבדק בקטלוג/);
+  assert.ok(live.tools.some((tool) => tool.name === 'start_work'));
+  assert.ok(!VoiceHost.realtimeSession().tools.some((tool) => tool.name === 'start_work'));
+});
+
+test('בקשה קולית לחזור לדרישת רכש מועברת כפקודת המשך', () => {
+  assert.equal(Call.pickSaid('דרישת רכש', 'טוב, עכשיו בוא נחזור לדרישת רכש שהתחלנו'), 'טוב, עכשיו בוא נחזור לדרישת רכש שהתחלנו');
+  assert.equal(Call.pickSaid('דרישת רכש', 'נחזור לדרישת רכש ונוסיף עשרה פטישים'), 'נחזור לדרישת רכש ונוסיף עשרה פטישים');
+});
+
+test('מייל קולי מעביר את הצרופה של השולחת מאתמול רק אחרי אישור', async (t) => {
+  const u = user({ phone: '972504200061', role: 'admin' });
+  const settings = D.getSetting('wa_actions', {});
+  const on = { enabled: true, audience: 'all' };
+  D.setSetting('wa_actions', { ...settings, send_email: on, mail_ask: on });
+  const hooks = Bot._internal.hooks;
+  const previousMail = hooks.mail;
+  hooks.mail = { searchContacts: () => [{ name: 'אלכס אופמן', email: 'alex@example.test', type: 'user' }] };
+  const { call } = Call.open(u.phone);
+  t.after(async () => {
+    hooks.mail = previousMail;
+    D.setSetting('wa_actions', settings);
+    await Call.end(call);
+  });
+  const who = { userId: u.id, box: 0 };
+  t.mock.method(Gmail, 'canSend', () => true);
+  t.mock.method(Gmail, 'boxesOf', () => [who]);
+  t.mock.method(Gmail, 'search', async () => ['yesterday', 'today', 'other']);
+  t.mock.method(Gmail, 'messageFull', async (box, id) => ({
+    internalDate: String(Date.now() - (id === 'today' ? 0 : 86400000)),
+    payload: {
+      headers: [{ name: 'From', value: id === 'other' ? 'אורית <orit@example.test>' : 'לינור <linor@example.test>' }],
+      parts: [{ filename: `${id}.xlsx`, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', body: { attachmentId: id, size: 300 } }]
+    }
+  }));
+  t.mock.method(Gmail, 'attachment', async (box, id, part) => {
+    assert.equal(id, 'yesterday');
+    assert.equal(part, 'yesterday');
+    return Buffer.from('spreadsheet');
+  });
+  t.mock.method(Gmail, 'connectionOf', () => ({ email: 'me@example.test' }));
+  t.mock.method(Gmail, 'signed', async (who, body) => body);
+  const sent = [];
+  t.mock.method(Mailer, 'buildMessage', (m) => { sent.push(m); return { raw: 'message' }; });
+  t.mock.method(Gmail, 'send', async () => ({}));
+  const work = { kind: 'mail', recipient: 'אלכס אופמן', attachment: { recipient: 'אלכס אופמן', sender: 'לינור', day: 'yesterday' }, chatId: call.chatId };
+  const ready = await Call.workTurn(call, work, 'שלח לאלכס במייל את הקובץ שקיבלתי אתמול מלינור');
+  assert.match(ready.text, /אלכס אופמן.*yesterday\.xlsx/);
+  assert.equal(sent.length, 0);
+  const result = await Call.workTurn(call, work, 'כן');
+  assert.match(result.text, /נשלח לאלכס אופמן/);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].to, 'alex@example.test');
+  assert.equal(sent[0].attachments[0].fileName, 'yesterday.xlsx');
+  assert.equal(Bot._internal.chatOf(u.id).draft, null);
 });

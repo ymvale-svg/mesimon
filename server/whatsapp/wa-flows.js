@@ -252,16 +252,16 @@ async function flowFormFillRequest({ actor, dry, out, t }) {
 
 // 🛒 פנייה לספקים להצעת מחיר — הבקשה, השאלות, האישור, ואחרי הסיכום
 async function flowOnRfq(ctx) {
-  let { actor, dry, keep, out, state, t } = ctx;
+  let { actor, dry, keep, out, state, t, voiceWork } = ctx;
   if (state.awaiting && ['rfq', 'rfq_done'].includes(state.draft?.kind)) {
     const d = state.draft;
     // 📎 קובץ שנשלח ממש לפני התשובה לשאלה על הפרטים ("זה המידות…") — מצטרף לבקשה (סקירה 22.11: "לא הגיעו אליי המידות")
-    const recent = recentFiles.get(actor.id);
+    const recent = voiceWork ? null : recentFiles.get(actor.id);
     if (!dry && d.kind === 'rfq' && d.step === 'details' && recent && Date.now() - recent.at < RFQ_FILE_MS) await Rfq.attachFile(d.rfqId, recent.file).catch(() => false);
     const r = dry ? null : await (d.kind === 'rfq' ? Rfq.answer(actor.id, d, t) : Rfq.answerDone(actor.id, d, t))
       .catch((err) => {
         // 🤖 לא הסתדרנו — הבקשה לאינסטינקט, בלי שגיאה לעובד (לפני השליחה בלבד; אחרי הסיכום — כמו קודם)
-        if (d.kind === 'rfq' && d.step !== 'review' && rfqHandoff(actor, Rfq.handoffText(d.rfqId), currentMsg.get(actor.id))) {
+        if (!voiceWork && d.kind === 'rfq' && d.step !== 'review' && rfqHandoff(actor, Rfq.handoffText(d.rfqId), currentMsg.get(actor.id))) {
           return { text: '', draft: null, result: `שגיאה — עבר לאינסטינקט: ${err.message}`, handedOff: true, react: '⏳' };
         }
         return { text: 'משהו השתבש בפנייה לספקים. נסו שוב בעוד רגע 🙏', draft: d, awaiting: true, result: `שגיאה: ${err.message}`, error: true };
@@ -296,16 +296,16 @@ async function flowRfqSummary({ actor, out, t }) {
 
 const RFQ_FILE_MS = 5 * 60 * 1000;
 
-async function flowRfqRequest({ actor, dry, out, state, t }) {
+async function flowRfqRequest({ actor, dry, out, state, t, voiceWork }) {
   if (WaActions.allowed(actor, 'rfq') && Rfq.isRequest(t)) {
     if (dry) return out('(בדיקה) הייתי מתחיל פנייה לספקים.', {}, { action: 'rfq', status: 'ok', result: 'בדיקה' });
     // 📎 תמונה / קובץ שנשלחו עם הבקשה או ממש לפניה (הדמיה, שרטוט) — חלק מהבקשה, ומצורפים למייל לספקים
-    const recent = recentFiles.get(actor.id);
+    const recent = voiceWork ? null : recentFiles.get(actor.id);
     const file = recent && Date.now() - recent.at < RFQ_FILE_MS ? recent.file : null;
     // 💬 השיחה עד עכשיו — "שלח לכל אחד בקשה להצעת מחיר" אחרי שיחה על ספקים (באג 22.11.26)
     const r = await Rfq.start(actor.id, t, { file, history: state?.history ?? [] }).catch((err) => (
       // 🤖 לא הסתדרנו — הבקשה (כפי שנכתבה) לאינסטינקט, בלי שגיאה לעובד
-      rfqHandoff(actor, t, currentMsg.get(actor.id)) ? { text: '', result: `שגיאה — עבר לאינסטינקט: ${err.message}`, handedOff: true, react: '⏳' }
+      !voiceWork && rfqHandoff(actor, t, currentMsg.get(actor.id)) ? { text: '', result: `שגיאה — עבר לאינסטינקט: ${err.message}`, handedOff: true, react: '⏳' }
         : { text: 'משהו השתבש בפנייה לספקים. נסו שוב בעוד רגע 🙏', result: `שגיאה: ${err.message}`, error: true }));
     if (r) {
       if (r.search) rfqPrepare(actor, r.rfqId);

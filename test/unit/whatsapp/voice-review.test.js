@@ -59,7 +59,7 @@ test('שיחה עם אי-הבנה — לקח אישי נכנס מיד לשיחה
   assert.match(prompt, /הקול: הדרישה נפתחה/);
   assert.deepEqual(D.userPrefs(u.id).callLessons, ['אומר "המצויים" כשהוא מתכוון ל"המזוהים"']);
   assert.equal(r.prUrl, 'https://github.com/acme/repo/pull/7');
-  assert.equal(prs[0].path, 'server/ai/skills/voice-realtime.md');
+  assert.equal(prs[0].path, 'server/ai/skills/whatsapp-chat.md');
   assert.match(prs[0].after, /- טיוטא — קודם משקפים מה הובן, ואז השאלה/);
   const row = D.get('SELECT * FROM voice_call_reviews WHERE user_id = ?', u.id);
   assert.equal(row.pr_url, r.prUrl);
