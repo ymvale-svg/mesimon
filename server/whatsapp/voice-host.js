@@ -17,8 +17,6 @@ const WaUi = require('./wa-ui');
 
 const SKILL = Paths.skill('voice-call.md');
 const RECENT = 10;
-/** תשובה עד האורך הזה, בלי כפתורים ובלי רשימה — בכללים (מהיר, ולא צריך שיקול דעת) */
-const SIMPLE_MAX = 140;
 
 const VOICE_PREFS = {
   type: 'object',
@@ -88,8 +86,17 @@ async function front({ said, recent = [], lastBot = '' }) {
   }
 }
 
-/** תשובה פשוטה — קצרה, בלי כפתורים, בלי רשימה: הכללים מספיקים */
-const simple = (message, buttons) => !buttons.length && String(message ?? '').length <= SIMPLE_MAX && !/\n\s*(?:[•▫️◽▪️·-]|\d+[.)])\s/u.test(String(message ?? ''));
+/*
+ * ⚡ מהירות (17.12.26, ישראל: "מהירות התגובה מזעזעת"): כל קריאה ל-AI היא שנייה בשיחה.
+ *   • בקשת עבודה ברורה ("דרישת רכש…", "המשימות שלי") ובלי מילה על השיחה עצמה — ישר לבוט, בלי ‎front‎ (‎direct‎).
+ *   • תשובה עד 320 תווים בלי רשימה, בלי כפתורים או עם כן / לא / ביטול בלבד — בכללים, בלי ‎voice‎.
+ */
+const WORK = /דריש|הזמנ|קבל(?:ה|ת)|משימ|מייל|תזכ|פגיש|יומן|חשבוני|תשלומ|ספק|פרויקט|פריוריטי|ממתין|לאשר|תשלח|שלח|תפתח|פתח|תביא|תבדוק/;
+const META = /למה|לא\s+(?:מבין|הבנת|שומע)|אמרתי|תחזור|חזור|שוב|מהר|לאט|קול|מי\s+אתה|תודה|ביי|להתראות|עזוב|די\b|סליחה|רגע|בוט/;
+const direct = (said) => WORK.test(String(said ?? '')) && !META.test(String(said ?? ''));
+const YES_NO = /^(?:כן|לא|ביטול|מאשר|אישור|סיום|לבטל)/;
+const plainButtons = (buttons) => buttons.every((b) => YES_NO.test(WaUi.normalize(b).replace(/[\p{Extended_Pictographic}\uFE0F]/gu, '').trim()));
+const simple = (message, buttons) => plainButtons(buttons) && String(message ?? '').length <= VoiceSpeech.MAX_SPOKEN && !/\n\s*(?:[•▫️◽▪️·-]|\d+[.)])\s/u.test(String(message ?? ''));
 
 /** תשובה אוטומטית מותרת: אחד הכפתורים, ולא אישור / ביטול (אלה תמיד של העובד) */
 function safeAnswer(answer, buttons) {
@@ -124,4 +131,4 @@ async function voice({ message, buttons = [], recent = [] }) {
   }
 }
 
-module.exports = { front, voice, applyVoice, safeAnswer };
+module.exports = { front, voice, applyVoice, safeAnswer, direct };

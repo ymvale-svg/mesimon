@@ -371,6 +371,22 @@ test('שאלת תפריט של הבוט — ה-AI עונה לבד (עד פעמי
     await Base.sendButtons(msg.chatId, 'איך להציג את זה?\nאפשר לבחור.', ['בכל פעם', 'אף פעם']);
   });
   await Call.hear(call, 'תפתח דרישת רכש');
-  assert.deepEqual(seen, ['דרישת רכש', 'בכל פעם', 'בכל פעם'], 'ענה לבד פעמיים ואז עצר — לא לופ');
+  assert.deepEqual(seen, ['תפתח דרישת רכש', 'בכל פעם', 'בכל פעם'], 'ענה לבד פעמיים ואז עצר — לא לופ');
+  await Call.end(call);
+});
+
+test('⚡ בקשת עבודה ברורה — ישר לבוט, בלי AI לפני; תשובת כן / לא קצרה — בכללים, בלי AI אחרי', async (t) => {
+  const VoiceHost = require('../../../server/whatsapp/voice-host');
+  assert.equal(VoiceHost.direct('דרישת רכש 15 פטישים'), true);
+  assert.equal(VoiceHost.direct('למה אתה לא מבין? אמרתי דרישת רכש'), false, 'דיבור על השיחה — דרך ה-AI');
+  assert.equal(VoiceHost.direct('מה שלומך'), false);
+  Fakes.whatsapp(t);
+  user({ phone: '972504100063' });
+  const { call } = Call.open('0504100063');
+  const ai = Fakes.claude(t, () => ({ spoken: 'x', answer: '' }));
+  t.mock.method(Bot, 'handleDirect', async (msg) => { await Base.sendButtons(msg.chatId, '📦 לשלוח את הדרישה לאישור?', [BTN.yes, BTN.no]); });
+  const out = await Call.hear(call, 'תשלח את הדרישה');
+  assert.equal(ai.calls.length, 0, 'בלי AI בכלל');
+  assert.match(out[0].text, /לשלוח את הדרישה לאישור\?/);
   await Call.end(call);
 });

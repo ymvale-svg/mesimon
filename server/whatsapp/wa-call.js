@@ -162,7 +162,7 @@ async function hear(call, said, speak = null) {
   let text = VoiceSpeech.answerFor(raw, call.buttons);
   const lastBot = call.lastBot;
   remember(call, 'user', raw);
-  if (text === raw) {
+  if (text === raw && !VoiceHost.direct(raw)) {
     const f = await VoiceHost.front({ said: raw, recent: call.recent.slice(0, -1), lastBot });
     if (f.voice) call.voice = VoiceHost.applyVoice(call.voice, f.voice);
     if (f.route === 'host') {

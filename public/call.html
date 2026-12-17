@@ -17,7 +17,7 @@
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   html, body { margin: 0; height: 100%; }
-  body { font-family: system-ui, -apple-system, "Segoe UI", Arial, sans-serif; background: linear-gradient(170deg, var(--bg2), var(--bg) 60%); color: var(--ink);
+  body { font-family: "Segoe UI", "Assistant", "Rubik", system-ui, Arial, sans-serif;   /* כמו משימון (styles.css) */ background: linear-gradient(170deg, var(--bg2), var(--bg) 60%); color: var(--ink);
     display: flex; flex-direction: column; min-height: 100dvh; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
   header { text-align: center; padding: 28px 16px 8px; }
   .avatar { width: 96px; height: 96px; border-radius: 50%; margin: 0 auto 12px; background: var(--ink); color: var(--bg2); display: grid; place-items: center;
@@ -89,8 +89,8 @@
   function timer() { const s = Math.floor((Date.now() - state.startedAt) / 1000); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }
 
   // ---------- שרת
-  async function post(url, body) {
-    const res = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+  async function post(url, body, signal) {
+    const res = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}), signal });
     return res;
   }
   async function errorOf(res) { try { return (await res.json()).error || `שגיאה ${res.status}`; } catch { return `שגיאה ${res.status}`; } }
@@ -122,7 +122,9 @@
   function playUrl(url) {
     return new Promise((resolve) => {
       const a = state.audio; a.src = url;
-      a.onended = a.onerror = () => { URL.revokeObjectURL(url); resolve(); };
+      // ‎hush‎ עוצר באמצע — ‎pause‎ לא מפעיל ‎onended‎, אז משחררים מכאן
+      state.stopPlay = () => { state.stopPlay = null; URL.revokeObjectURL(url); resolve(); };
+      a.onended = a.onerror = () => state.stopPlay?.();
       a.play().catch(() => resolve());
     });
   }
@@ -134,17 +136,38 @@
     if (!state.speaking) void drain();
   }
   async function drain() {
-    state.speaking = true; stopListening(); avatar('talking'); status('מדבר…');
-    while (state.queue.length && !state.ended) {
+    // 🎙 המיקרופון נשאר פתוח בזמן שהבוט מדבר — מי שמתחיל לדבר קוטע אותו (‎interrupt‎)
+    state.speaking = true; avatar('talking'); status('מדבר…'); listen();
+    while (state.queue.length && !state.ended && state.speaking) {
       const item = state.queue.shift();
       const url = await item.audio;
-      if (state.ended) break;
+      if (state.ended || !state.speaking) break;
+      state.current = item.text;
       if (url) await playUrl(url); else await speakDevice(item.text);
+      state.spokeAt = Date.now();
     }
     state.speaking = false;
     afterSpeech();
   }
-  function hush() { state.queue.length = 0; try { state.audio.pause(); } catch {} if ('speechSynthesis' in window) speechSynthesis.cancel(); }
+  function hush() { state.queue.length = 0; try { state.audio.pause(); } catch {} state.stopPlay?.(); if ('speechSynthesis' in window) speechSynthesis.cancel(); }
+  /*
+   * 🔁 הבוט שומע את עצמו (רמקול): מה שנקלט ודומה למשפט שהבוט אומר עכשיו (או סיים לפני רגע) — לא קטיעה.
+   */
+  const words = (t) => String(t).replace(/[^\u0590-\u05FFa-zA-Z0-9\s]/g, ' ').split(/\s+/).filter((w) => w.length > 1);
+  function isEcho(t) {
+    if (!state.speaking && Date.now() - (state.spokeAt || 0) > 1500) return false;
+    const cur = words(state.current || '').join(' ');
+    const w = words(t);
+    if (!w.length) return true;
+    return cur && w.filter((x) => cur.includes(x)).length / w.length >= 0.6;
+  }
+  /** העובד התחיל לדבר — הבוט שותק מיד, ומה שעוד לא נאמר מהתשובה הקודמת — נזרק; שומעים הכול ושולחים מחדש */
+  function interrupt() {
+    if (!state.speaking && !state.busy) return;
+    hush(); state.speaking = false;
+    if (state.busy && state.ctrl) { state.ctrl.abort(); state.aborted = true; }
+    avatar('listening'); status('מקשיב…');
+  }
   function afterSpeech() {
     if (state.ended) return;
     if (state.hangup && !state.busy) { void hangUp(); return; }
@@ -154,7 +177,7 @@
 
   // ---------- הקשבה
   function listen() {
-    if (state.ended || state.speaking || state.busy) return;
+    if (state.ended || state.micDenied) return;
     if (!Rec) { avatar(''); status('כתבו לבוט למטה (הדפדפן הזה לא מזהה דיבור — נסו Chrome)'); return; }
     if (state.listening) return;
     const rec = new Rec(); state.rec = rec;
@@ -165,6 +188,8 @@
       for (let i = e.resultIndex; i < e.results.length; i++) {
         if (e.results[i].isFinal) final += e.results[i][0].transcript; else text += e.results[i][0].transcript;
       }
+      const heard = `${final} ${text}`.trim();
+      if (heard && (state.speaking || state.busy)) { if (isEcho(heard)) { final = ''; return; } interrupt(); }
       if (text) { if (!interim) { interim = line('', 'me interim'); interim.setAttribute('aria-hidden', 'true'); } interim.textContent = text; logEl.scrollTop = logEl.scrollHeight; }
     };
     rec.onerror = (e) => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { status('אין גישה למיקרופון — אשרו בדפדפן ונסו שוב', 'err'); state.micDenied = true; } };
@@ -172,21 +197,28 @@
       state.listening = false;
       if (interim) interim.remove();
       const said = final.trim();
-      if (said) { void send(said); return; }
-      // שקט — ממשיכים להקשיב (כמו בשיחה)
-      if (!state.ended && !state.speaking && !state.busy && !state.micDenied) setTimeout(listen, 150);
+      if (said && !isEcho(said)) { void send(said); return; }
+      // שקט — ממשיכים להקשיב (כמו בשיחה, גם בזמן שהבוט מדבר או עובד)
+      if (!state.ended && !state.micDenied) setTimeout(listen, 150);
     };
-    try { rec.start(); state.listening = true; avatar('listening'); status(`מקשיב… ${timer()}`); } catch { state.listening = false; }
+    try { rec.start(); state.listening = true; if (!state.speaking && !state.busy) { avatar('listening'); status(`מקשיב… ${timer()}`); } } catch { state.listening = false; }
   }
   function stopListening() { if (state.rec && state.listening) { try { state.rec.abort(); } catch {} } state.listening = false; }
 
   // ---------- משפט לבוט: התשובה מגיעה שורה-שורה, ונאמרת מיד
   async function send(text) {
     if (state.ended) return;
+    // קטיעה בזמן שהבוט עבד — מחכים שהבקשה הקודמת תשתחרר, ואז המשפט החדש
+    if (state.inflight) await state.inflight.catch(() => {});
+    state.inflight = sendNow(text);
+    return state.inflight;
+  }
+  async function sendNow(text) {
+    if (state.ended) return;
     line(text, 'me');
-    state.busy = true; avatar(''); status('חושב…');
+    state.busy = true; state.aborted = false; state.ctrl = new AbortController(); avatar(''); status('חושב…');
     try {
-      const res = await post(`/api/call/${state.callId}/say`, { text });
+      const res = await post(`/api/call/${state.callId}/say`, { text }, state.ctrl.signal);
       if (!res.ok) { say(await errorOf(res)); if (res.status === 404) state.hangup = true; return; }
       const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
       for (;;) {
@@ -198,13 +230,14 @@
           const raw = buf.slice(0, i); buf = buf.slice(i + 1);
           if (!raw.trim()) continue;
           const o = JSON.parse(raw);
+          if (state.aborted) continue;
           if (o.done) { if (o.hangup) state.hangup = true; } else if (o.text) { if (o.voice?.speed) state.rate = Math.min(1.6, Math.max(0.8, o.voice.speed * 1.05)); say(o.text, o.kind); }
         }
       }
     } catch (err) {
-      say('יש בעיה בחיבור. אפשר לנסות שוב?');
+      if (!state.aborted) say('יש בעיה בחיבור. אפשר לנסות שוב?');
     } finally {
-      state.busy = false;
+      state.busy = false; state.ctrl = null; state.inflight = null;
       if (!state.speaking) afterSpeech();
     }
   }
@@ -260,10 +293,10 @@
   $('call').addEventListener('click', () => { void dial(); });
   $('hang').addEventListener('click', () => { void hangUp(); });
   // קוטעים את הבוט ומדברים
-  $('talk').addEventListener('click', () => { if (state.ended) return; hush(); state.speaking = false; state.micDenied = false; listen(); });
+  $('talk').addEventListener('click', () => { if (state.ended) return; interrupt(); hush(); state.speaking = false; state.micDenied = false; listen(); });
   // "תחזור" — בלי לפנות לשרת: המשפט האחרון של הבוט שוב
   $('again').addEventListener('click', () => { if (state.ended || !state.last) return; hush(); stopListening(); state.speaking = false; say(state.last); });
-  $('typed').addEventListener('submit', (e) => { e.preventDefault(); const t = $('typedText').value.trim(); if (!t || state.ended) return; $('typedText').value = ''; hush(); state.speaking = false; void send(t); });
+  $('typed').addEventListener('submit', (e) => { e.preventDefault(); const t = $('typedText').value.trim(); if (!t || state.ended) return; $('typedText').value = ''; interrupt(); hush(); state.speaking = false; void send(t); });
   window.addEventListener('pagehide', () => { if (state.callId) navigator.sendBeacon?.(`/api/call/${state.callId}/end`); });
 })();
 </script>

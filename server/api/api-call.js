@@ -62,9 +62,15 @@ function register(router) {
     const write = (o) => { try { res.write(`${JSON.stringify(o)}\n`); } catch { /* הדפדפן ניתק */ } };
     // מה שנאמר ברקע לפני המשפט הזה — קודם
     for (const l of x.pending.splice(0)) write(l);
+    // 🎙 קטיעה: הדפדפן שולח משפט חדש בזמן שהקודם עוד בעבודה — משפט אחד בכל פעם, לפי הסדר (הקודם מסתיים, ומה שיצא ממנו לא נאמר)
+    const prev = x.chain ?? Promise.resolve();
+    let release;
+    x.chain = new Promise((r) => { release = r; });
+    await prev;
     try {
       await Claude.forUser(x.call.user.id, () => WaCall.hear(x.call, String(b.text ?? '').slice(0, 2000), (text, kind) => write({ text, kind, voice: x.call.voice })));
     } finally {
+      release();
       // מכאן — עבודה שממשיכה ברקע מחכה לשליפה (‎/pending‎)
       x.call.speak = (text, kind) => x.pending.push({ text, kind, voice: x.call.voice });
       write({ done: true, hangup: Boolean(x.call.hangup) });
