@@ -1,0 +1,185 @@
+'use strict';
+/**
+ * 📞 שיחה קולית עם הבוט — "אפיון — שיחה קולית עם הבוט.md".
+ *
+ * השכבה העליונה של הבוט (מעל ‎wa-bot‎): שיחה היא רצף של משפטים מתומללים, וכל משפט עובר באותו ניתוב בדיוק כמו
+ * הודעה בוואטסאפ (‎WaBot.handleDirect‎) — דרישת רכש, קבלת סחורה, מייל, משימות; אותן הרשאות ואותן שאלות. ההבדל
+ * רק במה שיוצא: מה שהבוט היה שולח לעובד נאמר בשיחה (‎withCall‎ ב-‎wa-base‎, ‎voice-speech.js‎):
+ *   • תוך כדי עבודה — משפט התקדמות מיד ("רגע, בודק…", "שולח…"), בלי שקט על הקו;
+ *   • התשובה — בדיבור; כפתורים ← "לאשר?" / "אפשר לומר: …"; תשובה ארוכה — ההתחלה, והמלאה בוואטסאפ;
+ *   • אחרי תשובה שאינה שאלה — "מה עוד?";
+ *   • עבודה שממשיכה ברקע ומסתיימת כשהשיחה עוד פתוחה ("שלחתי") — נאמרת בשיחה; אחרי הניתוק — בוואטסאפ.
+ * בסוף — סיכום בוואטסאפ של מה שבוצע (התשובות שמתחילות ב-✅), ושורה ביומן הבוט.
+ *
+ * 🤖 השיחה אנושית (‎voice-host.js‎): לפני הבוט — "למה אתה לא מבין אותי?", "תחזור", "לאט", "מי אתה", "זהו, תודה" נענים
+ * מיד ובמילים של בן אדם, בלי לעבור בבוט; אחרי הבוט — התשובה בדיבור טבעי, באותו תוכן בדיוק.
+ *
+ * מי שמחבר את השמע (טלפוניה, דפדפן) קורא ל-‎open‎ ← ‎hear‎ לכל משפט ← ‎end‎, ומקריא את מה ש-‎speak‎ מקבל.
+ */
+const WaBot = require('./wa-bot');
+const { withCall, outsideCall, userByPhone, log, sendText, firstName } = require('./wa-base');
+const VoiceSpeech = require('./voice-speech');
+const VoiceHost = require('./voice-host');
+const WhatsApp = require('../integrations').Whatsapp;
+const D = require('../core').Db;
+
+const NOT_REGISTERED = 'שלום, כאן הבוט של משימון. המספר הזה לא רשום במשימון. כדי לעבוד איתי, בקשו ממנהל המערכת להוסיף את הטלפון שלכם בפרופיל. להתראות.';
+// "מה עוד?" — לא אותו משפט בכל פעם
+const MORES = ['מה עוד?', 'עוד משהו?', 'במה עוד אפשר לעזור?', 'יש עוד משהו?'];
+const MORE = MORES[0];
+const NOT_OPEN = 'שלום, כאן הבוט של משימון. השיחה הקולית איתי עוד בניסיון, ועדיין לא פתוחה עבורך. בינתיים אפשר לכתוב לי בוואטסאפ. להתראות.';
+const FAILED = 'משהו השתבש אצלי. אפשר לנסות שוב?';
+
+const calls = new Map(); // ‎id‎ → השיחה
+let seq = 0;
+
+const firstLine = (text) => String(text ?? '').split('\n').find((l) => l.trim())?.trim() ?? '';
+const fileLabel = (name) => String(name ?? 'הקובץ').replace(/\.[a-z0-9]{2,5}$/i, '');
+
+/**
+ * מי רשאי להתקשר (ניסיון) — ‎voice_call_users‎: ריק = מנהל המערכת הראשי בלבד · ‎*‎ = כל העובדים · או רשימת מיילים
+ * @param {{id: number}} user
+ */
+function allowed(user) {
+  const u = user?.id ? D.get("SELECT role, email FROM users WHERE id = ? AND status = 'active'", user.id) : null;
+  if (!u || u.role === 'vendor') return false;
+  const rule = String(D.getSetting('voice_call_users', '') ?? '').trim();
+  if (rule === '*') return true;
+  if (!rule) return u.role === 'superadmin';
+  return rule.split(/[\s,;]+/).map((x) => x.toLowerCase()).filter(Boolean).includes(String(u.email ?? '').toLowerCase());
+}
+
+/**
+ * שיחה חדשה מהמספר ‎phone‎. מספר לא מוכר — ‎{ ok: false, text }‎ (להקריא ולנתק).
+ * @returns {{ ok: boolean, text: string, call?: object }}
+ */
+function open(phone) {
+  const n = WhatsApp.normalizePhone(phone);
+  const user = n ? userByPhone(n) : null;
+  if (!user) {
+    log({ channel: 'private', chatId: n ? `${n}@c.us` : '', who: String(phone ?? ''), text: '[📞 שיחה]', action: 'voice_call', status: 'denied', result: 'מספר לא מוכר' });
+    return { ok: false, text: NOT_REGISTERED };
+  }
+  if (!allowed(user)) {
+    log({ channel: 'private', chatId: `${n}@c.us`, userId: user.id, who: user.full_name, text: '[📞 שיחה]', action: 'voice_call', status: 'denied', result: 'לא ברשימת "מי יכול להתקשר" (voice_call_users)' });
+    return { ok: false, text: NOT_OPEN };
+  }
+  const call = {
+    id: `${Date.now().toString(36)}${++seq}`, user, phone: n, chatId: `${n}@c.us`,
+    buttons: [], asked: false, n: 0, turns: 0, done: [], startedAt: Date.now(), ended: false, speak: null,
+    recent: [], lastBot: '', hangup: false
+  };
+  calls.set(call.id, call);
+  log({ channel: 'private', chatId: call.chatId, userId: user.id, who: user.full_name, text: '[📞 שיחה]', action: 'voice_call', status: 'ok', result: 'השיחה התחילה' });
+  const text = `שלום ${firstName(user.full_name)}, כאן הבוט של משימון. במה אפשר לעזור?`;
+  remember(call, 'bot', text);
+  return { ok: true, call, text };
+}
+
+/** השיחה עד כה — להקשר של ה-AI */
+function remember(call, who, text) {
+  if (!text) return;
+  call.recent.push({ who, text: String(text).slice(0, 400) });
+  if (call.recent.length > 12) call.recent.shift();
+  if (who === 'bot') call.lastBot = text;
+}
+
+/** מה שנאמר בשיחה — ל-‎speak‎ של המשפט האחרון (עבודה ברקע מדברת אל השיחה כמו שהיא עכשיו) */
+function emit(call, out, text, kind) {
+  if (!text || call.ended) return;
+  out.push({ text, kind });
+  if (kind !== 'progress') { call.asked = /\?\s*$/.test(text); remember(call, 'bot', text); }
+  try { call.speak?.(text, kind); } catch (err) { console.error('[משימון] 📞 הקראה בשיחה נכשלה:', err.message); }
+}
+
+/** הבוט בשיחה הזו: מה שנשלח לעובד ← דיבור */
+function sinkOf(call, out) {
+  const progressed = new Set();
+  return {
+    chatId: call.chatId,
+    get ended() { return call.ended; },
+    async say(message, buttons) {
+      if (buttons?.length) call.buttons = buttons;
+      const id = `call-${call.id}-${++call.n}`;
+      const s = await VoiceHost.voice({ message, buttons: buttons ?? [], recent: call.recent });
+      if (/^\s*✅/.test(String(message ?? ''))) call.done.push(firstLine(message).replace(/^\s*✅\s*/, ''));
+      // התשובה ארוכה מדי לדיבור — המלאה בוואטסאפ, כמו שהייתה נשלחת
+      if (s.full) {
+        void outsideCall(() => sendText(call.chatId, message)).catch((err) => console.error('[משימון] 📞 התשובה המלאה לא נשלחה בוואטסאפ:', err.message));
+      }
+      emit(call, out, s.text, 'reply');
+      // יש אפשרויות — זו שאלה, גם כשהמשפט לא נגמר ב-? (ובלי "מה עוד?" אחריה)
+      if (buttons?.length) call.asked = true;
+      return id;
+    },
+    progress(emoji) {
+      const line = VoiceSpeech.progressLine(emoji);
+      if (!line || progressed.has(line)) return;
+      progressed.add(line);
+      emit(call, out, line, 'progress');
+    },
+    file(f) {
+      emit(call, out, `שלחתי לך בוואטסאפ את הקובץ ${fileLabel(f?.fileName)}.`, 'file');
+    }
+  };
+}
+
+/**
+ * משפט מהעובד. מה שהבוט אומר מגיע ל-‎speak(text, kind)‎ תוך כדי (‎progress‎ / ‎reply‎ / ‎file‎ / ‎prompt‎),
+ * וגם חוזר ברשימה בסוף התור.
+ * @returns {Promise<Array<{text: string, kind: string}>>}
+ */
+async function hear(call, said, speak = null) {
+  const out = [];
+  if (!call || call.ended) return out;
+  call.speak = speak;
+  call.asked = false;
+  const raw = String(said ?? '').trim();
+  if (!raw) {
+    emit(call, out, 'לא שמעתי. אפשר לחזור על זה?', 'reply');
+    return out;
+  }
+  // תשובה לכפתור ("כן", "השנייה") — ישר לבוט; כל השאר — קודם ה-AI: אולי זה דיבור על השיחה עצמה
+  let text = VoiceSpeech.answerFor(raw, call.buttons);
+  const lastBot = call.lastBot;
+  remember(call, 'user', raw);
+  if (text === raw) {
+    const f = await VoiceHost.front({ said: raw, recent: call.recent.slice(0, -1), lastBot });
+    if (f.route === 'host') {
+      emit(call, out, f.reply, 'reply');
+      if (f.end) call.hangup = true;
+      return out;
+    }
+    if (f.reply) emit(call, out, f.reply, 'host');
+    text = f.text;
+  }
+  call.buttons = [];
+  call.turns++;
+  const msg = { phone: call.phone, chatId: call.chatId, id: `call-${call.id}-${++call.n}`, text, kind: 'textMessage', call: true };
+  try {
+    await withCall(sinkOf(call, out), () => WaBot.handleDirect(msg));
+  } catch (err) {
+    console.error('[משימון] 📞 משפט בשיחה נכשל:', err.message);
+    emit(call, out, FAILED, 'reply');
+    return out;
+  }
+  if (!call.asked && !call.hangup) emit(call, out, MORES[(call.more = (call.more ?? -1) + 1) % MORES.length], 'prompt');
+  return out;
+}
+
+/** סוף השיחה: מה שעוד רץ ברקע — לוואטסאפ; סיכום של מה שבוצע — בוואטסאפ; שורה ביומן */
+async function end(call) {
+  if (!call || call.ended) return;
+  call.ended = true;
+  calls.delete(call.id);
+  const sec = Math.round((Date.now() - call.startedAt) / 1000);
+  log({ channel: 'private', chatId: call.chatId, userId: call.user.id, who: call.user.full_name, text: '[📞 שיחה]', action: 'voice_call', status: 'ok',
+    result: `השיחה הסתיימה · ${sec} שנ׳ · ${call.turns} משפטים · ${call.done.length} פעולות` });
+  if (!call.done.length) return;
+  await sendText(call.chatId, `📞 *מהשיחה עכשיו:*\n${call.done.map((d) => `✅ ${d}`).join('\n')}`)
+    .catch((err) => console.error('[משימון] 📞 סיכום השיחה לא נשלח:', err.message));
+}
+
+const active = () => [...calls.values()];
+
+module.exports = { open, hear, end, active, allowed, NOT_REGISTERED, MORE, MORES };

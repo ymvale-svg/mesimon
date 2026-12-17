@@ -9,6 +9,7 @@
 module.exports = {
   get Api() { return require('./api'); },
   get ApiAi() { return require('./api-ai'); },
+  get ApiCall() { return require('./api-call'); },
   get ApiMeetings() { return require('./api-meetings'); },
   get ApiPhonebook() { return require('./api-phonebook'); },
   get ApiPlaces() { return require('./api-places'); },

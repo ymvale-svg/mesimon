@@ -1,0 +1,102 @@
+'use strict';
+/**
+ * 📞 שיחה קולית עם הבוט — הדמיה בדפדפן (‎public/call.html‎), "אפיון — שיחה קולית עם הבוט.md".
+ *
+ *   POST /api/call/start          — שיחה חדשה מהטלפון שבפרופיל של מי שמחובר ← ‎{ callId, text, tts }‎
+ *   POST /api/call/:id/say        — משפט מתומלל ‎{ text }‎ ← שורות NDJSON תוך כדי (‎{ text, kind }‎), ובסוף ‎{ done, hangup }‎
+ *   GET  /api/call/:id/pending    — מה שהבוט אמר ברקע אחרי שהתור נגמר ("שלחתי") ← ‎{ lines }‎
+ *   POST /api/call/:id/end        — ניתוק (סיכום בוואטסאפ)
+ *   POST /api/call/tts            — ‎{ text }‎ ← MP3 (204 — אין הקראה בשרת; הדפדפן מקריא בעצמו)
+ *
+ * רק מי שברשימת "מי יכול להתקשר" (‎voice_call_users‎ — ריק = מנהל המערכת הראשי בלבד), ורק כעצמו. הבוט עושה
+ * הכול כמו בוואטסאפ — שום דבר לא "מדומה": מייל נשלח, דרישה נכתבת (עם אותם אישורים).
+ */
+const D = require('../core').Db;
+const WaCall = require('../whatsapp').WaCall;
+const Claude = require('../integrations').Claude;
+const Tts = require('../integrations').Tts;
+const { badRequest, forbidden, notFound, readJson, sendJson } = require('../core').HttpKit;
+
+const IDLE_MS = 10 * 60 * 1000;
+const live = new Map(); // ‎callId‎ → ‎{ call, pending, lastAt }‎
+
+function sweep(now = Date.now()) {
+  for (const [id, x] of live) {
+    if (now - x.lastAt > IDLE_MS || x.call.ended) { live.delete(id); void WaCall.end(x.call); }
+  }
+}
+
+function register(router) {
+  const caller = (ctx) => {
+    const actor = ctx.requireActor();
+    if (actor.type !== 'user') throw forbidden();
+    if (!WaCall.allowed({ id: actor.id })) throw forbidden('השיחה הקולית עוד בניסיון, ועדיין לא פתוחה עבורך');
+    return actor;
+  };
+  const mine = (ctx) => {
+    const actor = caller(ctx);
+    const x = live.get(String(ctx.params.id));
+    if (!x || x.call.user.id !== actor.id) throw notFound('השיחה הסתיימה');
+    x.lastAt = Date.now();
+    return x;
+  };
+
+  router.post('/api/call/start', async (req, res, ctx) => {
+    const actor = caller(ctx);
+    sweep();
+    // שיחה קודמת שלא נותקה — מסתיימת
+    for (const [id, x] of live) if (x.call.user.id === actor.id) { live.delete(id); await WaCall.end(x.call); }
+    const phone = D.get('SELECT phone FROM users WHERE id = ?', actor.id)?.phone;
+    if (!phone) throw badRequest('אין טלפון בפרופיל שלך — הבוט מזהה אותך לפיו. הוסיפו אותו בפרופיל ונסו שוב.');
+    const r = WaCall.open(phone);
+    if (!r.ok) throw forbidden(r.text);
+    const pending = [];
+    live.set(r.call.id, { call: r.call, pending, lastAt: Date.now() });
+    sendJson(res, 200, { callId: r.call.id, text: r.text, tts: Tts.isEnabled() });
+  });
+
+  router.post('/api/call/:id/say', async (req, res, ctx) => {
+    const x = mine(ctx);
+    const b = await readJson(req);
+    res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
+    const write = (o) => { try { res.write(`${JSON.stringify(o)}\n`); } catch { /* הדפדפן ניתק */ } };
+    // מה שנאמר ברקע לפני המשפט הזה — קודם
+    for (const l of x.pending.splice(0)) write(l);
+    try {
+      await Claude.forUser(x.call.user.id, () => WaCall.hear(x.call, String(b.text ?? '').slice(0, 2000), (text, kind) => write({ text, kind })));
+    } finally {
+      // מכאן — עבודה שממשיכה ברקע מחכה לשליפה (‎/pending‎)
+      x.call.speak = (text, kind) => x.pending.push({ text, kind });
+      write({ done: true, hangup: Boolean(x.call.hangup) });
+      res.end();
+    }
+  });
+
+  router.get('/api/call/:id/pending', async (req, res, ctx) => {
+    const x = mine(ctx);
+    sendJson(res, 200, { lines: x.pending.splice(0) });
+  });
+
+  router.post('/api/call/:id/end', async (req, res, ctx) => {
+    const x = mine(ctx);
+    live.delete(x.call.id);
+    await WaCall.end(x.call);
+    sendJson(res, 200, { ok: true });
+  });
+
+  router.post('/api/call/tts', async (req, res, ctx) => {
+    caller(ctx);
+    const b = await readJson(req);
+    if (!Tts.isEnabled()) { res.writeHead(204); res.end(); return; }
+    try {
+      const a = await Tts.speak(String(b.text ?? ''));
+      res.writeHead(200, { 'content-type': a.mime, 'cache-control': 'no-store', 'content-length': a.buf.length });
+      res.end(a.buf);
+    } catch (err) {
+      console.error('[משימון] 📞 הקראה נכשלה — הדפדפן יקריא:', err.message);
+      res.writeHead(204); res.end();
+    }
+  });
+}
+
+module.exports = { register, _live: live, _sweep: sweep };

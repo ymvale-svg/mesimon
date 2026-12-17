@@ -23,6 +23,7 @@ const AiApi = require('./api-ai');
 const TodayApi = require('./api-today');
 const PhonebookApi = require('./api-phonebook');
 const PlacesApi = require('./api-places');
+const CallApi = require('./api-call');
 const PriorityApi = require('./api-priority');
 const PriorityAccess = require('../priority').PriorityAccess;
 const Payments = require('../priority').Payments;
@@ -5722,6 +5723,7 @@ AiApi.register(router, { getTaskOr404, assertVisible, mayOnTask, shapeTask, acto
 TodayApi.register(router, { shapeTask, createTask, getTaskOr404, listProjectsFor, newTaskProjects, assertMayAssignTo });
 PhonebookApi.register(router);
 PlacesApi.register(router);
+CallApi.register(router);
 PriorityApi.register(router);
 WhatsNew.register(router);
 MeetingsApi.register(router, { getTaskOr404, assertVisible, shapeTask, canSeeTask });

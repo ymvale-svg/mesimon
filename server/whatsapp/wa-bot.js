@@ -82,7 +82,7 @@ const Briefing = require('../meetings').Briefing;
 const Calendar = require('../meetings').Calendar;
 const Meetings = require('../meetings').Meetings;
 const Instinct = require('./instinct');
-const { stripInvisible, appRoot, isLinked, refreshState, staleIncoming, buttonReplyText, candidatesOf, chains, channel, checkState: checkStateRaw, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, HISTORY_TURNS, hooks, inHours, isConfigured, localDate, log, mailAlertUsers, markDone, unmarkDone, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, userByPhone, WALK, workHours } = require('./wa-base');
+const { stripInvisible, appRoot, callFor, isLinked, refreshState, staleIncoming, buttonReplyText, candidatesOf, chains, channel, checkState: checkStateRaw, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, HISTORY_TURNS, hooks, inHours, isConfigured, localDate, log, mailAlertUsers, markDone, unmarkDone, onDirect, orgUsers, parseJson, PICK_SHOWN, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, userByPhone, WALK, workHours } = require('./wa-base');
 const { analyzeGroup, bindGroup, listGroups, notifyAdmins, processGroup, processGroups, prune, recipientOf, sanitizeGroup } = require('./wa-groups');
 const { batchDraft, batchText, CANCEL, FORWARD_MAX, LIST_SHOWN, PLAIN_FEATURES, PLAIN_GREETING, PLAIN_HELP, PLAIN_INSIGHTS, PLAIN_LIST, PLAIN_TODAY, RANGES, READ_ALOUD, READ_ALOUD_DOWN, YES, actionOf, addForward, chatOf, checkDraft, clearForwards, draftText, emptyChat, featuresText, findContactCards, formatList, forwardsOf, helpText, localDay, readAloudAllowed, readAloudFile, readAloudText, saveChat, shortDate, sourceOf, understand, unknownReplied, withForwards } = require('./wa-private');
 const { askUser, deliver, flushOutbox, messageUser, messageUserNow, notifyAssignment, sendFilesToUser } = require('./wa-tasks');
@@ -1255,9 +1255,12 @@ async function handleDirectAs(msg) {
   // הודעה פנימית (‎enqueueAs‎) — לא דורסת את ההודעה האמיתית שעליה מגיבים
   if (!/^(bot-|mail-goods-)/.test(String(msg.id ?? ''))) currentMsg.set(user.id, ref);
 
-  // הודעה קולית — מתומללת, ומשם בדיוק כמו הודעה כתובה
+  // הודעה קולית — מתומללת, ומשם בדיוק כמו הודעה כתובה. 📞 בשיחה קולית (‎msg.call‎, ‎wa-call.js‎) הטקסט כבר מתומלל,
+  // והתשובה נאמרת — "🎙 שמעתי" לא נכתב (העובד שומע את עצמו)
   let text = msg.text;
-  const voice = !text && Boolean(msg.audio);
+  const transcribe = !text && Boolean(msg.audio);
+  const voice = transcribe || Boolean(msg.call);
+  const heard = voice && !msg.call;
   let notice = null;
   // 🎨 הלוגו למודעות ולמכתבים — בכל סדר: תמונה עם הכיתוב "לוגו"; קובץ ואחריו "לוגו"; "לוגו" ואחריו קובץ
   const logo = WaActions.allowed(actor, 'notices') ? logoIntent(user.id, msg, text) : null;
@@ -1288,19 +1291,19 @@ async function handleDirectAs(msg) {
     return;
   }
   let voiceFile = null;
-  if (voice && meetingAudioOn) {
+  if (transcribe && meetingAudioOn) {
     try { voiceFile = await Speech.download(msg.audio.url, msg.audio.mime); } catch { /* ננסה שוב בתמלול */ }
     if (voiceFile && MeetingAudio.isMeetingVoice(user.id, voiceFile.buf)) {
       await receiveMeetingAudio(user, msg, base, async () => voiceFile);
       return;
     }
   }
-  if (voice && Speech.isEnabled() && WaActions.allowed(actor, 'voice_notes')) {
+  if (transcribe && Speech.isEnabled() && WaActions.allowed(actor, 'voice_notes')) {
     // התמלול לבדו לוקח כמה שניות — מודיעים מיד שההקלטה התקבלה, בלי לחכות
     // לשליחה: ההורדה והתמלול רצים במקביל (ההודעה תמיד יוצאת לפני התשובה)
     notice = react(ref, '✍️');
   }
-  if (voice) {
+  if (transcribe) {
     if (!Speech.isEnabled() || !WaActions.allowed(actor, 'voice_notes')) {
       log({ ...base, text: '[הודעה קולית]', action: 'voice', status: 'unclear', result: Speech.isEnabled() ? 'הודעות קוליות כבויות במסך הניהול' : 'התמלול אינו מוגדר בשרת (RUNPOD_API_KEY, OPENAI_API_KEY או GOOGLE_SPEECH_API_KEY)' });
       await sendText(msg.chatId, Speech.isEnabled()
@@ -1659,7 +1662,7 @@ async function handleDirectAs(msg) {
   // הודעה קולית — מ-✍️ (תמלול) ל-🤔 (הבנה) מיד; כתובה — 🤔 רק אם התשובה מתעכבת
   // 🔊 "תקריא לי" — הרמקול מיד, כדי שיהיה ברור שהתשובה תגיע בקול
   const thinking = READ_ALOUD.test(text) && readAloudAllowed(actor) ? '🔊' : '🤔';
-  if (voice || thinking === '🔊') void react(ref, thinking);
+  if (heard || thinking === '🔊') void react(ref, thinking);
   const slow = setTimeout(() => { void react(ref, thinking); }, SLOW_NOTICE_MS);
   try {
     r = await turn(user, actor, text, state, { voice });
@@ -1675,7 +1678,7 @@ async function handleDirectAs(msg) {
       }
       AiOutage.save(user.id, text, { voice });
       log({ ...base, text: voice ? `🎙 ${text}` : text, action: 'other', status: 'error', result: err.message, reply: AiOutage.SAVED_TEXT });
-      await sendText(msg.chatId, `${voice ? `🎙 *שמעתי:* "${text}"\n\n` : ''}${AiOutage.SAVED_TEXT}`);
+      await sendText(msg.chatId, `${heard ? `🎙 *שמעתי:* "${text}"\n\n` : ''}${AiOutage.SAVED_TEXT}`);
       return;
     }
     if (msg.retryOf) AiOutage.done(msg.retryOf);
@@ -1700,7 +1703,7 @@ async function handleDirectAs(msg) {
   // וקליטה שבוטלה במעבר נושא — שורה לפני התשובה
   const grNote = grAllowed ? GoodsReceipt.pausedNote(user.id) : '';
   const body = grNotice ? `${grNotice}\n\n${r.reply}` : r.reply;
-  const reply = `${retried ? `${AiOutage.retryHeader(retried)}\n\n` : ''}${voice ? `🎙 *שמעתי:* "${said}"\n\n${body}` : body}${grNote ? `\n\n${grNote}` : ''}`;
+  const reply = `${retried ? `${AiOutage.retryHeader(retried)}\n\n` : ''}${heard ? `🎙 *שמעתי:* "${said}"\n\n${body}` : body}${grNote ? `\n\n${grNote}` : ''}`;
   // הנוסח שנשלח בנפרד נכנס גם להיסטוריה — כך "תקצר אותו" יודע על מה מדובר
   const history = [...state.history, { role: 'user', text: text.slice(0, 500) }, { role: 'bot', text: [r.reply, r.readyText].filter(Boolean).join('\n\n').slice(0, 900) }];
   // חותמת הזמן של השאלה — ממנה נספרות 15 הדקות (‎staleQuestion‎) והשעתיים (‎busyFor‎)
@@ -1715,12 +1718,13 @@ async function handleDirectAs(msg) {
   // 😀 האימוג'י הסופי על ההודעה: ⚠️ תקלה · ✅ בוצע · 👌 "בסדר, לא…" (ואז בלי טקסט) · עבודה שממשיכה ברקע (📤 📅 📝 ⏳ 🧐 👀) · אחרת יורד
   const okNo = r.status !== 'error' && /^בסדר[\s,!.👍]/.test(String(r.reply ?? '').trim()) && String(r.reply).length < 90 && !r.buttons?.length;
   void react(ref, r.status === 'error' ? '⚠️' : r.react ?? (/^\s*✅/.test(String(r.reply ?? '')) ? '✅' : okNo ? '👌' : ''));
-  const quiet = okNo || !String(r.reply ?? '').trim();
+  // 📞 בשיחה "בסדר, לא…" נאמר — אין אימוג'י שיראו
+  const quiet = (okNo && !msg.call) || !String(r.reply ?? '').trim();
   // קובץ (מודעה, מכתב) — לפני הטקסט, כדי שהשאלה "מאשר?" תהיה ההודעה האחרונה
   await sendFiles(msg.chatId, r.files, { user, base, action: r.action, fallback: r.fallback });
   // אין מה לכתוב (רק אימוג'י) — בהודעה קולית עדיין "🎙 שמעתי", כדי שיראו מה הובן
   // הקראה (קובץ קולי בלבד) — בלי "שמעתי": ההודעה הקולית היא התשובה
-  const replyParts = quiet ? (voice && !r.files?.length ? [`🎙 *שמעתי:* "${said}"`] : []) : splitMessage(reply);
+  const replyParts = quiet ? (heard && !r.files?.length ? [`🎙 *שמעתי:* "${said}"`] : []) : splitMessage(reply);
   for (let i = 0; i < replyParts.length; i++) {
     if (i === replyParts.length - 1 && r.buttons?.length) await sendButtons(msg.chatId, replyParts[i], r.buttons, { owner: 'chat', draft: r.next.draft, awaiting: r.next.awaiting });
     else await sendText(msg.chatId, replyParts[i]);
@@ -2029,6 +2033,8 @@ function deniedToAdmins(user, text, kind = 'pd') {
  */
 async function sendFiles(chatId, files, { user = null, base = {}, action = '', fallback = '' } = {}) {
   for (const f of files ?? []) {
+    // 📞 בשיחה — הקובץ יוצא בוואטסאפ, ובשיחה נאמר שנשלח
+    callFor(chatId)?.file(f);
     try {
       const ch = channel();
       if (ch) await WhatsApp.sendFile(ch, chatId, f);
@@ -2226,6 +2232,8 @@ module.exports = {
   init, start, tick, publicStatus, save, remove, checkState, qr, isConfigured,
   listGroups, bindGroup, userByPhone, markDone, unmarkDone, readLog, todayStats, simulate, simulateGroup, inHours, workHours,
   // לשליחה ממודולים אחרים — התראה לפני פגישה (‎meetings.js‎), עם רישום ביומן הבוט
+  // 📞 שיחה קולית (‎wa-call.js‎) — אותו ניתוב בדיוק
+  handleDirect,
   sendText, sendButtons, log, notifyAssignment, assistant, deliver, sendFilesToUser, mailAlertUsers, handOver,
   _internal: {
     sendFiles,
