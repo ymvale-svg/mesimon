@@ -132,3 +132,11 @@ test('botTurn — ✅ ← ‎kind: done‎ (רק אז "נשלח"); הצעה "ל�
   assert.deepEqual(call.done, ['הדרישה נשלחה לרכש']);
   await Call.end(call);
 });
+
+test('ההנחיות — העיקרון "הקול, לא המחבר": אומרים את מה שהבוט ענה, "נשלח" רק מ-done, בגוף ראשון, לא מנתקים מעצמך', () => {
+  const s = VoiceHost.realtimeSession().instructions;
+  assert.match(s, /אתה הקול, לא המחבר/);
+  assert.match(s, /רק מה שב-`done`/);
+  assert.match(s, /לא "הבוט לא מצא"/);
+  assert.match(s, /לעולם\s+לא מנתקים מעצמך/);
+});
