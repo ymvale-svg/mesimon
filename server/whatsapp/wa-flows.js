@@ -565,6 +565,11 @@ async function flowRemindersRequest({ actor, dry, out, state, t }) {
   if (!WaActions.allowed(actor, 'reminders')) return NEXT;
   // "תזכיר לי" — תמיד תזכורת, גם כשמשהו אחר מחכה (הוחלט 12.11.26). טיוטה / שאלה אחרת — רק הבקשות, לא "התזכורות שלי"
   const waiting = state.awaiting && state.draft;
+  // ✏️ "לא תזכיר היום", "בעוד שעה", "תבטל" מיד אחרי שנרשמה תזכורת — משנה אותה, לא תזכורת חדשה (סקירה 17.12.26)
+  if (!waiting && !dry) {
+    const fix = Reminders.correct(actor.id, t);
+    if (fix) return out(fix.text, {}, { action: 'reminders', status: 'ok', result: fix.result, react: '✅' });
+  }
   if (waiting && !Reminders.isRequest(t)) return NEXT;
   const task = waiting && (state.draft.kind ?? 'task') === 'task' && state.draft.title ? state.draft.title : '';
   const r = dry ? null : await Reminders.command(actor.id, t, { about: task }).catch((err) => ({ text: 'לא הצלחתי לרשום את התזכורת. נסו שוב בעוד רגע 🙏', result: `שגיאה: ${err.message}`, error: true }));
