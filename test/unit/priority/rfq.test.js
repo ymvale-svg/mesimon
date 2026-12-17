@@ -373,3 +373,20 @@ test('isRequest — מייל לאנשים עם הצעות שכבר התקבלו:
   assert.ok(RFQ.isRequest('תשלח מייל לספקים לבקש הצעת מחיר על 30 שקי מלט'));
   assert.ok(RFQ.isRequest('תשלח מייל לבקש הצעות מחיר לפיגומים'));
 });
+
+// 🛠 יומן 17.12.26: "תחפש לי הצעת מחיר לפלאפון סמסונג S26" ← "1" (החיפוש התחיל) ← "3" — "מה זה 3? מכשירים או משימה 3?",
+// ו"מכשיר אחד" ← התפריט. אחרי שהחיפוש התחיל, מספר / "מכשיר אחד" הוא תיקון של הכמות בבקשה האחרונה
+test('quantityFix — "3" / "3 מכשירים" / "מכשיר אחד" אחרי שהחיפוש התחיל: הכמות מתעדכנת בבקשה', async () => {
+  const uid = user({ role: 'employee' }).id;
+  assert.equal(RFQ.quantityFix(uid, '3'), null, 'אין בקשה — לא שלנו');
+  const id = D.run("INSERT INTO rfq (user_id, status, request, item, draft, created_at) VALUES (?, 'draft', 'x', ?, '{}', ?)", uid,
+    JSON.stringify({ item: 'סמסונג Galaxy S26 Ultra', quantity: '1 יח׳', source: 'web' }), D.nowIso()).lastInsertRowid;
+  for (const [text, qty] of [['3', '3 יח׳'], ['3 מכשירים', '3 יח׳'], ['מכשיר אחד', '1 יח׳'], ['רק 2', '2 יח׳'], ['בעצם שלושה', '3 יח׳']]) {
+    const r = RFQ.quantityFix(uid, text);
+    assert.match(r?.text ?? '', new RegExp(`הכמות עודכנה: \\*${qty}\\*`), text);
+    assert.equal(JSON.parse(D.get('SELECT item FROM rfq WHERE id = ?', id).item).quantity, qty, text);
+  }
+  for (const text of ['מה שלומך', '3 משימות', 'משימה 3', '12345678']) assert.equal(RFQ.quantityFix(uid, text), null, text);
+  D.run("UPDATE rfq SET status = 'sent' WHERE id = ?", id);
+  assert.equal(RFQ.quantityFix(uid, '3'), null, 'אחרי שנשלח לספקים — לא משנים');
+});
