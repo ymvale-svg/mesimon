@@ -907,6 +907,8 @@ async function report(actor, f = {}) {
     canConfirm: ToInvoice.allowed(actor),
     // 👔 מנהל מחלקה — להזיז תשלום של המחלקה שלו, כל עוד הרשימה ל-15 הקרוב פתוחה (‎movePayDay‎): ‎'all'‎ / ‎'dept'‎ / ‎''‎
     canMove: moveRight(actor, f.today ?? todayIL()),
+    // 🙋 למנהל מחלקה — מי מהעובדים שלו מורשה להזיז תשלומים (‎setMover‎)
+    movers: view === 'pending' ? movers(actor) : null,
     // 🔒 סגירת הרשימה ל-15 — המצב (לכולם, בלי מי סגר למי שלא כספים) והכפתור (רק לכספים)
     runClose: (() => { const c = closeInfo(f.today ?? todayIL(), data.items); return c && !ToInvoice.allowed(actor) ? { run: c.run } : c; })(),
     // 🔗 סגירת חשבוניות — ההגדרות של התזכורת לספקים (פעילה, מאיזו תיבה, מאיזה יום, כל כמה ימים)
@@ -985,20 +987,59 @@ const movedMap = () => D.getSetting(MOVED, {}) ?? {};
 const managesDept = (actor) => Boolean(actor?.type === 'user' && D.get('SELECT 1 FROM departments WHERE manager_user_id = ? LIMIT 1', Number(actor.id) || 0));
 /** הרשימה ל-15 הקרוב עוד פתוחה (הכספים לא סגרו אותה) */
 const runOpen = (today = todayIL()) => activeClose(today)?.run !== nextRun(today);
-/** מי יכול להזיז: ‎'all'‎ — כספים ומנהל מערכת; ‎'dept'‎ — מנהל מחלקה, רק כשהרשימה פתוחה ולא במועד שקבעו הכספים; ‎''‎ — אף אחד */
+/**
+ * 🙋 עובד שמנהל המחלקה הרשה לו להזיז תשלומים (17.12.26, ישראל): ‎payments_movers‎ — ‎{ [userId]: { by, at } }‎. ההרשאה בתוקף רק כל עוד
+ * מי שנתן אותה עדיין מנהל את המחלקה של העובד. העובד מזיז רק תשלומים שהוא רואה (שלו) ובמחלקה של המנהל, באותם כללים של המנהל.
+ */
+const MOVERS = 'payments_movers';
+const moversMap = () => D.getSetting(MOVERS, {}) ?? {};
+const asUser = (id) => ({ type: 'user', id: Number(id) });
+/** המנהל שהרשה לעובד להזיז (כ-‎actor‎), או ‎null‎ */
+function delegatedBy(actor) {
+  if (actor?.type !== 'user') return null;
+  const g = moversMap()[actor.id];
+  if (!g?.by || !managesDept(asUser(g.by)) || !Access.teamOf(g.by).has(Number(actor.id))) return null;
+  return asUser(g.by);
+}
+/** למנהל מחלקה — העובדים במחלקות שלו, ומי מהם מורשה להזיז: ‎{ team: [{ id, name, on }] }‎; לא מנהל — ‎null‎ */
+function movers(actor) {
+  if (!managesDept(actor)) return null;
+  const all = moversMap();
+  const ids = [...Access.teamOf(actor.id)];
+  const team = ids.length ? D.all(`SELECT id, full_name FROM users WHERE id IN (${ids.map(() => '?').join(',')}) AND COALESCE(status, 'active') <> 'inactive'`, ...ids) : [];
+  return { team: team.map((u) => ({ id: u.id, name: u.full_name, on: Boolean(all[u.id]) && Boolean(delegatedBy(asUser(u.id))) }))
+    .sort((a, b) => String(a.name).localeCompare(String(b.name), 'he')) };
+}
+/** מנהל מחלקה מרשה / מבטל לעובד במחלקה שלו להזיז תשלומים */
+function setMover(actor, userId, on) {
+  const fail = (m, status) => { const e = new Error(m); e.status = status; throw e; };
+  if (!managesDept(actor)) fail('רק מנהל מחלקה', 403);
+  const id = Number(userId) || 0;
+  if (!Access.teamOf(actor.id).has(id)) fail('העובד לא במחלקה שלך', 403);
+  const all = moversMap();
+  if (on) all[id] = { by: Number(actor.id), at: D.nowIso() };
+  else delete all[id];
+  D.setSetting(MOVERS, all);
+  FinanceAudit.record({ actor, action: 'move-grant', ref: String(id), doc: on ? 'on' : 'off' });
+  console.log(`[משימון] תשלומים: מנהל ${actor.id} ${on ? 'הרשה' : 'ביטל'} לעובד ${id} להזיז תשלומים`);
+  return { id, on: Boolean(on) };
+}
+/** מי יכול להזיז: ‎'all'‎ — כספים ומנהל מערכת; ‎'dept'‎ — מנהל מחלקה ומי שהרשה לו, רק כשהרשימה פתוחה ולא במועד שקבעו הכספים; ‎''‎ — אף אחד */
 function moveRight(actor, today = todayIL()) {
   if (ToInvoice.allowed(actor)) return 'all';
-  return managesDept(actor) && runOpen(today) ? 'dept' : '';
+  return (managesDept(actor) || delegatedBy(actor)) && runOpen(today) ? 'dept' : '';
 }
 async function movePayDay(actor, ref, to = '', { today = todayIL() } = {}) {
   const fail = (m, status) => { const e = new Error(m); e.status = status; throw e; };
   const finance = ToInvoice.allowed(actor);
-  const manager = !finance && managesDept(actor);
-  if (!finance && !manager) fail('רק מחלקת כספים / הנהלת החשבונות, מנהל המערכת ומנהלי מחלקות', 403);
+  const boss = finance ? null : managesDept(actor) ? actor : delegatedBy(actor);   // 🙋 עובד שהמנהל הרשה — בשם המנהל
+  const manager = Boolean(boss);
+  if (!finance && !manager) fail('רק מחלקת כספים / הנהלת החשבונות, מנהל המערכת, מנהלי מחלקות ומי שמנהל המחלקה הרשה לו', 403);
   if (manager && !runOpen(today)) fail('הרשימה ל-15 נסגרה על ידי הכספים — להזזת תשלום יש לפנות למחלקת הכספים', 403);
   const row = D.get('SELECT ref, stage, pay_day, data FROM payment_items WHERE org_id = ? AND ref = ?', ORG, String(ref ?? ''));
   if (!row) fail('השורה לא נמצאה — לרענן את הלוח', 404);
-  if (manager && !viewer(actor).sees({ ...json(row.data, {}), ref: row.ref })) fail('אפשר להזיז רק תשלומים של המחלקה שלך', 403);
+  const it = { ...json(row.data, {}), ref: row.ref };
+  if (manager && (!viewer(actor).sees(it) || !viewer(boss).sees(it))) fail(boss === actor ? 'אפשר להזיז רק תשלומים של המחלקה שלך' : 'אפשר להזיז רק תשלומים שלך במחלקה', 403);
   if (row.stage !== 'open') fail('השורה כבר לא ממתינה לתשלום — לרענן את הלוח', 409);
   const target = String(to ?? '').trim();
   if (target && !/^\d{4}-(0[1-9]|1[0-2])-15$/.test(target)) fail('מועד לא תקין — רק ה-15 בחודש', 400);
@@ -1289,7 +1330,7 @@ module.exports = {
   TYPES, STAGES, SOURCES, RESOLVERS,
   payDay, addRuns, nextRun, bucketOf, todayIL, lateEntryDay, LATE_ENTRY_FROM, fillEntered, fillDetails, nameFromDetails, initiatorNames,
   dueToday, fromReceipt, fromPartial, fromDeal, fromInvoice, readOpenInvoices, dropCovered, inheritFromDocs, fromStage, collect, persist, resolve, stageFromStatus, load, report, filterItems, totals, toXlsx, moneyOf, moneyRows, payText, typeLabel,
-  attachOwners, hasMine, viewer, realCompanies, start, reload, stage2, VIEWS, confirmPaid, rejectGuess, movePayDay, MOVED, linkOptions, linkPayment,
+  attachOwners, hasMine, viewer, realCompanies, start, reload, stage2, VIEWS, confirmPaid, rejectGuess, movePayDay, MOVED, MOVERS, movers, setMover, linkOptions, linkPayment,
   closeRun, reopenRun, closeInfo, CLOSED, refreshUnbilled,
   _reset, _idle
 };

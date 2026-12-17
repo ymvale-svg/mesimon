@@ -195,6 +195,9 @@ test('תשלומים — המועד: בלי "באיחור" / "לא שולם" מ�
   // 👔 מנהל מחלקה (17.12.26) — מזיז לשני הכיוונים, אבל לא מועד שקבעו הכספים (מנעול עם הסבר)
   assert.match(pay, /const finSet = \(i\) => r\.canMove === 'dept' && Boolean\(i\.moved\) && !i\.moved\.mgr;/);
   assert.match(dayCell, /את המועד קבעה מחלקת הכספים/);
+  // 🙋 מנהל מחלקה מרשה לעובד — כפתור ורשימה עם תיבות סימון (‎POST /movers‎)
+  assert.match(pay, /closeBar \+ moversBar \+ kpis/);
+  assert.match(pay, /api\('POST', '\/api\/priority\/payments\/movers', \{ userId: Number\(cb\.dataset\.u\), on: cb\.checked \}\)/);
   assert.doesNotMatch(pay, /class="pay-move small"/, 'במקום הרשימה הנפתחת — לחיצה על התאריך');
   assert.match(pay, /חזרה למועד המקורי/);
   assert.match(pay, /api\('POST', '\/api\/priority\/payments\/move', \{ ref: b\.dataset\.ref, to: m\.dataset\.m \}\)/);

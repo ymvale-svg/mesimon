@@ -1287,6 +1287,10 @@
     const closeBar = r.view !== 'pending' || paidOn || searching || (!rc && !r.canConfirm) ? '' : rc
       ? `<div class="pay-closed" role="status">${ui('lock')}<span><b>הרשימה ל-${dmy15(rc.run)} סגורה</b>${rc.at ? ` · נסגרה ב-${dm(rc.at)}${rc.by ? ` על ידי ${esc(rc.by)}` : ''}` : ''}${rc.deferred !== undefined ? ` · ${rc.deferred === 1 ? 'מסמך אחד נדחה' : `${rc.deferred} מסמכים נדחו`} ל-${dmy15(run15(rc.run, 1))}` : ' · מה שמגיע עכשיו — ל-15 הבא'}</span>${r.canConfirm ? `<button type="button" class="btn small ghost pay-run-open">${ui('undo')}<span>פתיחה מחדש</span></button>` : ''}</div>`
       : `<div class="pay-closed open"><span class="muted small">כל מסמך שמגיע עד הסגירה נכנס ל-${dmy15(r.run)}.</span><button type="button" class="btn small pay-run-close">${ui('lock')}<span>סגירת הרשימה ל-${dmy15(r.run)}</span></button></div>`;
+    // 🙋 מנהל מחלקה (17.12.26): מי מהעובדים שלו מורשה להזיז תשלומים — כפתור שפותח רשימה עם תיבות סימון
+    const mv = r.movers;
+    const moversBar = r.view !== 'pending' || paidOn || searching || !mv?.team?.length ? ''
+      : `<div class="pay-movers"><button type="button" class="btn small ghost pay-movers-go" aria-haspopup="true">${ui('users')}<span>מי במחלקה מזיז תשלומים${mv.team.some((u) => u.on) ? ` · ${mv.team.filter((u) => u.on).length}` : ''}</span></button></div>`;
     const opt = (v, label, cur) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(label)}</option>`;
     // 💰 שלב 2: ממתין לתשלום · בחשבונית (יצא מהרשימה של פריוריטי, עוד לא שולם) · שולם (120 הימים האחרונים)
     // 🔗 סגירת חשבוניות — רק לכספים (שולם ועוד בלי חשבונית ספק; תזכורות לספק)
@@ -1513,7 +1517,7 @@
         <div class="row-actions"><button class="btn pay-refresh" type="button">${ui('refresh')}<span>רענון מפריוריטי</span></button><a class="btn" download href="${xlsxHref}" title="${paidOn ? 'מה שמוצג עכשיו — החודש או תוצאות החיפוש, וגיליון לכל חודש' : 'מה שמוצג עכשיו — גיליון לכל חברה'}">${ui('download')}<span>ייצוא לאקסל</span></a>${r.toPayment ? `<button class="btn pay-nobank" type="button" title="ספקים בלוח שאין להם חשבון בנק בכרטיס הספק בפריוריטי — להשלים שם (המקור היחיד להוראת העברה)">ספקים בלי חשבון בנק</button>` : ''}${r.toPayment ? `<a class="btn" download href="/api/priority/payments?${new URLSearchParams([...q].filter(([k]) => k !== 'refresh'))}&format=pdf" title="לבנק המלווה / לשותפים: מה שמוצג עכשיו — הטבלה, ולכל שורה דף חוצץ (העברה מספר N) וכל הסריקות מפריוריטי. נאסף מפריוריטי — יכול לקחת כמה דקות">${ui('download')}<span>ייצוא עם נספחים (PDF)</span></a>` : ''}</div></div>
       <div class="pay-bar"><div class="seg pay-views" role="radiogroup" aria-label="לשוניות">${views}</div>${searchBox}</div>
       ${searching ? `<p class="muted small pay-q-note">תוצאות החיפוש — מכל השלבים: ממתין לתשלום, בחשבונית ספק ושולם (ליד כל שורה — איפה זה), ומתחת התשלומים שיצאו לספק. <button type="button" class="btn small ghost pay-q-x">${ui('x')}<span>ניקוי החיפוש</span></button></p>`
-        : r.view === 'pending' ? closeBar + kpis : r.view === 'closing' ? nagNote(r.closing) : ''}
+        : r.view === 'pending' ? closeBar + moversBar + kpis : r.view === 'closing' ? nagNote(r.closing) : ''}
       ${paidOn ? paidHtml : `<div class="grid-form pay-f">
         <label>סוג<select data-f="type">${opt('', 'הכל', payFilter.type)}${r.types.map((t) => opt(t.key, t.label, payFilter.type)).join('')}</select></label>
         ${r.facets.companies.length > 1 || payFilter.company ? `<label>חברה<select data-f="company">${opt('', 'כל החברות', payFilter.company)}${r.facets.companies.map((c) => opt(c, company(c), payFilter.company)).join('')}</select></label>` : ''}
@@ -2187,6 +2191,22 @@
     main.querySelector('.pay-body')?.addEventListener('pointerover', preLetter);
     main.querySelector('.pay-body')?.addEventListener('focusin', preLetter);
     // 🔒 סגירת הרשימה ל-15 / פתיחה מחדש (הפס מעל האריחים — מחוץ ל-‎.pay-body‎)
+    // 🙋 מנהל מחלקה — להרשות / לבטל לעובד להזיז תשלומים
+    main.querySelector('.pay-movers-go')?.addEventListener('click', (e) => {
+      const b = e.currentTarget;
+      const { pop } = popAt(b, `<div class="pay-pop-h">מי במחלקה מזיז תשלומים</div>
+        <p class="muted small">עובד מסומן יכול להזיז את התשלומים שלו ל-15 אחר, כל עוד הכספים לא סגרו את הרשימה, ולא מועד שקבעו הכספים.</p>
+        <ul class="pay-movers-l">${r.movers.team.map((u) => `<li><label><input type="checkbox" data-u="${u.id}" ${u.on ? 'checked' : ''}> ${esc(u.name)}</label></li>`).join('')}</ul>`, 'מי במחלקה מזיז תשלומים');
+      pop.addEventListener('change', (ev) => {
+        const cb = ev.target.closest('input[data-u]');
+        if (!cb) return;
+        cb.disabled = true;
+        api('POST', '/api/priority/payments/movers', { userId: Number(cb.dataset.u), on: cb.checked })
+          .then((res) => { const u = r.movers.team.find((x) => x.id === res.id); if (u) u.on = res.on; toast(res.on ? 'עכשיו יכול להזיז תשלומים' : 'ההרשאה בוטלה'); })
+          .catch((err) => { cb.checked = !cb.checked; toast(err.message, true); })
+          .finally(() => { cb.disabled = false; });
+      });
+    });
     main.querySelector('.pay-closed')?.addEventListener('click', (e) => {
       const rcb = e.target.closest('.pay-run-close, .pay-run-open');
       if (!rcb) return;
@@ -2499,7 +2519,7 @@
   }
 
   // 🧾 יומן הפעולות הכספיות (#376) — מנהלי מערכת
-  const FIN_ACTIONS = { 'payment-draft': 'טיוטת תשלום', 'mark-paid': 'סומן "שולם"', 'unmark-paid': 'הוחזר לממתין', 'supplier-invoice': 'חשבונית ספק', 'export-xlsx': 'ייצוא לאקסל', 'close-run': 'סגירת הרשימה ל-15', 'reopen-run': 'פתיחת הרשימה ל-15', 'move-pay-day': 'הועבר ל-15 אחר (מנהל מחלקה)' };
+  const FIN_ACTIONS = { 'payment-draft': 'טיוטת תשלום', 'mark-paid': 'סומן "שולם"', 'unmark-paid': 'הוחזר לממתין', 'supplier-invoice': 'חשבונית ספק', 'export-xlsx': 'ייצוא לאקסל', 'close-run': 'סגירת הרשימה ל-15', 'reopen-run': 'פתיחת הרשימה ל-15', 'move-pay-day': 'הועבר ל-15 אחר (מנהל מחלקה)', 'move-grant': 'הרשאה להזיז תשלומים' };
   async function financeLogPanel(box) {
     let r;
     try { r = await api('GET', '/api/priority/finance-log'); } catch (e) { box.innerHTML = `<p class="note warn">${ui('alert')} ${esc(e.message)}</p>`; return; }

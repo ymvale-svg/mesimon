@@ -406,6 +406,17 @@ function register(router) {
       sendJson(res, err.status, { error: err.message });
     }
   });
+  // 🙋 מנהל מחלקה מרשה לעובד במחלקה להזיז תשלומים: ‎{ userId, on }‎
+  router.post('/api/priority/payments/movers', async (req, res, ctx) => {
+    const actor = userOnly(ctx);
+    const b = await readJson(req);
+    try {
+      sendJson(res, 200, Payments.setMover(actor, b?.userId, Boolean(b?.on)));
+    } catch (err) {
+      if (!err.status) throw err;
+      sendJson(res, err.status, { error: err.message });
+    }
+  });
   // 🔒 סגירת הרשימה ל-15 (כספים ומנהל מערכת): ‎{ reopen }‎ — ‎true‎: פתיחה מחדש
   router.post('/api/priority/payments/close-run', async (req, res, ctx) => {
     const actor = userOnly(ctx);

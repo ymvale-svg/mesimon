@@ -38,7 +38,7 @@ function nagCfg(t, o = {}) {
 }
 const reset = () => {
   for (const tb of ['payment_items', 'mail_goods_docs', 'priority_suppliers']) D.run(`DELETE FROM ${tb}`);
-  for (const k of [C.NAG, 'payments_to_invoice', 'payments_to_payment', Payments.MOVED, Payments.CLOSED]) D.setSetting(k, {});
+  for (const k of [C.NAG, 'payments_to_invoice', 'payments_to_payment', Payments.MOVED, Payments.MOVERS, Payments.CLOSED]) D.setSetting(k, {});
   Payments._reset();
 };
 /** שליחה במייל — נרשמת, לא יוצאת */
@@ -337,6 +337,51 @@ test('👔 movePayDay — מנהל מחלקה: לדחות ולהקדים, רק �
   assert.equal((await Payments.report(actor(boss), { view: 'pending', bucket: '', today: TODAY })).canMove, '');
   // הכספים — עדיין כן
   assert.equal((await Payments.movePayDay(actor(admin), ref, '2027-03-15', { today: TODAY })).payDay, '2027-03-15');
+});
+
+test('🙋 מנהל מחלקה מרשה לעובד במחלקה להזיז תשלומים: רק את שלו, באותם כללים; ביטול, ועובד שעבר מחלקה — בלי הרשאה', async (t) => {
+  reset();
+  Fakes.priority(t, {});
+  const TODAY = '2027-01-08';
+  const boss = user({ full_name: 'מנהלת מחלקה' });
+  const sec = user({ full_name: 'מזכירה' });
+  const mate = user({ full_name: 'עובד באותה מחלקה' });
+  const stranger = user({ full_name: 'עובד ממחלקה אחרת' });
+  const dep = Number(D.run("INSERT INTO departments (name, manager_user_id, status, created_at) VALUES (?, ?, 'active', ?)", `רכש-${boss.id}`, boss.id, D.nowIso()).lastInsertRowid);
+  D.run('UPDATE users SET department_id = ? WHERE id IN (?, ?)', dep, sec.id, mate.id);
+  item(`${CO}:receipt:S1`, { payDay: '2027-02-15', data: { owners: [sec.id] } });
+  item(`${CO}:receipt:S2`, { payDay: '2027-02-15', data: { owners: [mate.id] } });
+  const mine = `${CO}:receipt:S1`;
+  // לפני ההרשאה — לא
+  await assert.rejects(Payments.movePayDay(actor(sec), mine, '2027-03-15', { today: TODAY }), (e) => e.status === 403);
+  assert.equal((await Payments.report(actor(sec), { view: 'pending', bucket: '', today: TODAY })).canMove, '');
+  // רק מנהל, ורק לעובד שלו
+  assert.throws(() => Payments.setMover(actor(mate), sec.id, true), (e) => e.status === 403);
+  assert.throws(() => Payments.setMover(actor(boss), stranger.id, true), /לא במחלקה שלך/);
+  assert.deepEqual(Payments.setMover(actor(boss), sec.id, true), { id: sec.id, on: true });
+  assert.equal(D.get("SELECT doc FROM finance_audit WHERE action = 'move-grant' ORDER BY id DESC LIMIT 1")?.doc, 'on');
+  // למנהלת — הרשימה ומי מסומן; לעובד — לא
+  const team = Payments.movers(actor(boss)).team;
+  assert.deepEqual(team.map((u) => [u.name, u.on]).sort(), [['מזכירה', true], ['עובד באותה מחלקה', false]]);
+  assert.equal(Payments.movers(actor(sec)), null);
+  // עכשיו — מזיזה את שלה, לשני הכיוונים
+  assert.equal((await Payments.report(actor(sec), { view: 'pending', bucket: '', today: TODAY })).canMove, 'dept');
+  assert.equal((await Payments.movePayDay(actor(sec), mine, '2027-01-15', { today: TODAY })).payDay, '2027-01-15');
+  assert.equal((await Payments.movePayDay(actor(sec), mine, '2027-03-15', { today: TODAY })).payDay, '2027-03-15');
+  // לא של עובד אחר במחלקה
+  await assert.rejects(Payments.movePayDay(actor(sec), `${CO}:receipt:S2`, '2027-03-15', { today: TODAY }), /שלך/);
+  // מועד שקבעו הכספים — לא
+  await Payments.movePayDay(actor(admin), mine, '2027-04-15', { today: TODAY });
+  await assert.rejects(Payments.movePayDay(actor(sec), mine, '2027-05-15', { today: TODAY }), /מחלקת הכספים/);
+  await Payments.movePayDay(actor(admin), mine, '', { today: TODAY });
+  // עברה מחלקה — ההרשאה כבר לא בתוקף
+  D.run('UPDATE users SET department_id = NULL WHERE id = ?', sec.id);
+  await assert.rejects(Payments.movePayDay(actor(sec), mine, '2027-03-15', { today: TODAY }), (e) => e.status === 403);
+  D.run('UPDATE users SET department_id = ? WHERE id = ?', dep, sec.id);
+  // ביטול
+  Payments.setMover(actor(boss), sec.id, false);
+  await assert.rejects(Payments.movePayDay(actor(sec), mine, '2027-03-15', { today: TODAY }), (e) => e.status === 403);
+  assert.deepEqual(D.getSetting(Payments.MOVERS, {}), {});
 });
 
 test('🔒 סגירת הרשימה ל-15: מה שכבר בה נשאר; כל מסמך שמגיע אחר כך (גם באיחור) — ל-15 הבא; GI על קבלה שהייתה בה, והעברה ידנית — לא נדחים', async (t) => {
