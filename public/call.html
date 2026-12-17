@@ -130,9 +130,9 @@
   }
   // תור הקראה: הקול של המשפט הבא נטען בזמן שהנוכחי מושמע
   function say(text, kind = 'reply') {
-    line(text, kind === 'progress' ? 'progress' : 'bot');
     if (kind !== 'progress') state.last = text;
-    state.queue.push({ text, audio: audioFor(text) });
+    // ✍️ השורה נכתבת כשהבוט מתחיל לומר אותה, מילה אחרי מילה בקצב הדיבור — לא לפני (17.12.26)
+    state.queue.push({ text, kind, audio: audioFor(text) });
     if (!state.speaking) void drain();
   }
   async function drain() {
@@ -143,11 +143,25 @@
       const url = await item.audio;
       if (state.ended || !state.speaking) break;
       state.current = item.text;
+      const typing = typeOut(item.text, item.kind === 'progress' ? 'progress' : 'bot', url);
       if (url) await playUrl(url); else await speakDevice(item.text);
+      typing.finish();
       state.spokeAt = Date.now();
     }
     state.speaking = false;
     afterSpeech();
+  }
+  /** כותב את השורה תוך כדי הדיבור: משך הקול (מהשרת) או הערכה לפי האורך; ‎finish‎ — השאר מיד */
+  function typeOut(text, who, url) {
+    const el = line('', who);
+    const parts = text.split(/(\s+)/);
+    let i = 0; let timer = null;
+    const step = () => { if (i < parts.length) { el.textContent += parts[i++]; logEl.scrollTop = logEl.scrollHeight; } else clearInterval(timer); };
+    const run = (secs) => { clearInterval(timer); timer = setInterval(step, Math.max(25, (secs * 1000) / Math.max(1, parts.length))); };
+    run(text.length / (14 * (state.rate || 1.2)));
+    if (url) state.audio.addEventListener('loadedmetadata', () => { if (isFinite(state.audio.duration)) run(state.audio.duration * 0.9); }, { once: true });
+    step();
+    return { finish() { clearInterval(timer); el.textContent = text; logEl.scrollTop = logEl.scrollHeight; } };
   }
   function hush() { state.queue.length = 0; try { state.audio.pause(); } catch {} state.stopPlay?.(); if ('speechSynthesis' in window) speechSynthesis.cancel(); }
   /*
@@ -176,20 +190,54 @@
   }
 
   // ---------- הקשבה
+  /*
+   * 🎚 הקול שלך מול קולות ברקע (17.12.26, ישראל: "מישהו מדבר מאחוריי והוא מפסיק לדבר"): מד עוצמה על המיקרופון.
+   * מי שמדבר לטלפון קרוב ורם בהרבה מהרקע; קול רחוק — חלש. קוטעים את הבוט רק בדיבור קרוב ורציף (שלוש מילים לפחות),
+   * ומשפט שכל כולו נשמע מרחוק — לא נשלח. רצפת הרעש מתעדכנת לבד.
+   */
+  const meter = { level: 0, floor: 0.01, peak: 0, ok: false };
+  async function startMeter() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false } });
+      const ac = new (window.AudioContext || window.webkitAudioContext)();
+      const an = ac.createAnalyser(); an.fftSize = 1024;
+      ac.createMediaStreamSource(stream).connect(an);
+      const buf = new Float32Array(an.fftSize);
+      meter.stream = stream; meter.ac = ac; meter.ok = true;
+      meter.timer = setInterval(() => {
+        an.getFloatTimeDomainData(buf);
+        let sum = 0; for (const v of buf) sum += v * v;
+        const rms = Math.sqrt(sum / buf.length);
+        meter.level = rms;
+        meter.floor = rms < meter.floor ? rms * 0.3 + meter.floor * 0.7 : meter.floor * 0.995 + rms * 0.005;
+        if (near()) meter.peak = Math.max(meter.peak, rms);
+      }, 50);
+    } catch { meter.ok = false; }
+  }
+  function stopMeter() { clearInterval(meter.timer); try { meter.stream?.getTracks().forEach((t) => t.stop()); meter.ac?.close(); } catch {} meter.ok = false; }
+  /** דיבור קרוב: פי 4 מהרעש לפחות, ומעל סף מוחלט. בלי מד (אין הרשאה / דפדפן ישן) — כל דיבור נחשב */
+  const near = () => !meter.ok || (meter.level > Math.max(0.02, meter.floor * 4));
+  const wordCount = (t) => String(t).trim().split(/\s+/).filter(Boolean).length;
+
   function listen() {
     if (state.ended || state.micDenied) return;
     if (!Rec) { avatar(''); status('כתבו לבוט למטה (הדפדפן הזה לא מזהה דיבור — נסו Chrome)'); return; }
     if (state.listening) return;
     const rec = new Rec(); state.rec = rec;
     rec.lang = 'he-IL'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
-    let interim = null; let final = '';
+    let interim = null; let final = ''; meter.peak = 0;
     rec.onresult = (e) => {
       let text = '';
       for (let i = e.resultIndex; i < e.results.length; i++) {
         if (e.results[i].isFinal) final += e.results[i][0].transcript; else text += e.results[i][0].transcript;
       }
       const heard = `${final} ${text}`.trim();
-      if (heard && (state.speaking || state.busy)) { if (isEcho(heard)) { final = ''; return; } interrupt(); }
+      if (heard && (state.speaking || state.busy)) {
+        if (isEcho(heard)) { final = ''; return; }
+        // רק דיבור קרוב ורציף קוטע את הבוט — לא מישהו שמדבר ברקע, ולא "אהה"
+        if (!(meter.peak > 0 || !meter.ok) || wordCount(heard) < 3) return;
+        interrupt();
+      }
       if (text) { if (!interim) { interim = line('', 'me interim'); interim.setAttribute('aria-hidden', 'true'); } interim.textContent = text; logEl.scrollTop = logEl.scrollHeight; }
     };
     rec.onerror = (e) => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { status('אין גישה למיקרופון — אשרו בדפדפן ונסו שוב', 'err'); state.micDenied = true; } };
@@ -197,7 +245,8 @@
       state.listening = false;
       if (interim) interim.remove();
       const said = final.trim();
-      if (said && !isEcho(said)) { void send(said); return; }
+      // נשמע רק מרחוק (אף רגע לא קרוב לטלפון) — מישהו אחר בחדר; לא נשלח
+      if (said && !isEcho(said) && (meter.peak > 0 || !meter.ok)) { void send(said); return; }
       // שקט — ממשיכים להקשיב (כמו בשיחה, גם בזמן שהבוט מדבר או עובד)
       if (!state.ended && !state.micDenied) setTimeout(listen, 150);
     };
@@ -278,11 +327,12 @@
     if (!Rec) $('typed').style.display = 'flex';
     state.poll = setInterval(pollPending, 4000);
     state.tick = setInterval(() => { if (state.listening) status(`מקשיב… ${timer()}`); }, 1000);
+    void startMeter();
     say(r.text);
   }
   async function hangUp() {
     if (state.ended) return;
-    state.ended = true; hush(); stopListening();
+    state.ended = true; hush(); stopListening(); stopMeter();
     clearInterval(state.poll); clearInterval(state.tick);
     const id = state.callId; state.callId = null;
     if (id) await post(`/api/call/${id}/end`).catch(() => {});
