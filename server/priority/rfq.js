@@ -415,6 +415,30 @@ async function followUp(userId, text) {
   return { ...out, result: `המשך לבקשה "${r.item.item}": ${web ? 'ספקים מהרשת' : `לספק ${vendors.map((v) => v.name).join(', ')}`}` };
 }
 
+/*
+ * 🔢 תיקון כמות אחרי שהחיפוש כבר התחיל (יומן 17.12.26: "1" ← החיפוש יצא ← "3" — "מה זה 3? מכשירים או משימה 3?", ו"מכשיר אחד"
+ * ← התפריט). רק בבקשה האחרונה, ב-15 הדקות הראשונות, כל עוד לא נשלחה לספקים (‎draft‎ — החיפוש רץ). הכמות נכנסת לנוסח
+ * שנכתב בסוף החיפוש (‎prepare‎ קורא את הבקשה מחדש).
+ */
+const QTY_FIX_MS = 15 * 60 * 1000;
+const QTY_WORDS = { אחד: 1, אחת: 1, שניים: 2, שנים: 2, שתיים: 2, שתים: 2, שלושה: 3, שלוש: 3, ארבעה: 4, ארבע: 4, חמישה: 5, חמש: 5, שישה: 6, שש: 6, שבעה: 7, שבע: 7, שמונה: 8, תשעה: 9, תשע: 9, עשרה: 10, עשר: 10 };
+const QTY_NUM = `(\\d{1,4}|${Object.keys(QTY_WORDS).join('|')})`;
+const QTY_UNIT = '(?:מכשירים|מכשיר|יחידות|יחידה|יח[\'׳]?|פריטים|פריט|חתיכות|ממנו|מהם|מהן)';
+const QTY_FIX = new RegExp(`^(?:רק|בעצם|לא|סליחה|צריך|צריכה|אני\\s+צריך)?[,\\s]*(?:${QTY_NUM}(?:\\s+${QTY_UNIT})?|${QTY_UNIT}\\s+${QTY_NUM})[.!]?$`);
+function quantityFix(userId, text) {
+  const m = QTY_FIX.exec(WaUi.normalize(text).replace(/^🎙\s*/, '').trim());
+  if (!m) return null;
+  const raw = m[1] ?? m[2];
+  const n = /^\d+$/.test(raw) ? Number(raw) : QTY_WORDS[raw];
+  if (!n || n > 9999) return null;
+  const last = D.get("SELECT id FROM rfq WHERE user_id = ? AND status = 'draft' AND created_at >= ? ORDER BY id DESC LIMIT 1", userId, new Date(Date.now() - QTY_FIX_MS).toISOString());
+  const r = last ? rfqById(last.id) : null;
+  if (!r?.item?.item) return null;
+  const quantity = `${n} יח׳`;
+  D.run('UPDATE rfq SET item = ? WHERE id = ?', JSON.stringify({ ...r.item, quantity }), r.id);
+  return { text: `👍 הכמות עודכנה: *${quantity}* — ${r.item.item}. החיפוש ממשיך, והבקשה לספקים תצא עם הכמות הזו.`, result: `כמות עודכנה: ${quantity} (${r.item.item})` };
+}
+
 /** קובץ שהגיע באמצע השאלות על הבקשה ("זה המידות של האלומיניום") — מצטרף אליה, כשעוד אין לה קובץ */
 async function attachFile(id, file) {
   const r = rfqById(id);
@@ -489,7 +513,8 @@ async function prepare(userId, id, { ask = null } = {}) {
       : { handoff: null, text: `לא מצאתי ספקים ל*${r.item.item}* עם מייל או וואטסאפ. אפשר לנסח אחרת, לתת לי שמות, או לכתוב *תמצא ברשת*.`, result: 'לא נמצאו ספקים (מהספקים שלי)' };
   }
   const deadline = defaultDeadline(userId);
-  const draft = await composeMail(r.item, authorOf(userId), deadline);
+  // הבקשה מחדש — הכמות אולי תוקנה בזמן החיפוש (‎quantityFix‎)
+  const draft = await composeMail(rfqById(id)?.item ?? r.item, authorOf(userId), deadline);
   if (!Gmail.canSend(userId)) {
     D.run("UPDATE rfq SET draft = ?, status = 'closed' WHERE id = ?", JSON.stringify(draft), id);
     D.run("UPDATE rfq_vendors SET status = 'wa_link' WHERE rfq_id = ? AND status = 'whatsapp'", id);
@@ -805,6 +830,6 @@ function lastSummary(userId) {
 const SUMMARY_ASK = /^(?:טבלת|סיכום|מה\s+עם\s+ה?)\s*(?:ה)?הצעות(?:\s+ה?מחיר)?[?.!]*$/;
 
 module.exports = {
-  isRequest, start, followUp, attachFile, answer, prepare, handoffText, send, tick, answerDone, ownsReply, summaryOf, lastSummary, SUMMARY_ASK, BTN,
+  isRequest, start, followUp, quantityFix, attachFile, answer, prepare, handoffText, send, tick, answerDone, ownsReply, summaryOf, lastSummary, SUMMARY_ASK, BTN,
   _internal: { gmailHelp, listText, understand, findVendors, mineFor, webFor, instinctFor, webVendor, mobileOf, waLink, reviewText, composeMail, readOffer, defaultDeadline, itemLine }
 };
