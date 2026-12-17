@@ -158,6 +158,7 @@
       const url = await item.audio;
       if (state.ended || !state.speaking) break;
       state.current = item.text;
+      state.spoken = [...(state.spoken || []).slice(-1), item.text];
       const typing = typeOut(item.text, item.kind === 'progress' ? 'progress' : 'bot', url);
       if (!url || !(await playUrl(url))) { if (state.speaking && !state.ended) await speakDevice(item.text); }
       typing.finish();
@@ -183,12 +184,17 @@
    * 🔁 הבוט שומע את עצמו (רמקול): מה שנקלט ודומה למשפט שהבוט אומר עכשיו (או סיים לפני רגע) — לא קטיעה.
    */
   const words = (t) => String(t).replace(/[^\u0590-\u05FFa-zA-Z0-9\s]/g, ' ').split(/\s+/).filter((w) => w.length > 1);
+  /*
+   * התמלול של הדפדפן מגיע באיחור של כמה שניות — גם אחרי שהבוט סיים לדבר (17.12.26, צילום: המשפט של הבוט הופיע כ"אני").
+   * לכן: עד 8 שניות אחרי הדיבור, מול שני המשפטים האחרונים שהבוט אמר.
+   */
+  const ECHO_MS = 8000;
   function isEcho(t) {
-    if (!state.speaking && Date.now() - (state.spokeAt || 0) > 1500) return false;
-    const cur = words(state.current || '').join(' ');
+    if (!state.speaking && Date.now() - (state.spokeAt || 0) > ECHO_MS) return false;
+    const said = (state.spoken || []).map((x) => words(x).join(' ')).join(' ');
     const w = words(t);
     if (!w.length) return true;
-    return cur && w.filter((x) => cur.includes(x)).length / w.length >= 0.6;
+    return Boolean(said) && w.filter((x) => said.includes(x)).length / w.length >= 0.6;
   }
   /** העובד התחיל לדבר — הבוט שותק מיד, ומה שעוד לא נאמר מהתשובה הקודמת — נזרק; שומעים הכול ושולחים מחדש */
   function interrupt() {
@@ -251,8 +257,9 @@
         if (e.results[i].isFinal) final += e.results[i][0].transcript; else text += e.results[i][0].transcript;
       }
       const heard = `${final} ${text}`.trim();
+      // הבוט שומע את עצמו — גם כשכבר סיים לדבר (התמלול מאחר): לא מציגים ולא שולחים
+      if (heard && isEcho(heard)) { final = ''; if (interim) { interim.remove(); interim = null; } return; }
       if (heard && (state.speaking || state.busy)) {
-        if (isEcho(heard)) { final = ''; return; }
         // רק דיבור קרוב ורציף קוטע את הבוט — לא מישהו שמדבר ברקע, ולא "אהה"
         if (!(meter.peak > 0 || !meter.ok)) { final = ''; return; }   // קול רחוק — לא נצבר למשפט
         if (wordCount(heard) < 3) return;
