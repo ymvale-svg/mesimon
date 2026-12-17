@@ -25,6 +25,7 @@ const Gmail = require('../integrations').Gmail;
 const Zoom = require('../integrations').Zoom;
 const Secretariat = require('../core').Secretariat;
 const Claude = require('../integrations').Claude;
+const MeetingIcs = require('./meeting-ics');
 
 const CAL = 'https://www.googleapis.com/calendar/v3';
 const TZ = W.TZ;
@@ -616,6 +617,10 @@ async function create(actor, input) {
       method: 'POST', body: eventBody(m)
     });
     D.run('UPDATE meetings SET google_event_id = ?, etag = ?, synced_at = ? WHERE id = ?', ev.id, ev.etag ?? null, D.nowIso(), id);
+    // עותק ‎.ics‎ לבעל היומן — כדי שהפגישה תופיע גם ב-Outlook (‎meeting_outlook_ics‎). לא מעכב ולא מכשיל את הקביעה
+    const body = eventBody(m);
+    MeetingIcs.sendOwnerCopy(m, ev, cal.owner, { description: body.description, location: body.location })
+      .catch((e) => console.error('[משימון] עותק הפגישה ל-Outlook:', e.message));
   } catch (err) {
     // היומן סירב — אין פגישה. ה-Zoom שנוצר נמחק, כדי לא להשאיר פגישה יתומה
     D.run('DELETE FROM meetings WHERE id = ?', id);

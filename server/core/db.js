@@ -2283,6 +2283,7 @@ const DEFAULT_SETTINGS = {
   briefing_minutes: 20,                    // 📋 כמה דקות לפני פגישה — התדריך בבוט
   meeting_ai_alternatives: true,           // הצעות AI להזזת פגישות חופפות
   meeting_record_default: false,           // "הקלטה אוטומטית לענן" מסומן מראש בפגישת Zoom חדשה
+  meeting_outlook_ics: false,              // 📅 עותק ‎.ics‎ במייל לבעל היומן — כדי שהפגישה תופיע גם ב-Outlook (‎meetings/meeting-ics.js‎)
   meeting_office_address: '',              // "🏢 במשרד" בקביעת פגישה — הכתובת שנכנסת למיקום ביומן ובהזמנה
   timeless_unrecorded_alert: true,         // פגישה מקוונת שהתחילה ולא מוקלטת ב-Timeless — הודעה למזכירות
   timeless_unrecorded_delay: 2,            // כמה דקות אחרי תחילת הפגישה בודקים (ש-Timeless יספיק להצטרף)
