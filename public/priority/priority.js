@@ -2389,7 +2389,7 @@
   }
 
   // 🧾 יומן הפעולות הכספיות (#376) — מנהלי מערכת
-  const FIN_ACTIONS = { 'payment-draft': 'טיוטת תשלום', 'mark-paid': 'סומן "שולם"', 'unmark-paid': 'הוחזר לממתין', 'supplier-invoice': 'חשבונית ספק', 'export-xlsx': 'ייצוא לאקסל', 'close-run': 'סגירת הרשימה ל-15', 'reopen-run': 'פתיחת הרשימה ל-15' };
+  const FIN_ACTIONS = { 'payment-draft': 'טיוטת תשלום', 'mark-paid': 'סומן "שולם"', 'unmark-paid': 'הוחזר לממתין', 'supplier-invoice': 'חשבונית ספק', 'export-xlsx': 'ייצוא לאקסל', 'close-run': 'סגירת הרשימה ל-15', 'reopen-run': 'פתיחת הרשימה ל-15', 'supplier-bank': 'חשבון בנק בכרטיס ספק' };
   async function financeLogPanel(box) {
     let r;
     try { r = await api('GET', '/api/priority/finance-log'); } catch (e) { box.innerHTML = `<p class="note warn">${ui('alert')} ${esc(e.message)}</p>`; return; }

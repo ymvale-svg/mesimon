@@ -25,6 +25,7 @@ const Settings = require('./priority-settings');
 const ToPayment = require('./to-payment');
 const SupplierCards = require('./supplier-cards');
 const CompanyData = require('./company-data');
+const FinanceAudit = require('./finance-audit');
 const Reports = require('../integrations').PriorityReports;
 
 const ORG = 1;
@@ -526,7 +527,22 @@ async function prepare(actor, b = {}) {
  * ‎{ supplierBank, added, updated }‎ — החשבון כפי שנקרא מחדש מהכרטיס.
  */
 async function saveSupplierBank(actor, b = {}) {
+  // 🧾 שינוי חשבון בנק של ספק — ביומן הפעולות הכספיות, גם כשנכשל (החשבון ממוסך)
+  const audit = { actor, action: 'supplier-bank', company: '', supplier: '', ref: String(b?.ref ?? ''), account: digits(b?.account) };
+  try {
+    const r = await saveSupplierBankNow(actor, b, audit);
+    FinanceAudit.record({ ...audit, doc: r.added ? 'נוסף' : r.updated ? 'עודכן' : 'כבר היה' });
+    return r;
+  } catch (err) {
+    FinanceAudit.record({ ...audit, error: err });
+    throw err;
+  }
+}
+
+async function saveSupplierBankNow(actor, b, audit) {
   const row = rowOf(b.ref);
+  audit.company = row?.company ?? '';
+  audit.supplier = row?.it?.supplier?.code ?? '';
   check(actor, row);
   const sup = row.it.supplier ?? {};
   if (!sup.code) throw new LetterError('לשורה אין קוד ספק', { status: 400 });
