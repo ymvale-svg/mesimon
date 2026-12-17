@@ -9,7 +9,8 @@
  *   POST /api/call/tts            — ‎{ text, callId }‎ ← MP3 בקול של השיחה (204 — אין הקראה בשרת; הדפדפן מקריא בעצמו)
  *   GET  /api/call/tts?text&callId — אותו דבר, בזרם (מתחיל לנגן מהבייטים הראשונים)
  *   POST /api/call/realtime       — 🎙️ ‎{ callId }‎ ← מפתח זמני לשיחה בזמן אמת (OpenAI Realtime) ‎{ secret, model }‎; 204 — השיחה הרגילה
- *   POST /api/call/:id/bot        — 🎙️ הכלי ‎ask_bot‎: ‎{ text }‎ ← ‎{ lines, hangup }‎ (מה שהבוט כתב, נקי)
+ *   POST /api/call/:id/bot        — 🎙️ הכלי ‎ask_bot‎: ‎{ text, heard }‎ (‎heard‎ — התמלול המדויק, קודם) ← ‎{ lines, hangup }‎ (מה שהבוט כתב, נקי)
+ *   POST /api/call/:id/may-end    — 🎙️ הכלי ‎end_call‎: ‎{ said }‎ ← ‎{ ok }‎ (רק כשהעובד נפרד במילים)
  *   POST /api/call/:id/voice      — 🎙️ הכלי ‎set_voice‎: ‎{ speed, gender, pause, address }‎ ← ‎{ voice }‎
  *
  * רק מי שברשימת "מי יכול להתקשר" (‎voice_call_users‎ — ריק = מנהל המערכת הראשי בלבד), ורק כעצמו. הבוט עושה
@@ -91,8 +92,9 @@ function register(router) {
 
   router.post('/api/call/:id/end', async (req, res, ctx) => {
     const x = mine(ctx);
+    const b = await readJson(req).catch(() => ({}));
     live.delete(x.call.id);
-    await WaCall.end(x.call);
+    await WaCall.end(x.call, { reason: String(b?.reason ?? '') });
     sendJson(res, 200, { ok: true });
   });
 
@@ -127,11 +129,18 @@ function register(router) {
     try {
       // מה שהבוט אומר בתור — חוזר לכלי בלבד (לא גם ל"ברקע": אחרת המודל אומר אותו פעמיים — באג 17.12.26)
       x.call.speak = null;
-      const lines = await Claude.forUser(x.call.user.id, () => WaCall.botTurn(x.call, String(b.text ?? '').slice(0, 2000)));
+      const lines = await Claude.forUser(x.call.user.id, () => WaCall.botTurn(x.call, String(b.text ?? '').slice(0, 2000), String(b.heard ?? '').slice(0, 2000)));
       // מה שימשיך ברקע — לשליפה (‎/pending‎)
       x.call.speak = (text, kind) => x.pending.push({ text, kind, voice: x.call.voice });
       sendJson(res, 200, { lines, hangup: Boolean(x.call.hangup) });
     } finally { release(); }
+  });
+
+  // 🎙️ ‎end_call‎ — מותר רק כשהעובד נפרד במילים (‎WaCall.mayEnd‎); אחרת ממשיכים
+  router.post('/api/call/:id/may-end', async (req, res, ctx) => {
+    mine(ctx);
+    const b = await readJson(req);
+    sendJson(res, 200, { ok: WaCall.mayEnd(b.said) });
   });
 
   // 🎙️ ‎set_voice‎ — הקול והקצב שהעובד ביקש (נשמר לשיחות הבאות)

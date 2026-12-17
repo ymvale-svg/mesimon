@@ -246,10 +246,12 @@ const realtimeSession = (call) => VoiceHost.realtimeSession({ voice: call.voice,
  * ‎ask_bot‎ — מה שהעובד אמר, ישר לבוט (כמו ‎hear‎ בלי שכבת ה-AI: המודל כבר הבין). התשובה — הטקסט שהבוט כתב, נקי,
  * עם האפשרויות; המודל אומר אותה בקול. ‎{ lines: [{ text, kind }], hangup }‎.
  */
-async function botTurn(call, text) {
+async function botTurn(call, text, heard = '') {
   const out = [];
   if (!call || call.ended) return out;
-  const t = String(text ?? '').trim();
+  // 🎧 מה שהעובד אמר, מהתמלול המדויק (‎gpt-4o-transcribe‎) — קודם לניסוח של המודל, ששומע פחות טוב (באג 17.12.26,
+  // ישראל: "אמרתי את זה בצורה מאוד ברורה")
+  const t = String(heard || text || '').trim();
   if (!t) return out;
   call.raw = true;
   call.asked = false;
@@ -271,8 +273,15 @@ function setVoice(call, v = {}) {
   return call.voice;
 }
 
-/** סוף השיחה: מה שעוד רץ ברקע — לוואטסאפ; סיכום של מה שבוצע — בוואטסאפ; שורה ביומן */
-async function end(call) {
+/*
+ * 🎙️ ‎end_call‎ — רק כשהעובד נפרד במילים (באג 17.12.26, ישראל: "הוא ניתק ככה באמצע"): המודל לא מנתק מעצמו — אחרי תקלה,
+ * שקט או משפט שלא הובן.
+ */
+const FAREWELL = /(^|\s)(זהו|ביי|באי|להתראות|סיימתי|סיימנו|תנתק|לנתק|לסיים|סיים את השיחה|יום טוב|לילה טוב|שבוע טוב|נדבר|זה הכל|זה הכול|אין עוד|לא צריך עוד|תודה רבה|תודה)(?=$|[\s.,!?])/;
+const mayEnd = (said) => FAREWELL.test(String(said ?? '').trim());
+
+/** סוף השיחה: מה שעוד רץ ברקע — לוואטסאפ; סיכום של מה שבוצע — בוואטסאפ; שורה ביומן (עם הסיבה, כשידועה) */
+async function end(call, { reason = '' } = {}) {
   if (!call || call.ended) return;
   call.ended = true;
   calls.delete(call.id);
@@ -280,7 +289,7 @@ async function end(call) {
   lastCalls.set(call.user.id, { at: Date.now(), recent: call.recent.filter((x) => x.who !== 'note').slice(-12) });
   const sec = Math.round((Date.now() - call.startedAt) / 1000);
   log({ channel: 'private', chatId: call.chatId, userId: call.user.id, who: call.user.full_name, text: '[📞 שיחה]', action: 'voice_call', status: 'ok',
-    result: `השיחה הסתיימה · ${sec} שנ׳ · ${call.turns} משפטים · ${call.done.length} פעולות` });
+    result: `השיחה הסתיימה · ${sec} שנ׳ · ${call.turns} משפטים · ${call.done.length} פעולות${reason ? ` · ${String(reason).slice(0, 120)}` : ''}` });
   if (!call.done.length) return;
   // רק מה שבוצע — בלי היסטוריית השיחה
   await sendText(call.chatId, `📞 *בשיחה עם הבוט:*\n${call.done.map((d) => `✅ ${d}`).join('\n')}`)
@@ -289,4 +298,4 @@ async function end(call) {
 
 const active = () => [...calls.values()];
 
-module.exports = { open, hear, end, active, allowed, callCompanies, botTurn, setVoice, realtimeSession, NOT_REGISTERED, MORE, MORES };
+module.exports = { open, hear, end, active, allowed, callCompanies, botTurn, setVoice, realtimeSession, mayEnd, NOT_REGISTERED, MORE, MORES };

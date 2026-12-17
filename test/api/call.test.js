@@ -79,5 +79,8 @@ test('🎙️ שיחה בזמן אמת — בלי מפתח בשרת: 204 (השי
   assert.equal(v.status, 200);
   assert.equal(v.json.voice.speed, 1.3);
   assert.equal(v.json.voice.gender, '', 'ערך לא מוכר — לא נשמר');
-  await srv.api('POST', `/api/call/${callId}/end`, { cookie });
+  const no = await srv.api('POST', `/api/call/${callId}/may-end`, { cookie, body: { said: 'קולר מים 20 ליטר' } });
+  assert.equal(no.json.ok, false, 'לא נפרד — לא מנתקים');
+  assert.equal((await srv.api('POST', `/api/call/${callId}/may-end`, { cookie, body: { said: 'זהו, תודה' } })).json.ok, true);
+  assert.equal((await srv.api('POST', `/api/call/${callId}/end`, { cookie, body: { reason: 'העובד נפרד' } })).status, 200);
 });
