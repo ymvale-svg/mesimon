@@ -305,3 +305,13 @@ test('matchProjects — לא משנה את הרשימה המקורית', () => {
   Priority.matchProjects(list, 'אלעד');
   assert.deepEqual(list, [{ code: 'A', des: 'אלעד' }]);
 });
+
+// 🛠 יומן 17.12.26: "לתקן את התשלום לשוטף 15. תאריך תשלום 15.1.27" בטיוטא — "אני יכול לתקן כאן רק את שורות הטבלה".
+// "לשוטף" (עם ל) לא זוהה כתנאי תשלום, והבקשה הגיעה ל-AI במקום לעדכון הטיוטא
+test('payFromText — עם אות שימוש: "לשוטף 15", "בשוטף 30", "ושוטף"', () => {
+  assert.equal(Priority.payFromText('לתקן את התשלום לשוטף 15. תאריך תשלום 15.1.27').code, '02');
+  assert.equal(Priority.payFromText('תעביר בשוטף 30').code, '03');
+  assert.equal(Priority.payFromText('תשנה לשוטף').code, '01');
+  assert.equal(Priority.payFromText('לשוטף+60').code, '05');
+  assert.equal(Priority.payFromText('תשלום 15.1.27'), null, 'תאריך לבד — לא תנאי תשלום');
+});

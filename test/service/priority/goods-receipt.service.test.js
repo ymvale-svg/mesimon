@@ -1603,3 +1603,21 @@ test('⚠️ כל השורות נדחו מאותה סיבה בפריוריטי �
   assert.match(r.text, /2 השורות לא נקלטו/);
   assert.match(r.text, /חובה לצרף תעודת משלוח חתומה/);
 });
+
+// 🛠 יומן 17.12.26: בטיוטא — "לתקן את התשלום לשוטף 15. תאריך תשלום 15.1.27" נענה "אני יכול לתקן כאן רק את שורות הטבלה"
+test('טיוטא: "לתקן את התשלום לשוטף 15" — תנאי התשלום מתעדכנים בטיוטא בפריוריטי', async (t) => {
+  H.companies(t, 'test11');
+  const u = H.worker();
+  const pr = priority(t);
+  ai(t, doc());
+  const { say } = H.chat(t, u);
+  await toProject(say);
+  await say('נהריה מגרש 12');
+  let r = await say(BTN.done);
+  assert.match(r.text, /טיוטא לבדיקה/);
+  r = await say('לתקן את התשלום לשוטף 15. תאריך תשלום 15.1.27');
+  assert.doesNotMatch(r.text, /רק את שורות הטבלה/);
+  const w = pr.wrote('setHeader').find((x) => x.args?.[2]?.MED_MXPAYCODE);
+  assert.ok(w, `setHeader עם תנאי תשלום: ${JSON.stringify(pr.writes.map((x) => x.name))}`);
+  assert.equal(w.args[2].MED_MXPAYCODE, '02');
+});

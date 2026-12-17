@@ -818,13 +818,14 @@ function dueDate(code, docDate) {
 
 function payFromText(text) {
   const t = String(text ?? '').replace(/["'״׳]/g, '');
-  const m = t.match(/(?:^|[\s,])(?:שוטף|ש)\s*(?:\+|פלוס)?\s*(\d{1,3})(?!\d)/);
+  // "לשוטף 15", "בשוטף 30" — אות שימוש לפני "שוטף" (יומן 17.12.26: "לתקן את התשלום לשוטף 15" לא זוהה בטיוטא)
+  const m = t.match(/(?:^|[\s,])(?:[לבו]?שוטף|ש)\s*(?:\+|פלוס)?\s*(\d{1,3})(?!\d)/);
   if (m) {
     const days = Number(m[1]);
     const p = PAY_TERMS.find((x) => x.days === days);
     return p ? p : { unknown: days };
   }
-  if (/(?:^|[\s,])שוטף(?:$|[\s,.!])/.test(t)) return payTerm('01');
+  if (/(?:^|[\s,])[לבו]?שוטף(?:$|[\s,.!])/.test(t)) return payTerm('01');
   return null;
 }
 
