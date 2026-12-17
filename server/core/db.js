@@ -1035,7 +1035,7 @@ CREATE INDEX IF NOT EXISTS idx_payment_items_stage ON payment_items(org_id, stag
 
 /*
  * 🧾 יומן הפעולות הכספיות בלוח התשלומים (‎priority/finance-audit.js‎, #376): מי, מתי, איזו חברה, מה (‎action‎:
- * payment-draft · mark-paid · unmark-paid · supplier-invoice · export-xlsx · close-run · reopen-run), השורה / המסמך, הסכום, הספק (קוד) וחשבון הבנק — ממוסך
+ * payment-draft · mark-paid · unmark-paid · supplier-invoice · export-xlsx · close-run · reopen-run · move-pay-day), השורה / המסמך, הסכום, הספק (קוד) וחשבון הבנק — ממוסך
  * (4 הספרות האחרונות בלבד). ‎status‎: ok, או ‎error:<קוד>‎ כשהפעולה נכשלה. רק מוסיפים — לא עורכים ולא מוחקים (נאכף ב-DB).
  * ‎user_id‎ בלי מפתח זר — מחיקת משתמש לא נוגעת ביומן (השם נשמר ב-‎user_name‎).
  */

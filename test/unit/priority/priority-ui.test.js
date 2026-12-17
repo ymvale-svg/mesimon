@@ -186,12 +186,16 @@ test('תשלומים — המועד: בלי "באיחור" / "לא שולם" מ�
   const dayCell = pay.slice(pay.indexOf('const dayCell'), pay.indexOf('const firstCol'));
   assert.doesNotMatch(dayCell, /באיחור|לא שולם/);
   assert.doesNotMatch(pay, /<span class="pill p-bad">באיחור<\/span>/);
-  assert.match(dayCell, /r\.canConfirm \? `<button type="button" class="pay-date num" data-ref=/);
+  assert.match(dayCell, /r\.canMove \? `<button type="button" class="pay-date num" data-ref=/);
   // בלי "נדחה / הוקדם מ-…" מתחת לתאריך (06.12.26) — המקורי רק בחלונית
   assert.doesNotMatch(dayCell, /נדחה|הוקדם|pay-moved/);
   assert.match(dayCell, /data-orig="\$\{esc\(i\.movedFrom \|\| ''\)\}"/);
   // החלונית: 8 חודשים מה-15 הקרוב; חזרה למקור; ‎POST /move‎ (‎movePayDay‎ — מי העביר ומתי, לכולם)
-  assert.match(pay, /const months = move15s\(\);/); // 8 חודשים מה-15 הקרוב, לא מועד שעבר (16.12.26)
+  assert.match(pay, /const months = move15s\(\)\.filter\(\(m\) => !later \|\| !cur \|\| m > cur\);/); // 8 חודשים מה-15 הקרוב, לא מועד שעבר (16.12.26); מנהל מחלקה — רק אחרי הנוכחי
+  // 👔 מנהל מחלקה (17.12.26) — רק לדחות; "חזרה למועד המקורי" רק כשהדחייה של מנהל
+  assert.match(dayCell, /data-reset="\$\{r\.canMove === 'all' \|\| i\.moved\?\.mgr \? '1' : ''\}"/);
+  assert.match(pay, /const reset = orig && b\.dataset\.reset;/);
+  assert.match(pay, /לדחות את התשלום לחודש/);
   assert.doesNotMatch(pay, /class="pay-move small"/, 'במקום הרשימה הנפתחת — לחיצה על התאריך');
   assert.match(pay, /חזרה למועד המקורי/);
   assert.match(pay, /api\('POST', '\/api\/priority\/payments\/move', \{ ref: b\.dataset\.ref, to: m\.dataset\.m \}\)/);
@@ -213,7 +217,7 @@ test('תשלומים — המועד: בלי "באיחור" / "לא שולם" מ�
   assert.match(pay, /const icoBtn = [^\n]*class="pay-ico \$\{cls\}"[^\n]*aria-label="\$\{label\}">\$\{ui\(icon\)\}<\/button>/);
   // באותה שורה עם התאריך / עם ההצעה — לא בשורה נפרדת מתחת (16.12.26: "פרופורציונלי, לא בשתי שורות")
   assert.match(pay, /\$\{dayCell\(i, dayActs\(i\)\)\}/);
-  assert.match(pay, /<div class="pay-dayrow">\$\{r\.canConfirm \? `<button type="button" class="pay-date num"[\s\S]*?\$\{tail\}<\/div>/);
+  assert.match(pay, /<div class="pay-dayrow">\$\{r\.canMove \? `<button type="button" class="pay-date num"[\s\S]*?\$\{tail\}<\/div>/);
   assert.match(pay, /<div class="pay-dayrow">\$\{payCell\(i\)\}\$\{r\.canConfirm \? sugActs\(i\) : ''\}<\/div>/);
   assert.match(css, /\.pay-dayrow \{[^}]*display: flex[^}]*align-items: center/);
   assert.match(css, /\.pay-ico \{[^}]*width: 24px; height: 24px/);

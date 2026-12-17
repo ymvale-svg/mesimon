@@ -850,7 +850,7 @@ async function report(actor, f = {}) {
       const mv = moved[it.ref];
       const x0 = mv && it.payDay !== mv.to ? { ...it, movedFrom: it.payDay, payDay: mv.to } : it;
       // מי העביר ומתי — לכולם ("הועבר מ-… · רבקה · 03.12")
-      const x = mv && x0.movedFrom ? { ...x0, moved: { from: x0.movedFrom, by: nameOf(mv.by), at: String(mv.at ?? '').slice(0, 10) } } : x0;
+      const x = mv && x0.movedFrom ? { ...x0, moved: { from: x0.movedFrom, by: nameOf(mv.by), at: String(mv.at ?? '').slice(0, 10), ...(mv.mgr ? { mgr: true } : {}) } } : x0;
       return { ...x, bucket: bucketOf(x.payDay, run), mine: mine.is(x), inProject: proj.has(x.company, x.project?.code, x.project?.name),
         initiatorName: x.initiatorName || x.initiator };
     });
@@ -905,6 +905,8 @@ async function report(actor, f = {}) {
     toPayment: ToPayment.allowed(actor) && view === 'pending' ? { kinds: ToPayment.KINDS, made: ToPayment.paymentsFor(shown.map((i) => i.ref)) } : null,
     // ✅ "שולם" ביד / להחזיר — לכספים ולמנהל המערכת; 📅 להעביר שורה ל-15 אחר — גם
     canConfirm: ToInvoice.allowed(actor),
+    // 👔 מנהל מחלקה — לדחות תשלום ל-15 מאוחר יותר, כל עוד הרשימה ל-15 הקרוב פתוחה (‎movePayDay‎): ‎'all'‎ / ‎'later'‎ / ‎''‎
+    canMove: moveRight(actor, f.today ?? todayIL()),
     // 🔒 סגירת הרשימה ל-15 — המצב (לכולם, בלי מי סגר למי שלא כספים) והכפתור (רק לכספים)
     runClose: (() => { const c = closeInfo(f.today ?? todayIL(), data.items); return c && !ToInvoice.allowed(actor) ? { run: c.run } : c; })(),
     // 🔗 סגירת חשבוניות — ההגדרות של התזכורת לספקים (פעילה, מאיזו תיבה, מאיזה יום, כל כמה ימים)
@@ -971,24 +973,44 @@ function rejectGuess(actor, ref) {
 }
 
 /**
- * 📅 להעביר שורה ל-15 אחר — רק לכספים (ישיבה 03.12.26): "שוטף + 45" מחושב מתאריך הקבלה, ולפעמים התשלום שייך ל-15 הקודם (או
+ * 📅 להעביר שורה ל-15 אחר — כספים (ישיבה 03.12.26): "שוטף + 45" מחושב מתאריך הקבלה, ולפעמים התשלום שייך ל-15 הקודם (או
  * שנכנס בטעות ל-15 הבא). ‎to‎ — ‎YYYY-MM-15‎; ריק — חזרה למועד המחושב. נשמר (‎payments_pay_day_moved‎) וגובר על החישוב בכל רענון,
  * גם ל"לא שולם ב-15".
+ * 👔 מנהל מחלקה (17.12.26, ישראל): רק לדחות (ל-15 מאוחר יותר) שורה שהוא רואה (שלו ושל העובדים שלו), וכל עוד הרשימה ל-15 הקרוב
+ * לא נסגרה על ידי הכספים. "חזרה למועד המקורי" — רק כשהדחייה הנוכחית שלו (או של מנהל אחר), לא של הכספים. נרשם ביומן הפעולות הכספיות.
  */
 const MOVED = 'payments_pay_day_moved';
 const movedMap = () => D.getSetting(MOVED, {}) ?? {};
-async function movePayDay(actor, ref, to = '') {
+/** מנהל מחלקה — רשום כמנהל של מחלקה כלשהי (מסך המחלקות) */
+const managesDept = (actor) => Boolean(actor?.type === 'user' && D.get('SELECT 1 FROM departments WHERE manager_user_id = ? LIMIT 1', Number(actor.id) || 0));
+/** הרשימה ל-15 הקרוב עוד פתוחה (הכספים לא סגרו אותה) */
+const runOpen = (today = todayIL()) => activeClose(today)?.run !== nextRun(today);
+/** מי יכול להזיז: ‎'all'‎ — כספים ומנהל מערכת; ‎'later'‎ — מנהל מחלקה, רק לדחות ורק כשהרשימה פתוחה; ‎''‎ — אף אחד */
+function moveRight(actor, today = todayIL()) {
+  if (ToInvoice.allowed(actor)) return 'all';
+  return managesDept(actor) && runOpen(today) ? 'later' : '';
+}
+async function movePayDay(actor, ref, to = '', { today = todayIL() } = {}) {
   const fail = (m, status) => { const e = new Error(m); e.status = status; throw e; };
-  if (!ToInvoice.allowed(actor)) fail('רק מחלקת כספים / הנהלת החשבונות ומנהל המערכת', 403);
+  const finance = ToInvoice.allowed(actor);
+  const manager = !finance && managesDept(actor);
+  if (!finance && !manager) fail('רק מחלקת כספים / הנהלת החשבונות, מנהל המערכת ומנהלי מחלקות', 403);
+  if (manager && !runOpen(today)) fail('הרשימה ל-15 נסגרה על ידי הכספים — להזזת תשלום יש לפנות למחלקת הכספים', 403);
   const row = D.get('SELECT ref, stage, pay_day, data FROM payment_items WHERE org_id = ? AND ref = ?', ORG, String(ref ?? ''));
   if (!row) fail('השורה לא נמצאה — לרענן את הלוח', 404);
+  if (manager && !viewer(actor).sees({ ...json(row.data, {}), ref: row.ref })) fail('אפשר להזיז רק תשלומים של המחלקה שלך', 403);
   if (row.stage !== 'open') fail('השורה כבר לא ממתינה לתשלום — לרענן את הלוח', 409);
   const target = String(to ?? '').trim();
   if (target && !/^\d{4}-(0[1-9]|1[0-2])-15$/.test(target)) fail('מועד לא תקין — רק ה-15 בחודש', 400);
   const all = movedMap();
   const calc = all[row.ref]?.from ?? (json(row.data, {}).payDay || row.pay_day);
+  if (manager) {
+    const cur = row.pay_day || calc;
+    if (!target && all[row.ref] && !all[row.ref].mgr) fail('את המועד קבעה מחלקת הכספים — לשינוי יש לפנות אליה', 403);
+    if (target && !(target > cur)) fail('מנהל מחלקה יכול רק לדחות תשלום ל-15 מאוחר יותר', 403);
+  }
   if (!target || target === calc) delete all[row.ref];
-  else all[row.ref] = { to: target, from: calc, by: actor.id, at: D.nowIso() };
+  else all[row.ref] = { to: target, from: calc, by: actor.id, at: D.nowIso(), ...(manager ? { mgr: true } : {}) };
   D.setSetting(MOVED, all);
   const day = all[row.ref]?.to ?? calc;
   const data = { ...json(row.data, {}), payDay: day };
@@ -996,7 +1018,8 @@ async function movePayDay(actor, ref, to = '') {
   if (all[row.ref]) { data.movedFrom = calc; delete data.deferredFrom; delete data.closedRun; } else delete data.movedFrom;
   D.run('UPDATE payment_items SET pay_day = ?, data = ? WHERE ref = ?', day, JSON.stringify(data), row.ref);
   if (cache) cache.items = cache.items.map((it) => (it.ref === row.ref ? { ...it, payDay: day, movedFrom: all[row.ref] ? calc : undefined, deferredFrom: all[row.ref] ? undefined : it.deferredFrom, closedRun: all[row.ref] ? undefined : it.closedRun } : it));
-  console.log(`[משימון] תשלומים: ${row.ref} הועבר ל-${day} (משתמש ${actor.id})`);
+  if (manager) FinanceAudit.record({ actor, action: 'move-pay-day', company: data.company ?? '', ref: row.ref, doc: data.docno ?? '', amount: data.amount ?? null, supplier: data.supplier?.code ?? '' });
+  console.log(`[משימון] תשלומים: ${row.ref} הועבר ל-${day} (${manager ? 'מנהל מחלקה ' : ''}משתמש ${actor.id})`);
   return { ref: row.ref, payDay: day, movedFrom: all[row.ref] ? calc : '' };
 }
 
