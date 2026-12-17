@@ -92,9 +92,11 @@ const GOODS_SCHEMA = {
     doc_date: { type: 'string', description: 'תאריך המסמך, YYYY-MM-DD. לא ידוע — ריק' },
     refs: { type: 'array', items: { type: 'string' }, description: 'מספרי תעודות משלוח / הזמנות רכש שהמסמך מפנה אליהם (עד 10). אין — רשימה ריקה' },
     net: { type: 'number', description: 'הסכום לפני מע"מ, בשקלים. לא ידוע — 0' },
-    allocation: { type: 'string', description: 'מספר הקצאה ("חשבונית ישראל", מרשות המסים) כפי שמודפס בחשבונית — ספרות בלבד. אין — ריק' }
+    allocation: { type: 'string', description: 'מספר הקצאה ("חשבונית ישראל", מרשות המסים) כפי שמודפס בחשבונית — ספרות בלבד. אין — ריק' },
+    // 🧾 רק חשבונית מס מתקזזת במע"מ (17.12.26): חשבון תקופתי של בזק, חשבון עסקה, דרישת תשלום — לא נפתחת מהם חשבונית ספק
+    tax_invoice: { type: 'boolean', description: 'האם המסמך הוא חשבונית מס (או חשבונית מס קבלה). false — חשבון תקופתי, חשבון עסקה, דרישת תשלום, או מסמך שכתוב עליו "אינו מהווה חשבונית מס"' }
   },
-  required: ['kind', 'filename', 'supplier', 'supplier_vat', 'doc_number', 'total', 'doc_date', 'refs', 'net', 'allocation'],
+  required: ['kind', 'filename', 'supplier', 'supplier_vat', 'doc_number', 'total', 'doc_date', 'refs', 'net', 'allocation', 'tax_invoice'],
   additionalProperties: false
 };
 
@@ -113,15 +115,16 @@ function goodsDocFrom(user, meta, mail, goods) {
   if (!att || !(DOC_MIME.test(att.mime ?? '') || DOC_NAME.test(att.filename ?? ''))) return false;
   D.run(
     `INSERT OR IGNORE INTO mail_goods_docs (user_id, gmail_id, box, kind, filename, mime, supplier, from_name, from_email, subject, status, created_at,
-       vat, doc_number, total, doc_date, refs, net, allocation)
-     VALUES (?,?,?,?,?,?,?,?,?,?, 'pending', ?, ?,?,?,?,?,?,?)`,
+       vat, doc_number, total, doc_date, refs, net, allocation, tax_invoice)
+     VALUES (?,?,?,?,?,?,?,?,?,?, 'pending', ?, ?,?,?,?,?,?,?,?)`,
     user.id, meta.gmailId, meta.box ?? 0, goods.kind, att.filename, att.mime ?? '', String(goods.supplier ?? '').slice(0, 120),
     meta.fromName ?? '', meta.fromEmail ?? '', String(meta.subject ?? '').slice(0, 300), D.nowIso(),
     String(goods.supplier_vat ?? '').replace(/\D/g, '').slice(0, 12), String(goods.doc_number ?? '').trim().slice(0, 30),
     Number(goods.total) > 0 ? Math.round(Number(goods.total) * 100) / 100 : null,
     /^\d{4}-\d{2}-\d{2}$/.test(String(goods.doc_date ?? '')) ? goods.doc_date : '',
     JSON.stringify((Array.isArray(goods.refs) ? goods.refs : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 10)),
-    Number(goods.net) > 0 ? Math.round(Number(goods.net) * 100) / 100 : null, String(goods.allocation ?? '').replace(/\D/g, '').slice(0, 20)
+    Number(goods.net) > 0 ? Math.round(Number(goods.net) * 100) / 100 : null, String(goods.allocation ?? '').replace(/\D/g, '').slice(0, 20),
+    goods.tax_invoice === true ? 1 : goods.tax_invoice === false ? 0 : null
   );
   return true;
 }
