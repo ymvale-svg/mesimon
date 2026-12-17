@@ -30,12 +30,12 @@ test('אפשרויות — "אפשר לומר: א, ב, או ג"', () => {
   assert.equal(V.toSpeech('לאיזה פרויקט?', ['חדרה', 'עפולה', 'פרויקט אחר']).text, 'לאיזה פרויקט? אפשר לומר: חדרה, עפולה, או פרויקט אחר.');
 });
 
-test('תשובה ארוכה — ההתחלה בדיבור, והמלאה בוואטסאפ (full)', () => {
+test('תשובה ארוכה — העיקר בדיבור, "ויש עוד", ובלי לשלוח לוואטסאפ', () => {
   const long = Array.from({ length: 20 }, (_, i) => `משימה מספר ${i + 1} בפרויקט הגפן`).join('\n');
   const s = V.toSpeech(long);
-  assert.equal(s.full, true);
+  assert.equal(s.full, false);
   assert.ok(s.text.length <= V.MAX_SPOKEN);
-  assert.match(s.text, /שלחתי לך בוואטסאפ\.$/);
+  assert.match(s.text, /ויש עוד\.$/);
   assert.match(s.text, /^משימה מספר 1 בפרויקט הגפן\./);
 });
 

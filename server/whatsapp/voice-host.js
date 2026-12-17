@@ -23,9 +23,10 @@ const VOICE_PREFS = {
   properties: {
     speed: { type: 'string', enum: ['', 'slower', 'faster', 'normal'] },
     gender: { type: 'string', enum: ['', 'female', 'male'] },
-    style: { type: 'string' }
+    style: { type: 'string' },
+    pause: { type: 'string', enum: ['', 'longer', 'shorter', 'normal'] }
   },
-  required: ['speed', 'gender', 'style'],
+  required: ['speed', 'gender', 'style', 'pause'],
   additionalProperties: false
 };
 const FRONT_SCHEMA = {
@@ -51,9 +52,17 @@ const transcript = (recent) => (recent ?? []).slice(-RECENT).map((x) => `${x.who
 const skill = () => fs.readFileSync(SKILL, 'utf8');
 const clean = (s) => VoiceSpeech.plain(String(s ?? ''));
 
-/** בקשה לשנות את הקול ← ההעדפות החדשות של השיחה (מהירות 0.8–1.6, מגדר, סגנון חופשי) */
+/*
+ * בקשה לשנות את הקול ← ההעדפות החדשות של השיחה (מהירות 0.8–1.6, מגדר, סגנון חופשי), ו-‎pause‎ — כמה שניות שקט
+ * עד שהמשפט של העובד נגמר (17.12.26, ישראל: "שיחה כמו בין אנשים — מקסימום שנייה; מי שצריך רווחים ארוכים יגיד, והבוט
+ * יזכור"; 0.7 קטע באמצע משפט — "קוטע כל מילה"): 1 כברירת מחדל, 0.4–3. נשמר לעובד (‎user_prefs.callVoice‎) לשיחה הבאה.
+ */
+const PAUSE = 1;
 function applyVoice(prefs = {}, v = {}) {
-  const next = { speed: prefs.speed ?? 1.15, gender: prefs.gender ?? '', style: prefs.style ?? '' };
+  const next = { speed: prefs.speed ?? 1.15, gender: prefs.gender ?? '', style: prefs.style ?? '', pause: prefs.pause ?? PAUSE };
+  if (v.pause === 'longer') next.pause = Math.min(3, +(next.pause + 0.6).toFixed(1));
+  if (v.pause === 'shorter') next.pause = Math.max(0.4, +(next.pause - 0.3).toFixed(1));
+  if (v.pause === 'normal') next.pause = PAUSE;
   if (v.speed === 'faster') next.speed = Math.min(1.6, +(next.speed + 0.15).toFixed(2));
   if (v.speed === 'slower') next.speed = Math.max(0.8, +(next.speed - 0.15).toFixed(2));
   if (v.speed === 'normal') next.speed = 1.15;
@@ -61,7 +70,7 @@ function applyVoice(prefs = {}, v = {}) {
   if (v.style) next.style = String(v.style).slice(0, 200);
   return next;
 }
-const voiceChanged = (v) => Boolean(v && (v.speed || v.gender || v.style));
+const voiceChanged = (v) => Boolean(v && (v.speed || v.gender || v.style || v.pause));
 
 /**
  * ‎{ route: 'bot'|'host', text, reply, end, voice }‎ — ‎text‎ לבוט, ‎reply‎ לומר עכשיו (ב-‎host‎ — התשובה; ב-‎bot‎ — התנצלות

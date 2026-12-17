@@ -47,7 +47,7 @@ test('פתיחה — ברכה בשם, והשיחה פעילה', (t) => {
   user({ phone: '972504100001' });
   const r = Call.open('050-4100001');
   assert.equal(r.ok, true);
-  assert.equal(r.text, 'שלום דני, כאן הבוט של משימון. במה אפשר לעזור?');
+  assert.equal(r.text, 'שלום, במה אפשר לעזור היום?');
   assert.ok(Call.active().includes(r.call));
   return Call.end(r.call);
 });
@@ -105,7 +105,7 @@ test('תוך כדי עבודה — משפט התקדמות מיד, פעם אחת
   // הסיכום — בוואטסאפ, אחרי הניתוק
   await Call.end(call);
   assert.equal(wa.texts().length, 1);
-  assert.match(wa.texts()[0], /מהשיחה עכשיו/);
+  assert.match(wa.texts()[0], /בשיחה עם הבוט/);
   assert.match(wa.texts()[0], /✅ המייל נשלח לדני כהן/);
 });
 
@@ -141,7 +141,7 @@ test('עבודה ברקע שמסתיימת אחרי הניתוק — לוואט�
   assert.deepEqual(wa.texts(), ['הדוח מוכן']);
 });
 
-test('תשובה ארוכה — ההתחלה נאמרת, והמלאה נשלחת בוואטסאפ', async (t) => {
+test('תשובה ארוכה — העיקר נאמר, ושום דבר לא נשלח לוואטסאפ (הצ\'אט מקבל רק מה שבוצע)', async (t) => {
   const wa = Fakes.whatsapp(t);
   user({ phone: '972504100007' });
   const { call } = Call.open('0504100007');
@@ -149,8 +149,8 @@ test('תשובה ארוכה — ההתחלה נאמרת, והמלאה נשלחת
   t.mock.method(Bot, 'handleDirect', async (msg) => { await Base.sendText(msg.chatId, long); });
   const out = await Call.hear(call, 'מה פתוח בפרויקט הגפן');
   await new Promise((r) => setImmediate(r));
-  assert.match(out[0].text, /את הפרטים המלאים שלחתי לך בוואטסאפ\.$/);
-  assert.deepEqual(wa.texts(), [long]);
+  assert.match(out[0].text, /ויש עוד\.$/);
+  assert.deepEqual(wa.texts(), []);
   await Call.end(call);
 });
 
@@ -333,13 +333,13 @@ test('"תדבר מהר יותר" / "קול של אישה" — הקול של הש
   user({ phone: '972504100061' });
   const { call } = Call.open('0504100061');
   assert.equal(call.voice.speed, 1.15, 'ברירת המחדל — קצב של אנשים, לא איטי');
-  Fakes.claude(t, () => ({ route: 'host', text: '', reply: 'בסדר, מדבר מהר יותר.', end: false, voice: { speed: 'faster', gender: 'female', style: '' } }));
+  Fakes.claude(t, () => ({ route: 'host', text: '', reply: 'בסדר, מדבר מהר יותר.', end: false, voice: { speed: 'faster', gender: 'female', style: '', pause: '' } }));
   const seen = [];
   t.mock.method(Bot, 'handleDirect', async (msg) => { seen.push(msg); });
   const out = await Call.hear(call, 'תדבר יותר מהר ובקול של אישה');
   assert.equal(seen.length, 0);
   assert.equal(out[0].text, 'בסדר, מדבר מהר יותר.');
-  assert.deepEqual(call.voice, { speed: 1.3, gender: 'female', style: '' });
+  assert.deepEqual(call.voice, { speed: 1.3, gender: 'female', style: '', pause: 1 });
   await Call.end(call);
 });
 
@@ -389,4 +389,37 @@ test('⚡ בקשת עבודה ברורה — ישר לבוט, בלי AI לפני
   assert.equal(ai.calls.length, 0, 'בלי AI בכלל');
   assert.match(out[0].text, /לשלוח את הדרישה לאישור\?/);
   await Call.end(call);
+});
+
+test('"תן לי זמן לסיים" — מחכה יותר לסוף משפט, ונזכר בשיחה הבאה (17.12.26)', async (t) => {
+  Fakes.whatsapp(t);
+  const u = user({ phone: '972504100064' });
+  let { call } = Call.open('0504100064');
+  assert.equal(call.voice.pause, 1, 'ברירת המחדל — שנייה, כמו בין אנשים');
+  Fakes.claude(t, () => ({ route: 'host', text: '', reply: 'בסדר, אחכה לך יותר.', end: false, voice: { speed: '', gender: '', style: '', pause: 'longer' } }));
+  await Call.hear(call, 'תן לי זמן לסיים את המשפט');
+  assert.equal(call.voice.pause, 1.6);
+  await Call.end(call);
+  ({ call } = Call.open('0504100064'));
+  assert.equal(call.voice.pause, 1.6, 'נזכר מהשיחה הקודמת');
+  assert.equal(D.userPrefs(u.id).callVoice.pause, 1.6);
+  await Call.end(call);
+});
+
+test('🔁 ניתוק וחזרה תוך חצי שעה — ממשיכים מאותו מקום: השאלה הפתוחה נשאלת שוב, וה"כן" עונה לה (17.12.26)', async (t) => {
+  Fakes.whatsapp(t);
+  user({ phone: '972504100065' });
+  let { call } = Call.open('0504100065');
+  t.mock.method(Bot, 'handleDirect', async (msg) => { await Base.sendButtons(msg.chatId, '📦 לשלוח את הדרישה לאישור?', [BTN.yes, BTN.no]); });
+  await Call.hear(call, 'תשלח את הדרישה');
+  await Call.end(call);
+  const r = Call.open('0504100065');
+  call = r.call;
+  assert.match(r.text, /^שלום שוב, ממשיכים מאיפה שעצרנו\. .*לשלוח את הדרישה לאישור\?$/);
+  assert.deepEqual(call.buttons, [BTN.yes, BTN.no]);
+  assert.ok(call.recent.some((x) => x.text === 'תשלח את הדרישה'), 'השיחה הקודמת בהקשר של ה-AI');
+  await Call.end(call);
+  const again = Call.open('0504100065');
+  assert.match(again.text, /^שלום שוב/, 'גם פעם שלישית');
+  await Call.end(again.call);
 });

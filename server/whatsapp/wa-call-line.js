@@ -119,9 +119,11 @@ async function incoming(conn, info) {
 /** זיהוי המשפטים — נוצר עם השיחה, לפני שהשמע עולה (‎onPcm‎ מגיע מיד) */
 function endpointerOf(c) {
   return new Audio.Endpointer({
+    // כמה שקט עד סוף משפט — לפי מה שהעובד ביקש (‎call.voice.pause‎, נשמר בין שיחות)
+    endMs: Math.round((c.call?.voice?.pause ?? 1) * 1000),
     // מדברים על הבוט — הוא שותק (וממשיך להקשיב)
     onSpeech: () => { if (c.speaking) { c.speech.length = 0; c.audio?.stop(); } },
-    onUtterance: (pcm) => { c.heard.push(pcm); void work(c); }
+    onUtterance: (pcm) => { c.heard.push(pcm); void work(c); if (c.call?.voice?.pause) c.ep.endMs = Math.round(c.call.voice.pause * 1000); }
   });
 }
 
