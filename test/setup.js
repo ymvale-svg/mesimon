@@ -69,6 +69,17 @@ for (const mod of [http, https]) {
 
 // טיימרים קבועים של השרת (ניקוי סשנים, רענון אסימונים…) לא מחזיקים את תהליך הבדיקה בחיים.
 // במקום ‎--test-force-exit‎, שקוטע את הדיווח ומעלים בדיקות מהספירה.
+// 📤 הדפסות של הקוד (‎console.log / info / debug‎) — ל-stderr, לא ל-stdout. ב-‎node --test‎ כל קובץ רץ בתהליך בן,
+// והתוצאות שלו עוברות לתהליך הראשי בזרם בינארי על ה-stdout, מעורב בכל מה שמודפס שם. ב-Node 22 המפענח של הזרם
+// שביר: שורת טקסט שמגיעה באותו מקטע מיד אחרי הודעה בינארית מפוענחת כהודעה, והקובץ כולו נכשל ב-
+// "Unable to deserialize cloned data due to invalid or unsupported version" (instinct-meta-ai.test.js, 17.12.26 —
+// אחרי "בוט הוואטסאפ חובר מחדש"; קורה רק בעומס של הריצה המלאה. ב-Node 24 תוקן). stderr נקרא כטקסט בלבד.
+// על האובייקט ‎console‎ עצמו — כך ‎t.mock.method(console, 'log')‎ ממשיך לעבוד.
+if (process.env.NODE_TEST_CONTEXT === 'child-v8') {
+  const toStderr = new console.Console({ stdout: process.stderr, stderr: process.stderr });
+  for (const fn of ['log', 'info', 'debug', 'dir', 'table']) console[fn] = toStderr[fn].bind(toStderr);
+}
+
 const realSetInterval = globalThis.setInterval;
 globalThis.setInterval = function unrefInterval(...args) {
   const t = realSetInterval.apply(this, args);

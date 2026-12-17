@@ -36,6 +36,8 @@ test('קובץ בדיקה שרץ לבד (בלי ‎--require ./test/setup.js‎)
   const root = path.join(__dirname, '..', '..');
   const env = { ...process.env };
   delete env.DATA_DIR; delete env.UPLOADS_DIR; delete env.PRIORITY_COMPANIES; delete env.NODE_OPTIONS;
+  // תהליך רגיל, לא קובץ בדיקה של ‎node --test‎ — ההדפסה שלו נשארת ב-stdout
+  delete env.NODE_TEST_CONTEXT;
   for (const helper of ['./test/helpers/db', './test/fakes']) {
     const out = execFileSync(process.execPath, ['-e',
       `require(${JSON.stringify(helper)}); const D = require('./server/core/db'); ` +
@@ -44,4 +46,33 @@ test('קובץ בדיקה שרץ לבד (בלי ‎--require ./test/setup.js‎)
     assert.ok(r.db.startsWith(os.tmpdir()), `${helper}: ${r.db}`);
     assert.equal(r.companies, '__none__', helper);
   }
+});
+
+test('הדפסות (console.log / info) — ל-stderr, לא ל-stdout: ב-Node 22 טקסט ב-stdout שובר את דיווח התוצאות לתהליך הראשי', () => {
+  // ‎node --test‎ מריץ כל קובץ בתהליך בן ומעביר את התוצאות בזרם בינארי על ה-stdout. טקסט שמתערב בו ("בוט הוואטסאפ
+  // חובר מחדש") הפיל את instinct-meta-ai.test.js בריצה המלאה: "Unable to deserialize cloned data" (17.12.26)
+  assert.equal(process.env.NODE_TEST_CONTEXT, 'child-v8', 'הבדיקה רצה כקובץ של node --test');
+  const out = [];
+  const err = [];
+  const realOut = process.stdout.write;
+  const realErr = process.stderr.write;
+  // החלפה סינכרונית ושחזור מיד — הדיווח של ‎node --test‎ כותב ל-stdout, ואסור לבלוע ממנו
+  process.stdout.write = (chunk) => { out.push(String(chunk)); return true; };
+  process.stderr.write = (chunk) => { err.push(String(chunk)); return true; };
+  try {
+    console.log('הודעה מהשרת');
+    console.info('עוד הודעה');
+  } finally {
+    process.stdout.write = realOut;
+    process.stderr.write = realErr;
+  }
+  assert.deepEqual(out, []);
+  assert.match(err.join(''), /הודעה מהשרת[\s\S]*עוד הודעה/);
+});
+
+test('t.mock.method(console, \'log\') — עדיין תופס את ההדפסה', (t) => {
+  const seen = [];
+  t.mock.method(console, 'log', (...a) => { seen.push(a.join(' ')); });
+  console.log('נתפס');
+  assert.deepEqual(seen, ['נתפס']);
 });
