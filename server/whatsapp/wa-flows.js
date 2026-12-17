@@ -32,6 +32,8 @@ const Agents = require('../agents').Agents;
 const Claude = require('../integrations').Claude;
 const Reminders = require('./reminders');
 const MailActions = require('../mail').MailActions;
+const ReplyWatch = require('../mail').ReplyWatch;
+const Ports = require('../core').Ports;
 const MeetingAudio = require('../meetings').MeetingAudio;
 const MeetingFollowup = require('../meetings').MeetingFollowup;
 const Meetings = require('../meetings').Meetings;
@@ -870,6 +872,28 @@ async function flowMeetingReminderRequest({ actor, out, state, t }) {
   return NEXT;
 }
 
+/*
+ * 📞 "תתקשר אליי כשאיציק עונה, ותקריא לי את המייל" (17.12.26): על המייל ששלחת ומחכה לתשובה (‎ReplyWatch.callMe‎ — לפי שם /
+ * נושא; אחרת האחרון). כשהתשובה מגיעה — הודעה עם קישור לשיחה, שנפתחת בהקראת התשובה.
+ */
+const CALL_ME = /(?:תתקשר|תתקשרי|תצלצל|תצלצלי|תחייג|תחייגי|תרים|תרימי)(?:\s+(?:לי|אליי|אלי))?(?:\s+(?:טלפון|שיחה))?\s+(?:כש|ברגע ש|מתי ש|אם)/;
+const CALL_WHEN_REPLY = /(?:עונה|יענה|תענה|יחזור|תחזור|עונים|יענו|ישיב|תשיב|תגיע תשובה|מגיעה תשובה|יש תשובה|תהיה תשובה|משיב|חוזר)/;
+async function flowCallMe({ actor, dry, out, t }) {
+  if (!CALL_ME.test(t)) return NEXT;
+  // רק למי שהשיחה הקולית פתוחה לו (‎voice_call_users‎) — אחרת זו לא בקשה שהבוט יודע לענות עליה
+  if (Ports.has('voiceCall') && !Ports.get('voiceCall').allowed(actor)) return NEXT;
+  const meta = (status, result) => ({ action: 'call_me', status, result });
+  if (!CALL_WHEN_REPLY.test(t)) {
+    return out('📞 אפשר לבקש שאתקשר כשמגיעה תשובה למייל ששלחת — למשל: "תתקשר אליי כשאיציק עונה".', {}, meta('unclear', 'לא תשובה למייל'));
+  }
+  const hint = t.replace(CALL_ME, ' ').replace(CALL_WHEN_REPLY, ' ');
+  const row = dry ? null : ReplyWatch.callMe(actor.id, hint);
+  if (!row) return out('📭 לא מצאתי מייל ששלחת ממשימון שמחכה לתשובה. על מייל שיישלח דרכי — אפשר לבקש שאתקשר כשיענו.', {}, meta('unclear', 'אין מייל שמחכה'));
+  const who = row.to_name || row.to_email;
+  const about = row.subject ? ` על "${String(row.subject).replace(/^(?:\s*(?:re|fwd?)\s*:\s*)+/i, '').slice(0, 80)}"` : '';
+  return out(`✅ כש*${who}* יענה${about} — אתקשר ואקריא את התשובה.`, {}, meta('ok', `${who}${about}`));
+}
+
 // וואטסאפ אישי: "יוסי עסקי", "אל תסרוק את דני", ותשובה לשאלה "עסקי או אישי?"
 async function flowBusinessCommand({ actor, dry, out, t }) {
   const scanCmd = businessCommand(actor, t, { dry, out });
@@ -1593,6 +1617,7 @@ const switchCancels = () => Boolean(D.getSetting('wa_topic_switch_cancels', true
 const DRAFT_ONLY = /(?:(?:בלי|לא\s+משנה|אין\s+לי\s+(?:את\s+)?|עזוב(?:\s+את)?)\s*ה?(?:כתובת|מייל|נמען)|רק\s+ת?(?:נסח|כתוב)|ת?נסח\s+(?:לי\s+)?(?:רק\s+)?(?:את\s+)?ה?(?:מלל|טקסט|נוסח))/;
 
 module.exports = {
+  flowCallMe,
   CAL_WISH, taskWithCalendar, flowOnTaskCalendar, itemList,
   SEND_NOW, DRAFT_ONLY, BOQ_REQUEST, flowAgentsList, flowBoqFile, flowMyDocsRequest, flowPriorityTopic, flowOnMyDocs, flowAlertNo, flowOnMailDose, flowApproval, flowBusinessCommand, flowCancel, flowClosureCommand, flowEmailEdit, flowEmailPick, flowEmailSolve, flowEmailVia, flowFeaturesRequest, flowFormFillRequest, flowGreeting, flowInstinct, flowInstinctExplicit, flowInstinctReply, flowInstinctPilot, flowTelegramSetup, flowNoticeToInstinct, flowOnInstinctFile, flowIntentCancel, flowIntentDenied, flowIntentMenu, flowIntentOther, flowIntentPurchase, flowPdList, flowMailFileRequest, flowMailReplyEdit, flowMailWalk, flowMeetCoordRequest, flowMeetingAudioAnswer, flowMeetingAudioRelink, flowMeetingAudioRequest, flowMeetingSummaryEdit, flowMeetingAudioStatus, flowMeetingFollowupRequest, flowMeetingReminderRequest, flowCalendarMoveRequest, flowOnCalendarMove, flowCalendarChatRequest, flowOnCalendarChat, flowMeetingSummaryRoutine, flowMenuList, flowMenuPick, flowNoAi, flowNoticeRequest, flowOnClosureAddress, flowOnDayEvening, flowOnFormFill, flowOnMailFile, flowOnMailMuteSender, flowOnMailRemind, flowOnMeetCoord, flowOnMeetingTasks, flowOnPaceOffer, flowOnPlainMail, flowOnReminder, flowOnRfq, flowOnSentFollowup, flowOnGrFinalOld, flowOnPricelist, flowPricelistRequest, flowPartsBuilt, flowOnThreadAdd, flowRemindersRequest, flowReplyAsk, flowRfqFollowup, flowRfqRequest, flowRfqSummary, flowSuggestionCommand, flowTranslateRequest, flowWalk, NEXT, switchCancels
 };

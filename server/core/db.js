@@ -2617,6 +2617,10 @@ function migrate() {
   // ✏️ סיכום של Timeless שתוקן מהבוט (1.12.26) — גובר על הסיכום של Timeless בכל מקום (בוט, מייל, תדריך); הסנכרון לא נוגע בו
   // 🔒 כינוי מק"ט (#312, 10.12.26): מאיפה נשמר ומי אישר. כינויים קיימים — ‎legacy‎: לא ידוע אם באו מהקישור, אז כמו קישור —
   // הבוט מציע אותם לעובד בקבלה הבאה, ורק אחרי "כן" הם חלים לבד
+  // 📞 "תתקשר אליי כשהוא עונה" (17.12.26, ‎reply-watch.js‎): בתשובה — הודעה עם קישור לשיחה שמתחילה בהקראת התשובה
+  addColumn('mail_reply_watch', 'callback', 'INTEGER NOT NULL DEFAULT 0');
+  addColumn('mail_reply_watch', 'reply_from', 'TEXT');
+  addColumn('mail_reply_watch', 'reply_text', 'TEXT');
   addColumn('part_aliases', 'source', "TEXT NOT NULL DEFAULT 'legacy'");
   addColumn('part_aliases', 'saved_by', 'TEXT');
   addColumn('part_aliases', 'confirmed_by', 'INTEGER');
