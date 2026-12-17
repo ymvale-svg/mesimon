@@ -8,6 +8,7 @@
  *   3. מה שהעובד אומר — ‎Endpointer‎ (‎voice-audio.js‎) מזהה סוף משפט ← תמלול (‎Speech‎, קודם הספק המהיר) ←
  *      ‎WaCall.hear‎ (אותו בוט בדיוק) ← כל משפט שהבוט אומר ← הקראה (‎Tts.speakPcm‎) ← לתוך השיחה.
  *   4. מדברים על הבוט באמצע — הוא שותק ומקשיב (‎onSpeech‎ ← ‎stop‎).
+ *   ★ כשאפשר (‎voice_call_realtime‎ + מפתח OpenAI) — 2–4 בזמן אמת: ‎voice-line-rt.js‎ (כמו מסך השיחה).
  *   5. "זהו, תודה" — פרידה וניתוק; ניתוק מהצד של העובד — סיכום בוואטסאפ (‎WaCall.end‎).
  * שיחה אחת בכל רגע (כך Green API עובד: ‎state‎ אחד ל-Instance) — שיחה שנייה בזמן שיחה נדחית.
  *
@@ -22,6 +23,7 @@ const Claude = require('../integrations').Claude;
 const { channel, log, callerOf, ensureCallNotes } = require('./wa-base');
 const WaCall = require('./wa-call');
 const Audio = require('./voice-audio');
+const Rt = require('./voice-line-rt');
 
 const CHECK_MS = 30000;
 const CALL_ORDER = ['openai', 'google', 'ivrit'];
@@ -120,7 +122,7 @@ async function incoming(conn, info) {
   current = c;
   try {
     await conn.accept();
-    c.audio = await conn.startAudio({ onPcm: (f) => c.ep.feed(f) });
+    c.audio = await conn.startAudio({ onPcm: (f) => (c.rt ? Rt.feed(c, f) : c.ep.feed(f)) });
   } catch (err) {
     console.error('[משימון] 📞 לא הצלחתי לענות לשיחה:', err.message);
     log({ channel: 'private', chatId: r.call.chatId, userId: r.call.user.id, who: r.call.user.full_name, text: '[📞 שיחה בוואטסאפ]', action: 'voice_call', status: 'error', result: `המענה נכשל: ${err.message}`.slice(0, 300) });
@@ -128,7 +130,22 @@ async function incoming(conn, info) {
     await finish('answer-failed');
     return;
   }
-  say(c, r.text);
+  await begin(c, r.text);
+}
+
+/**
+ * 🎙️ השיחה מתחילה: בזמן אמת (‎voice-line-rt.js‎ — קול רציף, נקטע כשמדברים עליו, ממשיך את השיחה) כשאפשר; אחרת — הדרך
+ * הישנה (סוף משפט ← תמלול ← בוט ← הקראה). באג 17.12.26, ישראל: "אין זרימת דיבור… לא ממשיך מעבר מה אפשר לעזור היום".
+ */
+async function begin(c, text) {
+  const rt = await Rt.start(c, text, {
+    onEnd: (reason) => void (async () => {
+      if (current !== c) return;
+      await c.conn.hangUp().catch(() => {});
+      await finish(reason === 'realtime-lost' ? 'realtime-lost' : 'bot-hangup');
+    })()
+  });
+  if (!rt) say(c, text);
 }
 
 /*
@@ -152,7 +169,7 @@ async function dialOut(phone, intro) {
   const answered = new Promise((resolve) => { c.onAnswered = resolve; });
   try {
     await conn.dial(r.call.chatId);
-    c.audio = await conn.startAudio({ onPcm: (f) => c.ep.feed(f) });
+    c.audio = await conn.startAudio({ onPcm: (f) => (c.rt ? Rt.feed(c, f) : c.ep.feed(f)) });
   } catch (err) {
     console.error('[משימון] 📞 חיוג יוצא נכשל:', err.message);
     log({ channel: 'private', chatId: r.call.chatId, userId: r.call.user.id, who: r.call.user.full_name, text: '[📞 שיחה יוצאת]', action: 'voice_call', status: 'error', result: `החיוג נכשל: ${err.message}`.slice(0, 300) });
@@ -162,7 +179,7 @@ async function dialOut(phone, intro) {
   }
   const ring = setTimeout(() => { if (current === c && !c.answered) void conn.hangUp().catch(() => {}).then(() => finish('no-answer')); }, RING_MS);
   ring.unref?.();
-  void answered.then(() => { c.answered = true; clearTimeout(ring); if (!c.ended) say(c, intro || r.text); });
+  void answered.then(() => { c.answered = true; clearTimeout(ring); if (!c.ended) void begin(c, intro || r.text); });
   return true;
 }
 
@@ -235,6 +252,7 @@ async function finish(cause) {
   if (!c || c.ended) return;
   c.ended = true;
   current = null;
+  Rt.stop(c);
   c.speech.length = 0;
   c.heard.length = 0;
   log({ channel: 'private', chatId: c.call.chatId, userId: c.call.user.id, who: c.call.user.full_name, text: '[📞 שיחה בוואטסאפ]', action: 'voice_call', status: 'ok', result: `נותקה (${cause})` });

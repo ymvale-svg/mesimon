@@ -76,3 +76,13 @@ test('warmLids — ממלא מראש, והזיהוי אחר כך בלי לבדו
   assert.equal(await conn.phoneOfLid('555@lid', ['972503333333']), '972503333333');
   assert.equal(calls.filter((c, i) => i >= before && /@c\.us$/.test(c.body?.chatId ?? '')).length, 0);
 });
+
+test('pacer — חבילות לפי השעון: טיימר שמאחר משלים, תקיעה ארוכה לא שולחת פרץ', () => {
+  const pace = WaCalls.pacer(20, 10);
+  assert.equal(pace(1000), 1);
+  assert.equal(pace(1010), 0);
+  assert.equal(pace(1025), 1);
+  assert.equal(pace(1070), 2);   // הטיימר איחר — משלימים
+  assert.equal(pace(2000), 1);   // תקיעה של שנייה — לא פרץ של 46
+  assert.equal(pace(2020), 1);
+});

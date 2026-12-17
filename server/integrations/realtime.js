@@ -32,4 +32,36 @@ async function clientSecret(session) {
   return { secret, model: m, expiresAt: out.expires_at ?? out.client_secret?.expires_at ?? null };
 }
 
-module.exports = { isEnabled, clientSecret, model };
+/**
+ * 📞 חיבור מהשרת (שיחת וואטסאפ — אין דפדפן): ‎WebSocket‎ למודל, עם המפתח הזמני של השיחה. השמע — ‎PCM‎ 16 ביט, 24kHz,
+ * ב-base64 (‎input_audio_buffer.append‎ / ‎response.output_audio.delta‎). נפתח — ‎{ send, close }‎; לא נפתח תוך 10 שניות — זורק.
+ * @param {{ secret: string, model: string }} s
+ * @param {{ onEvent: (ev: object) => void, onClose?: (code: number) => void }} h
+ */
+function connect(s, { onEvent, onClose } = {}) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`wss://api.openai.com/v1/realtime?model=${encodeURIComponent(s.model)}`, { protocols: ['realtime'], headers: { authorization: `Bearer ${s.secret}` } });
+    let opened = false;
+    const timer = setTimeout(() => { if (!opened) { try { ws.close(); } catch { /* נסגר */ } reject(new Error('OpenAI (זמן אמת) לא התחבר תוך 10 שניות')); } }, 10000);
+    const api = {
+      send: (o) => { if (ws.readyState === 1) ws.send(JSON.stringify(o)); },
+      close: () => { opened = false; try { ws.close(); } catch { /* נסגר */ } },
+      open: () => ws.readyState === 1
+    };
+    ws.addEventListener('open', () => { opened = true; clearTimeout(timer); resolve(api); });
+    ws.addEventListener('message', (e) => {
+      let ev;
+      try { ev = JSON.parse(typeof e.data === 'string' ? e.data : Buffer.from(e.data).toString()); } catch { return; }
+      try { onEvent?.(ev); } catch (err) { console.error('[משימון] 🎙️ אירוע מהמודל:', err.message); }
+    });
+    ws.addEventListener('close', (e) => {
+      clearTimeout(timer);
+      if (!opened) { reject(new Error(`OpenAI (זמן אמת) סגר את החיבור (${e.code})`)); return; }
+      opened = false;
+      onClose?.(e.code);
+    });
+    ws.addEventListener('error', () => { /* ‎close‎ מגיע אחריו */ });
+  });
+}
+
+module.exports = { isEnabled, clientSecret, connect, model };

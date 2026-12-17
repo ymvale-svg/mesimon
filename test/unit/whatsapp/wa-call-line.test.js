@@ -10,6 +10,7 @@ const Fakes = require('../../fakes');
 const Bot = require('../../../server/whatsapp/wa-bot');
 const Line = require('../../../server/whatsapp/wa-call-line');
 const Base = require('../../../server/whatsapp/wa-base');
+const Rt = require('../../../server/whatsapp/voice-line-rt');
 const WaCalls = require('../../../server/integrations/wa-calls');
 const Tts = require('../../../server/integrations/tts');
 const Speech = require('../../../server/integrations/speech');
@@ -128,6 +129,26 @@ test('📞 LID שלא זוהה — המספר מהתראת "שיחה נכנסת"
   await waitFor(() => L.spoken.length >= 1);
   assert.deepEqual(L.ops.slice(0, 1), [{ op: 'accept' }]);
   L.env.h.onEnd('hangup');
+  await waitFor(() => !Line._internal.current());
+});
+
+test('🎙️ בזמן אמת כשאפשר — הפתיחה למודל, השמע של העובד אליו, בלי הקראה ובלי תמלול (באג 17.12.26: "אין זרימת דיבור")', async (t) => {
+  Fakes.whatsapp(t);
+  user({ phone: '972504200063' });
+  const fed = []; const started = [];
+  t.mock.method(Rt, 'start', async (c, text, opts) => { started.push(text); c.rt = { fake: true }; c.onEndRt = opts.onEnd; return true; });
+  t.mock.method(Rt, 'feed', (c, f) => fed.push(f.length));
+  const L = fakeLine(t);
+  L.env.h.onIncoming({ id: 'c12', wid: '972504200063@c.us', name: '' });
+  await waitFor(() => started.length === 1);
+  assert.equal(started[0], 'שלום, במה אפשר לעזור היום?');
+  L.env.talk();
+  assert.ok(fed.length > 0);
+  assert.equal(L.spoken.length, 0);
+  assert.ok(!L.ops.some((o) => o.op === 'transcribe'));
+  // המודל סיים (העובד נפרד) — הקו מנתק
+  Line._internal.current().onEndRt('העובד נפרד');
+  await waitFor(() => L.ops.some((o) => o.op === 'hangUp'));
   await waitFor(() => !Line._internal.current());
 });
 

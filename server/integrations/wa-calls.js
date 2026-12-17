@@ -43,6 +43,23 @@ async function rest(ch, method, { http = 'POST', body = null, query = '' } = {})
   try { return text ? JSON.parse(text) : null; } catch { return null; }
 }
 
+/**
+ * כמה חבילות של 20ms לשלוח עכשיו, כדי שהשמע ילך בקצב השעון. נתקע יותר מ-200ms (השרת היה עסוק) — לא שולחים פרץ, ממשיכים
+ * מעכשיו (פרץ היה נזרק אצל המקבל, ונשמע כקטיעה).
+ */
+function pacer(ms = 20, maxBurst = 10) {
+  let t0 = null;
+  let sent = 0;
+  return (now) => {
+    if (t0 === null) { t0 = now; sent = 0; }
+    const due = Math.floor((now - t0) / ms) + 1;
+    let n = due - sent;
+    if (n > maxBurst) { sent = due - 1; n = 1; }
+    if (n > 0) sent += n;
+    return Math.max(0, n);
+  };
+}
+
 const ACTIVE = new Set(['inc-call', 'out-call', 'on-call']);
 
 /*
@@ -214,16 +231,20 @@ function connect(ch, handlers = {}) {
       try { onPcm(Buffer.from(dec.decode(rtp.payload))); } catch { /* חבילה פגומה */ }
     }));
     pc.onIceCandidate.subscribe((c) => { if (c) send({ type: 'ice-candidate', candidate: c.toJSON() }); });
-    // 20ms בכל פעם: מה שבתור, אחרת שקט (הזרם לא נקטע)
+    // 20ms של שמע לכל 20ms של שעון: מה שבתור, אחרת שקט (הזרם לא נקטע). לפי השעון ולא לפי הטיימר — ‎setInterval‎ ב-Node
+    // מאחר, וכל איחור היה חור בשמע (באג 17.12.26, ישראל: "חותך מילה מילה")
     const silence = Buffer.alloc(FRAME * 2);
+    const pace = pacer();
     a.timer = setInterval(() => {
-      const frame = a.queue.shift() ?? silence;
-      if (!a.queue.length) a.waiters.splice(0).forEach((w) => w());
-      try {
-        const payload = Buffer.from(enc.encode(frame, FRAME));
-        a.track.writeRtp(new L.RtpPacket(new L.RtpHeader({ payloadType: OPUS_PT, sequenceNumber: a.seq = (a.seq + 1) & 0xffff, timestamp: a.ts = (a.ts + FRAME) >>> 0, marker: false }), payload));
-      } catch { /* עוד לא מחובר */ }
-    }, 20);
+      for (let n = pace(Date.now()); n > 0; n--) {
+        const frame = a.queue.shift() ?? silence;
+        if (!a.queue.length) a.waiters.splice(0).forEach((w) => w());
+        try {
+          const payload = Buffer.from(enc.encode(frame, FRAME));
+          a.track.writeRtp(new L.RtpPacket(new L.RtpHeader({ payloadType: OPUS_PT, sequenceNumber: a.seq = (a.seq + 1) & 0xffff, timestamp: a.ts = (a.ts + FRAME) >>> 0, marker: false }), payload));
+        } catch { /* עוד לא מחובר */ }
+      }
+    }, 10);
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
     await new Promise((resolve, reject) => {
@@ -267,4 +288,4 @@ function connect(ch, handlers = {}) {
   };
 }
 
-module.exports = { available, connect, resetLidCache, RATE, FRAME };
+module.exports = { available, connect, resetLidCache, pacer, RATE, FRAME };

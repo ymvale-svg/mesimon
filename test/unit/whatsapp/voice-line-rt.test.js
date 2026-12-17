@@ -1,0 +1,114 @@
+'use strict';
+/** 🎙️ שיחת וואטסאפ בזמן אמת — השמע של וואטסאפ ↔ המודל, והכלים (באג 17.12.26: "אין זרימת דיבור"). בלי רשת — הכל מזויף. */
+require('../../setup');
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { boot, D } = require('../../helpers/db');
+const Realtime = require('../../../server/integrations/realtime');
+const Claude = require('../../../server/integrations/claude');
+const WaCall = require('../../../server/whatsapp/wa-call');
+const Rt = require('../../../server/whatsapp/voice-line-rt');
+
+boot();
+
+/** מודל מזויף: מה שנשלח אליו (‎sent‎), ו-‎emit(ev)‎ — אירוע ממנו */
+function fakeModel(t, { enabled = true } = {}) {
+  const env = { sent: [], played: [], stops: 0, ended: [], sessions: 0 };
+  t.mock.method(Realtime, 'isEnabled', () => enabled);
+  t.mock.method(Realtime, 'clientSecret', async () => { env.sessions++; return { secret: 'ek', model: 'm' }; });
+  t.mock.method(Realtime, 'connect', async (s, h) => {
+    env.h = h;
+    return { send: (o) => env.sent.push(o), close: () => { env.closed = (env.closed ?? 0) + 1; } };
+  });
+  t.mock.method(WaCall, 'realtimeSession', () => ({ instructions: 'x' }));
+  t.mock.method(WaCall, 'heard', () => {});
+  t.mock.method(Claude, 'forUser', (id, fn) => fn());
+  D.setSetting('voice_call_realtime', true);
+  const c = {
+    call: { user: { id: 1 }, voice: { gender: 'female' }, speak: null },
+    audio: { play: async (pcm) => { env.played.push(pcm.length); }, stop: () => { env.stops++; }, playing: () => false },
+    ended: false
+  };
+  env.emit = (ev) => env.h.onEvent(ev);
+  env.wait = () => new Promise((r) => setTimeout(r, 30));
+  return { c, env };
+}
+const ofType = (env, type) => env.sent.filter((o) => o.type === type);
+
+test('כבוי / בלי מפתח — false (הקו ממשיך בדרך הישנה)', async (t) => {
+  const { c } = fakeModel(t, { enabled: false });
+  assert.equal(await Rt.start(c, 'שלום'), false);
+  assert.equal(c.rt, undefined);
+});
+
+test('פתיחה נאמרת; שמע מהעובד נשלח כל 100ms ב-24kHz; שמע מהמודל מושמע ב-48kHz', async (t) => {
+  const { c, env } = fakeModel(t);
+  assert.equal(await Rt.start(c, 'שלום, במה אפשר לעזור?'), true);
+  assert.match(ofType(env, 'response.create')[0].response.instructions, /שלום, במה אפשר לעזור\?/);
+  const frame = Buffer.alloc(960 * 2);
+  for (let i = 0; i < 4; i++) Rt.feed(c, frame);
+  assert.equal(ofType(env, 'input_audio_buffer.append').length, 0);
+  Rt.feed(c, frame);
+  const app = ofType(env, 'input_audio_buffer.append');
+  assert.equal(app.length, 1);
+  assert.equal(Buffer.from(app[0].audio, 'base64').length, 4800);
+  env.emit({ type: 'response.output_audio.delta', delta: Buffer.alloc(480).toString('base64') });
+  await env.wait();
+  assert.deepEqual(env.played, [960]);
+});
+
+test('מדברים על הקול — שותק מיד', async (t) => {
+  const { c, env } = fakeModel(t);
+  await Rt.start(c, 'שלום');
+  env.emit({ type: 'input_audio_buffer.speech_started' });
+  await env.wait();
+  assert.equal(env.stops, 1);
+});
+
+test('ask_bot — לבוט התמלול המדויק; התשובה חוזרת לכלי, והמודל ממשיך לדבר', async (t) => {
+  const { c, env } = fakeModel(t);
+  const asked = [];
+  t.mock.method(WaCall, 'botTurn', async (call, text, heard) => { asked.push({ text, heard }); return [{ text: 'איזה פרויקט?', kind: 'prompt', options: ['מבואות חיפה'] }]; });
+  await Rt.start(c, 'שלום');
+  env.emit({ type: 'input_audio_buffer.speech_stopped' });
+  env.emit({ type: 'conversation.item.input_audio_transcription.completed', transcript: 'דרישת רכש' });
+  env.emit({ type: 'response.function_call_arguments.done', name: 'ask_bot', call_id: 'k1', arguments: JSON.stringify({ text: 'דרישת רקש' }) });
+  await env.wait();
+  assert.deepEqual(asked, [{ text: 'דרישת רקש', heard: 'דרישת רכש' }]);
+  const out = ofType(env, 'conversation.item.create').find((o) => o.item.type === 'function_call_output');
+  assert.equal(out.item.call_id, 'k1');
+  const o = JSON.parse(out.item.output);
+  assert.equal(o.say, 'איזה פרויקט?');
+  assert.deepEqual(o.options, ['מבואות חיפה']);
+  assert.match(o.note, /לא בוצע/);
+  assert.equal(ofType(env, 'response.create').length, 2);
+  // מה שהבוט אומר ברקע אחר כך — המודל אומר אותו
+  c.call.speak('הקובץ נשלח אליך בוואטסאפ');
+  assert.match(ofType(env, 'conversation.item.create').at(-1).item.content[0].text, /הקובץ נשלח/);
+});
+
+test('end_call — רק אחרי פרידה במילים, ומנתק כשהפרידה נאמרה', async (t) => {
+  const { c, env } = fakeModel(t);
+  await Rt.start(c, 'שלום', { onEnd: (r) => env.ended.push(r) });
+  env.emit({ type: 'conversation.item.input_audio_transcription.completed', transcript: 'רגע, עוד משהו' });
+  env.emit({ type: 'response.function_call_arguments.done', name: 'end_call', call_id: 'e1', arguments: '{}' });
+  await env.wait();
+  assert.equal(JSON.parse(ofType(env, 'conversation.item.create').at(-1).item.output).ok, false);
+  env.emit({ type: 'conversation.item.input_audio_transcription.completed', transcript: 'זהו, תודה' });
+  env.emit({ type: 'response.function_call_arguments.done', name: 'end_call', call_id: 'e2', arguments: '{}' });
+  await env.wait();
+  env.emit({ type: 'response.done' });
+  await new Promise((r) => setTimeout(r, 400));
+  assert.deepEqual(env.ended, ['העובד נפרד']);
+});
+
+test('החיבור למודל נפל — מתחבר מחדש וממשיך', async (t) => {
+  const { c, env } = fakeModel(t);
+  await Rt.start(c, 'שלום', { onEnd: (r) => env.ended.push(r) });
+  env.h.onClose(1006);
+  await env.wait();
+  assert.equal(env.sessions, 2);
+  assert.match(ofType(env, 'response.create').at(-1).response.instructions, /נפל לי החיבור/);
+  assert.deepEqual(env.ended, []);
+  Rt.stop(c);
+});
