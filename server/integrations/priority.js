@@ -20,6 +20,7 @@
  * בלי חיבור (בדיקות יחידה, סקריפטים) — משתני הסביבה כמו קודם.
  */
 
+const { AsyncLocalStorage } = require('node:async_hooks');
 const D = require('../core').Db;
 const Sdk = require('./priority-sdk');
 
@@ -74,7 +75,13 @@ const base = () => {
 const isEnabled = () => { const c = credentials(); return Boolean(c.user && c.password); };
 /** פרטי החיבור (שרת, קובץ סביבה, משתמש, סיסמה) — לדוחות דרך ה-Web SDK (‎priority-reports.js‎), באותו משתמש */
 const connection = () => { const c = credentials(); return { host: c.host || DEFAULT_HOST, ini: c.ini || DEFAULT_INI, user: c.user ?? '', password: c.password ?? '' }; };
-const allowed = () => (provider?.writable
+/*
+ * 📞 גבול כתיבה לקטע קוד (‎withWriteLimit‎) — בשיחה קולית עם הבוט, בהתחלה רק חברת ההדגמה (‎voice_call_priority_companies‎,
+ * ‎wa-call.js‎): בתוך הקטע ‎allowed()‎ היא הרשימה הזו במקום הרגילה — הבוט מציע רק אותה וכותב רק אליה, גם בעבודה שממשיכה ברקע.
+ */
+const writeLimit = new AsyncLocalStorage();
+const withWriteLimit = (companies, fn) => (Array.isArray(companies) && companies.length ? writeLimit.run([...companies], fn) : fn());
+const allowed = () => writeLimit.getStore() ?? (provider?.writable
   ? [...provider.writable()]
   : String(process.env.PRIORITY_COMPANIES || 'test11').split(',').map((s) => s.trim()).filter(Boolean));
 
@@ -2030,7 +2037,7 @@ async function screenDocs(company, s, filter, top = 30) {
 }
 
 module.exports = {
-  standingPayments,
+  standingPayments, withWriteLimit,
   connection, onUsage, _rowsIn: rowsIn, _entityOf: entityOf,
   newParts, rankParts,
   myDemands, ordersOfDemand, projectOrders, projectDemands, screenDocs,

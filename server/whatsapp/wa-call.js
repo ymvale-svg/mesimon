@@ -21,6 +21,7 @@ const { withCall, outsideCall, registerCall, userByPhone, log, sendText, firstNa
 const VoiceSpeech = require('./voice-speech');
 const VoiceHost = require('./voice-host');
 const WhatsApp = require('../integrations').Whatsapp;
+const Priority = require('../integrations').Priority;
 const D = require('../core').Db;
 
 const NOT_REGISTERED = 'שלום, כאן הבוט של משימון. המספר הזה לא רשום במשימון. כדי לעבוד איתי, בקשו ממנהל המערכת להוסיף את הטלפון שלכם בפרופיל. להתראות.';
@@ -35,6 +36,14 @@ let seq = 0;
 
 const firstLine = (text) => String(text ?? '').split('\n').find((l) => l.trim())?.trim() ?? '';
 const fileLabel = (name) => String(name ?? 'הקובץ').replace(/\.[a-z0-9]{2,5}$/i, '');
+
+/**
+ * 🗂 לאילו חברות בפריוריטי הבוט פתוח בשיחה — ‎voice_call_priority_companies‎ (ברירת מחדל: חברת ההדגמה ‎test11‎, ביקש ישראל
+ * 17.12.26 "בהתחלה רק חברת ההדגמה"). ריק — כמו בוואטסאפ. בוואטסאפ עצמו — בלי שינוי.
+ */
+const callCompanies = () => String(D.getSetting('voice_call_priority_companies', 'test11') ?? '').split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
+/** הבוט בשיחה — עם גבול הכתיבה לפריוריטי */
+const asBot = (call, out, msg) => Priority.withWriteLimit(callCompanies(), () => withCall(sinkOf(call, out), () => WaBot.handleDirect(msg)));
 
 /**
  * מי רשאי להתקשר (ניסיון) — ‎voice_call_users‎: ריק = מנהל המערכת הראשי בלבד · ‎*‎ = כל העובדים · או רשימת מיילים
@@ -161,7 +170,7 @@ async function hear(call, said, speak = null) {
   call.turns++;
   const msg = { phone: call.phone, chatId: call.chatId, id: `call-${call.id}-${++call.n}`, text, kind: 'textMessage', call: true };
   try {
-    await withCall(sinkOf(call, out), () => WaBot.handleDirect(msg));
+    await asBot(call, out, msg);
   } catch (err) {
     console.error('[משימון] 📞 משפט בשיחה נכשל:', err.message);
     emit(call, out, FAILED, 'reply');
@@ -183,7 +192,7 @@ async function fromChat(call, msg) {
   if (msg.file) emit(call, out, `קיבלתי את ${/image/.test(String(msg.file.mime ?? msg.kind ?? '')) || msg.kind === 'imageMessage' ? 'התמונה' : 'הקובץ'}, רגע אני מסתכל…`, 'progress');
   remember(call, 'user', [msg.file ? `[שלח בוואטסאפ: ${msg.file.name || 'קובץ'}]` : '', msg.text ?? ''].filter(Boolean).join(' '));
   try {
-    await withCall(sinkOf(call, out), () => WaBot.handleDirect({ ...msg, call: true }));
+    await asBot(call, out, { ...msg, call: true });
   } catch (err) {
     console.error('[משימון] 📞 הודעה מהצ׳אט בזמן שיחה נכשלה:', err.message);
     emit(call, out, FAILED, 'reply');
@@ -209,4 +218,4 @@ async function end(call) {
 
 const active = () => [...calls.values()];
 
-module.exports = { open, hear, end, active, allowed, NOT_REGISTERED, MORE, MORES };
+module.exports = { open, hear, end, active, allowed, callCompanies, NOT_REGISTERED, MORE, MORES };

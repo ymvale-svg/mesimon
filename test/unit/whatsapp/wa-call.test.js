@@ -287,3 +287,28 @@ test('קובץ בוואטסאפ בזמן השיחה — "קיבלתי, רגע א
   assert.deepEqual(call.buttons, [BTN.yes, BTN.no], '"כן" בקול יענה על השאלה הזו');
   await Call.end(call);
 });
+
+// ---------------------------------------------------------------------------
+// 🗂 פריוריטי בשיחה — בהתחלה רק חברת ההדגמה (‎voice_call_priority_companies‎)
+
+test('בשיחה הבוט פתוח בפריוריטי רק לחברת ההדגמה (test11); בוואטסאפ — בלי שינוי', async (t) => {
+  Fakes.whatsapp(t);
+  user({ phone: '972504100050' });
+  const Priority = require('../../../server/integrations/priority');
+  const outside = Priority.allowed();
+  const { call } = Call.open('0504100050');
+  const seen = [];
+  t.mock.method(Bot, 'handleDirect', async () => {
+    seen.push(Priority.allowed());
+    // גם עבודה שממשיכה אחרי התשובה
+    await new Promise((r) => setTimeout(() => { seen.push(Priority.allowed()); r(); }, 1));
+  });
+  await Call.hear(call, 'קבלת סחורה');
+  assert.deepEqual(seen, [['test11'], ['test11']]);
+  assert.deepEqual(Priority.allowed(), outside, 'מחוץ לשיחה — הרשימה הרגילה');
+  D.setSetting('voice_call_priority_companies', 'test11, a160226');
+  t.after(() => D.setSetting('voice_call_priority_companies', 'test11'));
+  await Call.hear(call, 'דרישת רכש');
+  assert.deepEqual(seen.at(-1), ['test11', 'a160226']);
+  await Call.end(call);
+});
