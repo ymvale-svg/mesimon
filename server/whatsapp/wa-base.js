@@ -457,16 +457,30 @@ async function ensureCallNotes() {
   return r ? 'turned-on' : null;
 }
 
-/** המספר של השיחה ‎id‎ (או של השיחה האחרונה שהתקבלה ב-90 השניות האחרונות) — מחכה עד ‎waitMs‎ להתראה. ‎'9725…' | null‎ */
+/**
+ * המספר של השיחה ‎id‎ — מחכה עד ‎waitMs‎ להתראה. ‎'9725…' | null‎
+ * בלי התאמה במזהה: רק התראה אחת שהגיעה סביב תחילת השיחה הזו (‎CALL_NOTE_SKEW_MS‎). התראה ישנה (של שיחה אחרת),
+ * או שתיים בבת אחת — לא מנחשים: אחרת מתקשר עם מספר חסוי נפתח כעובד שהתקשר קודם (אבטחה, 18.12.26).
+ */
+const CALL_NOTE_SKEW_MS = 5 * 1000;
 async function callerOf(id, { waitMs = 12000, step = 250 } = {}) {
-  const until = Date.now() + waitMs;
+  const start = Date.now();
+  const until = start + waitMs;
   for (;;) {
     const fresh = callNotes.filter((n) => !n.used && Date.now() - n.at <= CALL_NOTE_MS);
-    const hit = fresh.find((n) => id && n.id === String(id)) ?? fresh.at(-1);
+    const byId = fresh.find((n) => id && n.id === String(id));
+    const near = fresh.filter((n) => n.at >= start - CALL_NOTE_SKEW_MS);
+    const hit = byId ?? (near.length === 1 ? near[0] : null);
     if (hit) { hit.used = true; return hit.phone; }
     if (Date.now() >= until) return null;
     await new Promise((r) => setTimeout(r, step));
   }
+}
+
+/** שיחה שזוהתה בלי ההתראה (מספר / אנשי קשר) או שנדחתה — ההתראות שלה "נוצלו", שלא ישמשו לשיחה אחרת */
+function consumeCallNote(phone) {
+  const n = WhatsApp.normalizePhone(phone) || String(phone ?? '');
+  for (const x of callNotes) if (!x.used && (x.phone === n || x.phone === String(phone ?? ''))) x.used = true;
 }
 
 /** עובד לפי מספר וואטסאפ (‎972…‎) — הטלפון בפרופיל נשמר מנורמל */
@@ -864,5 +878,5 @@ const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
 const stripInvisible = (text) => String(text ?? '').replace(INVISIBLE, '');
 
 module.exports = {
-  timeGreeting, noteIncomingCall, onCallNote, callerOf, ensureCallNotes, stripInvisible, waFormat, appRoot, sendFileTo, withCall, outsideCall, callFor, registerCall, callRunner, BACKLOG_DAYS, isLinked, NOT_LINKED, refreshState, staleIncoming, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, chatSkill, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickButtons, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, unmarkDone, usableClosure, userByPhone, WALK, workHours
+  timeGreeting, noteIncomingCall, onCallNote, callerOf, consumeCallNote, ensureCallNotes, stripInvisible, waFormat, appRoot, sendFileTo, withCall, outsideCall, callFor, registerCall, callRunner, BACKLOG_DAYS, isLinked, NOT_LINKED, refreshState, staleIncoming, BATCH_MAX, buttonReplyText, candidatesOf, chains, channel, chatSkill, checkState, CONTEXT_MESSAGES, currentMsg, incoming, DAY, DIGEST_GRACE_MIN, doneEmoji, emailText, enqueueAs, firstName, GROUP_SKILL, HISTORY_TURNS, hooks, inHours, isConfigured, KEEP_DAYS, LETTERS, localDate, log, LOG_DAYS, mailAlertUsers, markDone, MSG_BREAK, needsLook, onDirect, orgUsers, parseJson, PICK_SHOWN, pickButtons, pickText, publicStatus, qr, react, reactNow, readLog, recentFiles, remove, resolveMentions, save, sendButtons, sendText, setState, signatureFields, signatureLine, splitMessage, taskLink, todayStats, TZ, unmarkDone, usableClosure, userByPhone, WALK, workHours
 };

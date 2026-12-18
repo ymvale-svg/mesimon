@@ -100,3 +100,24 @@ test('בלי GitHub — הלקח האישי נשמר, הכללי נשאר ביו
   assert.deepEqual(D.userPrefs(u.id).callLessons, ['מדבר מהר']);
   assert.match(D.get('SELECT global FROM voice_call_reviews WHERE user_id = ?', u.id).global, /כלל/);
 });
+
+test('🔒 לקח כללי ל-GitHub — בלי טלפון, מייל וסכום (mask), גם כשה-AI השאיר אותם', async (t) => {
+  Fakes.whatsapp(t);
+  Fakes.claude(t, (opts) => (opts.feature === 'bot.call_review'
+    ? { personal: [], global: [{ lesson: 'כשאומרים 0521234567 או dana@acme.co.il — לחפש איש קשר', why: 'ביקש העברה של ₪12,500 ולא הובן' }] }
+    : {}));
+  D.setSetting('voice_review_repo', 'acme/repo');
+  t.mock.method(GitHub, 'isEnabled', () => true);
+  const prs = [];
+  t.mock.method(GitHub, 'proposeFileChange', async (o) => { prs.push({ ...o, after: o.edit('# סקיל\n') }); return { url: 'https://github.com/acme/repo/pull/8' }; });
+  user({ phone: '972504500003' });
+  const { call } = Call.open('0504500003');
+  Call.heard(call, 'user', 'לא הבנת אותי');
+  await Call.end(call, { reason: 'העובד ניתק' });
+  await call.reviewed;
+  assert.equal(prs.length, 1);
+  for (const s of [prs[0].after, prs[0].message, prs[0].body]) {
+    assert.doesNotMatch(s, /0521234567|dana@acme|12,500/);
+  }
+  assert.match(prs[0].after, /\[טלפון\]/);
+});

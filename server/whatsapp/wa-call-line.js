@@ -20,7 +20,7 @@ const WaCalls = require('../integrations').WaCalls;
 const Tts = require('../integrations').Tts;
 const Speech = require('../integrations').Speech;
 const Claude = require('../integrations').Claude;
-const { channel, log, callerOf, ensureCallNotes, onCallNote, sendText, userByPhone, firstName } = require('./wa-base');
+const { channel, log, callerOf, consumeCallNote, ensureCallNotes, onCallNote, sendText, userByPhone, firstName } = require('./wa-base');
 const WaCall = require('./wa-call');
 const Audio = require('./voice-audio');
 const Rt = require('./voice-line-rt');
@@ -115,13 +115,14 @@ async function incoming(conn, info) {
   if (current) {
     await conn.reject().catch(() => {});
     const busyPhone = phoneOf(info?.wid) ?? (/@lid$/.test(String(info?.wid ?? '')) ? await conn.phoneOfLid?.(String(info.wid), callers()).catch(() => null) : null);
-    if (busyPhone) await busy(busyPhone);
+    if (busyPhone) { consumeCallNote(busyPhone); await busy(busyPhone); }
     return;
   }
   // וואטסאפ שולח לפעמים מזהה פנימי (‎…@lid‎) במקום מספר — מאנשי הקשר של הבוט (באג 17.12.26: "למה הוואטסאפ לא עונה?")
   // ואם לא — מהתראת "שיחה נכנסת" של Green API, שבה המספר (‎callerOf‎; באג 17.12.26: גם ‎checkWhatsapp‎ לא החזיר)
   const lid = /@lid$/.test(String(info?.wid ?? ''));
   const phone = phoneOf(info?.wid) ?? (lid ? (await conn.phoneOfLid?.(String(info.wid), callers()).catch(() => null)) ?? (await callerOf(info?.id, { waitMs: timing.callerWait })) : null);
+  if (phone) consumeCallNote(phone);
   if (!phone) {
     log({ channel: 'private', chatId: String(info?.wid ?? ''), who: info?.name || String(info?.wid ?? ''), text: '[📞 שיחה בוואטסאפ]', action: 'voice_call', status: 'denied', result: 'המספר לא ידוע (מזהה LID — לא באנשי הקשר, Green API לא החזיר מספר, לא של עובד שרשאי להתקשר, ולא הגיעה התראת "שיחה נכנסת" עם מספר) — נדחתה' });
     await conn.reject().catch(() => {});
