@@ -34,3 +34,21 @@ test('ensureCallNotes — כבויות: מדליק רק את incomingCallWebhook
   assert.equal(await Base.ensureCallNotes(), 'on');
   assert.equal(calls.filter((c) => c.method === 'setSettings').length, 1);
 });
+
+test('🔒 callerOf — התראה ישנה של שיחה אחרת לא מזהה מתקשר חדש (התחזות לעובד בשיחה עם LID)', async () => {
+  // עובד התקשר, והשיחה שלו זוהתה ישירות (‎@c.us‎) — ההתראה שלו "נוצלה"
+  Base.noteIncomingCall({ id: 'E', from: '972504444444@c.us', status: 'offer' });
+  Base.consumeCallNote('972504444444');
+  assert.equal(await Base.callerOf('Y', { waitMs: 0 }), null);
+  // התראה שהגיעה הרבה לפני השיחה (שיחה אחרת) — לא נלקחת כשאין התאמה במזהה
+  Base.noteIncomingCall({ id: 'F', from: '972505555555@c.us', status: 'offer', at: Date.now() - 60 * 1000 });
+  assert.equal(await Base.callerOf('Z', { waitMs: 0 }), null);
+  // במזהה — כן
+  assert.equal(await Base.callerOf('F', { waitMs: 0 }), '972505555555');
+  // שתי התראות טריות בלי התאמה במזהה — לא ברור מי — לא מנחשים
+  Base.noteIncomingCall({ id: 'G', from: '972506666666@c.us', status: 'offer' });
+  Base.noteIncomingCall({ id: 'H', from: '972507777777@c.us', status: 'offer' });
+  assert.equal(await Base.callerOf('W', { waitMs: 0 }), null);
+  assert.equal(await Base.callerOf('G', { waitMs: 0 }), '972506666666');
+  assert.equal(await Base.callerOf('H', { waitMs: 0 }), '972507777777');
+});
