@@ -14,6 +14,7 @@ const D = require('../core').Db;
 const Paths = require('../core').Paths;
 const Claude = require('../integrations').Claude;
 const GitHub = require('../integrations').GitHub;
+const { mask } = require('./bot-review');
 
 const SKILL = Paths.skill('voice-review.md');
 const TARGET = 'server/ai/skills/whatsapp-chat.md';
@@ -97,7 +98,8 @@ async function review(call, { reason = '' } = {}) {
       content: [{ type: 'text', text: `סימני אי-הבנה:\n${flags.map((f) => `- ${f.type}: ${f.text}`).join('\n')}\n\nלמה השיחה הסתיימה: ${reason || '(לא ידוע)'}\n\nלקחים קיימים לעובד:\n${known.map((l) => `- ${l}`).join('\n') || '(אין)'}\n\nהתמליל:\n<<<\n${transcript(log)}\n>>>` }]
     });
     const personal = (out.personal ?? []).map(short).filter(Boolean).slice(0, 3);
-    const global = (out.global ?? []).map((g) => ({ lesson: short(g.lesson), why: short(g.why) })).filter((g) => g.lesson).slice(0, 2);
+    // לקח כללי יוצא ל-GitHub (commit ו-PR) — בלי טלפון, מייל וסכום, גם כשה-AI השאיר אותם (אבטחה, 18.12.26)
+    const global = (out.global ?? []).map((g) => ({ lesson: short(mask(g.lesson)), why: short(mask(g.why)) })).filter((g) => g.lesson).slice(0, 2);
     if (personal.length) D.setUserPref(call.user.id, 'callLessons', [...known.filter((l) => !personal.includes(l)), ...personal].slice(-MAX_PERSONAL));
     let prUrl = '';
     const repo = String(D.getSetting('voice_review_repo', '') ?? '').trim();
