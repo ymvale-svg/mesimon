@@ -475,7 +475,7 @@ async function flowMyDocsRequest({ actor, dry, out, t }) {
  */
 async function flowPriorityTopic({ actor, dry, out, t }) {
   if (!docStatusAllowed(actor)) return NEXT;
-  const asked = MyDocs.continuation(actor.id, t) || t;
+  const asked = MyDocs.continuation(actor.id, t) || MyDocs.correction(actor.id, t) || t;
   if (!MyDocs.isTopic(asked)) return NEXT;
   if (dry) return out('(בדיקה) הייתי בודק בפריוריטי.', {}, { action: 'doc_status', status: 'ok', result: 'בדיקה — שער פריוריטי' });
   const r = await MyDocs.request(actor, asked, { topic: true }).catch((err) => ({ text: 'לא הצלחתי לבדוק בפריוריטי כרגע. נסו שוב בעוד רגע 🙏', result: `שגיאה: ${err.message}`, buttons: [], error: true }));
